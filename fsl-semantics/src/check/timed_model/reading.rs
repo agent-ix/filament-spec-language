@@ -740,7 +740,6 @@ impl Argument {
 }
 
 /// A constant a data argument or a condition evaluates to.
-#[derive(Clone, Debug, PartialEq)]
 enum Known {
     Integer(Integer),
     Boolean(bool),
@@ -750,6 +749,101 @@ enum Known {
         payload: Vec<Known>,
     },
 }
+
+struct CopyKnown<'a>(std::marker::PhantomData<&'a Known>);
+
+impl<'a> Fold for CopyKnown<'a> {
+    type Node = &'a Known;
+    type Frame = String;
+    type Out = Known;
+    type Err = std::convert::Infallible;
+
+    #[implements("FR-356-AC-14")]
+    fn enter(
+        &mut self,
+        known: &'a Known,
+        kids: &mut Kids<'_, '_, &'a Known>,
+    ) -> Result<Opened<String, Known>, Self::Err> {
+        Ok(match known {
+            Known::Integer(value) => Opened::Done(Known::Integer(value.clone())),
+            Known::Boolean(value) => Opened::Done(Known::Boolean(*value)),
+            Known::Union { member, payload } => {
+                let member = member.clone();
+                kids.extend(payload);
+                Opened::Open(member)
+            }
+        })
+    }
+
+    #[implements("FR-356-AC-14")]
+    fn exit(&mut self, member: String, kids: &mut [Known]) -> Result<Known, Self::Err> {
+        Ok(Known::Union {
+            member,
+            payload: kids
+                .iter_mut()
+                .map(|child| std::mem::replace(child, Known::Boolean(false)))
+                .collect(),
+        })
+    }
+}
+
+impl Clone for Known {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        match walk_fold(&mut CopyKnown(std::marker::PhantomData), self) {
+            Ok(copy) => copy,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl PartialEq for Known {
+    #[implements("FR-356-AC-14")]
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            match (left, right) {
+                (Self::Integer(left), Self::Integer(right)) if left == right => {}
+                (Self::Boolean(left), Self::Boolean(right)) if left == right => {}
+                (
+                    Self::Union {
+                        member: left_member,
+                        payload: left,
+                    },
+                    Self::Union {
+                        member: right_member,
+                        payload: right,
+                    },
+                ) if left_member == right_member && left.len() == right.len() => {
+                    pending.extend(left.iter().zip(right).rev());
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for Known {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
+        debug_tree(f, self, |known| match known {
+            Self::Integer(value) => DebugNode::tuple("Integer", [DebugField::Value(value)]),
+            Self::Boolean(value) => DebugNode::tuple("Boolean", [DebugField::Value(value)]),
+            Self::Union { member, payload } => DebugNode::record(
+                "Union",
+                [
+                    ("member", DebugField::Value(member)),
+                    ("payload", DebugField::Nodes(payload.iter().collect())),
+                ],
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod owned_operation_tests;
 
 impl Drop for Known {
     #[implements("FR-356-AC-8")]

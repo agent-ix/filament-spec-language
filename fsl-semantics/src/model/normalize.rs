@@ -5057,7 +5057,7 @@ mod tests {
     /// at `derivation_facts`, and a diamond lattice's exponentially many
     /// ancestor paths are never walked at all. Growing each package tenfold
     /// leaves the refusal's work flat.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
         let declarations = ModelNormalizationLimits {
@@ -5141,7 +5141,7 @@ mod tests {
     /// normalizes with 2,661 retained facts (241 for the types, 2,420 for the
     /// members), and every inherited member holds exactly one inherit fact,
     /// no qualify fact, linked to the same member in the preceding type.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
         let depth = 120;
@@ -5198,7 +5198,7 @@ mod tests {
     /// `declaration_records`, even though the walk would pass
     /// `ancestor_steps` 5. With records unlimited, the walk reaches that
     /// ceiling and stops at the ancestor-edge ceiling.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
         let chain = deep_chain_with_wide_root(10, 0);
@@ -5242,10 +5242,10 @@ mod tests {
         }
     }
 
-    /// The default limits are NFR-012's finite ceilings, and a
+ /// The default limits are the requirement's finite ceilings, and a
     /// completed view records the limits it was normalized under: the
     /// defaults, or a caller's limits as given.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn the_default_limits_are_finite_and_recorded_with_the_view() {
         assert_eq!(

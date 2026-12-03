@@ -3402,11 +3402,11 @@ mod tests {
             None
         );
     }
-    /// FR-235 V-8, cause only: an item the request writer disposed
+ /// V-8, cause only: an item the request writer disposed
     /// `PunctualInterval` maps to the `punctual-interval` cause with basis
     /// `unavailable` and category `unsupported`. No settlement path exists
     /// yet, so this backs no acceptance criterion.
-    #[trace("TC-690", "FR-235")]
+    #[trace("TC-690")]
     #[test]
     fn a_punctual_item_settles_unsupported_naming_the_interval() {
         let span = fsl_foundation::Span { start: 4, end: 16 };

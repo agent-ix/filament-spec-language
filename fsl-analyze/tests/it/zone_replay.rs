@@ -1598,7 +1598,7 @@ fn a_local_lock_comes_first_at_a_node_and_the_first_node_first() {
 /// `model_check.max_clocks`. Under a bound of 2 the claim is decided. Not
 /// covered: the request's `limits.max_clocks` member, whose request schema
 /// (FR-368) this crate does not read.
-#[trace("TC-367")]
+#[trace("FSpec-TC-367")]
 #[test]
 fn live_clocks_beyond_max_clocks_settle_limit_reached() {
     let world = crate::zone_search::rpc_world(

@@ -11,13 +11,16 @@
 
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use std::collections::BTreeMap;
+use std::{fmt, marker::PhantomData};
 
 use filament_exact::{ArithmeticOperator, Integer, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_semantics::check::{
     ArithmeticOp, CheckedFunctionRef, CheckedNode, CompareOp, HybridTerm, LogicOp,
 };
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{HybridReplayMeter, HybridReplayRefusal};
 
@@ -101,7 +104,6 @@ pub(crate) enum ResultKind {
 }
 
 /// A call of a recursive function, kept unexpanded.
-#[derive(Clone, Debug)]
 pub(crate) struct RecursiveCall {
     pub(crate) function: CheckedFunctionRef,
     pub(crate) arguments: Vec<Exp>,
@@ -114,7 +116,6 @@ pub(crate) struct RecursiveCall {
 }
 
 /// An expanded expression.
-#[derive(Clone, Debug)]
 pub(crate) enum Exp {
     Variable(usize),
     Activation(usize),
@@ -137,6 +138,205 @@ pub(crate) enum Exp {
     },
     Recursive(RecursiveCall),
 }
+
+impl Exp {
+    #[implements("FR-356-AC-14")]
+    fn operands(&self) -> Vec<&Self> {
+        match self {
+            Self::Variable(_)
+            | Self::Activation(_)
+            | Self::Capture(_)
+            | Self::Parameter(_)
+            | Self::Number(_)
+            | Self::Boolean(_) => Vec::new(),
+            Self::Negate(operand) | Self::Not(operand) | Self::Ranged { value: operand, .. } => {
+                vec![operand]
+            }
+            Self::Arithmetic(_, left, right, _)
+            | Self::Compare(_, left, right)
+            | Self::Logic(_, left, right) => vec![left, right],
+            Self::Conditional(condition, then, otherwise, _) => vec![condition, then, otherwise],
+            Self::Recursive(call) => call.arguments.iter().collect(),
+        }
+    }
+}
+
+struct CopyExp<'a>(PhantomData<&'a Exp>);
+
+impl<'a> Fold for CopyExp<'a> {
+    type Node = &'a Exp;
+    type Frame = &'a Exp;
+    type Out = Exp;
+    type Err = std::convert::Infallible;
+
+    #[implements("FR-356-AC-14")]
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<Self::Frame, Self::Out>, Self::Err> {
+        kids.extend(node.operands());
+        Ok(Entered::Open(node))
+    }
+
+    #[implements("FR-356-AC-14")]
+    fn exit(&mut self, node: Self::Frame, kids: &mut [Self::Out]) -> Result<Self::Out, Self::Err> {
+        let mut kids = kids
+            .iter_mut()
+            .map(|kid| std::mem::replace(kid, Exp::Boolean(false)));
+        let mut next = || Box::new(kids.next().expect("each expression operand was copied"));
+        Ok(match node {
+            Exp::Variable(index) => Exp::Variable(*index),
+            Exp::Activation(index) => Exp::Activation(*index),
+            Exp::Capture(index) => Exp::Capture(*index),
+            Exp::Parameter(index) => Exp::Parameter(*index),
+            Exp::Number(value) => Exp::Number(value.clone()),
+            Exp::Boolean(value) => Exp::Boolean(*value),
+            Exp::Negate(_) => Exp::Negate(next()),
+            Exp::Not(_) => Exp::Not(next()),
+            Exp::Arithmetic(op, .., locus) => Exp::Arithmetic(*op, next(), next(), locus.clone()),
+            Exp::Compare(op, ..) => Exp::Compare(*op, next(), next()),
+            Exp::Logic(op, ..) => Exp::Logic(*op, next(), next()),
+            Exp::Conditional(_, _, _, locus) => {
+                Exp::Conditional(next(), next(), next(), locus.clone())
+            }
+            Exp::Ranged {
+                range, role, locus, ..
+            } => Exp::Ranged {
+                value: next(),
+                range: range.clone(),
+                role: *role,
+                locus: locus.clone(),
+            },
+            Exp::Recursive(call) => Exp::Recursive(RecursiveCall {
+                function: call.function,
+                arguments: kids.collect(),
+                measured: call.measured.clone(),
+                result: call.result.clone(),
+                locus: call.locus.clone(),
+            }),
+        })
+    }
+}
+
+impl Clone for Exp {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut CopyExp(PhantomData), self);
+        copy
+    }
+}
+
+impl Clone for RecursiveCall {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        Self {
+            function: self.function,
+            arguments: self.arguments.clone(),
+            measured: self.measured.clone(),
+            result: self.result.clone(),
+            locus: self.locus.clone(),
+        }
+    }
+}
+
+enum Shown<'a> {
+    Exp(&'a Exp),
+    Call(&'a RecursiveCall),
+}
+
+#[implements("FR-356-AC-14")]
+fn describe(node: Shown<'_>) -> DebugNode<'_, Shown<'_>> {
+    match node {
+        Shown::Call(call) => DebugNode::record(
+            "RecursiveCall",
+            [
+                ("function", DebugField::Value(&call.function)),
+                (
+                    "arguments",
+                    DebugField::Nodes(call.arguments.iter().map(Shown::Exp).collect()),
+                ),
+                ("measured", DebugField::Value(&call.measured)),
+                ("result", DebugField::Value(&call.result)),
+                ("locus", DebugField::Value(&call.locus)),
+            ],
+        ),
+        Shown::Exp(node) => {
+            let child = |child| DebugField::Node(Shown::Exp(child));
+            match node {
+                Exp::Variable(index) => DebugNode::tuple("Variable", [DebugField::Value(index)]),
+                Exp::Activation(index) => {
+                    DebugNode::tuple("Activation", [DebugField::Value(index)])
+                }
+                Exp::Capture(index) => DebugNode::tuple("Capture", [DebugField::Value(index)]),
+                Exp::Parameter(index) => DebugNode::tuple("Parameter", [DebugField::Value(index)]),
+                Exp::Number(value) => DebugNode::tuple("Number", [DebugField::Value(value)]),
+                Exp::Boolean(value) => DebugNode::tuple("Boolean", [DebugField::Value(value)]),
+                Exp::Negate(operand) => DebugNode::tuple("Negate", [child(operand)]),
+                Exp::Not(operand) => DebugNode::tuple("Not", [child(operand)]),
+                Exp::Arithmetic(op, left, right, locus) => DebugNode::tuple(
+                    "Arithmetic",
+                    [
+                        DebugField::Value(op),
+                        child(left),
+                        child(right),
+                        DebugField::Value(locus),
+                    ],
+                ),
+                Exp::Compare(op, left, right) => DebugNode::tuple(
+                    "Compare",
+                    [DebugField::Value(op), child(left), child(right)],
+                ),
+                Exp::Logic(op, left, right) => {
+                    DebugNode::tuple("Logic", [DebugField::Value(op), child(left), child(right)])
+                }
+                Exp::Conditional(condition, then, otherwise, locus) => DebugNode::tuple(
+                    "Conditional",
+                    [
+                        child(condition),
+                        child(then),
+                        child(otherwise),
+                        DebugField::Value(locus),
+                    ],
+                ),
+                Exp::Ranged {
+                    value,
+                    range,
+                    role,
+                    locus,
+                } => DebugNode::record(
+                    "Ranged",
+                    [
+                        ("value", child(value)),
+                        ("range", DebugField::Value(range)),
+                        ("role", DebugField::Value(role)),
+                        ("locus", DebugField::Value(locus)),
+                    ],
+                ),
+                Exp::Recursive(call) => {
+                    DebugNode::tuple("Recursive", [DebugField::Node(Shown::Call(call))])
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Debug for Exp {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, Shown::Exp(self), describe)
+    }
+}
+
+impl fmt::Debug for RecursiveCall {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, Shown::Call(self), describe)
+    }
+}
+
+#[cfg(test)]
+mod owned_operation_tests;
 
 impl Drop for Exp {
     fn drop(&mut self) {

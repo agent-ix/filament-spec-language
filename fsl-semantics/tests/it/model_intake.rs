@@ -1349,7 +1349,7 @@ fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
     assert_eq!(admitted[0].view, admitted[1].view);
 }
 
-#[trace("NFR-012", "TC-434")]
+#[trace("TC-434")]
 #[test]
 fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
     let package_identity = "test/unit-intake-scaling";
@@ -1376,7 +1376,7 @@ fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
     assert!(work_units[2] <= 5 * work_units[1], "4x ratio={ratio_2:.4}");
 }
 
-#[trace("NFR-012", "TC-434")]
+#[trace("TC-434")]
 #[test]
 fn unit_intake_projection_charge_denial_returns_no_selected_models() {
     let package_identity = "test/unit-intake-denial";

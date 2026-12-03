@@ -559,14 +559,14 @@ hyper FixedSample using fs over behaviours (v: V::Vault)
     assert!(fixed_sample["counterexample"].is_null(), "{document}");
 }
 
-/// FR-179 through `native-analyze/1`: a step relation over reachable
+/// through `native-analyze/1`: a step relation over reachable
 /// transitions is checked by enumerating the tuples of its executions. Over
 /// the vault's `reset`, `h` is unchanged, so two resets from equal `h` agree
 /// on it, and the independently checked certificate settles it `proved`;
 /// the two resets need not agree on
 /// `l`, so that relation settles `refuted` with a replayed step-tuple
 /// counterexample.
-#[trace("TC-1591", "FR-179", "FR-182-AC-17", "FR-163-AC-10")]
+#[trace("TC-1591", "FR-182-AC-17", "FR-163-AC-10")]
 #[test]
 fn hyper_step_relation_through_analyze() {
     for (body, expected, exit) in [

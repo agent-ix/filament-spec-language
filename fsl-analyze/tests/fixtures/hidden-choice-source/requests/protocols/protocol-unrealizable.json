@@ -73,9 +73,9 @@
           },
           "max_history": 16
         },
-        "premises": {
-          "role_knowledge": [],
-          "environment": []
+        "options": {
+          "role_knowledge": "[]",
+          "environment": "[]"
         }
       }
     ]

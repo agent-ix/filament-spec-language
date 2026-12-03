@@ -1428,7 +1428,7 @@ const PARALLEL: [&str; 5] = ["memory", "branches", "join", "joined", "outstandin
 /// ascending order and its `outstanding` rule; a branch body is declared at
 /// the `parallel`'s declaration and its own name (the branch label is no
 /// segment); and IR's reader admits each package.
-#[trace("FR-464-AC-1", "FR-464-AC-2", "TC-1021")]
+#[trace("FSpec-FR-464-AC-1", "FSpec-FR-464-AC-2", "TC-1021")]
 #[test]
 fn a_parallel_of_sequences_emits_its_layout_and_reads_back() {
     let lowered = lower_with(
@@ -1508,7 +1508,7 @@ fn a_parallel_of_sequences_emits_its_layout_and_reads_back() {
 /// branch's `sequence`, and as a branch's body) each read back; a nested
 /// control is declared at its holder's declaration and its own name, so a
 /// branch label is no segment at any depth (FR-464 "Control tree").
-#[trace("FR-464-AC-1", "FR-464-AC-2", "TC-1021")]
+#[trace("FSpec-FR-464-AC-1", "FSpec-FR-464-AC-2", "TC-1021")]
 #[test]
 fn tso_continue_and_nested_parallels_read_back() {
     let read = |parallel: &str| {
@@ -1593,7 +1593,7 @@ fn tso_continue_and_nested_parallels_read_back() {
 /// and `predicate`, a reference to the `function` node `both` (keyed before
 /// the protocol, FR-093), whose two Boolean parameters, one per joined
 /// label, and Boolean result S3 checked; IR's reader admits the package.
-#[trace("FR-464-AC-1", "FR-383-AC-22", "TC-1021")]
+#[trace("FSpec-FR-464-AC-1", "FR-383-AC-22", "TC-1021")]
 #[test]
 fn a_predicate_join_references_its_function_and_reads_back() {
     let lowered = lower_with(
@@ -1700,7 +1700,7 @@ fn predicate_joins_share_the_function_node_and_are_order_invariant() {
 /// asymmetric `ahead(x, y) = x and not y`, writes `joined` ascending, so the
 /// function's `k`-th parameter binds the `k`-th label in that order, and
 /// reads back.
-#[trace("FR-464-AC-1", "TC-1021")]
+#[trace("FSpec-FR-464-AC-1", "TC-1021")]
 #[test]
 fn an_out_of_order_predicate_join_binds_by_ascending_label() {
     let lowered = lower_with(

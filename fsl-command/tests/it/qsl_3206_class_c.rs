@@ -37,7 +37,7 @@ fn copy_example_fixture(directory: &Path) -> PathBuf {
 /// That file contains nine calls to prices(), so the provider path must admit
 /// exactly that source and preserve its shared call occurrences.
 #[test]
-#[trace("QSL-3206", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn driver_provider_run_emits_the_complete_coll_cart_example_unit() {
     let request: Value = serde_json::from_str(REQUEST).expect("the checked-in request is JSON");
     assert_eq!(request["format"], "native-run/1");

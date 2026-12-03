@@ -453,7 +453,7 @@ fn an_each_key_has_a_clock_without_a_remaining_distance() {
 /// or another key namespace. Eventuality's compact source monitor is checked
 /// separately.
 #[test]
-#[trace("FSpec-FR-803", "FR-1011", "FR-1012")]
+#[trace("FSpec-FR-803")]
 fn source_policy_keys_match_the_shared_canonical_translations() {
     use filament_exact::Meter;
     use fsl_eval::automaton::{
@@ -524,7 +524,7 @@ fn source_policy_keys_match_the_shared_canonical_translations() {
 /// Infinite-trace completion repeats the final letter, whereas the bounded
 /// profile's false extension would reject an unexhausted always window.
 #[test]
-#[trace("FSpec-FR-803", "FR-1012")]
+#[trace("FSpec-FR-803")]
 fn source_policy_terminal_stutter_matches_the_batch_lasso() {
     use crate::temporal_trace::{counters, outcome};
     use filament_exact::Meter;
@@ -563,7 +563,7 @@ fn source_policy_terminal_stutter_matches_the_batch_lasso() {
 /// Representation work and full capacity reservations use the caller's
 /// original scalar ledger; cancellation is distinct from ordinary shortage.
 #[test]
-#[trace("FR-1011", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
     use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter, ScalarLimits};
     use fsl_eval::automaton::{PolicyContext, PolicyStateError, StepPolicy};
@@ -629,9 +629,8 @@ fn source_policy_key_budget_preserves_work_capacity_and_cancel_causes() {
     }
 }
 
-/// Trace: FR-1011, FR-1012.
+/// Trace: .
 #[test]
-#[trace("FR-1011", "FR-1012")]
 fn source_policy_comparisons_admit_actual_prefix_bytes_and_original_cancellation() {
     use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Meter};
     use fsl_eval::automaton::{PolicyStateError, StepPolicy};

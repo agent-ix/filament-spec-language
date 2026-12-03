@@ -443,13 +443,13 @@ fn diamond_package() -> DomainPackage {
 }
 
 /// The model's walk and `TypeEnvironment` share one `ancestor_steps`: the
-/// same NFR-012 default of 16777216, and the same edge count over a type's
+/// same default of 16777216, and the same edge count over a type's
 /// closure. Over the diamond, both admit at 5 edges (the walk from
 /// `model.d.d` to `model.z` completes `type-mismatch`) and both stop at 4
 /// (the walk refuses `ancestor-steps`, check time stops at an edge-count
 /// stage limit of 4 whose actual counter is the bound plus one), though the
 /// closure holds only four types and no chain is longer than two.
-#[trace("TC-220", "FR-082-AC-6", "TC-434", "NFR-012")]
+#[trace("TC-220", "FR-082-AC-6", "TC-434")]
 #[test]
 fn check_and_evaluation_share_one_default_and_one_edge_count() {
     use filament_semantic_value::declaration::DEFAULT_ANCESTOR_STEPS;

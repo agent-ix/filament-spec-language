@@ -203,6 +203,7 @@ impl World {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject,
                 item,
+                constraint: None,
                 max_depth,
                 max_store_buffer: None,
                 max_messages: None,
@@ -251,6 +252,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject: self.subject(),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -1583,6 +1585,7 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
             temporal_clock_selections: &temporal_clock_selections,
             subject,
             item,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -1845,6 +1848,7 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         temporal_clock_selections: &temporal_clock_selections,
         subject: world.subject(),
         item: world.claim(&letters),
+        constraint: None,
         max_depth: None,
         max_store_buffer: None,
         max_messages: None,
@@ -1964,6 +1968,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: Some(1),
                 max_store_buffer: None,
                 max_messages: None,
@@ -2357,9 +2362,9 @@ fn a_retire_predicate_reads_a_named_population() {
 }
 
 /// A protocol capture calls a Kernel-checked function whose `mod` divisor is
-/// zero. Under `on each`, FR-882 requires an undefined-evaluation violation
+/// zero. Under `on each`, the requirement requires an undefined-evaluation violation
 /// whose counterexample prefix contains the activation step.
-#[trace("TC-654", "FR-209-AC-9", "FR-882")]
+#[trace("TC-654", "FR-209-AC-9")]
 #[test]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";

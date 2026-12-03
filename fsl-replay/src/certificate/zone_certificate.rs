@@ -136,6 +136,8 @@ use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
 mod obligation_tests;
+#[cfg(test)]
+mod owned_operation_tests;
 
 type CandidateRow = (
     usize,

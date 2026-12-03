@@ -4125,7 +4125,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-636", "FR-201")]
+    #[trace("TC-636")]
     #[test]
     fn an_untimed_wait_loop_cannot_certify_a_scheduler_minimum() {
         // `wait` loops on the start state, `flip` reaches the target: a
@@ -4184,7 +4184,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-636", "FR-201", "FR-282")]
+    #[trace("TC-636")]
     #[test]
     fn cancellation_stops_every_observed_graph_validation_poll() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -4368,7 +4368,6 @@ mod tests {
         );
     }
 
-    #[trace("FR-201")]
     #[test]
     fn strict_upper_terminal_rewards_at_zero_follow_tight_actions() {
         let ratio = |numerator: i64, denominator: i64| {

@@ -466,12 +466,12 @@ fn a_certificate_position_carries_its_history() {
     assert!(edge < certificate.successors[position].len());
 }
 
-/// FR-630 "Request item", FR-144: with no abstract subject the hidden `side`
+/// "Request item", FR-144: with no abstract subject the hidden `side`
 /// ranges over the values the abstract constraint admits, so one concrete
 /// coin gives one abstract initial state for each `side`, and the refinement
 /// holds for every one of them; the mapped `side` row fixes it to a single
 /// state and is refuted as before.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open() {
     let unit = Unit::coin(1);
@@ -506,12 +506,12 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
     assert!(matches!(safety, SafetyOutcome::Holds { .. }), "{safety:?}");
 }
 
-/// FR-630 "Request item", FSpec FR-378: the abstract initial states the
+/// "Request item", FSpec FR-378: the abstract initial states the
 /// mapping leaves open count against `max_candidates`, one budget across the
 /// whole opening, so a bound below the `side` assignments stops the run
 /// `resource-incomplete` naming `max_candidates` and its setting, not
 /// `declined`.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn the_open_field_assignments_count_against_the_candidate_bound() {
     let unit = Unit::coin(1);

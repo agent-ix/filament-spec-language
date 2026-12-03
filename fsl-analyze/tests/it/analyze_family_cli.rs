@@ -146,12 +146,12 @@ fn a_refinement_proves_and_a_wrong_mapping_refutes() {
     );
 }
 
-/// FR-630 "Request item", FR-144: with no `abstract_subject` the abstract
+/// "Request item", FR-144: with no `abstract_subject` the abstract
 /// initial states are the states the mapping gives the concrete initial
 /// states, so the wrong mapping of the test above refutes the same way
 /// without naming the abstract snapshot (`value = 1`), which the concrete
 /// subject's snapshot (`value = 0`) is not.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn an_absent_abstract_subject_starts_at_the_mapped_concrete_initial_states() {
     let body = refinement("Same", "self.value", "")
@@ -207,9 +207,9 @@ fn a_refuted_refinement_names_its_first_failing_edge_and_abstract_images() {
     );
 }
 
-/// FR-630 "Budgets" (FR-625): a refinement item whose product reaches
+/// "Budgets" (FR-625): a refinement item whose product reaches
 /// `max_states` 1 settles `incomplete` naming the limit, never `proved`.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn a_refinement_budget_of_one_state_is_incomplete() {
     let ws = Workspace::new("family-refinement-budget");
@@ -224,12 +224,12 @@ fn a_refinement_budget_of_one_state_is_incomplete() {
     assert!(item["record"].to_string().contains("max_states"), "{item}");
 }
 
-/// FR-630, FR-143: a strong abstract fairness constraint gives the
+/// FR-143: a strong abstract fairness constraint gives the
 /// liveness half the typed result the library gives it, through the wire. The
 /// only concrete step maps to the strongly fair abstract `inc`, so no
 /// abstract-unfair loop exists and the claim is decided `proved`; the refuted
 /// reading is covered by the refinement liveness tests.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn a_strong_abstract_fairness_refinement_settles_the_library_result() {
     let ws = Workspace::new("family-refinement-strong");
@@ -247,9 +247,9 @@ fn a_strong_abstract_fairness_refinement_settles_the_library_result() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
-/// FR-630, FSpec FR-368: an `abstract_subject` whose `identity` is not the
+/// FSpec FR-368: an `abstract_subject` whose `identity` is not the
 /// refinement's abstract model package settles `invalid-request`.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn an_abstract_subject_of_another_package_is_an_invalid_request() {
     let ws = Workspace::new("family-refinement-identity");
@@ -825,9 +825,9 @@ fn edf_and_amc_schedulability_items_settle_through_the_wire() {
     assert_eq!(amc_miss["miss"]["mode"], "lo");
 }
 
-/// FR-633 budgets: EDF's default QPA demand-point cap settles
+/// budgets: EDF's default QPA demand-point cap settles
 /// incomplete through the native-analyze request path.
-#[trace("TC-1593", "FR-633")]
+#[trace("TC-1593")]
 #[test]
 fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     let period = 1_048_580_u64;

@@ -283,7 +283,7 @@ fn ieee_profile_is_not_header_selectable_with_or_without_float_functions() {
     }
 }
 
-#[trace("TC-1091", "FR-322-AC-112", "FR-397-AC-6")]
+#[trace("TC-1091", "FSpec-FR-322-AC-112", "FR-397-AC-6")]
 #[test]
 fn same_width_float_equality_lowers_as_ieee_numeric_equal() {
     for (_width, ty) in [

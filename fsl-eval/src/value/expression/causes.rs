@@ -523,7 +523,7 @@ mod tests {
     }
 
     /// Clock causes retain typed data until the caller requests catalog fields.
-    #[trace("FR-062-AC-6", "FR-096-AC-7", "FR-230")]
+    #[trace("FR-062-AC-6", "FR-096-AC-7")]
     #[test]
     fn clock_refusal_catalog_fields_preserve_typed_origin_and_allocation_size() {
         use fsl_semantics::model::object_environment::ReferenceOriginLocus;

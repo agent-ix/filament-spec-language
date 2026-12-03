@@ -711,7 +711,7 @@ fn closure_tail(wire: &serde_json::Value) -> Vec<u64> {
 /// equal helper body gives an equal `PlanId` and root key, and the key's
 /// tail is exactly the body roots of the called helpers, once each,
 /// ascending by helper node id.
-#[trace("TC-1081", "FR-487-AC-13", "FR-251-AC-38")]
+#[trace("TC-1081", "FSpec-FR-487-AC-13", "FR-251-AC-38")]
 #[test]
 fn the_root_key_covers_the_bodies_of_called_helpers() {
     let one = root_of(&helper_unit(1, 2), "C", &target()).expect("base");

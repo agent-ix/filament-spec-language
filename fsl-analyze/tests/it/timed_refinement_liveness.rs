@@ -700,13 +700,13 @@ fn hidden_unfair_name(counterexample: &TemporalCounterexample) -> String {
     }
 }
 
-/// FR-899 naming over a timed subject: `send` holds alone at `h = true`
+/// naming over a timed subject: `send` holds alone at `h = true`
 /// (where it is disabled), `idle` holds alone at `h = false` (where it is
 /// disabled), no candidate satisfies both, and `nudge` is enabled and never
 /// taken at every candidate. The first constraint every candidate cycle
 /// violates is `nudge`, so it is named, and replay reproduces that name and
 /// refuses the least-prefix name `idle`.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn timed_hidden_naming_takes_the_first_constraint_every_candidate_cycle_violates() {
     let world = hidden_timed_world_with(
@@ -737,10 +737,10 @@ fn timed_hidden_naming_takes_the_first_constraint_every_candidate_cycle_violates
     );
 }
 
-/// FR-899 naming over a timed subject, fallback half: with only `send` and
+/// naming over a timed subject, fallback half: with only `send` and
 /// `idle`, each is satisfiable alone but not jointly, so the least prefix with
 /// no fair candidate run names `idle`; replay agrees and refuses `send`.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn timed_hidden_naming_falls_back_to_the_least_unsatisfiable_prefix() {
     let world = hidden_timed_world_with(
@@ -1044,11 +1044,11 @@ fn guarded_poll(abstract_guard: &str, hidden: bool) -> Refining {
     }
 }
 
-/// FR-899 "Timed subjects", FR-430 "Strong fairness over time": the abstract
+/// "Timed subjects", FR-430 "Strong fairness over time": the abstract
 /// guard `y >= 1` of the weak class `send` is false just after each `poll`
 /// resets `y`, so the class is not enabled at every instant of any loop and
 /// its weak fairness holds; untimed enabledness would have refuted it.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn an_abstract_guard_that_disables_a_weak_class_at_some_instants_holds() {
     let outcome = check(&guarded_poll("self.y >= 1 ms", false));
@@ -1072,7 +1072,7 @@ fn an_abstract_guard_that_disables_a_weak_class_at_some_instants_holds() {
 /// The mirror: with the guard `y >= 0` true at every instant, the `poll` loop
 /// never takes the enabled class: refuted, and replay reproduces it with its
 /// own reading of the abstract clocks.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn an_abstract_guard_true_at_every_instant_refutes_and_replays() {
     let world = guarded_poll("self.y >= 0 ms", false);
@@ -1093,7 +1093,7 @@ fn an_abstract_guard_true_at_every_instant_refutes_and_replays() {
 /// Replay reads the abstract guard over the loop's instants too: the same
 /// lasso against the world whose guard is `y >= 1` (false just after `poll`)
 /// is not reproduced.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn replay_does_not_reproduce_a_lasso_the_abstract_guard_disables() {
     let counterexample = violation(check(&guarded_poll("self.y >= 0 ms", false)));
@@ -1107,10 +1107,10 @@ fn replay_does_not_reproduce_a_lasso_the_abstract_guard_disables() {
     );
 }
 
-/// FR-899 "Timed subjects" with a hidden abstract field: the class is read
+/// "Timed subjects" with a hidden abstract field: the class is read
 /// per candidate from its guarded steps, so a candidate whose guard is true
 /// at every instant makes the poll loop hidden-unfair, replayed.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn a_timed_hidden_candidate_guard_true_at_every_instant_is_hidden_unfair() {
     let world = guarded_poll("self.y >= 0 ms", true);
@@ -1131,7 +1131,7 @@ fn a_timed_hidden_candidate_guard_true_at_every_instant_is_hidden_unfair() {
 /// The hidden mirror: a guard false at some instants of every loop leaves the
 /// class not enabled throughout it, so every concrete fair loop has a fair
 /// candidate run and the half holds.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn a_timed_hidden_candidate_guard_that_disables_the_class_holds() {
     let outcome = check(&guarded_poll("self.y >= 1 ms", true));
@@ -1154,7 +1154,7 @@ fn a_timed_hidden_candidate_guard_that_disables_the_class_holds() {
 
 /// A concrete tick source never advances the dense abstract clock; the
 /// liveness half is still decided from the concrete lasso and candidate run.
-#[trace("TC-2536", "FSpec-FR-740-AC-5", "FR-899")]
+#[trace("TC-2536", "FSpec-FR-740-AC-5")]
 #[test]
 fn a_dense_abstract_side_under_a_concrete_tick_source_decides_its_liveness_half() {
     let abstract_model = renamed_package(&document(&["y"], &[("send", &["inflight"])]), "test/req");
@@ -1269,10 +1269,10 @@ fn two_loop_world(with_poll: bool) -> Refining {
     .with_abstract_hidden_initials(&abstract_document, &[false, true])
 }
 
-/// FR-899 "Timed subjects": the `poll` loop is fair to no candidate and
+/// "Timed subjects": the `poll` loop is fair to no candidate and
 /// is found although a `tock` loop of the same component has a fair candidate
 /// run; the half is violated, never undecided, and the lasso replays.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn a_fair_loop_of_a_timed_component_does_not_hide_an_unfair_one() {
     let world = two_loop_world(true);
@@ -1303,10 +1303,10 @@ fn a_fair_loop_of_a_timed_component_does_not_hide_an_unfair_one() {
     ));
 }
 
-/// FR-899 "Timed subjects": with only the `tock` loop, every concrete fair loop has the
+/// "Timed subjects": with only the `tock` loop, every concrete fair loop has the
 /// `h = true` candidate fair for both constraints, so the half holds over a
 /// component of several loops.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn every_loop_of_a_timed_component_with_a_fair_candidate_run_holds() {
     let outcome = check(&two_loop_world(false));
@@ -1323,12 +1323,12 @@ fn every_loop_of_a_timed_component_with_a_fair_candidate_run_holds() {
     );
 }
 
-/// FR-899 "Timed subjects": the walk-summary search is charged against
+/// "Timed subjects": the walk-summary search is charged against
 /// `max_symbolic_transitions`, which the safety half and the whole liveness
 /// product share. A limit that admits both but not the search stops the
 /// half in the search: the stopped counts are the unbudgeted product's, so
 /// the product was complete, and the half never holds.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn the_exact_loop_search_stops_at_its_budget_and_never_holds() {
     let world = two_loop_world(false);

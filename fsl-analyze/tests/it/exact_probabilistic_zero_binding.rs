@@ -64,12 +64,12 @@ fn an_empty_over_population_is_no_instance_from_the_binding_and_the_checker() {
     );
 }
 
-/// FR-125-AC-13 and FR-201 "Instancing outcomes": over bounded universes and
+/// FR-125-AC-13 and "Instancing outcomes": over bounded universes and
 /// an empty `initial` list the subject has no initial state, never no
 /// instance. The producer's own binding and the checker's binding read it
 /// through `claim_instances` and report the same cause, and the EN-5 item
 /// settles `inconclusive`, `NoInitialState`, with no proof or counterexample.
-#[trace("TC-636", "FR-201")]
+#[trace("TC-636")]
 #[trace("TC-520", "FR-125-AC-13")]
 #[trace("TC-3241", "FR-201-AC-85")]
 #[test]
@@ -134,7 +134,7 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     assert!(record.counterexample().is_none());
 }
 
-#[trace("TC-762", "FR-281", "FR-203")]
+#[trace("TC-762")]
 #[trace("TC-3241", "FR-203-AC-34")]
 #[test]
 fn an_en5_item_over_no_instances_settles_no_instance_without_proof_or_counterexample() {

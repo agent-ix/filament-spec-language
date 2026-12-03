@@ -1675,6 +1675,8 @@ fn tc_907_the_composite_entry_refuses_a_non_function_target() {
         let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
         let mut wire = unit.wire("f", &claim, vec![]);
         wire.replay_target = target.into();
+        wire.invocation = None;
+        wire.source_invocation = None;
         let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
         let report = replay_composite_parity(
             wire,

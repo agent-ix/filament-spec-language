@@ -664,7 +664,7 @@ fn three_time_dimensions_have_distinct_structural_keys() {
 /// the result, each record keeps its `generated` source-map entry, and
 /// removing `requirement_items` from it is refused at `/requirement_items`.
 /// Re-pointing renamed ids is covered by the monitor final-writer tests.
-#[trace("FR-230-AC-32", "FR-940")]
+#[trace("FR-230-AC-32")]
 #[test]
 fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();

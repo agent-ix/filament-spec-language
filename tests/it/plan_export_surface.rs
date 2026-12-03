@@ -150,9 +150,9 @@ fn plan_in(
 #[trace(
     "FSpec-FR-800-AC-1",
     "FSpec-FR-804-AC-3",
-    "FSpec-FR-804-AC-4",
-    "FR-1012"
+    "FSpec-FR-804-AC-4"
 )]
+
 fn finite_arguments_render_typed_reference_and_enum_values_deterministically() {
     let directory = tempfile::tempdir().unwrap();
     let model = r#"language "ix:native" edition "1-draft";
@@ -3440,7 +3440,7 @@ fn policy_accounting_exhaustion_is_an_incomplete_run() {
 /// A typed numeric family awaiting its planning ordering/certificate
 /// implementation refuses before a low search budget can produce a verdict.
 #[test]
-#[trace("FR-1013", "FR-1036-AC-2")]
+#[trace("FR-1036-AC-2")]
 fn unsupported_numeric_objectives_refuse_before_plan_search() {
     for (family, declarations, expression) in [
         (
@@ -3494,7 +3494,6 @@ fn unsupported_numeric_objectives_refuse_before_plan_search() {
 /// Supported objective families keep their exact typed outcome values and
 /// produce a natively replayed, certified result.
 #[test]
-#[trace("FR-1010")]
 fn supported_numeric_objectives_keep_their_exact_typed_values() {
     for (result_type, body, expected) in [
         ("Integer", "7", json!({"type": "integer", "value": "7"})),
@@ -3621,7 +3620,6 @@ fn a_genuine_spine_zero_step_policy_is_evaluated() {
 /// The positive-length adapter boundary precedes exploration and gives no
 /// planning verdict or certificate for an unavailable canonical monitor.
 #[test]
-#[trace("FR-1012")]
 fn positive_length_policy_planning_refuses_before_search() {
     let (exit, value) = plan(
         &plan_unit("Int[0, 1]", "", "true"),
@@ -3637,7 +3635,7 @@ fn positive_length_policy_planning_refuses_before_search() {
 /// One step exposes its exact argument values and adjacent states to the
 /// checked goal, then reports the same invocation and states after replay.
 #[test]
-#[trace("FSpec-FR-800", "FR-1010")]
+#[trace("FSpec-FR-800")]
 fn a_plan_goal_reads_finite_arguments_and_step_before_and_after() {
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "example/config-version";
@@ -3710,7 +3708,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 
 /// Strict member defects win over unreadable source, before the compiler runs.
 #[test]
-#[trace("FR-1010", "FSpec-FR-823-AC-4")]
+#[trace("FSpec-FR-823-AC-4")]
 fn malformed_plan_members_refuse_before_source_compilation() {
     for (member, pointer, cause) in [
         (
@@ -3740,7 +3738,6 @@ fn malformed_plan_members_refuse_before_source_compilation() {
 /// The selected model-object grammar requires its initial snapshot regardless
 /// of whether other plan-only members are present.
 #[test]
-#[trace("FR-1010", "FR-1013")]
 fn a_plan_without_initial_refuses_its_missing_snapshot() {
     let unit = plan_unit("Int[0,0]", "", "true");
     for synthesis in [
@@ -4258,7 +4255,7 @@ fn model_operations_and_invariants_share_the_request_accounting_meter() {
 /// An ambiguous multi-object inline projection is a capability refusal,
 /// never a certified no-goal verdict caused by a fabricated undefined value.
 #[test]
-#[trace("FSpec-FR-800", "FR-1013")]
+#[trace("FSpec-FR-800")]
 fn ambiguous_multi_object_plan_projections_refuse_before_search() {
     for (objective, goal) in [
         ("", "Reach.final.versionNumber = 3"),
@@ -4279,7 +4276,7 @@ fn ambiguous_multi_object_plan_projections_refuse_before_search() {
 /// Unbounded domains retain their projection refusal and authored domain
 /// locus; a negative finite domain remains a typing refusal.
 #[test]
-#[trace("FR-1013", "FSpec-FR-806-AC-1")]
+#[trace("FSpec-FR-806-AC-1")]
 fn an_unbounded_plan_domain_names_its_unbounded_extent() {
     let unit = plan_unit("Integer", "", "true");
     let (exit, value) = plan(&unit, json!({}));
@@ -4390,7 +4387,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 /// Native result-domain capability is checked before a search budget can
 /// produce an incomplete or infeasible verdict for a non-enumerable family.
 #[test]
-#[trace("FR-1013")]
 fn unsupported_native_result_domains_refuse_before_plan_search() {
     // This is an authored SemanticIR source fixture, built from the real
     // spine document. Native model-unit aliases currently cannot declare
@@ -4463,7 +4459,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 /// The real host request enables a canonical bounded policy at positive
 /// lengths, reports actual replayed states and repeats its result bytes.
 #[test]
-#[trace("FR-1010", "FR-1012", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn positive_bounded_source_policy_runs_through_the_host_request() {
     let unit = plan_unit("Int[1,1]", "", "Reach.length = 1").replace(
         "eventually holds(c.versionNumber = 3)",

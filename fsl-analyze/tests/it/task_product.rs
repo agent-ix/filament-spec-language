@@ -481,7 +481,7 @@ fn one_source_step_can_activate_multiple_bound_tasks() {
 
 /// FR-249-AC-5/FR-331: a finite candidate-slot overflow remains a replayable
 /// frontier and cannot close the missed-deadline path as a finite lasso.
-#[trace("TC-372-RT-25", "FR-249-AC-5", "FR-331-AC-1")]
+#[trace("FR-249-AC-5", "FR-331-AC-1")]
 #[test]
 fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
     let model_document = crate::zone_search::rpc_document_with(&[("fire_t", &["phase"])]);

@@ -3082,12 +3082,11 @@ fn on_each_profile_control_is_proved_with_its_ratio_certificate() {
     settles_no_instance("control", &none);
 }
 
-/// FR-875 "Instances": an empty instance set settles `no-instance` before
+/// "Instances": an empty instance set settles `no-instance` before
 /// the profile is admitted, so each out-of-profile form of TC-3211 over an
 /// empty `msgs` population is `no-instance`, not `unsupported`. No
 /// acceptance criterion states this precedence yet; the test is traced to
 /// the requirement.
-#[trace("FR-875")]
 #[test]
 fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     let exact = json!({"claim": "E", "probabilistic": {"evidence": "exact"}});
@@ -3307,11 +3306,11 @@ const ON_EACH_SAMPLED: &str = "probabilistic Sampled using ev on M under Even \
      with alpha 0.01, beta 0.01, indifference 0.05 \
      { probability >= 0.9 [ eventually[0,2] holds(k.delivered) ] }";
 
-/// FR-875 with FR-203: a model-admission stop while an on-each item reads
+/// with FR-203: a model-admission stop while an on-each item reads
 /// its instances is classified like any product-admission refusal, naming
 /// the exhausted resource, for statistical and exact evidence alike, and is
 /// never `failed`.
-#[trace("FR-875", "FR-203-AC-13")]
+#[trace("FR-203-AC-13")]
 #[test]
 fn on_each_admission_stop_is_not_an_internal_failure() {
     let claims = format!("{ON_EACH_SAMPLED}\n{}", on_each("rational(9, 10)"));
@@ -3350,9 +3349,9 @@ fn on_each_admission_stop_is_not_an_internal_failure() {
     }
 }
 
-/// FR-875 with FR-203: cancellation while a statistical on-each item reads
+/// with FR-203: cancellation while a statistical on-each item reads
 /// its instances keeps its cause and draws no sample.
-#[trace("FR-875", "FR-203-AC-13")]
+#[trace("FR-203-AC-13")]
 #[test]
 fn on_each_statistical_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;

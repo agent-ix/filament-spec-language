@@ -107,7 +107,7 @@ fn fr521_local_deletion_rows_match_the_named_row_two_gate() {
 /// parser, and the checked-package crates do not reach into root-owned
 /// front-end or protocol-artifact modules. The root keeps those modules until
 /// their separately gated deletion slices.
-#[trace("FR-362-AC-6", "FR-493-AC-3", "FR-493-AC-4", "FR-499")]
+#[trace("FR-362-AC-6", "FR-493-AC-3", "FR-493-AC-4")]
 #[test]
 fn spine_crates_do_not_import_the_retained_root_frontend_or_protocol_reader() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"));

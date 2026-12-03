@@ -70,7 +70,7 @@ const Q: &str = r#"{"arm":"witness","key":"q"}"#;
 
 /// FSpec FR-393-AC-7: the array of a proved single-existential item reads per
 /// instance in order, and each shape the rule names refuses.
-#[trace("TC-335", "FSpec-FR-393-AC-7")]
+#[trace("FSpec-TC-335", "FSpec-FR-393-AC-7")]
 #[test]
 fn item_evidence_arrays_follow_the_validation_rules() {
     let proved = ItemOutcome::Proved;
@@ -115,7 +115,7 @@ fn item_evidence_arrays_follow_the_validation_rules() {
 }
 
 /// A refusal inside an element names the element's member.
-#[trace("TC-335", "FSpec-FR-393-AC-7")]
+#[trace("FSpec-TC-335", "FSpec-FR-393-AC-7")]
 #[test]
 fn an_element_refusal_names_its_index() {
     let bad = r#"{"arm":"witness"}"#;
@@ -129,7 +129,7 @@ fn an_element_refusal_names_its_index() {
 
 /// FSpec FR-393-AC-7: the reader accepts a closure that borrows a local, so
 /// the reader's lifetime is not fixed to `'static`.
-#[trace("TC-335", "FSpec-FR-393-AC-7")]
+#[trace("FSpec-TC-335", "FSpec-FR-393-AC-7")]
 #[test]
 fn item_evidence_reader_accepts_a_borrowing_closure() {
     let calls = std::cell::Cell::new(0_usize);

@@ -16,6 +16,7 @@ use std::rc::Rc;
 pub(super) const PROFILE: &str = "filament.probability-objective/finite-horizon-measure/v1";
 pub(in crate::probability_certificate) mod bounds;
 pub(in crate::probability_certificate) mod independent;
+mod owned_operations;
 mod wire;
 #[cfg(test)]
 mod wire_tests;
@@ -59,7 +60,7 @@ impl MeasurePayoffKind {
 }
 
 /// Unchecked finite-horizon measure evidence. Construction supplies no acceptance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub struct MeasureProbabilityDocument {
     /// Exact checked obligation identity.
     pub identity: ObligationIdentity,
@@ -72,7 +73,7 @@ pub struct MeasureProbabilityDocument {
     pub(super) objective: MeasureObjective,
     pub(super) conditional: Option<Box<Conditional>>,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub(super) enum Conditional {
     Ratio(
         Box<MeasureProbabilityDocument>,

@@ -51,6 +51,8 @@ use crate::limits::AccountingLimits;
 use crate::spine::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
+mod domain_walk;
+
 /// The claim form a target selects (FSpec FR-484 "Forms").
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ClaimForm {
@@ -107,7 +109,6 @@ pub enum UnsupportedDomain {
 }
 
 /// The values one parameter ranges over.
-#[derive(Clone, Debug)]
 pub enum ParameterDomain {
     /// `Boolean`: `false` and `true`.
     Boolean,
@@ -118,9 +119,8 @@ pub enum ParameterDomain {
     Values(Vec<Value>),
     /// A union whose payload domains are enumerated lazily under `max_cases`.
     /// Its payload domains are `Boolean` or `Integers` only: `union_domains`
-    /// refuses any other payload (below, in the `position` match), so a union
-    /// domain never nests and the derived `Drop` and `Debug` stay one level
-    /// deep.
+    /// refuses any other payload (below, in the `position` match). Public
+    /// construction may nest unions; their owned operations walk iteratively.
     Union(Vec<(filament_exact::UnionMember, Vec<ParameterDomain>)>),
     /// The mathematical `Integer`, which a bound must restrict.
     Unbounded,
@@ -525,22 +525,26 @@ impl<'p> ValueTarget<'p> {
     /// parameter's domain. A bound on a parameter that is not an integer one
     /// changes nothing.
     #[must_use]
+    #[implements("FSpec-FR-483-AC-2", "FSpec-FR-484-AC-8")]
     pub fn bounded(mut self, node: NodeKey, interval: &IntegerInterval) -> Self {
         for parameter in &mut self.parameters {
             if parameter.node != node {
                 continue;
             }
-            parameter.domain =
-                match std::mem::replace(&mut parameter.domain, ParameterDomain::Boolean) {
-                    ParameterDomain::Integers(declared) => ParameterDomain::Integers(
-                        declared.and_then(|declared| intersect(&declared, interval)),
-                    ),
-                    ParameterDomain::Unbounded => ParameterDomain::Integers(Some(interval.clone())),
-                    other @ (ParameterDomain::Boolean
-                    | ParameterDomain::Values(_)
-                    | ParameterDomain::Union(_)
-                    | ParameterDomain::Unsupported(_)) => other,
-                };
+            match &mut parameter.domain {
+                ParameterDomain::Integers(declared) => {
+                    *declared = declared
+                        .take()
+                        .and_then(|declared| intersect(&declared, interval));
+                }
+                ParameterDomain::Unbounded => {
+                    parameter.domain = ParameterDomain::Integers(Some(interval.clone()));
+                }
+                ParameterDomain::Boolean
+                | ParameterDomain::Values(_)
+                | ParameterDomain::Union(_)
+                | ParameterDomain::Unsupported(_) => {}
+            }
         }
         self
     }

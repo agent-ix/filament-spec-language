@@ -59,7 +59,6 @@ fn referent<'a>(package: &'a Value, reference: &Value) -> &'a Value {
 }
 
 #[test]
-#[trace("FR-171", "FR-172", "FR-136")]
 fn remaining_source_forms_compile_and_refuse_as_specified() {
     assert_eq!(
         crate::source_corpus::run_directory(&corpus()).expect("the source cases match"),
@@ -97,7 +96,6 @@ fn an_empty_align_skip_reaches_s3_and_refuses_at_the_list() {
 }
 
 #[test]
-#[trace("FR-171", "FR-488")]
 fn projection_emits_its_bound_skip_operation_and_match() {
     let package = emitted("projection-operation-anchor");
     let hyper = semantic_node(&package, "hyperproperty");
@@ -130,7 +128,6 @@ fn projection_emits_its_bound_skip_operation_and_match() {
 }
 
 #[test]
-#[trace("FR-136", "FR-901")]
 fn protocol_finish_is_a_concrete_step_mapped_to_stutter() {
     let package = emitted("protocol-selected-by-step");
     let refinement = semantic_node(&package, "refinement");
@@ -157,7 +154,6 @@ fn protocol_finish_is_a_concrete_step_mapped_to_stutter() {
 }
 
 #[test]
-#[trace("FR-171")]
 fn execution_relations_keep_distinct_receivers_of_the_same_operation() {
     let package = emitted("relation-pre-and-post");
     let relation = semantic_node(&package, "step_relation");

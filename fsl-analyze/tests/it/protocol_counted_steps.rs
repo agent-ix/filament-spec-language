@@ -113,6 +113,7 @@ impl Case {
                     clause: self.clause(),
                     letters,
                 },
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -223,6 +224,7 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
                     clause: case.clause(),
                     letters: &letters,
                 },
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -312,6 +314,7 @@ fn protocol_en1_spill_storage_failure_is_typed() {
                 clause: case.clause(),
                 letters: &letters,
             },
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -348,6 +351,7 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
                 clause: case.clause(),
                 letters: &letters,
             },
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -373,7 +377,7 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
 
 /// FR-331-AC-75/76: spill and fingerprint options are refused for a
 /// protocol EN-1 item outside temporal satisfaction.
-#[trace("FR-331-AC-75", "FR-331-AC-76")]
+#[trace("FSpec-FR-331-AC-75")]
 #[test]
 fn protocol_en1_rejects_search_options_for_non_temporal_items() {
     let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
@@ -385,6 +389,7 @@ fn protocol_en1_rejects_search_options_for_non_temporal_items() {
             temporal_clock_selections: &case.temporal_clock_selections,
             subject: case.subject("Fill"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -421,6 +426,7 @@ impl Case {
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
                 item: item(),
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,

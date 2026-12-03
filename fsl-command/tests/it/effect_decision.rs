@@ -254,9 +254,9 @@ fn receipt_binding_preserves_actual_source_outcome_and_model_truth() {
     "FR-1046-AC-1",
     "FR-1046-AC-7",
     "FR-1046-AC-9",
-    "FR-1046-AC-12",
-    "FR-277"
+    "FR-1046-AC-12"
 )]
+
 fn a_deep_opaque_grant_uses_the_shared_arena_on_a_small_stack() {
     let mut fixture = Fixture::new();
     let prepare = |path: std::path::PathBuf| {
