@@ -370,7 +370,7 @@ impl<'a> Protocol<'a> {
         input: &ModelCheckInput<'a>,
         name: &str,
     ) -> Result<Option<Self>, RecordingRefusal> {
-        let Some(program) = (|| {
+        let Some((program, admitted)) = (|| {
         let form = input.evaluator.package_protocol(name)?;
         if !form.protocol.compensations().is_empty()
             || !form.protocol.requirements().is_empty()
@@ -408,7 +408,7 @@ impl<'a> Protocol<'a> {
             Err(PackageProgramRefusal::MissingIdentity(_)) => return Some(Err(missing_key())),
             Err(_) => return None,
         };
-        Some(Ok(program))
+        Some(Ok((program, admitted)))
         })().transpose()? else {
             return Ok(None);
         };

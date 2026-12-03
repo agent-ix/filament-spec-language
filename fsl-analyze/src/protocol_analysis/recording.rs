@@ -2518,9 +2518,9 @@ fn assess_obligations(
         let effect_name = protocol_node_name(protocol, template.effect.0);
         let mut registrations = BTreeMap::<
             (Option<String>, String),
-            (serde_json::Value, Option<String>, Vec<usize>),
+            (serde_json::Value, Option<String>, Vec<usize>, usize),
         >::new();
-        for observation in &document.observations {
+        for (position, observation) in document.observations.iter().enumerate() {
             if observation.kind != ObservationKind::Effect || observation.node != effect_name {
                 continue;
             }
@@ -2529,11 +2529,13 @@ fn assess_obligations(
             };
             registrations
                 .entry((observation.instance.clone(), registration.to_string()))
+                .and_modify(|group| group.3 = group.3.min(position))
                 .or_insert_with(|| {
                     (
                         registration.clone(),
                         observation.instance.clone(),
                         Vec::new(),
+                        position,
                     )
                 });
         }
@@ -2548,17 +2550,19 @@ fn assess_obligations(
             };
             registrations
                 .entry((observation.instance.clone(), registration.to_string()))
+                .and_modify(|group| group.3 = group.3.min(position))
                 .or_insert_with(|| {
                     (
                         registration.clone(),
                         observation.instance.clone(),
                         Vec::new(),
+                        position,
                     )
                 })
                 .2
                 .push(position);
         }
-        for (_, (registration, instance, attempts)) in registrations {
+        for (_, (registration, instance, attempts, registration_position)) in registrations {
             let effect_position = document
                 .observations
                 .iter()
@@ -2634,7 +2638,7 @@ fn assess_obligations(
                         effect: protocol.order_keys.subject(template.effect)?,
                         template: protocol.order_keys.compensation(template_index)?,
                     },
-                    Occurrence::Static,
+                    Occurrence::Observed(registration_position),
                 ),
                 obligation: RecordingObligationId {
                     kind: "compensation".to_owned(),
