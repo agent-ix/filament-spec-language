@@ -12,7 +12,6 @@ use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeRowError};
 use crate::occurrence_source::{self, OccurrenceSource, OccurrenceSourceRefusal};
-use ix_trace_rs::implements;
 
 /// Why an admitted node cannot supply the requested composition fact.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
