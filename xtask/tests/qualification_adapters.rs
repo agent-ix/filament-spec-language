@@ -14,7 +14,7 @@ const FALSE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"
 
 /// Encoding failure retains its original error and the observed categories.
 #[test]
-#[trace("FR-350-AC-30", "FR-350-AC-31")]
+#[trace("FR-350-AC-30")]
 fn native_outcome_assessment_retains_canonical_failure_and_categories() {
     use filament_semantic_value::catalog::Category;
     use fsl_foundation::canonical_json::CanonicalJsonError;
@@ -39,7 +39,7 @@ fn native_outcome_assessment_retains_canonical_failure_and_categories() {
 
 /// Canonical JSON that is not an outcome retains the independent read error.
 #[test]
-#[trace("FR-350-AC-30", "FR-350-AC-31")]
+#[trace("FR-350-AC-30")]
 fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
     use filament_semantic_value::catalog::Category;
 
