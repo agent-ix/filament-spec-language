@@ -6,14 +6,75 @@ use super::{
     Error, Frame, PhysicalChoice,
 };
 use crate::{ClockPlace, Schedule};
-use fsl_eval::simulation::model::TimedSystem;
+use filament_exact::Rational;
+use fsl_eval::simulation::model::{TimedState, TimedSystem};
 use ix_trace_rs::implements;
 
 pub(super) struct Plan {
+    /// Numerical plans retain an abstract Fire target. Actual-point plans
+    /// retain their original Ready; `actual_ready` supplies its exact clocks.
     pub(super) frame: Frame,
     pub(super) tie: Vec<Schedule>,
     pub(super) choices: Vec<PhysicalChoice>,
     pub(super) cell: law_cell::LawCell,
+    pub(super) alternatives: Vec<law_cell::LawCell>,
+    pub(super) given_probability: Rational,
+    pub(super) actual_ready: Option<fsl_eval::simulation::model::ClockValuation>,
+    pub(super) given: Vec<(Schedule, u64)>,
+    pub(super) inventory: Vec<PhysicalChoice>,
+    pub(super) remaining: Vec<Schedule>,
+    pub(super) elapsed: Option<Rational>,
+}
+
+/// Authenticate the native live order and region using the actual clock tuple.
+pub(super) fn authenticate_ready(
+    ready: &Frame,
+    actual: &TimedState,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
+    if ready.commit.is_some()
+        || scale == 0
+        || caps.len() != timed.places().len()
+        || actual.clocks().values().len() != caps.len()
+        || super::discrete_key(timed, &ready.state, budget)?
+            != super::discrete_key(timed, actual.discrete(), budget)?
+    {
+        return Err(unavailable());
+    }
+    let live = budget.live_places(timed, actual.discrete())?;
+    let mut slots = budget.vector(live.len())?;
+    let mut values = budget.vector(live.len())?;
+    let mut live_caps = budget.vector(live.len())?;
+    for (slot, present) in live.into_iter().enumerate() {
+        budget.work(1)?;
+        if present {
+            let value = actual.clocks().get(slot).ok_or_else(unavailable)?;
+            crate::probability_certificate::document::check_scalar(value, budget.limits)?;
+            if value.numerator().is_negative() {
+                return Err(unavailable());
+            }
+            slots.push(slot);
+            values.push(budget.rational_copy(timed, value)?);
+            live_caps.push(caps[slot]);
+        }
+    }
+    if slots != ready.live_slots
+        || super::CheckerRegion::from_valuation(&values, &live_caps, scale).as_ref()
+            != Some(&ready.region)
+    {
+        return Err(unavailable());
+    }
+    for invariant in budget.invariants(timed, actual.discrete())? {
+        budget.work(1)?;
+        if !invariant.holds(actual.clocks()) {
+            return Err(unavailable());
+        }
+    }
+    Ok(())
 }
 
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
@@ -124,6 +185,28 @@ pub(super) fn eligible_racers(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
+    eligible_racers_with(ready, None, given, source, budget)
+}
+
+/// Eligibility uses every complete window branch on this actual Ready fiber.
+pub(super) fn eligible_racers_at_point(
+    ready: &Frame,
+    actual: &TimedState,
+    given: &[(Schedule, u64)],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    authenticate_ready(ready, actual, source, budget)?;
+    eligible_racers_with(ready, Some(actual), given, source, budget)
+}
+
+fn eligible_racers_with(
+    ready: &Frame,
+    actual: Option<&TimedState>,
+    given: &[(Schedule, u64)],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
     let super::SourceContext { timed, caps, .. } = *source;
     let live_caps = ready
         .live_slots
@@ -150,10 +233,15 @@ pub(super) fn eligible_racers(
             budget,
         )?;
         let mut legal = false;
-        if let Some(candidate) = windows(&test, &ages, 0, &template, ready, source, budget)?
-            .into_iter()
-            .next()
-        {
+        let candidates = windows(&test, &ages, 0, &template, ready, source, budget)?;
+        if let Some(actual) = actual {
+            for candidate in candidates {
+                if candidate.contains_ready(actual.clocks(), source.scale, budget)? {
+                    legal = true;
+                    break;
+                }
+            }
+        } else if let Some(candidate) = candidates.into_iter().next() {
             if candidate.covers_ready(
                 &ready.region,
                 &ready.live_slots,
@@ -182,27 +270,15 @@ pub(super) fn eligible_racers(
     Ok(eligible)
 }
 
-/// Each returned Fire target has a full strictly lawful assignment to EVERY
-/// eligible original racer. All original minimum ties and every ordered
-/// current-draw/post tree are fixed before closure. Candidate cells sharing
-/// the same complete Fire law use the first canonical feasible completion.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn enumerate(
+/// Complete every original racer's no-operation window before fixing a minimum.
+fn complete_cells(
     ready: &Frame,
     given: &[(Schedule, u64)],
+    eligible: &[PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
-) -> Result<Vec<Plan>, Error> {
-    let super::SourceContext {
-        timed, caps, scale, ..
-    } = *source;
-    if ready.commit.is_some() {
-        return Err(unavailable());
-    }
-    let eligible = eligible_racers(ready, given, source, budget)?;
-    if eligible.is_empty() {
-        return Ok(Vec::new());
-    }
+) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
+    let caps = source.caps;
     let live_caps = ready
         .live_slots
         .iter()
@@ -230,8 +306,509 @@ pub(super) fn enumerate(
         }
         cells = next;
         if cells.is_empty() {
-            return Err(unavailable());
+            break;
         }
+    }
+    Ok((cells, ages, live_caps))
+}
+
+/// Retain existential laws for one original Given/minimum history at an exact
+/// physical point. These alternatives carry no additional probability mass.
+pub(super) fn laws_at_fire(
+    ready: &Frame,
+    actual_ready: &TimedState,
+    given: &[(Schedule, u64)],
+    elapsed: &Rational,
+    due: &[Schedule],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Plan>, Error> {
+    authenticate_ready(ready, actual_ready, source, budget)?;
+    crate::probability_certificate::document::check_scalar(elapsed, budget.limits)?;
+    if elapsed.numerator().is_negative() {
+        return Ok(Vec::new());
+    }
+    if due.is_empty()
+        || due.windows(2).any(|pair| pair[0] >= pair[1])
+        || given.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+    {
+        return Err(unavailable());
+    }
+    let conditioned = given::conditioned_racers_at_point(ready, actual_ready, source, budget)?;
+    if conditioned.len() != given.len()
+        || conditioned
+            .iter()
+            .zip(given)
+            .any(|(racer, (schedule, ticks))| {
+                &racer.schedule != schedule
+                    || !racer
+                        .support
+                        .iter()
+                        .any(|(value, mass)| value == ticks && !mass.is_zero())
+            })
+    {
+        return Ok(Vec::new());
+    }
+    let mut given_probability = Rational::from_integer(filament_exact::Integer::from(1_u64));
+    for (racer, (_, ticks)) in conditioned.iter().zip(given) {
+        let (_, mass) = racer
+            .support
+            .iter()
+            .find(|(value, _)| value == ticks)
+            .ok_or_else(unavailable)?;
+        given_probability = crate::probability_certificate::document::arithmetic(
+            filament_exact::RationalArithmetic::Multiply(&given_probability, mass),
+            budget.meter,
+            budget.cancel,
+        )?;
+        crate::probability_certificate::document::check_scalar(&given_probability, budget.limits)?;
+    }
+    let eligible = eligible_racers_at_point(ready, actual_ready, given, source, budget)?;
+    let mut tied = budget.vector(due.len())?;
+    for schedule in due {
+        let Some(index) = eligible
+            .iter()
+            .position(|racer| &racer.schedule == schedule)
+        else {
+            return Ok(Vec::new());
+        };
+        tied.push(index);
+    }
+    let Some(fire) = source
+        .timed
+        .delay(actual_ready, elapsed)
+        .map_err(super::reset_long_run::timed_stop)?
+    else {
+        return Ok(Vec::new());
+    };
+    let actual = super::physical_choices_at_point(&fire, &eligible, source.timed, budget)?;
+    if due
+        .iter()
+        .any(|schedule| !actual.iter().any(|choice| &choice.schedule == schedule))
+    {
+        return Ok(Vec::new());
+    }
+    let (cells, ages, _) = complete_cells(ready, given, &eligible, source, budget)?;
+    let mut alternatives = Vec::new();
+    for mut cell in cells {
+        cell.minimum(&tied, budget)?;
+        if !cell.contains_ready_fire(actual_ready.clocks(), elapsed, source.scale, budget)? {
+            continue;
+        }
+        for cell in
+            given::ordered_trees_at_point(cell, ready, &fire, &ages, due, &actual, source, budget)?
+        {
+            if !cell.contains_ready_fire(actual_ready.clocks(), elapsed, source.scale, budget)? {
+                continue;
+            }
+            budget.reserve_vector(&mut alternatives, 1)?;
+            alternatives.push(cell);
+        }
+    }
+    let mut result = budget.vector(1)?;
+    if alternatives.is_empty() {
+        return Ok(result);
+    }
+    let cell = alternatives.remove(0);
+    let mut choices = budget.vector(due.len())?;
+    for choice in &actual {
+        if due.binary_search(&choice.schedule).is_ok() {
+            choices.push(choice.fork(source.timed, budget)?);
+        }
+    }
+    let mut tie = budget.vector(due.len())?;
+    let mut remaining = budget.vector(due.len())?;
+    for schedule in due {
+        tie.push(super::SourceAction::fork_schedule(schedule, budget)?);
+        remaining.push(super::SourceAction::fork_schedule(schedule, budget)?);
+    }
+    let mut saved_given = budget.vector(given.len())?;
+    for (schedule, ticks) in given {
+        saved_given.push((
+            super::SourceAction::fork_schedule(schedule, budget)?,
+            *ticks,
+        ));
+    }
+    let mut clocks = budget.vector(actual_ready.clocks().values().len())?;
+    for value in actual_ready.clocks().values() {
+        clocks.push(budget.rational_copy(source.timed, value)?);
+    }
+    result.push(Plan {
+        frame: ready.fork(source.timed, budget)?,
+        tie,
+        choices,
+        cell,
+        alternatives,
+        given_probability,
+        actual_ready: Some(fsl_eval::simulation::model::ClockValuation::new(clocks)),
+        given: saved_given,
+        inventory: eligible,
+        remaining,
+        elapsed: Some(budget.rational_copy(source.timed, elapsed)?),
+    });
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Integer;
+    use fsl_eval::simulation::model::ClockValuation;
+    use ix_trace_rs::trace;
+
+    fn fraction(numerator: u64, denominator: u64) -> Rational {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    }
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn actual_nonintegral_ready_keeps_strict_minimum_and_original_region() {
+        let document = crate::timed_world::document(&["x"], &[("a", &[]), ("b", &[])]);
+        let body = format!(
+            "{}\
+            pre A using v on M::Call::a {{ self.x < 1 ms }}\n\
+            post ASame using v on M::Call::a {{ true }}\n\
+            pre B using v on M::Call::b {{ self.x = 1 ms }}\n\
+            post BSame using v on M::Call::b {{ true }}\n\
+            probabilistic Law using inf on M under every scheduler on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let actual = timed.delay(&initial, &fraction(1, 4)).unwrap().unwrap();
+        let caps = [2];
+        let source = super::super::SourceContext::new(&timed, &caps, 1);
+        let frame = Frame {
+            state: budget.state_copy(&timed, actual.discrete()).unwrap(),
+            live_slots: vec![0],
+            region: super::super::CheckerRegion::from_valuation(&[fraction(1, 4)], &caps, 1)
+                .unwrap(),
+            corner: vec![0],
+            commit: None,
+        };
+        let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        let a = templates
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/a"))
+            .unwrap()
+            .schedule
+            .clone();
+        let b = templates
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/b"))
+            .unwrap()
+            .schedule
+            .clone();
+        let valid = laws_at_fire(
+            &frame,
+            &actual,
+            &[],
+            &fraction(1, 2),
+            std::slice::from_ref(&a),
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(
+            valid.len(),
+            1,
+            "a physical fractional winner has a complete original law"
+        );
+        assert_eq!(valid[0].given_probability, fraction(1, 1));
+        assert!(
+            laws_at_fire(
+                &frame,
+                &actual,
+                &[],
+                &fraction(3, 4),
+                std::slice::from_ref(&a),
+                &source,
+                &mut budget
+            )
+            .unwrap()
+            .is_empty(),
+            "strict A endpoint cannot fire"
+        );
+        assert!(
+            laws_at_fire(
+                &frame,
+                &actual,
+                &[],
+                &fraction(3, 4),
+                std::slice::from_ref(&b),
+                &source,
+                &mut budget
+            )
+            .unwrap()
+            .is_empty(),
+            "B cannot postpone the mandatory bounded A racer past its window"
+        );
+        let other_region = TimedState::new(
+            actual.discrete().clone(),
+            ClockValuation::new(vec![fraction(5, 4)]),
+        );
+        assert!(
+            laws_at_fire(
+                &frame,
+                &other_region,
+                &[],
+                &fraction(0, 1),
+                &[a],
+                &source,
+                &mut budget
+            )
+            .is_err(),
+            "the original source region is authenticated independently"
+        );
+    }
+
+    #[trace("FR-196-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn actual_given_conditions_whole_window_before_the_observed_winner() {
+        let document = crate::timed_world::document(&["x"], &[("a", &[]), ("b", &[])]);
+        let body = format!(
+            "{}\
+            pre A using v on M::Call::a {{ self.x < 2 ms }}\n\
+            post ASame using v on M::Call::a {{ true }}\n\
+            pre B using v on M::Call::b {{ self.x >= 0 ms }}\n\
+            post BSame using v on M::Call::b {{ true }}\n\
+            delay M::Call::a ~ discrete {{ 0 ms: 1, 1 ms: 3, 2 ms: 9 }};\n\
+            delay M::Call::b ~ discrete {{ 0 ms: 1, 2 ms: 1 }};\n\
+            probabilistic Law using inf on M under every scheduler on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let actual = timed.delay(&initial, &fraction(1, 4)).unwrap().unwrap();
+        let caps = [3];
+        let source = super::super::SourceContext::new(&timed, &caps, 1);
+        let frame = Frame {
+            state: actual.discrete().clone(),
+            live_slots: vec![0],
+            region: super::super::CheckerRegion::from_valuation(&[fraction(1, 4)], &caps, 1)
+                .unwrap(),
+            corner: vec![0],
+            commit: None,
+        };
+        let racers =
+            given::conditioned_racers_at_point(&frame, &actual, &source, &mut budget).unwrap();
+        let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        let a_schedule = &templates
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/a"))
+            .unwrap()
+            .schedule;
+        let a = racers
+            .iter()
+            .find(|racer| &racer.schedule == a_schedule)
+            .unwrap();
+        assert_eq!(
+            a.support,
+            vec![(0, fraction(1, 4)), (1, fraction(3, 4))],
+            "raw positive tick 2 is excluded by the original strict window"
+        );
+        let b = racers
+            .iter()
+            .find(|racer| racer.schedule != a.schedule)
+            .unwrap();
+        let mut vector = vec![(a.schedule.clone(), 1), (b.schedule.clone(), 0)];
+        vector.sort_by(|left, right| left.0.cmp(&right.0));
+        let plans = laws_at_fire(
+            &frame,
+            &actual,
+            &vector,
+            &fraction(0, 1),
+            std::slice::from_ref(&b.schedule),
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(
+            plans[0].given_probability,
+            fraction(3, 8),
+            "A's later legal support keeps its whole-window conditioned mass when B fires first"
+        );
+        vector
+            .iter_mut()
+            .find(|(schedule, _)| schedule == &a.schedule)
+            .unwrap()
+            .1 = 2;
+        assert!(
+            laws_at_fire(
+                &frame,
+                &actual,
+                &vector,
+                &fraction(0, 1),
+                std::slice::from_ref(&b.schedule),
+                &source,
+                &mut budget
+            )
+            .unwrap()
+            .is_empty(),
+            "an ineligible raw Given point contributes no history"
+        );
+    }
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-18", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn actual_free_assignment_precedes_every_positive_current_draw() {
+        for compatible in [false, true] {
+            let modified: &[&str] = if compatible {
+                &["phase", "x"]
+            } else {
+                &["phase"]
+            };
+            let mut document: serde_json::Value = serde_json::from_slice(
+                &crate::timed_world::document(&["x"], &[("choose", modified)]),
+            )
+            .unwrap();
+            document["types"][1]["operations"][0]["params"] =
+                serde_json::json!([crate::timed_world::boolean_parameter("choose", "hit")]);
+            let post = if compatible {
+                "if hit then self.phase = 1 and (self.x = 0 ms or self.x = 1 ms) else self.phase = 2 and (self.x = 2 ms or self.x = 1 ms)"
+            } else {
+                "if hit then self.phase = 1 else self.phase = 2"
+            };
+            let invariants = if compatible {
+                "time invariant First when { self.phase = 1 } { self.x <= 1 ms }\n\
+                 time invariant Second when { self.phase = 2 } { self.x >= 1 ms }\n"
+            } else {
+                "time invariant First when { self.phase = 1 } { self.x < 1 ms }\n\
+                 time invariant Second when { self.phase = 2 } { self.x > 1 ms }\n"
+            };
+            let body = format!(
+                "{}\
+                pre Ready using v on M::Call::choose {{ self.x > 0 ms and self.x < 2 ms }}\n\
+                post Chosen using v on M::Call::choose {{ {post} }}\n\
+                {invariants}\
+                random M::Call::choose(hit) ~ {{ true: 1, false: 1 }};\n\
+                probabilistic Law using inf on M under every scheduler on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE
+            );
+            let world = crate::timed_world::world(
+                &serde_json::to_vec(&document).unwrap(),
+                crate::timed_hand_models::PROFILES,
+                &body,
+            );
+            let system = world.system();
+            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let initial = budget.initial_states(&timed).unwrap().remove(0);
+            let caps = [3];
+            let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
+            let source = super::super::SourceContext::new(&timed, &caps, 1);
+            let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+            assert_eq!(templates.len(), 1);
+            assert_eq!(
+                templates[0].draws.len(),
+                2,
+                "the proof sees both positive current draws"
+            );
+            let plans = laws_at_fire(
+                &frame,
+                &initial,
+                &[],
+                &fraction(1, 2),
+                std::slice::from_ref(&templates[0].schedule),
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            if compatible {
+                assert_eq!(
+                    plans.len(),
+                    1,
+                    "one fixed pre-wait law permits draw-dependent legal post effects"
+                );
+                assert_eq!(plans[0].choices[0].draws.len(), 2);
+                let effects = plans[0].choices[0]
+                    .draws
+                    .iter()
+                    .flat_map(|draw| draw.posts.iter())
+                    .flat_map(|post| post.resets().iter().map(|(_, value)| value.clone()))
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert!(effects.contains(&fraction(0,1))&&effects.contains(&fraction(2,1)),
+                    "different legal post resets follow the public draw without changing the proposal");
+                assert_eq!(
+                    plans[0].given_probability,
+                    fraction(1, 1),
+                    "post/law alternatives introduce no probability"
+                );
+                assert!(!plans[0].alternatives.is_empty(),"all legal causal post completions remain existential alternatives in the same history");
+            } else {
+                assert!(plans.is_empty(),"observing the favourable draw cannot select a different pre-wait proposal for the other positive draw");
+            }
+        }
+    }
+}
+
+/// Each returned Fire target has a full strictly lawful assignment to EVERY
+/// eligible original racer. All original minimum ties and every ordered
+/// current-draw/post tree are fixed before closure. Candidate cells sharing
+/// the same complete Fire law use the first canonical feasible completion.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+pub(super) fn enumerate(
+    ready: &Frame,
+    given: &[(Schedule, u64)],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Plan>, Error> {
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
+    if ready.commit.is_some() {
+        return Err(unavailable());
+    }
+    let eligible = eligible_racers(ready, given, source, budget)?;
+    if eligible.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (cells, ages, live_caps) = complete_cells(ready, given, &eligible, source, budget)?;
+    if cells.is_empty() {
+        return Err(unavailable());
     }
     let deadline = !given.is_empty();
     let bound = given.iter().map(|(_, ticks)| *ticks).min().unwrap_or(0);
@@ -319,6 +896,13 @@ pub(super) fn enumerate(
                     tie,
                     choices,
                     cell,
+                    alternatives: Vec::new(),
+                    given_probability: Rational::from_integer(filament_exact::Integer::from(1_u64)),
+                    actual_ready: None,
+                    given: Vec::new(),
+                    inventory: Vec::new(),
+                    remaining: Vec::new(),
+                    elapsed: None,
                 });
             }
         }

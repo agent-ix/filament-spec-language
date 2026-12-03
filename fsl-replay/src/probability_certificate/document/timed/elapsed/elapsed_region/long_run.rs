@@ -2317,13 +2317,23 @@ fn physical_choices_from_templates(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let point = frame.physical(timed, scale, budget)?;
+    physical_choices_at_point(&point, templates, timed, budget)
+}
+
+/// Qualify the original complete draw law on a supplied physical fiber.
+fn physical_choices_at_point(
+    point: &TimedState,
+    templates: &[PhysicalChoice],
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
     let mut result = budget.vector(templates.len())?;
     for template in templates {
         let mut complete = true;
         let mut draws = budget.vector(template.draws.len())?;
         for draw in &template.draws {
             let mut posts = Vec::new();
-            complete &= qualify_physical_draw(&point, draw, timed, budget, |step, budget| {
+            complete &= qualify_physical_draw(point, draw, timed, budget, |step, budget| {
                 // Keep every original qualified physical effect, including
                 // reset/carry alternatives with the same post data key.
                 budget.reserve_vector(&mut posts, 1)?;

@@ -91,6 +91,7 @@ pub(super) fn note_choices(
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn same_effect(
     frame: &Frame,
+    actual: Option<&TimedState>,
     left: &GuardedStep,
     right: &GuardedStep,
     timed: &TimedSystem<'_, '_>,
@@ -133,6 +134,14 @@ fn same_effect(
                 .position(|slot| *slot == from)
                 .and_then(|at| frame.region.place(at))
         };
+        if let Some(point) = actual {
+            let l = l.or_else(|| point.clocks().get(source(left)));
+            let r = r.or_else(|| point.clocks().get(source(right)));
+            if l.is_none() || l != r {
+                return Ok(false);
+            }
+            continue;
+        }
         let equal = match (l, r) {
             (Some(l), Some(r)) => l == r,
             (None, None) if source(left) == source(right) => true,
@@ -171,40 +180,73 @@ fn same_effect(
     Ok(true)
 }
 
-/// A single automatic chance row dispatches only currently enabled due
-/// identities, with their immutable original Ready operation shares.
-#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-pub(super) fn dispatch(
-    graph: &mut SourceGraph,
-    key: &ProbabilityProductKey,
-    current: &SourceNode,
-    choices: Vec<PhysicalChoice>,
-    workload_name: &str,
+/// PM3 inspects every qualified post of every positive current draw. Equal
+/// data alone does not equate actual reset/carry effects or task releases.
+pub(super) fn qualify_post_effects(
+    frame: &Frame,
+    actual: Option<&TimedState>,
+    choices: &[PhysicalChoice],
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let (fire, remaining) = match &current.control {
-        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
-        GeneralLongRunControl::Tied {
-            fire, remaining, ..
-        } => (fire, remaining.as_slice()),
-        _ => return Err(unavailable()),
-    };
-    let original = graph.nodes.get(fire).ok_or_else(unavailable)?;
-    let GeneralLongRunControl::Fire { ready, given, .. } = &original.control else {
-        return Err(unavailable());
-    };
-    let ready = graph.nodes.get(ready).ok_or_else(unavailable)?;
-    let SourceContext { timed, scale, .. } = *source;
+    for choice in choices {
+        for draw in &choice.draws {
+            if draw.probability.is_zero() {
+                continue;
+            }
+            let Some(first) = draw.posts.first() else {
+                return Err(unavailable());
+            };
+            if !first.task_releases().is_empty() {
+                return Err(unavailable());
+            }
+            for post in draw.posts.iter().skip(1) {
+                if !same_effect(
+                    frame,
+                    actual,
+                    first,
+                    post,
+                    source.timed,
+                    source.scale,
+                    budget,
+                )? {
+                    return Err(unavailable());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// PM2 probabilities aligned with the enabled remaining original choices.
+/// The denominator of each operation share is its immutable Ready inventory.
+pub(super) fn selection_probabilities(
+    inventory: &[PhysicalChoice],
+    remaining: &[Schedule],
+    choices: &[PhysicalChoice],
+    workload_name: &str,
+    source: &SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Rational>, Error> {
+    let SourceContext { timed, .. } = *source;
     let workload = timed
         .system()
         .input()
         .probabilistic
         .workload(workload_name)
         .ok_or(Error::ObjectiveMismatch)?;
-    let inventory = plans::eligible_racers(&ready.frame, given, source, budget)?;
     let mut counts = buffer::<(&str, usize)>(inventory.len(), budget)?;
-    for racer in &inventory {
+    if inventory
+        .windows(2)
+        .any(|pair| pair[0].schedule >= pair[1].schedule)
+        || remaining.windows(2).any(|pair| pair[0] >= pair[1])
+        || remaining
+            .iter()
+            .any(|schedule| !inventory.iter().any(|racer| &racer.schedule == schedule))
+    {
+        return Err(unavailable());
+    }
+    for racer in inventory {
         budget.work(1)?;
         let operation = racer.identity.operation.as_str();
         let mut found = false;
@@ -233,19 +275,16 @@ pub(super) fn dispatch(
             return Err(unavailable());
         }
     }
-    let Some(first) = choices.first() else {
-        return Ok(());
-    };
-    budget.retain(first.schedule.as_bytes().len())?;
-    let representative = first.schedule.clone();
     let mut shares = buffer(choices.len(), budget)?;
     let mut total = Rational::from_integer(Integer::from(0_u64));
-    for choice in &choices {
+    for choice in choices {
         budget.work(1)?;
+        let original = inventory
+            .iter()
+            .find(|racer| racer.schedule == choice.schedule)
+            .ok_or_else(unavailable)?;
         if remaining.binary_search(&choice.schedule).is_err()
-            || !inventory
-                .iter()
-                .any(|racer| racer.schedule == choice.schedule)
+            || choice.identity.operation != original.identity.operation
         {
             return Err(unavailable());
         }
@@ -279,7 +318,7 @@ pub(super) fn dispatch(
             }
         }
         let weight = weight.ok_or_else(unavailable)?;
-        if weight.is_zero() || weight.numerator().is_negative() {
+        if weight.numerator().is_negative() {
             return Err(Error::ObjectiveMismatch);
         }
         let share = arithmetic(
@@ -297,9 +336,83 @@ pub(super) fn dispatch(
         )?;
         shares.push(share);
     }
+    if total.is_zero() {
+        // The fallback is over the enabled original due identities only.
+        // Replacing zero operation weights by one retains the Ready counts.
+        for (choice, share) in choices.iter().zip(&mut shares) {
+            let count = counts
+                .iter()
+                .find(|(operation, _)| *operation == choice.identity.operation)
+                .map(|(_, count)| *count)
+                .ok_or_else(unavailable)?;
+            *share = arithmetic(
+                filament_exact::RationalArithmetic::Divide(
+                    &Rational::from_integer(Integer::from(1_u64)),
+                    &Rational::from_integer(Integer::from(
+                        u64::try_from(count).map_err(|_| Error::KeySizeOverflow)?,
+                    )),
+                ),
+                budget,
+            )?;
+            total = arithmetic(
+                filament_exact::RationalArithmetic::Add(&total, share),
+                budget,
+            )?;
+        }
+    }
+    let mut probabilities = buffer(shares.len(), budget)?;
+    for share in shares {
+        probabilities.push(arithmetic(
+            filament_exact::RationalArithmetic::Divide(&share, &total),
+            budget,
+        )?);
+    }
+    Ok(probabilities)
+}
+
+/// A single automatic chance row dispatches only currently enabled due
+/// identities, with their immutable original Ready operation shares.
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+pub(super) fn dispatch(
+    graph: &mut SourceGraph,
+    key: &ProbabilityProductKey,
+    current: &SourceNode,
+    choices: Vec<PhysicalChoice>,
+    workload_name: &str,
+    source: &SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    let (fire, remaining) = match &current.control {
+        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
+        GeneralLongRunControl::Tied {
+            fire, remaining, ..
+        } => (fire, remaining.as_slice()),
+        _ => return Err(unavailable()),
+    };
+    let original = graph.nodes.get(fire).ok_or_else(unavailable)?;
+    let GeneralLongRunControl::Fire { ready, given, .. } = &original.control else {
+        return Err(unavailable());
+    };
+    let ready = graph.nodes.get(ready).ok_or_else(unavailable)?;
+    let inventory = plans::eligible_racers(&ready.frame, given, source, budget)?;
+    let shares = selection_probabilities(
+        &inventory,
+        remaining,
+        &choices,
+        workload_name,
+        source,
+        budget,
+    )?;
+    let Some(first) = choices.first() else {
+        return Ok(());
+    };
+    budget.retain(first.schedule.as_bytes().len())?;
+    let representative = first.schedule.clone();
     let count = choices
         .iter()
-        .try_fold(0usize, |total, choice| {
+        .zip(&shares)
+        .filter(|(_, probability)| !probability.is_zero())
+        .try_fold(0usize, |total, (choice, _)| {
             total.checked_add(choice.draws.len())
         })
         .ok_or(Error::KeySizeOverflow)?;
@@ -315,27 +428,17 @@ pub(super) fn dispatch(
         ));
     }
     let mut successors = buffer(count, budget)?;
-    for (mut choice, share) in choices.into_iter().zip(shares) {
-        let probability = arithmetic(
-            filament_exact::RationalArithmetic::Divide(&share, &total),
+    for (choice, probability) in choices.into_iter().zip(shares) {
+        if probability.is_zero() {
+            continue;
+        }
+        qualify_post_effects(
+            &current.frame,
+            None,
+            std::slice::from_ref(&choice),
+            source,
             budget,
         )?;
-        for draw in &mut choice.draws {
-            let Some(first) = draw.posts.first() else {
-                return Err(unavailable());
-            };
-            if !first.task_releases().is_empty() {
-                return Err(unavailable());
-            }
-            for post in draw.posts.iter().skip(1) {
-                if !same_effect(&current.frame, first, post, timed, scale, budget)? {
-                    return Err(unavailable());
-                }
-            }
-            // Retain every authenticated equivalent guarded post. The existing
-            // full-key/PostState owner coalesces their identical physical image;
-            // source lock proofs still inspect complete original clock effects.
-        }
         let row = given::operation_row(graph, key, current, choice, source, budget)?;
         for (target, draw) in row.successors {
             let mass = arithmetic(
@@ -384,6 +487,844 @@ pub(in crate::probability_certificate) mod tests {
 
     fn fraction(n: u64, d: u64) -> Rational {
         Rational::new(n.into(), d.into()).unwrap()
+    }
+
+    #[trace(
+        "FR-204-AC-19",
+        "FR-204-AC-20",
+        "FSpec-FR-406-AC-7",
+        "FSpec-FR-725-AC-20"
+    )]
+    #[test]
+    fn actual_zero_workload_retains_ready_denominators_and_ignores_positive_outside_due() {
+        for outside_positive in [false, true] {
+            let operations: Vec<(&str, &[&str])> = if outside_positive {
+                vec![
+                    ("a", &["late", "retried"]),
+                    ("b", &["phase"]),
+                    ("later", &[]),
+                ]
+            } else {
+                vec![("a", &["late", "retried"]), ("b", &["phase"])]
+            };
+            let mut document: serde_json::Value =
+                serde_json::from_slice(&crate::timed_world::document(&["x"], &operations)).unwrap();
+            document["types"][1]["operations"][0]["params"] =
+                serde_json::json!([crate::timed_world::boolean_parameter("a", "which")]);
+            let later = if outside_positive {
+                "pre Later using v on M::Call::later { self.x >= 0 ms }\n\
+                 post LaterSame using v on M::Call::later { true }\n"
+            } else {
+                ""
+            };
+            let later_weight = if outside_positive {
+                "weight Call::later = 7;"
+            } else {
+                ""
+            };
+            let body=format!("{}\
+                pre A using v on M::Call::a {{ self.phase = 0 and self.x = 1 ms }}\n\
+                post TookA using v on M::Call::a {{ self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which) }}\n\
+                pre B using v on M::Call::b {{ self.phase = 0 and self.x = 1 ms }}\n\
+                post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
+                {later}\
+                workload Zero on M {{ weight Call::a = 0; weight Call::b = 0; {later_weight} }}\n\
+                workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; {later_weight} }}\n\
+                probabilistic Law using inf on M under Zero on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",crate::timed_world::DENSE);
+            let world = crate::timed_world::world(
+                &serde_json::to_vec(&document).unwrap(),
+                crate::timed_hand_models::PROFILES,
+                &body,
+            );
+            let system = world.system();
+            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+            let initial = budget.initial_states(&timed).unwrap().remove(0);
+            let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+            let source = SourceContext::new(&timed, &grid.caps, grid.scale);
+            let inventory =
+                plans::eligible_racers_at_point(&ready, &initial, &[], &source, &mut budget)
+                    .unwrap();
+            assert_eq!(
+                inventory
+                    .iter()
+                    .filter(|choice| choice.identity.operation.contains("Call/a"))
+                    .count(),
+                2
+            );
+            assert_eq!(
+                inventory
+                    .iter()
+                    .filter(|choice| choice.identity.operation.contains("Call/b"))
+                    .count(),
+                1
+            );
+            let due = inventory
+                .iter()
+                .filter(|choice| !choice.identity.operation.contains("Call/later"))
+                .map(|choice| choice.schedule.clone())
+                .collect::<Vec<_>>();
+            let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+            let physical =
+                physical_choices_at_point(&fire, &inventory, &timed, &mut budget).unwrap();
+            assert_eq!(physical.iter().any(|choice|choice.identity.operation.contains("Call/later")),outside_positive,
+                "the positive outside-due identity can be physically enabled without joining the minimum tie");
+            let (choices, disabled) = given::remaining_choices(
+                &ready,
+                Some(&fire),
+                &due,
+                &due,
+                true,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert!(disabled.is_empty());
+            let first =
+                selection_probabilities(&inventory, &due, &choices, "Zero", &source, &mut budget)
+                    .unwrap();
+            let unit =
+                selection_probabilities(&inventory, &due, &choices, "Unit", &source, &mut budget)
+                    .unwrap();
+            assert_eq!(
+                first, unit,
+                "zero fallback equals unit operation weights with the same Ready population"
+            );
+            let mut b_last = fraction(0, 1);
+            for (chosen, first_mass) in choices.iter().zip(&first) {
+                if chosen.identity.operation.contains("Call/b") {
+                    assert_eq!(first_mass, &fraction(1, 2));
+                    continue;
+                }
+                assert_eq!(first_mass, &fraction(1, 4));
+                let reached = timed
+                    .steps_over_candidates(vec![chosen.draws[0].posts[0].clone()], &fire)
+                    .unwrap()
+                    .remove(0)
+                    .1;
+                let rest = due
+                    .iter()
+                    .filter(|schedule| *schedule != &chosen.schedule)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let mut current = ready.clone();
+                current.state = reached.discrete().clone();
+                let (second, disabled) = given::remaining_choices(
+                    &current,
+                    Some(&reached),
+                    &due,
+                    &rest,
+                    true,
+                    &source,
+                    &mut budget,
+                )
+                .unwrap();
+                assert!(disabled.is_empty());
+                let probabilities = selection_probabilities(
+                    &inventory,
+                    &rest,
+                    &second,
+                    "Zero",
+                    &source,
+                    &mut budget,
+                )
+                .unwrap();
+                assert_eq!(
+                    probabilities,
+                    selection_probabilities(
+                        &inventory,
+                        &rest,
+                        &second,
+                        "Unit",
+                        &source,
+                        &mut budget
+                    )
+                    .unwrap()
+                );
+                let a = second
+                    .iter()
+                    .position(|choice| choice.identity.operation.contains("Call/a"))
+                    .unwrap();
+                let b = second
+                    .iter()
+                    .position(|choice| choice.identity.operation.contains("Call/b"))
+                    .unwrap();
+                assert_eq!(
+                    probabilities[a],
+                    fraction(1, 3),
+                    "A1 keeps zero-as-one divided by original N_A=2"
+                );
+                assert_eq!(
+                    probabilities[b],
+                    fraction(2, 3),
+                    "B0 keeps zero-as-one divided by original N_B=1"
+                );
+                let after_a = timed
+                    .steps_over_candidates(vec![second[a].draws[0].posts[0].clone()], &reached)
+                    .unwrap()
+                    .remove(0)
+                    .1;
+                current.state = after_a.discrete().clone();
+                let last_due = rest
+                    .iter()
+                    .filter(|schedule| *schedule != &second[a].schedule)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let (last, disabled) = given::remaining_choices(
+                    &current,
+                    Some(&after_a),
+                    &due,
+                    &last_due,
+                    true,
+                    &source,
+                    &mut budget,
+                )
+                .unwrap();
+                assert!(disabled.is_empty());
+                let last_mass = selection_probabilities(
+                    &inventory,
+                    &last_due,
+                    &last,
+                    "Zero",
+                    &source,
+                    &mut budget,
+                )
+                .unwrap();
+                assert_eq!(last_mass, vec![fraction(1, 1)]);
+                b_last = b_last.add(&first_mass.mul(&probabilities[a]).mul(&last_mass[0]));
+            }
+            assert_eq!(
+                b_last,
+                fraction(1, 6),
+                "native zero-workload owner preserves the two disjoint A-first orders"
+            );
+        }
+    }
+
+    #[trace(
+        "FR-204-AC-20",
+        "FR-196-AC-28",
+        "FSpec-FR-406-AC-7",
+        "FSpec-FR-725-AC-20"
+    )]
+    #[test]
+    fn actual_zero_fallback_tracks_positive_disable_reenable_and_exhaustion() {
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&crate::timed_world::document(
+                &["x"],
+                &[("p", &["late"]), ("z", &[]), ("resume", &["late"])],
+            ))
+            .unwrap();
+        document["types"][1]["operations"][0]["params"] =
+            serde_json::json!([crate::timed_world::boolean_parameter("p", "which")]);
+        let body=format!("{}\
+            pre P using v on M::Call::p {{ not self.late and self.x = 1 ms }}\n\
+            post PDone using v on M::Call::p {{ self.late = true }}\n\
+            pre Z using v on M::Call::z {{ self.x = 1 ms }}\n\
+            post ZSame using v on M::Call::z {{ true }}\n\
+            pre Resume using v on M::Call::resume {{ self.x = 1 ms }}\n\
+            post Resumed using v on M::Call::resume {{ self.late = false }}\n\
+            workload Mixed on M {{ weight Call::p = 4; weight Call::z = 0; weight Call::resume = 0; }}\n\
+            probabilistic Law using inf on M under Mixed on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",crate::timed_world::DENSE);
+        let world = crate::timed_world::world(
+            &serde_json::to_vec(&document).unwrap(),
+            crate::timed_hand_models::PROFILES,
+            &body,
+        );
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+        let source = SourceContext::new(&timed, &grid.caps, grid.scale);
+        let inventory =
+            plans::eligible_racers_at_point(&ready, &initial, &[], &source, &mut budget).unwrap();
+        assert_eq!(inventory.len(), 4);
+        let due = inventory
+            .iter()
+            .map(|choice| choice.schedule.clone())
+            .collect::<Vec<_>>();
+        let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+        let (first, _) =
+            given::remaining_choices(&ready, Some(&fire), &due, &due, true, &source, &mut budget)
+                .unwrap();
+        let probabilities =
+            selection_probabilities(&inventory, &due, &first, "Mixed", &source, &mut budget)
+                .unwrap();
+        for (choice, mass) in first.iter().zip(&probabilities) {
+            assert_eq!(
+                mass,
+                &if choice.identity.operation.contains("Call/p") {
+                    fraction(1, 2)
+                } else {
+                    fraction(0, 1)
+                }
+            );
+        }
+        let p = first
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/p"))
+            .unwrap();
+        let after_p = timed
+            .steps_over_candidates(vec![p.draws[0].posts[0].clone()], &fire)
+            .unwrap()
+            .remove(0)
+            .1;
+        let mut current = ready.clone();
+        current.state = after_p.discrete().clone();
+        let rest = due
+            .iter()
+            .filter(|schedule| *schedule != &p.schedule)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (zero, disabled) = given::remaining_choices(
+            &current,
+            Some(&after_p),
+            &due,
+            &rest,
+            true,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(zero.len(), 2);
+        assert!(
+            disabled.is_empty(),
+            "disabled original positive P remains pending while due zeros are enabled"
+        );
+        assert_eq!(
+            selection_probabilities(&inventory, &rest, &zero, "Mixed", &source, &mut budget)
+                .unwrap(),
+            vec![fraction(1, 2), fraction(1, 2)]
+        );
+        let resume = zero
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/resume"))
+            .unwrap();
+        let after_resume = timed
+            .steps_over_candidates(vec![resume.draws[0].posts[0].clone()], &after_p)
+            .unwrap()
+            .remove(0)
+            .1;
+        current.state = after_resume.discrete().clone();
+        let rest = rest
+            .iter()
+            .filter(|schedule| *schedule != &resume.schedule)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (reenabled, disabled) = given::remaining_choices(
+            &current,
+            Some(&after_resume),
+            &due,
+            &rest,
+            true,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(disabled.is_empty());
+        let probabilities =
+            selection_probabilities(&inventory, &rest, &reenabled, "Mixed", &source, &mut budget)
+                .unwrap();
+        let p = reenabled
+            .iter()
+            .position(|choice| choice.identity.operation.contains("Call/p"))
+            .unwrap();
+        let z = reenabled
+            .iter()
+            .position(|choice| choice.identity.operation.contains("Call/z"))
+            .unwrap();
+        assert_eq!(
+            probabilities[p],
+            fraction(1, 1),
+            "re-enabled original positive share suppresses the due zero again"
+        );
+        assert_eq!(probabilities[z], fraction(0, 1));
+        let exhausted = timed
+            .steps_over_candidates(vec![reenabled[p].draws[0].posts[0].clone()], &after_resume)
+            .unwrap()
+            .remove(0)
+            .1;
+        current.state = exhausted.discrete().clone();
+        let rest = rest
+            .iter()
+            .filter(|schedule| *schedule != &reenabled[p].schedule)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (last, _) = given::remaining_choices(
+            &current,
+            Some(&exhausted),
+            &due,
+            &rest,
+            true,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(last.len(), 1);
+        assert!(last[0].identity.operation.contains("Call/z"));
+        assert_eq!(
+            selection_probabilities(&inventory, &rest, &last, "Mixed", &source, &mut budget)
+                .unwrap(),
+            vec![fraction(1, 1)],
+            "exhausting original positives restores the zero fallback"
+        );
+    }
+
+    #[trace("FR-204-AC-19", "FR-204-AC-20", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn actual_workload_selection_uses_original_shares_without_replacement() {
+        let world = crate::timed_world::general_original_share_world(
+            false,
+            ">= rational(1,10)",
+            "<= rational(1,4)",
+        );
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+        let source = SourceContext::new(&timed, &grid.caps, grid.scale);
+        let racers =
+            given::conditioned_racers_at_point(&ready, &initial, &source, &mut budget).unwrap();
+        let given = racers
+            .iter()
+            .map(|racer| (racer.schedule.clone(), grid.scale))
+            .collect::<Vec<_>>();
+        let inventory =
+            plans::eligible_racers_at_point(&ready, &initial, &given, &source, &mut budget)
+                .unwrap();
+        assert_eq!(inventory.len(), 3);
+        let due = inventory
+            .iter()
+            .map(|choice| choice.schedule.clone())
+            .collect::<Vec<_>>();
+        let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+        let choices = physical_choices_at_point(&fire, &inventory, &timed, &mut budget).unwrap();
+        let shares =
+            selection_probabilities(&inventory, &due, &choices, "Shares", &source, &mut budget)
+                .unwrap();
+        let mut b_last = fraction(0, 1);
+        for (choice, first) in choices.iter().zip(&shares) {
+            if !choice.identity.operation.contains("Call/a") {
+                assert_eq!(first, &fraction(1, 2));
+                continue;
+            }
+            assert_eq!(first, &fraction(1, 4));
+            let step = choice.draws[0].posts[0].clone();
+            let reached = timed
+                .steps_over_candidates(vec![step], &fire)
+                .unwrap()
+                .remove(0)
+                .1;
+            let rest = due
+                .iter()
+                .filter(|schedule| *schedule != &choice.schedule)
+                .cloned()
+                .collect::<Vec<_>>();
+            let at_fire = Frame {
+                state: fire.discrete().clone(),
+                live_slots: ready.live_slots.clone(),
+                region: CheckerRegion::from_valuation(
+                    fire.clocks().values(),
+                    &grid.caps,
+                    grid.scale,
+                )
+                .unwrap(),
+                corner: vec![grid.scale],
+                commit: None,
+            };
+            let mut current = at_fire;
+            current.state = reached.discrete().clone();
+            let (remaining, disabled) = given::remaining_choices(
+                &current,
+                Some(&reached),
+                &due,
+                &rest,
+                true,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert!(disabled.is_empty());
+            let second = selection_probabilities(
+                &inventory,
+                &rest,
+                &remaining,
+                "Shares",
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            let a = remaining
+                .iter()
+                .position(|choice| choice.identity.operation.contains("Call/a"))
+                .unwrap();
+            assert_eq!(
+                second[a],
+                fraction(1, 3),
+                "the remaining A retains its original 1/4 share against B's 1/2"
+            );
+            let second_post = remaining[a].draws[0].posts[0].clone();
+            let after_second = timed
+                .steps_over_candidates(vec![second_post], &reached)
+                .unwrap()
+                .remove(0)
+                .1;
+            let last_due = rest
+                .iter()
+                .filter(|schedule| *schedule != &remaining[a].schedule)
+                .cloned()
+                .collect::<Vec<_>>();
+            current.state = after_second.discrete().clone();
+            let (last, disabled) = given::remaining_choices(
+                &current,
+                Some(&after_second),
+                &due,
+                &last_due,
+                true,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert!(disabled.is_empty());
+            assert_eq!(last.len(), 1);
+            assert!(last[0].identity.operation.contains("Call/b"));
+            let last_share = selection_probabilities(
+                &inventory,
+                &last_due,
+                &last,
+                "Shares",
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(last_share, vec![fraction(1, 1)]);
+            b_last = b_last.add(&first.mul(&second[a]).mul(&last_share[0]));
+        }
+        assert_eq!(
+            b_last,
+            fraction(1, 6),
+            "both disjoint A-first orders leave B last with exact mass 1/6"
+        );
+    }
+
+    #[trace("FR-204-AC-20", "FR-196-AC-28", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn actual_tied_workload_retains_disabled_due_until_reenabled() {
+        let document = crate::timed_world::document(
+            &["x"],
+            &[
+                ("a", &[]),
+                ("off", &["late"]),
+                ("on", &["late"]),
+                ("extra", &[]),
+            ],
+        );
+        let body=format!("{}\
+            pre A using v on M::Call::a {{ not self.late and self.x = 0 ms }}\n\
+            post ASame using v on M::Call::a {{ true }}\n\
+            pre Off using v on M::Call::off {{ self.x = 0 ms }}\n\
+            post Offed using v on M::Call::off {{ self.late = true }}\n\
+            pre On using v on M::Call::on {{ self.x = 0 ms }}\n\
+            post Oned using v on M::Call::on {{ self.late = false }}\n\
+            pre Extra using v on M::Call::extra {{ self.late and self.x = 0 ms }}\n\
+            post ExtraSame using v on M::Call::extra {{ true }}\n\
+            workload W on M {{ weight Call::a = 1; weight Call::off = 1; weight Call::on = 1; weight Call::extra = 1; }}\n\
+            probabilistic Law using inf on M under W on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",crate::timed_world::DENSE);
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let caps = [1];
+        let source = SourceContext::new(&timed, &caps, 1);
+        let ready = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
+        let inventory =
+            plans::eligible_racers_at_point(&ready, &initial, &[], &source, &mut budget).unwrap();
+        assert_eq!(
+            inventory.len(),
+            3,
+            "the later-enabled nonoriginal Extra is not a Ready racer"
+        );
+        let original = inventory
+            .iter()
+            .map(|choice| choice.schedule.clone())
+            .collect::<Vec<_>>();
+        let a = inventory
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/a"))
+            .unwrap()
+            .schedule
+            .clone();
+        let off = inventory
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/off"))
+            .unwrap();
+        let choices = physical_choices_at_point(&initial, &inventory, &timed, &mut budget).unwrap();
+        let off_post = &choices
+            .iter()
+            .find(|choice| choice.schedule == off.schedule)
+            .unwrap()
+            .draws[0]
+            .posts[0];
+        let after_off = timed
+            .steps_over_candidates(vec![off_post.clone()], &initial)
+            .unwrap()
+            .remove(0)
+            .1;
+        let mut frame = ready.post(&timed, off_post, &caps, 1, &mut budget).unwrap();
+        let remaining = original
+            .iter()
+            .filter(|schedule| *schedule != &off.schedule)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (enabled, disabled) = given::remaining_choices(
+            &frame,
+            Some(&after_off),
+            &original,
+            &remaining,
+            true,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(enabled.len(), 1);
+        assert!(enabled[0].identity.operation.contains("Call/on"));
+        assert!(
+            disabled.is_empty(),
+            "workload cannot neutrally erase A while On remains enabled"
+        );
+        let post_off_templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        let post_off_choices =
+            physical_choices_at_point(&after_off, &post_off_templates, &timed, &mut budget)
+                .unwrap();
+        let extra = post_off_choices
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/extra"))
+            .expect("Extra is enabled only after Off");
+        assert!(
+            given::remaining_choices(
+                &frame,
+                Some(&after_off),
+                &original,
+                std::slice::from_ref(&extra.schedule),
+                true,
+                &source,
+                &mut budget
+            )
+            .is_err(),
+            "a newly enabled nonoriginal identity cannot be injected into the original Fire"
+        );
+        let (_, every_disabled) = given::remaining_choices(
+            &frame,
+            Some(&after_off),
+            &original,
+            &remaining,
+            false,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(
+            every_disabled,
+            vec![a.clone()],
+            "Every retains its original neutral-discharge freedom"
+        );
+        let (none, exhausted) = given::remaining_choices(
+            &frame,
+            Some(&after_off),
+            &original,
+            std::slice::from_ref(&a),
+            true,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(none.is_empty());
+        assert_eq!(
+            exhausted,
+            vec![a.clone()],
+            "workload permits neutral discharge when no original remaining due identity is enabled"
+        );
+        let next = &enabled[0].draws[0].posts[0];
+        let after_on = timed
+            .steps_over_candidates(vec![next.clone()], &after_off)
+            .unwrap()
+            .remove(0)
+            .1;
+        frame = frame.post(&timed, next, &caps, 1, &mut budget).unwrap();
+        let (reenabled, disabled) = given::remaining_choices(
+            &frame,
+            Some(&after_on),
+            &original,
+            std::slice::from_ref(&a),
+            true,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(reenabled.len(), 1);
+        assert_eq!(reenabled[0].schedule, a);
+        assert!(disabled.is_empty());
+        assert_eq!(
+            selection_probabilities(
+                &inventory,
+                std::slice::from_ref(&a),
+                &reenabled,
+                "W",
+                &source,
+                &mut budget
+            )
+            .unwrap(),
+            vec![fraction(1, 1)]
+        );
+        let wrong_fire = original
+            .iter()
+            .filter(|schedule| *schedule != &a)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(
+            given::remaining_choices(
+                &frame,
+                Some(&after_on),
+                &wrong_fire,
+                std::slice::from_ref(&a),
+                true,
+                &source,
+                &mut budget
+            )
+            .is_err(),
+            "remaining identities must belong to this immutable original Fire"
+        );
+    }
+
+    #[trace("FR-204-AC-20", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn actual_workload_post_uniqueness_distinguishes_clock_effects_with_equal_data() {
+        for distinct in [false, true] {
+            let document = crate::timed_world::document(&["x"], &[("a", &["x"])]);
+            let post = if distinct {
+                "self.x = 0 ms or self.x = 1 ms"
+            } else {
+                "self.x = 0 ms"
+            };
+            let body = format!(
+                "{}\
+                pre A using v on M::Call::a {{ self.x >= 0 ms }}\n\
+                post APost using v on M::Call::a {{ {post} }}\n\
+                workload W on M {{ weight Call::a = 1; }}\n\
+                probabilistic Law using inf on M under W on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE
+            );
+            let world =
+                crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+            let system = world.system();
+            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let initial = budget.initial_states(&timed).unwrap().remove(0);
+            let caps = [2];
+            let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
+            let source = SourceContext::new(&timed, &caps, 1);
+            let point = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+            let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+            let choices =
+                physical_choices_at_point(&point, &templates, &timed, &mut budget).unwrap();
+            let posts = &choices[0].draws[0].posts;
+            if distinct {
+                assert!(posts.len() >= 2);
+                let keys = posts
+                    .iter()
+                    .map(|post| discrete_key(&timed, post.post(), &mut budget).unwrap())
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(
+                    keys.len(),
+                    1,
+                    "data post identity alone does not establish PM3"
+                );
+                let effects = posts
+                    .iter()
+                    .map(|post| post.reset(point.clocks()).values().to_vec())
+                    .collect::<BTreeSet<_>>();
+                assert!(
+                    effects.len() > 1,
+                    "actual physical effects differ at the same current point"
+                );
+            }
+            assert_eq!(
+                qualify_post_effects(&frame, Some(&point), &choices, &source, &mut budget).is_ok(),
+                !distinct
+            );
+        }
     }
 
     pub(in crate::probability_certificate) fn terminal_mass(

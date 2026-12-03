@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{ClockPlace, Schedule};
 use filament_exact::{Integer, Rational};
-use fsl_eval::simulation::model::TimedSystem;
+use fsl_eval::simulation::model::{TimedState, TimedSystem};
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
@@ -104,13 +104,60 @@ pub(super) fn conditioned_racers(
     caps: &[u64],
     budget: &mut Budget<'_>,
 ) -> Result<Vec<Racer>, Error> {
+    conditioned_racers_with(ready, timed, scale, caps, None, budget)
+}
+
+/// Condition on the entire original window at the actual Ready, before any
+/// other racer fires. A support point is not conditioned on the observed hop.
+pub(super) fn conditioned_racers_at_point(
+    ready: &Frame,
+    actual: &TimedState,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Racer>, Error> {
+    super::plans::authenticate_ready(ready, actual, source, budget)?;
+    conditioned_racers_with(
+        ready,
+        source.timed,
+        source.scale,
+        source.caps,
+        Some(actual),
+        budget,
+    )
+}
+
+fn conditioned_racers_with(
+    ready: &Frame,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    caps: &[u64],
+    actual: Option<&TimedState>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Racer>, Error> {
     if ready.commit.is_some() {
         return Err(unavailable());
     }
     if timed.system().input().probabilistic.delays().is_empty() {
         return Ok(Vec::new());
     }
-    let templates = physical_template_identities(ready, timed, budget)?;
+    let full_templates = match actual {
+        Some(_) => Some(super::physical_templates(ready, timed, budget)?),
+        None => None,
+    };
+    let templates = match &full_templates {
+        Some(templates) => {
+            let mut identities = budget.vector(templates.len())?;
+            for template in templates {
+                identities.push((
+                    super::SourceAction::fork_schedule(&template.schedule, budget)?,
+                    String::from_utf8(budget.copy_slice(template.identity.operation.as_bytes())?)
+                        .map_err(|_| unavailable())?,
+                ));
+            }
+            identities
+        }
+        None => physical_template_identities(ready, timed, budget)?,
+    };
     let mut racers = Vec::new();
     for (schedule, operation_name) in templates {
         budget.work(1)?;
@@ -152,15 +199,53 @@ pub(super) fn conditioned_racers(
                 .as_big()
                 .to_u64()
                 .ok_or_else(unavailable)?;
-            let Some(frame) = after_integral_delay(ready, timed, ticks, scale, caps, budget)?
-            else {
-                continue;
-            };
-            if !enabled_physical_identities(&frame, timed, scale, budget)?
-                .iter()
-                .any(|(candidate, _)| candidate == &schedule)
-            {
-                continue;
+            if let Some(actual) = actual {
+                let template = full_templates
+                    .as_ref()
+                    .and_then(|templates| {
+                        templates
+                            .iter()
+                            .find(|template| template.schedule == schedule)
+                    })
+                    .ok_or_else(unavailable)?;
+                let live_caps = ready
+                    .live_slots
+                    .iter()
+                    .map(|slot| caps.get(*slot).copied().ok_or_else(unavailable))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let (mut cell, ages) = LawCell::new(
+                    &ready.region,
+                    &ready.live_slots,
+                    &live_caps,
+                    caps.len(),
+                    1,
+                    budget,
+                )?;
+                cell.given(0, ticks, budget)?;
+                let source = super::SourceContext::new(timed, caps, scale);
+                let windows =
+                    super::plans::windows(&cell, &ages, 0, template, ready, &source, budget)?;
+                let mut legal = false;
+                for window in windows {
+                    if window.contains_ready(actual.clocks(), scale, budget)? {
+                        legal = true;
+                        break;
+                    }
+                }
+                if !legal {
+                    continue;
+                }
+            } else {
+                let Some(frame) = after_integral_delay(ready, timed, ticks, scale, caps, budget)?
+                else {
+                    continue;
+                };
+                if !enabled_physical_identities(&frame, timed, scale, budget)?
+                    .iter()
+                    .any(|(candidate, _)| candidate == &schedule)
+                {
+                    continue;
+                }
             }
             budget.retain(std::mem::size_of::<(u64, Rational)>())?;
             mass = crate::probability_certificate::document::arithmetic(
@@ -656,9 +741,7 @@ pub(super) fn tied(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let super::SourceContext {
-        timed, caps, scale, ..
-    } = *source;
+    let super::SourceContext { timed, caps, .. } = *source;
     let GeneralLongRunControl::Tied {
         fire, remaining, ..
     } = &current.control
@@ -669,28 +752,26 @@ pub(super) fn tied(
     let GeneralLongRunControl::Fire { tie, .. } = &original.control else {
         return Err(unavailable());
     };
-    if remaining
-        .iter()
-        .any(|schedule| tie.binary_search(schedule).is_err())
-    {
-        return Err(unavailable());
-    }
-    let mut choices = physical_choices(&current.frame, timed, scale, budget)?;
-    choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
-    if matches!(
+    let workload = matches!(
         claim.scheduler,
         fsl_semantics::check::ProbScheduler::Workload(_)
-    ) && !choices.is_empty()
-    {
+    );
+    let (choices, disabled) = remaining_choices(
+        &current.frame,
+        None,
+        tie,
+        remaining,
+        workload,
+        source,
+        budget,
+    )?;
+    if workload && !choices.is_empty() {
         return dispatch(graph, key, current, choices, claim, source, budget);
     }
     // A prior actual post may disable an original due identity. Retain the
     // original Tied state first, then consume each disabled identity through
     // neutral bookkeeping, without another actual position or P reading.
-    for schedule in remaining {
-        if choices.iter().any(|choice| &choice.schedule == schedule) {
-            continue;
-        }
+    for schedule in &disabled {
         budget.work(remaining.len())?;
         budget.retain(
             remaining
@@ -757,6 +838,50 @@ pub(super) fn tied(
     dispatch(graph, key, current, choices, claim, source, budget)
 }
 
+/// Original tied enabledness and neutral discharge, shared by graph and
+/// physical replay. A workload retains disabled identities while any original
+/// due identity is enabled, so a later post may re-enable them.
+pub(super) fn remaining_choices(
+    frame: &Frame,
+    actual: Option<&TimedState>,
+    original: &[Schedule],
+    remaining: &[Schedule],
+    workload: bool,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<(Vec<PhysicalChoice>, Vec<Schedule>), Error> {
+    if original.windows(2).any(|pair| pair[0] >= pair[1])
+        || remaining.windows(2).any(|pair| pair[0] >= pair[1])
+        || remaining
+            .iter()
+            .any(|schedule| original.binary_search(schedule).is_err())
+    {
+        return Err(unavailable());
+    }
+    let mut choices = match actual {
+        None => physical_choices(frame, source.timed, source.scale, budget)?,
+        Some(point) => {
+            if super::discrete_key(source.timed, &frame.state, budget)?
+                != super::discrete_key(source.timed, point.discrete(), budget)?
+            {
+                return Err(unavailable());
+            }
+            let templates = super::physical_templates(frame, source.timed, budget)?;
+            super::physical_choices_at_point(point, &templates, source.timed, budget)?
+        }
+    };
+    choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
+    let mut disabled = budget.vector(remaining.len())?;
+    if !workload || choices.is_empty() {
+        for schedule in remaining {
+            if !choices.iter().any(|choice| &choice.schedule == schedule) {
+                disabled.push(super::SourceAction::fork_schedule(schedule, budget)?);
+            }
+        }
+    }
+    Ok((choices, disabled))
+}
+
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
 pub(super) fn is_given(timed: &TimedSystem<'_, '_>, operation: &str) -> bool {
     timed
@@ -788,82 +913,290 @@ pub(super) fn ordered_tree(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
+    let alternatives = ordered_trees_with(
+        cell.fork(budget)?,
+        prefire,
+        None,
+        ages,
+        original,
+        Some(initial_choices),
+        source,
+        budget,
+    )?;
+    match alternatives.into_iter().next() {
+        Some(certified) => {
+            *cell = certified;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// Complete all positive draws at their actual points. Distinct causal post
+/// selections are existential alternatives, never independent law samples.
+pub(super) fn ordered_trees_at_point(
+    cell: LawCell,
+    frame: &Frame,
+    point: &TimedState,
+    ages: &[law_cell::Age],
+    original: &[Schedule],
+    choices: &[super::PhysicalChoice],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<LawCell>, Error> {
+    ordered_trees_with(
+        cell,
+        frame,
+        Some(point),
+        ages,
+        original,
+        Some(choices),
+        source,
+        budget,
+    )
+}
+
+type PendingTree = (
+    Frame,
+    Option<TimedState>,
+    Vec<law_cell::Age>,
+    Vec<Schedule>,
+    bool,
+);
+
+fn fork_pending(
+    pending: &[PendingTree],
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PendingTree>, Error> {
+    let mut result = budget.vector(pending.len())?;
+    for (frame, point, ages, remaining, initial) in pending {
+        let point = point
+            .as_ref()
+            .map(|point| fork_point(point, timed, budget))
+            .transpose()?;
+        let mut schedules = budget.vector(remaining.len())?;
+        for schedule in remaining {
+            schedules.push(super::SourceAction::fork_schedule(schedule, budget)?);
+        }
+        result.push((
+            frame.fork(timed, budget)?,
+            point,
+            LawCell::fork_ages(ages, budget)?,
+            schedules,
+            *initial,
+        ));
+    }
+    Ok(result)
+}
+
+fn fork_point(
+    point: &TimedState,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<TimedState, Error> {
+    let mut clocks = budget.vector(point.clocks().values().len())?;
+    for value in point.clocks().values() {
+        clocks.push(budget.rational_copy(timed, value)?);
+    }
+    Ok(TimedState::new(
+        budget.state_copy(timed, point.discrete())?,
+        fsl_eval::simulation::model::ClockValuation::new(clocks),
+    ))
+}
+
+fn ordered_trees_with(
+    cell: LawCell,
+    frame: &Frame,
+    actual: Option<&TimedState>,
+    before: &[law_cell::Age],
+    remaining: &[Schedule],
+    initial_choices: Option<&[super::PhysicalChoice]>,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<LawCell>, Error> {
     let super::SourceContext {
         timed, caps, scale, ..
     } = *source;
-    budget.retain(std::mem::size_of::<(
-        Frame,
-        Vec<law_cell::Age>,
-        Vec<Schedule>,
-    )>())?;
-    let mut pending = vec![(prefire.clone(), ages.to_vec(), original.to_vec())];
-    let mut initial_choices = Some(initial_choices);
-    while let Some((frame, before, remaining)) = pending.pop() {
+    let finite = actual.is_some();
+    let mut original = budget.vector(remaining.len())?;
+    for schedule in remaining {
+        original.push(super::SourceAction::fork_schedule(schedule, budget)?);
+    }
+    let mut pending = budget.vector(1)?;
+    pending.push((
+        frame.fork(timed, budget)?,
+        actual
+            .map(|point| fork_point(point, timed, budget))
+            .transpose()?,
+        LawCell::fork_ages(before, budget)?,
+        original,
+        true,
+    ));
+    let mut candidates = budget.vector(1)?;
+    candidates.push((cell, pending));
+    let mut complete = Vec::new();
+    while let Some((cell, mut pending)) = candidates.pop() {
+        let Some((frame, actual, before, remaining, initial)) = pending.pop() else {
+            budget.reserve_vector(&mut complete, 1)?;
+            complete.push(cell);
+            continue;
+        };
         budget.work(1)?;
-        let point = frame.physical(timed, scale, budget)?;
+        let representative;
+        let point = match actual.as_ref() {
+            Some(point) => point,
+            None => {
+                representative = frame.physical(timed, scale, budget)?;
+                &representative
+            }
+        };
         let pre_live = budget.live_places(timed, &frame.state)?;
         let rebuilt;
-        let choices = match initial_choices.take() {
+        let choices = match initial.then_some(initial_choices).flatten() {
             Some(choices) => choices,
             None => {
-                rebuilt = physical_choices(&frame, timed, scale, budget)?;
+                rebuilt = if finite {
+                    let templates = super::physical_templates(&frame, timed, budget)?;
+                    super::physical_choices_at_point(point, &templates, timed, budget)?
+                } else {
+                    physical_choices(&frame, timed, scale, budget)?
+                };
                 &rebuilt
             }
         };
-        // Identities disabled by a previous actual operation are discarded;
-        // no fresh identity or random Given race is introduced into the tie.
+        let mut branches = budget.vector(1)?;
+        branches.push((cell, pending));
+        // Preserve the original sibling-first constraints and LIFO traversal.
+        // All positive draws conjoin with one fixed proposal relation before
+        // any of their queued post continuations are expanded.
         for choice in choices
             .iter()
             .filter(|choice| remaining.binary_search(&choice.schedule).is_ok())
         {
-            let rest = remaining
-                .iter()
-                .filter(|schedule| *schedule != &choice.schedule)
-                .cloned()
-                .collect::<Vec<_>>();
+            let mut rest = budget.vector(remaining.len())?;
+            for schedule in &remaining {
+                if schedule != &choice.schedule {
+                    rest.push(super::SourceAction::fork_schedule(schedule, budget)?);
+                }
+            }
             if rest.len() >= remaining.len() {
                 return Err(unavailable());
             }
             for draw in &choice.draws {
-                if draw.posts.is_empty() {
-                    return Ok(false);
+                if draw.probability.is_zero() {
+                    continue;
                 }
+                if draw.posts.is_empty() {
+                    branches.clear();
+                    break;
+                }
+                let mut alternatives = Vec::new();
                 for post in &draw.posts {
-                    budget.work(1)?;
-                    let Some(part) = post
-                        .parts()
-                        .iter()
-                        .find(|part| part.iter().all(|atom| atom.holds(point.clocks())))
-                    else {
-                        return Ok(false);
-                    };
-                    if !cell.constraints(None, &before, part, scale, budget)? {
-                        return Ok(false);
+                    if finite {
+                        for (prior, pending) in &branches {
+                            for part in post
+                                .parts()
+                                .iter()
+                                .filter(|part| part.iter().all(|atom| atom.holds(point.clocks())))
+                            {
+                                budget.work(1)?;
+                                let mut branch = prior.fork(budget)?;
+                                if !branch.constraints(None, &before, part, scale, budget)? {
+                                    continue;
+                                }
+                                let after = law_cell::post_ages(
+                                    timed, &pre_live, &before, post, scale, budget,
+                                )?;
+                                let invariants = budget.invariants(timed, post.post())?;
+                                if !branch.constraints(None, &after, &invariants, scale, budget)? {
+                                    continue;
+                                }
+                                let mut candidate = budget.vector(1)?;
+                                candidate.push(budget.step_copy(timed, post)?);
+                                let mut posts = timed
+                                    .steps_over_candidates(candidate, point)
+                                    .map_err(super::reset_long_run::timed_stop)?;
+                                budget.work(0)?;
+                                let Some((_, reached)) = posts.pop() else {
+                                    continue;
+                                };
+                                let mut next_pending = fork_pending(pending, timed, budget)?;
+                                if !rest.is_empty() {
+                                    let mut next_frame = frame.fork(timed, budget)?;
+                                    next_frame.state =
+                                        budget.state_copy(timed, reached.discrete())?;
+                                    let mut next_rest = budget.vector(rest.len())?;
+                                    for schedule in &rest {
+                                        next_rest.push(super::SourceAction::fork_schedule(
+                                            schedule, budget,
+                                        )?);
+                                    }
+                                    budget.reserve_vector(&mut next_pending, 1)?;
+                                    next_pending.push((
+                                        next_frame,
+                                        Some(reached),
+                                        after,
+                                        next_rest,
+                                        false,
+                                    ));
+                                }
+                                budget.reserve_vector(&mut alternatives, 1)?;
+                                alternatives.push((branch, next_pending));
+                            }
+                        }
+                    } else {
+                        for (branch, pending) in &mut branches {
+                            budget.work(1)?;
+                            let Some(part) = post
+                                .parts()
+                                .iter()
+                                .find(|part| part.iter().all(|atom| atom.holds(point.clocks())))
+                            else {
+                                return Ok(Vec::new());
+                            };
+                            if !branch.constraints(None, &before, part, scale, budget)? {
+                                return Ok(Vec::new());
+                            }
+                            let after = law_cell::post_ages(
+                                timed, &pre_live, &before, post, scale, budget,
+                            )?;
+                            let invariants = budget.invariants(timed, post.post())?;
+                            if !branch.constraints(None, &after, &invariants, scale, budget)? {
+                                return Ok(Vec::new());
+                            }
+                            let after_frame = frame.post(timed, post, caps, scale, budget)?;
+                            if !after_frame.lawful_region(timed, scale, budget)? {
+                                return Ok(Vec::new());
+                            }
+                            if !rest.is_empty() {
+                                let mut next_rest = budget.vector(rest.len())?;
+                                for schedule in &rest {
+                                    next_rest.push(super::SourceAction::fork_schedule(
+                                        schedule, budget,
+                                    )?);
+                                }
+                                budget.reserve_vector(pending, 1)?;
+                                pending.push((after_frame, None, after, next_rest, false));
+                            }
+                        }
                     }
-                    let after =
-                        law_cell::post_ages(timed, &pre_live, &before, post, scale, budget)?;
-                    let invariants = budget.invariants(timed, post.post())?;
-                    if !cell.constraints(None, &after, &invariants, scale, budget)? {
-                        return Ok(false);
-                    }
-                    let after_frame = frame.post(timed, post, caps, scale, budget)?;
-                    if !after_frame.lawful_region(timed, scale, budget)? {
-                        return Ok(false);
-                    }
-                    if !rest.is_empty() {
-                        budget.retain(
-                            std::mem::size_of::<(Frame, Vec<law_cell::Age>, Vec<Schedule>)>()
-                                .saturating_add(
-                                    rest.iter()
-                                        .map(|schedule| schedule.as_bytes().len())
-                                        .sum::<usize>(),
-                                ),
-                        )?;
-                        pending.push((after_frame, after, rest.clone()));
-                    }
+                }
+                if finite {
+                    branches = alternatives;
+                }
+                if branches.is_empty() {
+                    break;
                 }
             }
+            if branches.is_empty() {
+                break;
+            }
+        }
+        for branch in branches.into_iter().rev() {
+            budget.reserve_vector(&mut candidates, 1)?;
+            candidates.push(branch);
         }
     }
-    Ok(true)
+    Ok(complete)
 }
