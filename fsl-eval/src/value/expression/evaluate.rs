@@ -61,7 +61,7 @@ use filament_exact::{
 use filament_exact::{
     compare_keys, form, form_grouped, retain_composite, ClockPlaceReference, CollectionValue,
     CompositeValue, FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value,
-    ValueType,
+    ValueArc, ValueType,
 };
 use filament_exact::{
     evaluate_boolean, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers,
@@ -2267,9 +2267,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// collection with no stored location (computed by a call), the
     /// collection the expression at `node` builds inside the claim
     /// (FSpec FR-207).
-    fn provenance_of(&self, collection: &Arc<CollectionValue>, node: N) -> Option<Provenance> {
+    fn provenance_of(&self, collection: &ValueArc<CollectionValue>, node: N) -> Option<Provenance> {
         let trail = self.trail.as_ref()?;
-        if let Some(provenance) = trail.provenance(&Value::Collection(Arc::clone(collection))) {
+        if let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(collection)))
+        {
             return Some(provenance.clone());
         }
         let occurrence = self
@@ -2500,7 +2501,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
-    fn pop_collection(&mut self) -> Result<Arc<CollectionValue>, Halt> {
+    fn pop_collection(&mut self) -> Result<ValueArc<CollectionValue>, Halt> {
         match self.pop()? {
             Value::Collection(collection) => Ok(collection),
             _ => Err(invariant("collection-value-expected")),
@@ -6327,7 +6328,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn note_element(
         &mut self,
         source: N,
-        domain: &Arc<CollectionValue>,
+        domain: &ValueArc<CollectionValue>,
         slot: Slot,
         position: usize,
     ) {
@@ -6350,7 +6351,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
         } else if Self::selected(source)
             && trail
-                .provenance(&Value::Collection(Arc::clone(domain)))
+                .provenance(&Value::Collection(ValueArc::clone(domain)))
                 .is_none()
         {
             // A collection read from an owner with no location has none.
@@ -6375,14 +6376,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// at that location's field of the same name (FSpec FR-207's field
     /// selection). A tuple position has no field spelling and is not
     /// located.
-    fn note_field(&mut self, composite: &Arc<CompositeValue>, index: usize, value: &Value) {
+    fn note_field(&mut self, composite: &ValueArc<CompositeValue>, index: usize, value: &Value) {
         if !locatable(value) || !self.on_claim_level() {
             return;
         }
         let Some(trail) = self.trail.as_mut() else {
             return;
         };
-        let Some(record) = trail.provenance(&Value::Composite(Arc::clone(composite))) else {
+        let Some(record) = trail.provenance(&Value::Composite(ValueArc::clone(composite))) else {
             return;
         };
         let Some(CompositeShape::Record(fields)) = self
@@ -6405,7 +6406,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-265: the payload of a present optional value with a stored
     /// location is stored at that location's option-value selection
     /// (FSpec FR-207).
-    fn note_unwrapped(&mut self, option: &Arc<OptionValue>, payload: &Value) {
+    fn note_unwrapped(&mut self, option: &ValueArc<OptionValue>, payload: &Value) {
         if !locatable(payload) || !self.on_claim_level() {
             return;
         }
@@ -6413,7 +6414,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return;
         };
         let Some(provenance) = trail
-            .provenance(&Value::Option(Arc::clone(option)))
+            .provenance(&Value::Option(ValueArc::clone(option)))
             .and_then(Provenance::option_value)
         else {
             return;
@@ -6424,7 +6425,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-265: a conversion of a collection with a recorded location keeps
     /// each element's stored position: `produced` lists the elements the
     /// conversion kept, in source order, and `value` is what it formed.
-    fn note_converted(&mut self, source: &Arc<CollectionValue>, produced: &[Value], value: &Value) {
+    fn note_converted(
+        &mut self,
+        source: &ValueArc<CollectionValue>,
+        produced: &[Value],
+        value: &Value,
+    ) {
         let Value::Collection(collection) = value else {
             return;
         };
@@ -6434,7 +6440,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(trail) = self.trail.as_mut() else {
             return;
         };
-        let Some(provenance) = trail.provenance(&Value::Collection(Arc::clone(source))) else {
+        let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(source))) else {
             return;
         };
         // Each kept element's position in the source, in source order.
@@ -6466,7 +6472,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// bound from the stored or built collection `source_value` is.
     fn note_computed(
         &mut self,
-        source_value: &Arc<CollectionValue>,
+        source_value: &ValueArc<CollectionValue>,
         source: N,
         sources: &[usize],
         results: &[Value],
@@ -6558,7 +6564,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             state.accumulator = Some(zero);
         }
-        let source = Arc::clone(&state.source);
+        let source = ValueArc::clone(&state.source);
         let keep = self.on_claim_level();
         let finished = state.finish(&spec, keep, self.meter).map_err(lift)?;
         if let (

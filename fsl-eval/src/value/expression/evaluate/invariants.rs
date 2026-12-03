@@ -107,7 +107,7 @@ fn body(
     )
 }
 
-fn collection(elements: Vec<Value>) -> Arc<CollectionValue> {
+fn collection(elements: Vec<Value>) -> ValueArc<CollectionValue> {
     let Value::Collection(value) = filament_exact::from_admitted(
         filament_exact::CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
         elements,
@@ -2032,7 +2032,7 @@ fn admitted_stack_values_bound_locals_and_branch_keep_the_uncharged_valid_prefix
     assert_eq!(extracted.normalized().scale(), 2);
     let source = collection(vec![Value::Boolean(true)]);
     machine.push_value(Value::Collection(source.clone()), false);
-    assert!(Arc::ptr_eq(
+    assert!(ValueArc::ptr_eq(
         &machine
             .pop_collection()
             .unwrap_or_else(|_| panic!("collection extraction")),
