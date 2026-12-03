@@ -4161,11 +4161,14 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         })
     }
 
+    #[implements("FR-259-AC-7")]
     fn state_key(
         &self,
         state: &S::State,
     ) -> Result<fsl_eval::simulation::StateKey, ModelCheckRefusal> {
-        Ok(self.system.state_key(state)?.1)
+        self.system
+            .encoded_state_key(state, self.request.limits.identity)
+            .map_err(ModelCheckRefusal::Encoding)
     }
 
     /// The finite-prefix counterexample to product state `at`: its
