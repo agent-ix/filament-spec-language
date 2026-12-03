@@ -412,9 +412,7 @@ pub(in crate::spine::native_result) fn decode_native(
             if let NativeRunReadError::MalformedMember { member, .. } = &error {
                 for (_, identity) in splice.identities {
                     if identity.path == *member {
-                        if let Err(error) = identity.decoded {
-                            return Err(error);
-                        }
+                        identity.decoded?;
                     }
                 }
             }
