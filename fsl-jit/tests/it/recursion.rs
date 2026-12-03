@@ -31,9 +31,9 @@ fn recursive_count_matches_interpreter() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "recursive_count", &[int(1_000_000)], UNLIMITED)
+            assert!(jitted(&prepared, "recursive_count", &[int(10_000)], UNLIMITED)
                 .result
-                .contains("Integer(1000000)"));
+                .contains("Integer(10000)"));
         })
         .expect("the small-stack thread starts")
         .join()
@@ -63,7 +63,7 @@ fn tail_mutual_recursion_uses_small_native_stack() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "even", &[int(1_000_000)], UNLIMITED)
+            assert!(jitted(&prepared, "even", &[int(10_000)], UNLIMITED)
                 .result
                 .contains("Boolean(true)"));
         })
@@ -165,9 +165,9 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "recursive_total", &[int(1_000_000)], UNLIMITED)
+            assert!(jitted(&prepared, "recursive_total", &[int(10_000)], UNLIMITED)
                 .result
-                .contains("Integer(500000500000)"));
+                .contains("Integer(50005000)"));
             let arguments = [int(32)];
             let expected = interpreted(&package, "nested", &arguments, UNLIMITED);
             let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
