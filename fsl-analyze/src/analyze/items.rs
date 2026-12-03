@@ -1646,7 +1646,8 @@ mod tests {
             | Refusal::UnsupportedConstruct(_)
             | Refusal::Incomplete(_)
             | Refusal::SpillStorage(_)
-            | Refusal::Allocation(_) => None,
+            | Refusal::Allocation(_)
+            | Refusal::Identity(_) => None,
         }
     }
 
