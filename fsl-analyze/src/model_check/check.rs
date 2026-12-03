@@ -5377,6 +5377,12 @@ where
                             )
                             .into(),
                         })?;
+                    if std::env::var_os("QSL4088_DEBUG_REPLAY").is_some() {
+                        eprintln!(
+                            "QSL-4088 atom depth={} transition={:?} binding={binding:?} reading={reading:?}",
+                            node.depth, node.parent
+                        );
+                    }
                     if self.spill_memory_ceiling_bytes.is_some() {
                         reading
                     } else {
