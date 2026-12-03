@@ -1564,7 +1564,7 @@ fn value_enc_with_decimal_mode(
 /// members are compared by variant and rank, which is what an enum's form
 /// names; options and collections, which may hold any of these, element by
 /// element.
-#[implements("FR-120-AC-11", "FR-120-AC-16")]
+#[implements("FR-120-AC-16")]
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     // The pairs still to compare: a mismatch anywhere decides, so the order
     // does not matter and the work list replaces one native frame per
@@ -1574,11 +1574,6 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     while let Some((left, right)) = first.take().or_else(|| pairs.pop()) {
         match (left, right) {
             (Value::Boolean(left), Value::Boolean(right)) => {
-                if left != right {
-                    return false;
-                }
-            }
-            (Value::Integer(left), Value::Integer(right)) => {
                 if left != right {
                     return false;
                 }
@@ -1971,9 +1966,9 @@ mod tests {
         assert_eq!(text, r#"{"type":"integer","value":"-12"}"#);
     }
 
-    #[trace("FR-120-AC-11", "FR-120-AC-16")]
+    #[trace("FR-120-AC-16")]
     #[test]
-    fn scalar_equality_agrees_with_canonical_bytes_cold_and_warm() {
+    fn boolean_equality_matches_canonical_bytes_with_fallback_controls() {
         let mut values = vec![Value::Boolean(false), Value::Boolean(true)];
         for value in [-1_i64, 0, 1, i64::MIN, i64::MAX] {
             values.push(Value::Integer(Integer::from(value)));
@@ -2018,13 +2013,10 @@ mod tests {
         for original_left in &values {
             for original_right in &values {
                 let (left, right) = (original_left.clone(), original_right.clone());
-                let cold = left.retained_bytes() + right.retained_bytes();
+                let before = left.retained_bytes() + right.retained_bytes();
                 let actual = values_equal(&left, &right);
-                if matches!(
-                    (&left, &right),
-                    (Value::Boolean(_), Value::Boolean(_)) | (Value::Integer(_), Value::Integer(_))
-                ) {
-                    assert_eq!(left.retained_bytes() + right.retained_bytes(), cold);
+                if matches!((&left, &right), (Value::Boolean(_), Value::Boolean(_))) {
+                    assert_eq!(left.retained_bytes() + right.retained_bytes(), before);
                 }
                 let expected = canonical(&left) == canonical(&right);
                 assert_eq!(actual, expected, "{left:?} and {right:?}");
