@@ -5065,10 +5065,19 @@ impl<'c> Builder<'_, '_, 'c> {
         if pending.is_none() && state.activation.is_none() {
             return Ok(key);
         }
+        self.with_key_budget(|budget| {
+            self.certificate_metadata_with_budget(key, state, binding, pending, budget)
+        })
+    }
+
+    /// Borrow the original key caller and retain its spent storage on failure.
+    fn with_key_budget<T>(
+        &self,
+        apply: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
+    ) -> Step<T> {
         if let Some(admission) = &self.caller_admission {
             let mut admission = admission.borrow_mut();
-            return self
-                .certificate_metadata_with_budget(key, state, binding, pending, &mut *admission)
+            return apply(&mut *admission)
                 .map_err(|error| Self::admission_error(admission.refusal(error)));
         }
         let mut meter = self.system.fresh_meter();
@@ -5083,8 +5092,7 @@ impl<'c> Builder<'_, '_, 'c> {
             self.max_working_bytes,
             self.cancel,
         );
-        let result = self
-            .certificate_metadata_with_budget(key, state, binding, pending, &mut admission)
+        let result = apply(&mut admission)
             .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
         working_bytes.set(used);
         result.map_err(Halt::from)
@@ -7727,20 +7735,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 )
                 .into());
             }
-            let identity_bytes = self
-                .system
-                .transition_key(
-                    &self
-                        .local(&state.model)?
-                        .actions
-                        .iter()
-                        .find(|candidate| candidate.identity == action.identity)
-                        .and_then(|candidate| candidate.draws.first())
-                        .and_then(|draw| draw.successors.first())
-                        .map(|(transition, _)| transition.clone())
-                        .ok_or_else(|| fault("pending-draw-has-a-transition"))?,
+            let identity_bytes = self.with_key_budget(|budget| {
+                self.system.pending_drawn_transition_key_bytes_with_budget(
+                    draw.transition,
+                    &draw.random,
+                    IdentityLimits::default(),
+                    budget,
+                    self.cancel,
                 )
-                .map_err(|_| fault("transition-key-encodes"))?;
+            })?;
             let successors = draw
                 .posts
                 .iter()
