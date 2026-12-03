@@ -1566,7 +1566,7 @@ fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
     let world = world_for(
         "O",
         &["q"],
-        "taskset O { task q sporadic 10 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }\n\
+        "taskset O { task q sporadic 2 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }\n\
          schedulable OFp on O under fixed_priority;\n",
     );
     let certificate = forged_deadline_miss_certificate(&world, "OFp");
