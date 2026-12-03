@@ -4751,10 +4751,9 @@ mod tests {
     fn native_item_allocation_keeps_the_original_expression_location_through_outcome() {
         use fsl_eval::simulation::model::ClauseOutcome;
 
-        let checked = crate::native_allocation_location_fixture::check_clock_refinement(
-            "function marker(): Boolean pure { true }",
-        )
-        .unwrap_or_else(|_| panic!("the authentic source fixture checks"));
+        let checked = crate::native_allocation_location_fixture::checked(
+            "function marker using v(): Boolean pure { true }",
+        );
         let graph = &checked.graph;
         let function = graph
             .function_by_identity(
