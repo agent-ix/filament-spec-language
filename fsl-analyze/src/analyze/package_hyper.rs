@@ -276,7 +276,7 @@ impl<'a> PackageHyperSubject<'a> {
             match settled {
                 Ok(record) => {
                     super::accounting::update(&mut accounting, |core| {
-                        super::accounting::hyper_parameters(core, &record)
+                        super::accounting::hyper_parameters(core, &record, source_clause.form())
                     });
                     match super::reference_output::hyper(
                         &record,

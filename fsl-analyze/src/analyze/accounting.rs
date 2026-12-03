@@ -83,6 +83,7 @@ fn capture(
 pub(crate) fn hyper_parameters(
     accounting: &mut ItemAccounting,
     hyper: &fsl_replay::HyperRecord,
+    form: Option<fsl_semantics::check::HyperForm>,
 ) -> Result<(), AccountingError> {
     let method = if hyper.method == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
@@ -91,6 +92,18 @@ pub(crate) fn hyper_parameters(
     };
     accounting.set_method(method, hyper.depth)?;
     for used in &hyper.limits {
+        match used.limit {
+            fsl_replay::ModelCheckLimit::MaxWitnessSet
+                if !matches!(
+                    form,
+                    Some(fsl_semantics::check::HyperForm::ForallExistsSafety)
+                ) =>
+            {
+                continue;
+            }
+            fsl_replay::ModelCheckLimit::MaxRelationTuples => continue,
+            _ => {}
+        }
         accounting.set_limit(used.limit.as_str(), used.value)?;
     }
     reached(accounting, hyper.limit_reached)
