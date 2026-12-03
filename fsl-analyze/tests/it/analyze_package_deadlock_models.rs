@@ -182,6 +182,7 @@ fn a_reachable_deadlock_over_one_of_two_models_refutes_as_the_source_route() {
 /// FR-124-AC-12: with no reachable deadlock the item is proved on both routes.
 #[trace("TC-519", "FR-124-AC-12")]
 #[trace("TC-2410", "FR-850-AC-2")]
+#[trace("FR-620-AC-17")]
 #[test]
 fn a_deadlock_free_model_of_two_proves_as_the_source_route() {
     let (source, package) = both_routes(
@@ -343,6 +344,29 @@ fn default_deadlock_items_follow_the_read_model_and_its_opt_out() {
         assert_eq!(source_claims, expected_claims, "{name}: {source_document}");
         assert_equal(&world.source, &package);
     }
+}
+
+/// An explicit or default model-subject deadlock item needs no function
+/// invocation on either the source or checked-package route.
+#[trace("FR-124-AC-12", "FR-620-AC-17")]
+#[test]
+fn a_default_model_deadlock_item_needs_no_function_invocation() {
+    let world = world_without_items(
+        "default-model-deadlock-without-function-invocation",
+        Vault::Secure,
+        Reads::One,
+        "temporal Saves using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.h >= 0) }",
+    );
+    let package = world.package_run();
+
+    assert_eq!(
+        label(&world.source.item(2)),
+        "proved",
+        "{}",
+        world.source.document()
+    );
+    assert_eq!(label(&package.item(2)), "proved", "{}", package.document());
+    assert_equal(&world.source, &package);
 }
 
 /// Several imported models do not prevent selected hyper claims from

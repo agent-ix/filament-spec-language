@@ -1828,7 +1828,7 @@ pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
         ) && matches!(
             item.form.as_ref(),
             Some(request::ItemForm::Temporal(form))
-                if matches!(
+                if form.protocol.is_some() && matches!(
                     form.item_kind,
                     fsl_route::request::ItemKind::DeadlockFreedom
                         | fsl_route::request::ItemKind::TimeLockFreedom

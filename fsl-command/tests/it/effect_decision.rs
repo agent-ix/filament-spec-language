@@ -263,14 +263,19 @@ fn derived_global_conformance_requires_the_caller_invocation_before_running_item
             .case
             .json("missing-invocation.json", &fixture.request),
     );
-    assert_eq!(outcome.document["stage"], "request", "{}", outcome.document);
     assert_eq!(
-        outcome.document["code"], "invalid-request",
+        outcome.document["last_stage"],
+        Value::Null,
         "{}",
         outcome.document
     );
     assert_eq!(
-        outcome.document["diagnostics"][0]["code"], "invalid_request",
+        outcome.document["category"], "refusal",
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["diagnostics"][0]["code"], "invalid-request",
         "{}",
         outcome.document
     );
