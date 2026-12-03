@@ -4118,7 +4118,7 @@ fn equality_producer_emission_rows(
     )
 }
 
-#[implements("FR-940-AC-29")]
+#[implements("FR-940-AC-29", "NFR-141-AC-29")]
 fn equality_producer_emission_rows_excluding(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -4138,6 +4138,9 @@ fn equality_producer_emission_rows_excluding(
             .map(|(application, _)| application.clone())
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         return Err(EmitRefusal::MissingEqualityIdentityContext { application });
+    }
+    if producer_identities.is_empty() {
+        return Ok(Vec::new());
     }
     let expression_role = Role::new("expression");
     let mut occurrences_by_location: BTreeMap<(NodeKey, Location), Vec<(NodeKey, Origin)>> =
@@ -9168,7 +9171,8 @@ pub(crate) fn emitted_document_nodes(
     "FR-940-AC-29",
     "FR-531-AC-65",
     "FR-531-AC-67",
-    "FR-531-AC-68"
+    "FR-531-AC-68",
+    "NFR-141-AC-29"
 )]
 fn emit_package_nodes(
     package: &CheckedPackage,
@@ -9424,14 +9428,16 @@ fn emit_package_nodes(
     // FR-322: the sidecar is ordered by owner node id, then ordinal.
     step_rows
         .sort_by(|left, right| (&left.node_id, left.ordinal).cmp(&(&right.node_id, right.ordinal)));
-    let mut existing_node_ids: BTreeSet<CheckedNodeId> =
-        nodes.iter().map(|node| node.node_id.clone()).collect();
-    let mut clock_place_nodes: BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>> =
-        BTreeMap::new();
-    for node in &nodes {
-        clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
-    }
     if !graph.time_sources().is_empty() {
+        let mut existing_node_ids: BTreeSet<CheckedNodeId> =
+            nodes.iter().map(|node| node.node_id.clone()).collect();
+        let mut clock_place_nodes: BTreeMap<
+            CheckedNodeId,
+            Result<CheckedClockPlace, &'static str>,
+        > = BTreeMap::new();
+        for node in &nodes {
+            clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+        }
         let text_type = match literal_type(&nodes, "text") {
             Some(id) => id,
             None => node_id(
