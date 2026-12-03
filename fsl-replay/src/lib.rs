@@ -621,7 +621,8 @@ pub use product_action::{
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
-    read_assignment_counterexample, read_backend_provider_envelope, read_first_party_solver_basis,
+    read_assignment_counterexample, read_backend_provider_envelope,
+    read_backend_provider_envelope_with_diagnostics, read_first_party_solver_basis,
     read_plugin_assignments, read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
@@ -633,7 +634,6 @@ pub use proof_result::{
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
     ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
     SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
- read_backend_provider_envelope_with_diagnostics,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
     ValueCheckUnsupported, ValueFault, WeakAccessFailure,

@@ -278,8 +278,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         pending_groups.contains(&(
                             entry.message.node().to_owned(),
                             entry.message.path().clone(),
-                        ))
-                    {
+                        )),
+                    ) {
                         let payload =
                             encode(&value_enc(&entry.payload, self.model.typing()), identity)?;
                         let info = queued

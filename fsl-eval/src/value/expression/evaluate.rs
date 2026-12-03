@@ -1534,30 +1534,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
-    #[implements("FR-262-AC-14")]
-    fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
-        let mut funding = self
-            .native_funding
-            .take()
-            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
-        let result = match &mut funding {
-            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
-                integer,
-                (allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
-            ),
-            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
-                integer,
-                (*allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
-            ),
-        };
-        self.native_funding = Some(funding);
-        result
-    }
-
     /// Project an observed integer through the selected native allocator.
     /// Observation values are already admitted, but cloning a `LargeDigits`
     /// integer still owns a native allocation. Keep that copy at the actual
@@ -1852,6 +1828,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         outcome_into_stop(outcome).map_err(Into::into)
     }
 
+    #[implements("FR-262-AC-14")]
     fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
         let mut funding = self
             .native_funding
