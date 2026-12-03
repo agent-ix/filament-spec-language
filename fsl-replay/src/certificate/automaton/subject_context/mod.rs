@@ -9,6 +9,9 @@ mod instance;
 mod reading;
 mod safety;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) use bounded::Bounded;
 pub(crate) use buchi::BuchiKeys;
 pub(crate) use context::{clause, clause_from_source};
