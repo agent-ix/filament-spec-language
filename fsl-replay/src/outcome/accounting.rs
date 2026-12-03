@@ -571,7 +571,7 @@ impl<W> AccountingRecord<W> {
         let same_seed = previous.seed.len() == 64
             && seed
                 .iter()
-                .zip(previous.seed.as_bytes().chunks_exact(2))
+                .zip(previous.seed.as_bytes().as_chunks::<2>().0)
                 .all(|(byte, pair)| {
                     pair[0] == HEX[usize::from(byte >> 4)] && pair[1] == HEX[usize::from(byte & 15)]
                 });
