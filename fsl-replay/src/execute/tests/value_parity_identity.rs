@@ -545,6 +545,8 @@ fn tc_1252_the_target_refusal_precedes_the_profile_refusal() {
         wire.profile_selections = vec![filament_selection()];
         make_unrecompilable(&mut wire);
         wire.replay_target = target.into();
+        wire.invocation = None;
+        wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         assert_wrong_target(
             refusal_of(&report),
