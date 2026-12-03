@@ -877,6 +877,7 @@ fn scalar_limits(
 
 /// Preserve a capability refusal at the checked objective's authored source
 /// location; every other source-plan error retains its request refusal.
+#[implements("FR-262-AC-14", "FSpec-FR-806-AC-9")]
 fn source_failure(
     error: PlanSourceError,
     initial: &str,

@@ -2349,6 +2349,7 @@ impl Run<'_, '_, '_> {
     ///
     /// A result domain with more than [`RESULT_ORDER_LIMIT`] values cannot be
     /// ordered and stops the expansion.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
     fn result_order(
         &self,
         post_references: &[ObjectReference],
@@ -2678,6 +2679,7 @@ impl Run<'_, '_, '_> {
     /// Pair `candidate` with each result and keep it as a successor when some
     /// pair's effective postcondition is true, its effect naming the
     /// collections `written`.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
     fn complete(&self, context: CompletionContext<'_>) -> Result<(), ExpansionStop> {
         let CompletionContext {
             candidate: (candidate, written),

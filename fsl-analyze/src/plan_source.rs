@@ -193,6 +193,7 @@ impl<'a> SourcePlan<'a> {
         "FSpec-FR-808-AC-2",
         "FSpec-FR-808-AC-3"
     )]
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
