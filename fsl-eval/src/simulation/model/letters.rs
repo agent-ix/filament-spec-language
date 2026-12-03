@@ -507,6 +507,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.reference_bindings,
+                            self.system.model.type_environment(),
                             meter,
                             claim,
                             &mut budget,
@@ -525,6 +526,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.reference_bindings,
+                            self.system.model.type_environment(),
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
