@@ -205,7 +205,7 @@ fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
 }
 
 #[test]
-#[trace("FR-351-AC-2", "FR-351-AC-4")]
+#[trace("FR-351-AC-2", "FR-351-AC-4", "FR-352-AC-5")]
 fn coverage_report_scope_excludes_inapplicable_rows_and_deduplicates_selection() {
     let expected = json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}});
     let mut fixture = Fixture::new("runtime", "run", COUNTER, expected);
@@ -237,6 +237,187 @@ fn coverage_report_scope_excludes_inapplicable_rows_and_deduplicates_selection()
     assert!(monitor.outputs.is_empty());
     assert_eq!(report(&monitor)["scope"], json!(["CAP-MONITOR"]));
     assert_eq!(report(&monitor)["capabilities"][0]["outcome"], "uncovered");
+    let counts = report(&monitor)["capabilities"][0]["vector_counts"].clone();
+    assert_eq!(counts.as_object().unwrap().len(), 7);
+    for class in counts.as_object().unwrap().values() {
+        assert_eq!(class["selected"], 0);
+        assert_eq!(class["executed"], 0);
+        assert_eq!(class["unexecuted"], 0);
+        assert!(class["outcomes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|count| count == 0));
+    }
+}
+
+fn selected_class_counts(
+    selected: usize,
+    executed: usize,
+    unexecuted: usize,
+    outcomes: [usize; 5],
+) -> Value {
+    json!({
+        "selected": selected, "executed": executed, "unexecuted": unexecuted,
+        "outcomes": {"passed": outcomes[0], "failed": outcomes[1],
+            "unsupported": outcomes[2], "incomplete": outcomes[3], "tool-failure": outcomes[4]}
+    })
+}
+
+#[test]
+#[trace("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-2")]
+fn coverage_report_class_counts_keep_each_actual_settlement_and_authored_class() {
+    let expected = json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, expected);
+    fixture.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({}),
+    );
+    fixture.value["coverage"]["primary"][0]["applicability"]["consumer_types"] =
+        json!(["runtime", "language"]);
+    fs::write(fixture.corpus.join("inputs/zero.json"), br#"{"function":"digits","arguments":[{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}],"accounting":{"work_units":"0"}}"#).unwrap();
+    let unsupported_source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile t = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Watch using t over (r: Reading) clock \"events\" on origin { eventually holds(r.level = 2) }\n";
+    fs::write(
+        fixture.corpus.join("inputs/unsupported.native"),
+        unsupported_source,
+    )
+    .unwrap();
+    let mut passed = fixture.value["vectors"][0].clone();
+    passed["id"] = json!("positive-pass");
+    let mut failed = passed.clone();
+    failed["id"] = json!("positive-fail");
+    failed["expected"]["value"]["value"]["value"] = json!("99");
+    let mut incomplete = passed.clone();
+    incomplete["id"] = json!("positive-limit");
+    incomplete["input"]["files"][1]["path"] = json!("inputs/zero.json");
+    let mut refusal = passed.clone();
+    refusal["id"] = json!("refusal-pass");
+    refusal["class"] = json!("refusal");
+    refusal["subject"] = json!({"consumer_type":"language", "operation":"compile"});
+    refusal["applicability"]["consumer_types"] = json!(["language"]);
+    refusal["input"]["files"] = json!([{"kind":"source", "path":"inputs/unsupported.native"}]);
+    refusal["expected"] =
+        json!({"disposition":"refusal", "code":"unsupported_construct", "cause":"expression-form"});
+    let mut unsupported = refusal.clone();
+    unsupported["id"] = json!("refusal-unsupported");
+    unsupported["expected"] =
+        json!({"disposition":"refusal", "code":"ill_typed", "cause":"type-mismatch"});
+    let mut unreadable = passed.clone();
+    unreadable["id"] = json!("refusal-unreadable");
+    unreadable["class"] = json!("refusal");
+    unreadable["input"]["files"][0]["path"] = json!("inputs/absent.native");
+    fixture.value["vectors"] =
+        json!([passed, failed, incomplete, refusal, unsupported, unreadable]);
+    let execution = fixture.execute(&[]);
+    assert_eq!(execution.outcome.code, 1);
+    let actual = report(&execution);
+    let capability = &actual["capabilities"][0];
+    assert_eq!(capability["outcome"], "failed");
+    assert_eq!(
+        actual["coverage"],
+        json!({"passed":0, "in_scope":1, "percent":0.0})
+    );
+    let counts = &capability["vector_counts"];
+    assert_eq!(counts.as_object().unwrap().len(), 7);
+    assert_eq!(
+        counts["positive"],
+        selected_class_counts(3, 2, 1, [1, 1, 0, 1, 0])
+    );
+    assert_eq!(
+        counts["refusal"],
+        selected_class_counts(3, 2, 1, [1, 0, 1, 0, 1])
+    );
+    for class in [
+        "lower-boundary",
+        "upper-boundary",
+        "just-outside",
+        "incomplete",
+        "metamorphic",
+    ] {
+        assert_eq!(
+            counts[class],
+            selected_class_counts(0, 0, 0, [0; 5]),
+            "{class}"
+        );
+    }
+    let details = capability["vectors"].as_array().unwrap();
+    assert_eq!(
+        details
+            .iter()
+            .map(|row| (
+                row["id"].as_str().unwrap(),
+                row["outcome"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            ("positive-fail", "failed"),
+            ("positive-limit", "incomplete"),
+            ("refusal-unreadable", "tool-failure"),
+            ("refusal-unsupported", "unsupported")
+        ]
+    );
+    assert_eq!(details[3]["actual"]["code"], "unsupported_construct");
+    let text = fixture.execute(&["--text"]);
+    assert!(text.outcome.stdout.contains("class positive: selected=3 executed=2 unexecuted=1 passed=1 failed=1 unsupported=0 incomplete=1 tool-failure=0"), "{}", text.outcome.stdout);
+    assert!(text.outcome.stdout.contains("class refusal: selected=3 executed=2 unexecuted=1 passed=1 failed=0 unsupported=1 incomplete=0 tool-failure=1"));
+    fixture.value["results"] = json!([{"subject":{"consumer_type":"runtime", "operation":"run"}, "run_id":"planted", "vector_id":"positive-limit", "outcome":"passed", "artifacts":[]}]);
+    assert_eq!(
+        report(&fixture.execute(&[]))["capabilities"][0]["vector_counts"],
+        *counts
+    );
+}
+
+#[test]
+#[trace("FR-352-AC-6", "FR-350-AC-3")]
+fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_values() {
+    let refusal = json!({"disposition":"refusal", "code":"resource_exhausted", "cause":"insufficient-next-charge"});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, refusal);
+    fixture.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({"work_units":"0"}),
+    );
+    fixture.value["vectors"][0]["id"] = json!("expected-limit");
+    fixture.value["vectors"][0]["class"] = json!("lower-boundary");
+    let mut unexpected = fixture.value["vectors"][0].clone();
+    unexpected["id"] = json!("unexpected-limit");
+    unexpected["class"] = json!("positive");
+    unexpected["expected"] = json!({"disposition":"value", "value":{"kind":"completed", "value":{"type":"integer", "value":"12"}}});
+    let mut missing = unexpected.clone();
+    missing["id"] = json!("unreadable-boundary");
+    missing["class"] = json!("upper-boundary");
+    missing["input"]["files"][0]["path"] = json!("inputs/absent.native");
+    fixture.value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .extend([unexpected, missing]);
+    let actual = report(&fixture.execute(&[]));
+    let counts = &actual["capabilities"][0]["vector_counts"];
+    assert_eq!(
+        counts["lower-boundary"],
+        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0])
+    );
+    assert_eq!(
+        counts["positive"],
+        selected_class_counts(1, 0, 1, [0, 0, 0, 1, 0])
+    );
+    assert_eq!(
+        counts["upper-boundary"],
+        selected_class_counts(1, 0, 1, [0, 0, 0, 0, 1])
+    );
+    assert_eq!(counts["refusal"], selected_class_counts(0, 0, 0, [0; 5]));
+    for class in counts.as_object().unwrap().values() {
+        let sum: u64 = class["outcomes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|value| value.as_u64().unwrap())
+            .sum();
+        assert_eq!(class["selected"], sum);
+        assert_eq!(
+            sum,
+            class["executed"].as_u64().unwrap() + class["unexecuted"].as_u64().unwrap()
+        );
+    }
 }
 
 #[test]
