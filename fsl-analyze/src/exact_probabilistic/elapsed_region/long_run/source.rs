@@ -415,20 +415,22 @@ impl From<fsl_eval::simulation::ExpansionStop> for Error {
 enum LawUse {
     Current,
     WindowInventory,
+    Potential,
 }
 
-struct Law {
+struct Law<E = ()> {
     identity: fsl_eval::simulation::model::ScheduledIdentity,
     selected: ModelTransition,
     schedule: Schedule,
-    draws: Vec<Draw>,
+    draws: Vec<Draw<E>>,
 }
 
-struct Draw {
+struct Draw<E = ()> {
     transition: ModelTransition,
     random: Vec<Value>,
     probability: Rational,
     posts: Vec<Position>,
+    effect: E,
 }
 
 struct Builder<'b, 's, 'm, 'a, K> {
@@ -1178,7 +1180,73 @@ where
         phase: Option<ActivationPhase>,
         use_: LawUse,
     ) -> Result<Vec<Law>, Error> {
-        use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
+        self.with_law_steps(model, geometry, |builder, physical, steps, actions| {
+            builder.collect_laws_with_steps(
+                physical,
+                geometry,
+                phase,
+                use_,
+                steps,
+                actions,
+                |_, _, _| Ok(()),
+                |_, laws| Ok(laws),
+            )
+        })
+    }
+
+    /// Keep native physical effects inside their original query's lifetime.
+    fn potential_laws_in<R>(
+        &mut self,
+        model: &ModelSimState,
+        geometry: &Geometry,
+        phase: Option<ActivationPhase>,
+        consume: impl for<'steps> FnOnce(
+            &mut Self,
+            &TimedState,
+            Vec<
+                Law<(
+                    ModelTransition,
+                    Vec<&'steps fsl_eval::simulation::model::GuardedStep>,
+                )>,
+            >,
+        ) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        self.with_law_steps(model, geometry, |builder, physical, steps, actions| {
+            builder.collect_laws_with_steps(
+                physical,
+                geometry,
+                phase,
+                LawUse::Potential,
+                steps,
+                actions,
+                |builder, draw, classes| {
+                    let transition = builder
+                        .system
+                        .clone_transition_with_budget(
+                            &draw.transition,
+                            IdentityLimits::default(),
+                            &mut builder.admission,
+                            builder.cancel,
+                        )
+                        .map_err(|error| Error::Document(builder.admission.refusal(error)))?;
+                    Ok((transition, std::mem::take(classes)))
+                },
+                |builder, laws| consume(builder, physical, laws),
+            )
+        })
+    }
+
+    fn with_law_steps<R>(
+        &mut self,
+        model: &ModelSimState,
+        geometry: &Geometry,
+        consume: impl for<'steps> FnOnce(
+            &mut Self,
+            &TimedState,
+            &'steps [fsl_eval::simulation::model::GuardedStep],
+            Vec<fsl_eval::simulation::model::Action>,
+        ) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         self.work(1)?;
         let physical = self.representative_of(model, geometry)?;
         let expansion = self
@@ -1219,10 +1287,29 @@ where
             )
             .map_err(|error| Error::Document(self.admission.expansion_refusal(error)))?
             .map_err(|error| Error::Product(ProductRefusal::UndecidedSuccessor(Box::new(error))))?;
+        consume(self, &physical, &expansion.steps, actions)
+    }
+
+    fn collect_laws_with_steps<'steps, E, R>(
+        &mut self,
+        physical: &TimedState,
+        geometry: &Geometry,
+        phase: Option<ActivationPhase>,
+        use_: LawUse,
+        steps: &'steps [fsl_eval::simulation::model::GuardedStep],
+        actions: Vec<fsl_eval::simulation::model::Action>,
+        mut finish_effect: impl FnMut(
+            &mut Self,
+            &fsl_eval::simulation::model::Draw,
+            &mut Vec<&'steps fsl_eval::simulation::model::GuardedStep>,
+        ) -> Result<E, Error>,
+        consume: impl FnOnce(&mut Self, Vec<Law<E>>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         let mut laws = Vec::new();
         for action in actions {
             let mut selected = BTreeSet::new();
-            for step in &expansion.steps {
+            for step in steps {
                 self.work(1)?;
                 if !action.draws.iter().any(|draw| {
                     draw.probability > zero() && data_prefix(step.transition(), &draw.transition)
@@ -1260,16 +1347,12 @@ where
                     let full = selected_draw(self.system, &draw.transition, &selected)?;
                     let mut posts = Vec::new();
                     let mut distinct = BTreeSet::new();
-                    self.reserve(expansion.steps.len().saturating_mul(std::mem::size_of::<
+                    self.reserve(steps.len().saturating_mul(std::mem::size_of::<
                         &fsl_eval::simulation::model::GuardedStep,
                     >()))?;
                     let mut physical_classes: Vec<&fsl_eval::simulation::model::GuardedStep> =
-                        Vec::with_capacity(expansion.steps.len());
-                    for step in expansion
-                        .steps
-                        .iter()
-                        .filter(|step| step.transition() == &full)
-                    {
+                        Vec::with_capacity(steps.len());
+                    for step in steps.iter().filter(|step| step.transition() == &full) {
                         self.work(1)?;
                         if !step.parts().iter().any(|part| {
                             part.iter()
@@ -1299,20 +1382,12 @@ where
                         if self.timed.broken_invariant(&post)?.is_some() {
                             continue;
                         }
-                        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
-                            let mut equivalent = false;
-                            for first in &physical_classes {
-                                match self.workload_same_post(geometry, first, step)? {
-                                    Some(true) => { equivalent = true; break; }
-                                    Some(false) => {},
-                                    None => return Err(Error::Kernel(
-                                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
-                                    )),
-                                }
-                            }
-                            if !equivalent {
-                                physical_classes.push(step);
-                            }
+                        if matches!(use_, LawUse::Potential) {
+                            physical_classes.push(step);
+                        } else if matches!(self.claim.scheduler, ProbScheduler::Workload(_))
+                            && self.physical_class_is_distinct(geometry, &physical_classes, step)?
+                        {
+                            physical_classes.push(step);
                         }
                         // This is a possible post in an original law/window,
                         // not yet an actual position. A losing race's post
@@ -1349,90 +1424,22 @@ where
                         && matches!(self.claim.scheduler, ProbScheduler::Workload(_))
                         && physical_classes.len() > 1
                     {
-                        let raw = self
-                            .system
-                            .state_key_bytes_with_budget(
-                                physical.discrete(),
-                                IdentityLimits::default(),
-                                &mut self.admission,
-                                self.cancel,
-                            )
-                            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                        self.reserve(
-                            physical_classes.len().saturating_mul(std::mem::size_of::<
-                                fsl_eval::simulation::StateKey,
-                            >()),
+                        self.refuse_law_posts(
+                            physical,
+                            &action.identity,
+                            &draw.transition,
+                            &draw.random,
+                            Some(&physical_classes),
                         )?;
-                        let mut examples = Vec::with_capacity(physical_classes.len());
-                        for step in &physical_classes {
-                            let bytes = self
-                                .system
-                                .state_key_bytes_with_budget(
-                                    step.post(),
-                                    IdentityLimits::default(),
-                                    &mut self.admission,
-                                    self.cancel,
-                                )
-                                .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                            self.work(
-                                u64::try_from(
-                                    examples
-                                        .iter()
-                                        .map(|key: &fsl_eval::simulation::StateKey| {
-                                            key.as_bytes().len().saturating_add(bytes.len())
-                                        })
-                                        .sum::<usize>()
-                                        .saturating_mul(2)
-                                        .saturating_add(examples.len()),
-                                )
-                                .unwrap_or(u64::MAX),
-                            )?;
-                            self.reserve(
-                                bytes.len().saturating_add(2 * std::mem::size_of::<usize>()),
-                            )?;
-                            self.work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
-                            let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
-                            if examples.contains(&key) {
-                                // This diagnostic owner carries model-state examples.
-                                // Clock-only ambiguity needs its original timed-key receipt.
-                                return Err(Error::Kernel(crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage));
-                            }
-                            let at = examples
-                                .iter()
-                                .position(|known| known > &key)
-                                .unwrap_or(examples.len());
-                            examples.insert(at, key);
-                        }
-                        examples.truncate(2);
-                        return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
-                            fsl_eval::simulation::model::NotMarkov {
-                                state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
-                                transition: self.identity(&action.identity)?,
-                                drawn_transition: self
-                                    .system
-                                    .clone_transition_with_budget(
-                                        &draw.transition,
-                                        IdentityLimits::default(),
-                                        &mut self.admission,
-                                        self.cancel,
-                                    )
-                                    .map_err(|error| {
-                                        Error::Document(self.admission.refusal(error))
-                                    })?,
-                                random: self.copied_values(&draw.random)?,
-                                post_states: u64::try_from(physical_classes.len())
-                                    .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-                                post_state_examples: examples,
-                            },
-                        ))));
                     }
                     any_post |= !posts.is_empty();
-                    self.reserve(std::mem::size_of::<Draw>())?;
+                    self.reserve(std::mem::size_of::<Draw<E>>())?;
                     draws.push(Draw {
                         transition: full,
                         random: self.copied_values(&draw.random)?,
                         probability: self.copied_probability(&draw.probability)?,
                         posts,
+                        effect: finish_effect(self, draw, &mut physical_classes)?,
                     });
                 }
                 if !any_post {
@@ -1440,39 +1447,16 @@ where
                 }
                 if matches!(use_, LawUse::Current) {
                     if let Some(blocked) = draws.iter().find(|draw| draw.posts.is_empty()) {
-                        let raw = self
-                            .system
-                            .state_key_bytes_with_budget(
-                                physical.discrete(),
-                                IdentityLimits::default(),
-                                &mut self.admission,
-                                self.cancel,
-                            )
-                            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                        let state = fsl_eval::simulation::StateKey::from_canonical_bytes(raw);
-                        return Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
-                            fsl_eval::simulation::model::NotMarkov {
-                                state,
-                                transition: self.identity(&action.identity)?,
-                                drawn_transition: self
-                                    .system
-                                    .clone_transition_with_budget(
-                                        &blocked.transition,
-                                        IdentityLimits::default(),
-                                        &mut self.admission,
-                                        self.cancel,
-                                    )
-                                    .map_err(|error| {
-                                        Error::Document(self.admission.refusal(error))
-                                    })?,
-                                random: self.copied_values(&blocked.random)?,
-                                post_states: 0,
-                                post_state_examples: Vec::new(),
-                            },
-                        ))));
+                        self.refuse_law_posts(
+                            physical,
+                            &action.identity,
+                            &blocked.transition,
+                            &blocked.random,
+                            None,
+                        )?;
                     }
                 }
-                self.reserve(std::mem::size_of::<Law>() + selected.retained_bytes())?;
+                self.reserve(std::mem::size_of::<Law<E>>() + selected.retained_bytes())?;
                 laws.push(Law {
                     identity: self.identity(&action.identity)?,
                     selected,
@@ -1481,7 +1465,166 @@ where
                 });
             }
         }
-        Ok(laws)
+        consume(self, laws)
+    }
+
+    fn physical_class_is_distinct(
+        &mut self,
+        geometry: &Geometry,
+        classes: &[&fsl_eval::simulation::model::GuardedStep],
+        step: &fsl_eval::simulation::model::GuardedStep,
+    ) -> Result<bool, Error> {
+        for first in classes {
+            match self.workload_same_post(geometry, first, step)? {
+                Some(true) => return Ok(false),
+                Some(false) => {}
+                None => {
+                    return Err(Error::Kernel(
+                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
+                    ))
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Enforce Current only for this selected law, retaining every positive draw.
+    fn validate_current_law(
+        &mut self,
+        physical: &TimedState,
+        geometry: &Geometry,
+        law: &mut Law<(
+            ModelTransition,
+            Vec<&fsl_eval::simulation::model::GuardedStep>,
+        )>,
+    ) -> Result<(), Error> {
+        self.work(1)?;
+        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+            for draw in &mut law.draws {
+                let classes = &mut draw.effect.1;
+                let mut retained = 0;
+                for at in 0..classes.len() {
+                    self.work(1)?;
+                    let step = classes[at];
+                    if self.physical_class_is_distinct(geometry, &classes[..retained], step)? {
+                        classes[retained] = step;
+                        retained += 1;
+                    }
+                }
+                classes.truncate(retained);
+                if classes.len() > 1 {
+                    self.refuse_law_posts(
+                        physical,
+                        &law.identity,
+                        &draw.effect.0,
+                        &draw.random,
+                        Some(classes),
+                    )?;
+                }
+            }
+        }
+        if let Some(blocked) = law.draws.iter().find(|draw| draw.posts.is_empty()) {
+            self.refuse_law_posts(
+                physical,
+                &law.identity,
+                &blocked.transition,
+                &blocked.random,
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn refuse_law_posts(
+        &mut self,
+        physical: &TimedState,
+        identity: &fsl_eval::simulation::model::ScheduledIdentity,
+        transition: &ModelTransition,
+        random: &[Value],
+        classes: Option<&[&fsl_eval::simulation::model::GuardedStep]>,
+    ) -> Result<(), Error> {
+        let raw = self
+            .system
+            .state_key_bytes_with_budget(
+                physical.discrete(),
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+        let examples = if let Some(classes) = classes {
+            self.reserve(
+                classes
+                    .len()
+                    .saturating_mul(std::mem::size_of::<fsl_eval::simulation::StateKey>()),
+            )?;
+            let mut examples = Vec::with_capacity(classes.len());
+            for step in classes {
+                let bytes = self
+                    .system
+                    .state_key_bytes_with_budget(
+                        step.post(),
+                        IdentityLimits::default(),
+                        &mut self.admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+                self.work(
+                    u64::try_from(
+                        examples
+                            .iter()
+                            .map(|key: &fsl_eval::simulation::StateKey| {
+                                key.as_bytes().len().saturating_add(bytes.len())
+                            })
+                            .sum::<usize>()
+                            .saturating_mul(2)
+                            .saturating_add(examples.len()),
+                    )
+                    .unwrap_or(u64::MAX),
+                )?;
+                self.reserve(bytes.len().saturating_add(2 * std::mem::size_of::<usize>()))?;
+                self.work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
+                let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
+                if examples.contains(&key) {
+                    // This diagnostic owner carries model-state examples.
+                    // Clock-only ambiguity needs its original timed-key receipt.
+                    return Err(Error::Kernel(
+                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage,
+                    ));
+                }
+                let at = examples
+                    .iter()
+                    .position(|known| known > &key)
+                    .unwrap_or(examples.len());
+                examples.insert(at, key);
+            }
+            examples.truncate(2);
+            examples
+        } else {
+            Vec::new()
+        };
+        Err(Error::Product(ProductRefusal::NotMarkov(Box::new(
+            fsl_eval::simulation::model::NotMarkov {
+                state: fsl_eval::simulation::StateKey::from_canonical_bytes(raw),
+                transition: self.identity(identity)?,
+                drawn_transition: self
+                    .system
+                    .clone_transition_with_budget(
+                        transition,
+                        IdentityLimits::default(),
+                        &mut self.admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Error::Document(self.admission.refusal(error)))?,
+                random: self.copied_values(random)?,
+                post_states: match classes {
+                    Some(classes) => u64::try_from(classes.len())
+                        .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+                    None => 0,
+                },
+                post_state_examples: examples,
+            },
+        ))))
     }
 }
 
@@ -3092,6 +3235,616 @@ mod tests {
                     .all(|edge| edge.elapsed.is_zero()),
                 "committed tied resolution admits no physical waiting or redraw"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod potential_law_tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+    use ix_trace_rs::trace;
+
+    fn clock_world(multiple: bool) -> crate::timed_world::World {
+        let modified: &[&str] = if multiple {
+            &["x", "y", "phase", "late"]
+        } else {
+            &["x", "y", "phase"]
+        };
+        let mut document: serde_json::Value = serde_json::from_slice(
+            &crate::timed_world::document(&["x", "y"], &[("choose", modified)]),
+        )
+        .unwrap();
+        let mut clock = crate::timed_world::boolean_parameter("choose", "c");
+        clock["typeRef"] = serde_json::json!("ix://filament/native/Clock");
+        document["types"][1]["operations"][0]["params"] = serde_json::json!([
+            clock,
+            crate::timed_world::boolean_parameter("choose", "hit"),
+            crate::timed_world::boolean_parameter("choose", "which"),
+        ]);
+        let phase = if multiple {
+            "self.phase = 1"
+        } else {
+            "(if hit then self.phase = 1 else self.phase = 2)"
+        };
+        let body = format!(
+            "{}\n\
+            pre Choose using v on M::Call::choose {{ true }}\n\
+            post Chosen using v on M::Call::choose {{ {phase} and c = 0 ms }}\n\
+            time invariant Good when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+            time invariant Blocked when {{ self.phase = 2 }} {{ self.y <= 0 ms }}\n\
+            random M::Call::choose(hit) ~ {{ true: 1, false: 1 }};\n\
+            workload W on M {{ weight Call::choose = 1; }}\n\
+            probabilistic Q using inf on M under W on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        crate::timed_world::world(
+            &serde_json::to_vec(&document).unwrap(),
+            crate::timed_hand_models::PROFILES,
+            &body,
+        )
+    }
+
+    fn mixed_world() -> crate::timed_world::World {
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&crate::timed_world::document(
+                &["x"],
+                &[("a", &["phase"]), ("b", &["phase"]), ("c", &["late"])],
+            ))
+            .unwrap();
+        document["types"][1]["operations"][1]["params"] =
+            serde_json::json!([crate::timed_world::boolean_parameter("b", "hit")]);
+        let body = format!("{}\n\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+            pre B using v on M::Call::b {{ true }}\n\
+            post BPost using v on M::Call::b {{ if pre(self.late) then self.phase = 3 else (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3) }}\n\
+            pre C using v on M::Call::c {{ true }}\n\
+            post CPost using v on M::Call::c {{ self.late = true }}\n\
+            time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+            time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
+            random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
+            workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
+            workload Quiet on M {{ weight Call::a = 1; weight Call::b = 0; weight Call::c = 1; }}\n\
+            probabilistic Q using inf on M under W on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n", crate::timed_world::DENSE);
+        crate::timed_world::world(
+            &serde_json::to_vec(&document).unwrap(),
+            crate::timed_hand_models::PROFILES,
+            &body,
+        )
+    }
+
+    fn effect_world() -> crate::timed_world::World {
+        crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("reset", &["x"]), ("noop", &[])]),
+            crate::timed_hand_models::PROFILES,
+            &format!(
+                "{}\n\
+                pre Reset using v on M::Call::reset {{ true }}\n\
+                post ResetDone using v on M::Call::reset {{ self.x = 0 ms }}\n\
+                pre Noop using v on M::Call::noop {{ true }}\n\
+                post NoopDone using v on M::Call::noop {{ true }}\n\
+                time invariant Cap when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+                workload W on M {{ weight Call::reset = 1; weight Call::noop = 1; }}\n\
+                probabilistic Q using inf on M under W on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE
+            ),
+        )
+    }
+
+    fn not_markov(error: Error) -> Box<fsl_eval::simulation::model::NotMarkov> {
+        match error {
+            Error::Product(ProductRefusal::NotMarkov(cause)) => cause,
+            other => panic!("expected native NotMarkov, got {other:?}"),
+        }
+    }
+
+    fn exercise(case: u8) {
+        let world = match case {
+            3 => mixed_world(),
+            4 => effect_world(),
+            _ => clock_world(case == 2),
+        };
+        let cancel = Cancel::new();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let system =
+            ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+            panic!("long-run predicate");
+        };
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let limits = ProbabilityDocumentLimits::for_exact(
+            &crate::exact_probabilistic::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = work.meter().with_cancel(cancel.clone());
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &crate::exact_probabilistic::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .unwrap();
+        let keys = key::NativeKeys::new(
+            &timed,
+            &grid.caps,
+            grid.scale,
+            None,
+            None,
+            IdentityLimits::default(),
+            &mut admission,
+            &cancel,
+        )
+        .unwrap();
+        let initial = timed.initial().remove(0);
+        let ticks = if matches!(case, 1 | 2 | 3) { 1 } else { 0 };
+        let physical = timed
+            .delay(&initial, &Rational::from_integer(Integer::from(ticks)))
+            .unwrap()
+            .unwrap();
+        let places: Vec<_> = grid
+            .caps
+            .iter()
+            .map(|cap| {
+                if ticks >= *cap {
+                    fsl_replay::ClockPlace::Saturated
+                } else {
+                    fsl_replay::ClockPlace::Integer(ticks)
+                }
+            })
+            .collect();
+        let region =
+            super::super::super::super::super::region::Region::of(&grid.caps, &places).unwrap();
+        let geometry = Geometry {
+            live: (0..timed.places().len()).collect(),
+            corner: grid.caps.iter().map(|cap| ticks.min(cap - 1)).collect(),
+            region,
+        };
+        let source = Source {
+            product: ProbProduct {
+                states: Vec::new(),
+                kind: ProductKind::Mdp,
+                edges: Vec::new(),
+                initial: Vec::new(),
+                decided: Vec::new(),
+                labels: Vec::new(),
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            },
+            positions: Vec::new(),
+            enabled: Vec::new(),
+            observations: BTreeSet::new(),
+            dead: Vec::new(),
+            residual_choice: false,
+            physical_locks: Vec::new(),
+            continuation: None,
+        };
+        drop(admission);
+        let prefix = storage;
+        let bound = if case == 5 {
+            prefix
+        } else {
+            limits.storage_bytes
+        };
+        if case == 6 {
+            let remaining = limits.accounting.work_units - work.consumed_work();
+            work.meter()
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+                .unwrap();
+        }
+        if case == 7 {
+            cancel.cancel(CancelCause::Deadline);
+            cancel.cancel(CancelCause::Requested);
+        }
+        let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+        let mut builder = Builder {
+            system: &system,
+            timed: &timed,
+            predicate,
+            claim,
+            activation: None,
+            binding: None,
+            instance: None,
+            caps: &grid.caps,
+            scale: grid.scale,
+            limits,
+            cancel: &cancel,
+            admission,
+            key: |position: &Position, budget: &mut ProbabilityKeyAdmission<'_>| {
+                keys.key(&timed, position, budget, &cancel)
+            },
+            source,
+            known: BTreeMap::new(),
+            pending: VecDeque::new(),
+            windows: Vec::new(),
+        };
+        if (5..=7).contains(&case) {
+            let mut entered = false;
+            let potential = builder
+                .potential_laws_in(physical.discrete(), &geometry, None, |_, _, _| {
+                    entered = true;
+                    Ok(())
+                })
+                .unwrap_err();
+            assert!(
+                !entered,
+                "the scoped consumer never runs after query denial"
+            );
+            let current = builder
+                .laws_in(physical.discrete(), &geometry, None)
+                .err()
+                .expect("Current shares original stop");
+            let window = builder
+                .window_laws_in(physical.discrete(), &geometry, None)
+                .err()
+                .expect("WindowInventory shares original stop");
+            for error in [potential, current, window] {
+                match (case, error) {
+                    (
+                        5,
+                        Error::Document(ProbabilityDocumentError::Limit {
+                            limit: ProbabilityDocumentLimit::StorageBytes,
+                            bound,
+                            ..
+                        }),
+                    ) => assert_eq!(bound, prefix),
+                    (6, Error::Document(ProbabilityDocumentError::Accounting(error))) => {
+                        assert_eq!(error.limit_kind, LimitKind::WorkUnits)
+                    }
+                    (
+                        7,
+                        Error::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline)),
+                    ) => {}
+                    (_, error) => panic!("original first stop changed: {error:?}"),
+                }
+            }
+            drop(builder);
+            assert_eq!(storage, prefix);
+            if case == 6 {
+                assert_eq!(work.consumed_work(), limits.accounting.work_units);
+            }
+            return;
+        }
+        if case == 0 {
+            let current = builder
+                .laws_in(physical.discrete(), &geometry, None)
+                .unwrap();
+            let windows = builder
+                .window_laws_in(physical.discrete(), &geometry, None)
+                .unwrap();
+            assert_eq!(
+                current.len(),
+                4,
+                "two native Boolean identities times two Clock selectors"
+            );
+            let schedules: BTreeSet<_> = current
+                .iter()
+                .map(|law| law.schedule.as_bytes().to_vec())
+                .collect();
+            assert_eq!(
+                schedules.len(),
+                4,
+                "every full native Schedule remains distinct"
+            );
+            for law in &current {
+                assert_eq!(
+                    current
+                        .iter()
+                        .filter(|other| other.identity == law.identity)
+                        .count(),
+                    2,
+                    "each nonrandom Boolean identity retains both original Clock selectors"
+                );
+            }
+            builder
+                .potential_laws_in(
+                    physical.discrete(),
+                    &geometry,
+                    None,
+                    |builder, physical, mut laws| {
+                        assert_eq!(laws.len(), current.len());
+                        for ((law, old), window) in laws.iter_mut().zip(&current).zip(&windows) {
+                            assert_eq!(law.identity, old.identity);
+                            assert_eq!(law.selected, old.selected);
+                            assert_eq!(law.schedule, old.schedule);
+                            assert_eq!(law.schedule, window.schedule);
+                            assert_eq!(law.draws.len(), 2);
+                            for ((draw, old), window) in
+                                law.draws.iter().zip(&old.draws).zip(&window.draws)
+                            {
+                                assert_eq!(draw.transition, old.transition);
+                                assert_eq!(draw.probability, old.probability);
+                                assert_eq!(draw.probability, window.probability);
+                                assert!(fsl_eval::simulation::model::same_values(
+                                    &draw.random,
+                                    &old.random
+                                ));
+                                assert!(
+                                    draw.transition.arguments().len()
+                                        > draw.effect.0.arguments().len(),
+                                    "Clock selector is retained separately from kernel draw"
+                                );
+                                assert!(draw
+                                    .effect
+                                    .1
+                                    .iter()
+                                    .all(|step| step.transition() == &draw.transition));
+                                assert_eq!(draw.effect.1.len(), 1);
+                                assert_eq!(draw.posts.len(), old.posts.len());
+                                for (post, old) in draw.posts.iter().zip(&old.posts) {
+                                    assert_eq!(
+                                        (builder.key)(post, &mut builder.admission)?,
+                                        (builder.key)(old, &mut builder.admission)?
+                                    );
+                                }
+                            }
+                            builder.validate_current_law(physical, &geometry, law)?;
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        } else if matches!(case, 1 | 2) {
+            let old = not_markov(
+                builder
+                    .laws_in(physical.discrete(), &geometry, None)
+                    .err()
+                    .expect("original Current refuses"),
+            );
+            let selected = builder
+                .potential_laws_in(
+                    physical.discrete(),
+                    &geometry,
+                    None,
+                    |builder, physical, mut laws| {
+                        assert_eq!(laws.len(), 4);
+                        assert!(laws.iter().all(|law| law.draws.len() == 2));
+                        let law = if case == 1 {
+                            laws.iter_mut()
+                                .find(|law| law.draws.iter().any(|draw| draw.posts.is_empty()))
+                                .expect("native mixed selector")
+                        } else {
+                            &mut laws[0]
+                        };
+                        let draw = if case == 1 {
+                            law.draws.iter().find(|draw| draw.posts.is_empty()).unwrap()
+                        } else {
+                            &law.draws[0]
+                        };
+                        let expected = if case == 1 {
+                            &draw.transition
+                        } else {
+                            &draw.effect.0
+                        };
+                        assert_ne!(draw.transition, draw.effect.0);
+                        assert_eq!(
+                            &old.drawn_transition, expected,
+                            "zero/full vs multi/kernel stage identity is preserved"
+                        );
+                        let error = builder
+                            .validate_current_law(physical, &geometry, law)
+                            .err()
+                            .expect("selected whole law must refuse");
+                        Ok(not_markov(error))
+                    },
+                )
+                .unwrap();
+            assert_eq!(old, selected);
+            assert_eq!(selected.post_states, if case == 1 { 0 } else { 2 });
+        } else if case == 3 {
+            let original = builder
+                .laws_in(physical.discrete(), &geometry, None)
+                .unwrap();
+            let a = original
+                .iter()
+                .find(|law| law.identity.operation.contains("Call/a"))
+                .unwrap();
+            let after_a = &a.draws[0].posts[0];
+            let after_c = builder
+                .potential_laws_in(
+                    &after_a.model,
+                    &after_a.geometry,
+                    None,
+                    |builder, physical, mut laws| {
+                        assert_eq!(laws.len(), 2);
+                        let b = laws
+                            .iter()
+                            .find(|law| law.identity.operation.contains("Call/b"))
+                            .unwrap();
+                        assert_eq!(b.draws.len(), 2);
+                        assert!(b.draws.iter().any(|draw| draw.posts.is_empty()));
+                        assert!(b.draws.iter().any(|draw| !draw.posts.is_empty()));
+                        let workload = system.input().probabilistic.workload("Quiet").unwrap();
+                        let mut probabilities = vec![zero(); laws.len()];
+                        original_ready_probabilities(
+                            builder,
+                            &mut probabilities,
+                            |builder, index| {
+                                let law = &laws[index];
+                                assert!(original
+                                    .iter()
+                                    .any(|ready| ready.schedule == law.schedule));
+                                let count = original
+                                    .iter()
+                                    .filter(|ready| {
+                                        ready.identity.operation == law.identity.operation
+                                    })
+                                    .count();
+                                for (operation, value) in workload.operations() {
+                                    builder.work(1)?;
+                                    if builder
+                                        .system
+                                        .operation_text_with_budget(
+                                            operation.declaring(),
+                                            operation.name(),
+                                            IdentityLimits::default(),
+                                            &mut builder.admission,
+                                            builder.cancel,
+                                        )
+                                        .map_err(|error| {
+                                            Error::Document(builder.admission.refusal(error))
+                                        })?
+                                        == Some(law.identity.operation.as_str())
+                                    {
+                                        let value = builder
+                                            .system
+                                            .clone_rational_with_budget(
+                                                value,
+                                                IdentityLimits::default(),
+                                                &mut builder.admission,
+                                                builder.cancel,
+                                            )
+                                            .map_err(|error| {
+                                                Error::Document(builder.admission.refusal(error))
+                                            })?;
+                                        return Ok(Some((value, count)));
+                                    }
+                                }
+                                Err(ProbabilityDocumentError::ObjectiveMismatch.into())
+                            },
+                            |builder, count| {
+                                let count = Integer::from(
+                                    u64::try_from(count)
+                                        .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+                                );
+                                ModelKeyBudget::integer(&mut builder.admission, &count).map_err(
+                                    |_| {
+                                        Error::Document(
+                                            builder.admission.refusal(ModelKeyError::Denied),
+                                        )
+                                    },
+                                )?;
+                                Ok(Rational::from_integer(count))
+                            },
+                            |builder, op| builder.arithmetic(op),
+                        )?;
+                        let c = laws
+                            .iter()
+                            .position(|law| law.identity.operation.contains("Call/c"))
+                            .unwrap();
+                        for (index, mass) in probabilities.iter().enumerate() {
+                            assert_eq!(mass, &if index == c { one() } else { zero() });
+                        }
+                        builder.validate_current_law(physical, &after_a.geometry, &mut laws[c])?;
+                        Ok(laws[c].draws[0].posts.remove(0))
+                    },
+                )
+                .unwrap();
+            builder
+                .potential_laws_in(&after_c.model, &after_c.geometry, None, |_, _, laws| {
+                    assert!(
+                        !laws
+                            .iter()
+                            .any(|law| law.identity.operation.contains("Call/b")),
+                        "C's real post makes every B draw infeasible"
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        } else if case == 4 {
+            for ticks in 0..=2 {
+                let region = super::super::super::super::super::region::Region::of(
+                    &grid.caps,
+                    &[if ticks >= grid.caps[0] {
+                        fsl_replay::ClockPlace::Saturated
+                    } else {
+                        fsl_replay::ClockPlace::Integer(ticks)
+                    }],
+                )
+                .unwrap();
+                let reached = Geometry {
+                    live: vec![0],
+                    corner: vec![ticks.min(grid.caps[0] - 1)],
+                    region,
+                };
+                builder.potential_laws_in(initial.discrete(), &reached, None, |builder, _, laws| {
+                    let reset = laws.iter().find(|law| law.identity.operation.contains("Call/reset")).unwrap().draws[0].effect.1[0];
+                    let noop = laws.iter().find(|law| law.identity.operation.contains("Call/noop")).unwrap().draws[0].effect.1[0];
+                    let comparison = builder.physical_class_is_distinct(&reached, &[reset], noop);
+                    match ticks {
+                        0 => assert!(!comparison.unwrap(), "same native model and physical clock value"),
+                        1 => assert!(comparison.unwrap(), "same model but reset0 differs from carried1"),
+                        2 => assert!(matches!(comparison, Err(Error::Kernel(crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage))), "saturation never invents clock equality"),
+                        _ => unreachable!(),
+                    }
+                    Ok(())
+                }).unwrap();
+            }
+        }
+        if case == 8 {
+            builder
+                .potential_laws_in(
+                    physical.discrete(),
+                    &geometry,
+                    None,
+                    |builder, physical, mut laws| {
+                        assert!(!laws.is_empty());
+                        let spent = work.consumed_work();
+                        cancel.cancel(CancelCause::Deadline);
+                        cancel.cancel(CancelCause::Requested);
+                        assert!(matches!(
+                            builder.validate_current_law(physical, &geometry, &mut laws[0]),
+                            Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                                CancelCause::Deadline
+                            )))
+                        ));
+                        assert_eq!(work.consumed_work(), spent);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+        assert!(
+            builder.source.observations.is_empty(),
+            "hypothetical law posts never read P"
+        );
+        assert!(builder.source.product.edges.is_empty());
+        assert!(builder.source.positions.is_empty());
+    }
+
+    #[trace("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-43", "FR-204-AC-45")]
+    #[test]
+    fn potential_native_laws_preserve_ordinary_rows_and_full_clock_selectors() {
+        exercise(0);
+    }
+
+    #[trace("FR-187-AC-3", "FR-196-AC-25", "FR-204-AC-43")]
+    #[test]
+    fn potential_native_selected_zero_and_multiple_keep_original_stage_diagnostics() {
+        exercise(1);
+        exercise(2);
+    }
+
+    #[trace("FR-187-AC-3", "FR-204-AC-20")]
+    #[test]
+    fn potential_native_weights_precede_selected_pm3_and_real_disabling_post() {
+        exercise(3);
+    }
+
+    #[trace("FR-187-AC-3", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn potential_native_effect_comparator_retains_clock_and_unknown_distinctions() {
+        exercise(4);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn potential_native_query_preserves_original_spent_prefix_and_first_stop() {
+        for case in 5..=8 {
+            exercise(case);
         }
     }
 }
