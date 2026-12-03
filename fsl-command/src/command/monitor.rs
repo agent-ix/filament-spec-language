@@ -187,6 +187,7 @@ fn event(
 }
 
 /// FR-644: a settlement as its closed JSON object, counts as decimal strings.
+#[implements("FR-644-AC-6")]
 fn settlement_value(settlement: &Settlement) -> Value {
     let mut members = serde_json::Map::new();
     members.insert("step".to_owned(), json!(settlement.step.to_string()));
@@ -198,7 +199,10 @@ fn settlement_value(settlement: &Settlement) -> Value {
         members.insert("basis".to_owned(), json!(reading.basis.as_str()));
         members.insert("horizon".to_owned(), json!(reading.horizon.to_string()));
         if let Some(through) = reading.through {
-            members.insert("through".to_owned(), json!(MonitorStamp::Exact(through).to_string()));
+            members.insert(
+                "through".to_owned(),
+                json!(MonitorStamp::Exact(through).to_string()),
+            );
         }
         members.insert(
             "position".to_owned(),
@@ -474,14 +478,19 @@ fn read_record(
         };
         let stamp = match members.get("stamp") {
             None => None,
-            Some(stamp) if kind == MonitorTraceKind::Timed => Some(MonitorStamp::timed(
-                stamp.as_str().ok_or_else(|| refuse("stamp", "is a canonical exact rational string"))?
-            ).map_err(|error| refuse("stamp", &error.to_string()))?),
-            Some(stamp) => Some(MonitorStamp::Tick(
-                stamp
-                    .as_u64()
-                    .ok_or_else(|| refuse("stamp", "is a non-negative integer tick"))?,
-            )),
+            Some(stamp) if kind == MonitorTraceKind::Timed => Some(
+                MonitorStamp::timed(
+                    stamp
+                        .as_str()
+                        .ok_or_else(|| refuse("stamp", "is a canonical exact rational string"))?,
+                )
+                .map_err(|error| refuse("stamp", &error.to_string()))?,
+            ),
+            Some(stamp) => {
+                Some(MonitorStamp::Tick(stamp.as_u64().ok_or_else(|| {
+                    refuse("stamp", "is a non-negative integer tick")
+                })?))
+            }
         };
         let order_key = match members.get("order_key") {
             None => None,
@@ -539,9 +548,12 @@ fn read_record(
         if kind != MonitorTraceKind::Timed {
             return Err(refuse("through", "is only allowed on the timed kind"));
         }
-        let stamp = MonitorStamp::timed(through.as_str()
-            .ok_or_else(|| refuse("through", "is a canonical exact rational string"))?)
-            .map_err(|error| refuse("through", &error.to_string()))?;
+        let stamp = MonitorStamp::timed(
+            through
+                .as_str()
+                .ok_or_else(|| refuse("through", "is a canonical exact rational string"))?,
+        )
+        .map_err(|error| refuse("through", &error.to_string()))?;
         if let MonitorStamp::Exact(through) = stamp {
             return Ok(Record::Through(through));
         }
@@ -623,6 +635,7 @@ struct Inputs {
     routed: Option<super::analyze::RoutedItems>,
 }
 
+#[implements("FR-644-AC-6")]
 fn read_inputs(
     intake: &mut super::Intake<'_>,
     mut request: wire::MonitorRequest,

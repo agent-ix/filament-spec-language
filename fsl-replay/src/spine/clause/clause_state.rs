@@ -487,6 +487,7 @@ impl<'a> ClauseState<'a> {
     /// # Errors
     ///
     /// A fault for a clause the package does not declare.
+    #[implements("FR-643-AC-10")]
     pub fn open(
         package: &'a fsl_package::CheckedPackage,
         clause: &'a TemporalClauseNode,
@@ -1242,6 +1243,7 @@ impl<'a> ClauseState<'a> {
     /// (`shape` lists no position), kept in `cell` between runs so a run
     /// lists only the positions added since the last one. A carried listing
     /// that is not a prefix of the positions seen is listed again.
+    #[implements("FR-643-AC-10")]
     fn carried_trace<'c>(
         &self,
         cell: &'c RefCell<Option<TraceInput>>,
@@ -1329,12 +1331,14 @@ impl<'a> ClauseState<'a> {
                     ));
                 }
                 TraceInput::Timed { prefix, .. } => {
-                    *prefix = positions.iter().zip(&self.timed_stamps).map(|(position, stamp)| {
-                        super::temporal::TimedObservation {
+                    *prefix = positions
+                        .iter()
+                        .zip(&self.timed_stamps)
+                        .map(|(position, stamp)| super::temporal::TimedObservation {
                             document: position.reference.clone(),
                             stamp: timed_value(*stamp),
-                        }
-                    }).collect();
+                        })
+                        .collect();
                 }
                 TraceInput::Lasso { .. } | TraceInput::Model { .. } => {}
             }
@@ -1355,6 +1359,7 @@ impl<'a> ClauseState<'a> {
     }
 
     /// The trace under `assertion`, listing no position.
+    #[implements("FR-643-AC-10")]
     fn trace_shape(&self, assertion: ProgressAssertion) -> TraceInput {
         let refs = Vec::new;
         match (self.open.kind, self.open.binding.as_ref()) {
@@ -1826,6 +1831,7 @@ impl<'a> ClauseState<'a> {
     }
 
     /// The definite verdict of the clause's profile over the positions seen.
+    #[implements("FR-643-AC-10")]
     fn decided(
         &self,
         report: &Arc<ClauseRunReport>,
@@ -1866,9 +1872,13 @@ impl<'a> ClauseState<'a> {
             }
             TemporalProfile::EventPositionFalseExtension
             | TemporalProfile::FixedSampleFalseExtension => self.open_scope(assertion, cancel)?,
-            TemporalProfile::Timed => matches!(report.disposition,
-                ClauseDisposition::Temporal(TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. })
-            ).then(|| Arc::clone(report)),
+            TemporalProfile::Timed => matches!(
+                report.disposition,
+                ClauseDisposition::Temporal(
+                    TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. }
+                )
+            )
+            .then(|| Arc::clone(report)),
         })
     }
 
@@ -2113,15 +2123,29 @@ impl<'a> ClauseState<'a> {
         }
         if timed {
             let timing = object["timed"].as_object().ok_or_else(mismatch)?;
-            if timing.len() != 2 || !timing.contains_key("stamps") || !timing.contains_key("through") {
+            if timing.len() != 2
+                || !timing.contains_key("stamps")
+                || !timing.contains_key("through")
+            {
                 return Err(mismatch());
             }
-            state.timed_stamps = serde_json::from_value(timing["stamps"].clone()).map_err(|_| mismatch())?;
-            state.through = serde_json::from_value(timing["through"].clone()).map_err(|_| mismatch())?;
+            state.timed_stamps =
+                serde_json::from_value(timing["stamps"].clone()).map_err(|_| mismatch())?;
+            state.through =
+                serde_json::from_value(timing["through"].clone()).map_err(|_| mismatch())?;
             if state.timed_stamps.iter().any(|stamp| stamp.numerator() < 0)
-                || !state.timed_stamps.windows(2).all(|pair| timed_value(pair[0]) <= timed_value(pair[1]))
-                || state.through.is_some_and(|through| through.numerator() < 0
-                    || state.timed_stamps.last().is_some_and(|stamp| timed_value(through) < timed_value(*stamp))) {
+                || !state
+                    .timed_stamps
+                    .windows(2)
+                    .all(|pair| timed_value(pair[0]) <= timed_value(pair[1]))
+                || state.through.is_some_and(|through| {
+                    through.numerator() < 0
+                        || state
+                            .timed_stamps
+                            .last()
+                            .is_some_and(|stamp| timed_value(through) < timed_value(*stamp))
+                })
+            {
                 return Err(mismatch());
             }
         }

@@ -30,21 +30,36 @@ fn observation(req: bool, ack: bool, stamp: &str) -> Value {
 }
 
 fn lines(records: &[Value]) -> Vec<u8> {
-    records.iter().map(|record| format!("{record}\n")).collect::<String>().into_bytes()
+    records
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect::<String>()
+        .into_bytes()
 }
 
 #[test]
 #[trace("FR-644-AC-6", "FR-643-AC-10")]
 fn through_record_settles_the_original_timed_deadline() {
     let (_case, path) = timed_case();
-    let stream = monitor(&path, &lines(&[
-        observation(true, false, "0"), json!({"through": "250"}), json!({"end": true}),
-    ]));
+    let stream = monitor(
+        &path,
+        &lines(&[
+            observation(true, false, "0"),
+            json!({"through": "250"}),
+            json!({"end": true}),
+        ]),
+    );
     let (events, summary) = stream.completed(10);
-    let ack = events.iter().find(|event| event["clause"] == "Ack" && event["settled"] == true).expect("through decides Ack");
+    let ack = events
+        .iter()
+        .find(|event| event["clause"] == "Ack" && event["settled"] == true)
+        .expect("through decides Ack");
     assert_eq!(ack["record"], 1);
     assert_eq!(ack["category"], "violation");
-    assert_eq!(ack["settlement"], json!({"step": "2", "trigger": "decided", "basis": "closed-scope", "horizon": "250", "position": "0", "through": "250"}));
+    assert_eq!(
+        ack["settlement"],
+        json!({"step": "2", "trigger": "decided", "basis": "closed-scope", "horizon": "250", "position": "0", "through": "250"})
+    );
     assert_eq!(summary["refused"], 0);
 }
 
@@ -52,42 +67,82 @@ fn through_record_settles_the_original_timed_deadline() {
 #[trace("FR-644-AC-6", "FR-643-AC-10")]
 fn timed_wire_late_ack_decides_but_success_waits_for_finish() {
     let (_case, path) = timed_case();
-    let late = monitor(&path, &lines(&[observation(true, false, "0"), observation(false, true, "250"), json!({"end": true})]));
+    let late = monitor(
+        &path,
+        &lines(&[
+            observation(true, false, "0"),
+            observation(false, true, "250"),
+            json!({"end": true}),
+        ]),
+    );
     let (events, _) = late.completed(10);
-    let ack = events.iter().find(|event| event["clause"] == "Ack" && event["settled"] == true).unwrap();
+    let ack = events
+        .iter()
+        .find(|event| event["clause"] == "Ack" && event["settled"] == true)
+        .unwrap();
     assert_eq!(ack["record"], 1);
     assert_eq!(ack["settlement"]["horizon"], "250");
     assert!(ack["settlement"].get("through").is_none());
-    let timely = monitor(&path, &lines(&[observation(true, false, "0"), observation(false, true, "150"), json!({"through": "500"}), json!({"end": true})]));
+    let timely = monitor(
+        &path,
+        &lines(&[
+            observation(true, false, "0"),
+            observation(false, true, "150"),
+            json!({"through": "500"}),
+            json!({"end": true}),
+        ]),
+    );
     let (events, summary) = timely.completed(0);
     assert!(events.iter().all(|event| event["settled"] == false));
     assert_eq!(summary["clauses"][0]["category"], "pending");
     assert_eq!(summary["clauses"][1]["category"], "success");
-    assert_eq!(summary["clauses"][1]["settlement"], json!({"step": "3", "trigger": "finish"}));
+    assert_eq!(
+        summary["clauses"][1]["settlement"],
+        json!({"step": "3", "trigger": "finish"})
+    );
 }
 
 #[test]
 #[trace("FR-644-AC-6", "FR-644-AC-2", "FR-643-AC-10")]
 fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
     let (_case, path) = timed_case();
-    let stream = monitor(&path, &lines(&[
-        observation(true, false, "0"), observation(false, true, "150"),
-        json!({"through": "100"}), json!({"through": "300"}), json!({"through": "250"}),
-        observation(false, true, "260"), observation(false, true, "300"),
-        observation(false, true, "301"), json!({"through": "01"}), json!({"end": true}),
-    ]));
+    let stream = monitor(
+        &path,
+        &lines(&[
+            observation(true, false, "0"),
+            observation(false, true, "150"),
+            json!({"through": "100"}),
+            json!({"through": "300"}),
+            json!({"through": "250"}),
+            observation(false, true, "260"),
+            observation(false, true, "300"),
+            observation(false, true, "301"),
+            json!({"through": "01"}),
+            json!({"end": true}),
+        ]),
+    );
     let (events, summary) = stream.completed(20);
     assert_eq!(summary["refused"], 5);
-    let refusals: Vec<_> = events.iter().filter(|event| event["category"] == "refusal").collect();
+    let refusals: Vec<_> = events
+        .iter()
+        .filter(|event| event["category"] == "refusal")
+        .collect();
     assert_eq!(refusals.len(), 5);
-    assert!(refusals[0]["disposition"].to_string().contains("timed-through-before-last-stamp"));
+    assert!(refusals[0]["disposition"]
+        .to_string()
+        .contains("timed-through-before-last-stamp"));
     for refusal in &refusals[1..4] {
-        assert!(refusal["disposition"].to_string().contains("timed-stamps-decrease"));
+        assert!(refusal["disposition"]
+            .to_string()
+            .contains("timed-stamps-decrease"));
     }
     assert_eq!(refusals[4]["disposition"]["cause"], "invalid-request");
     assert_eq!(refusals[4]["disposition"]["member"], "through");
     let (_case, finite_path) = load();
-    let finite = monitor(&finite_path, &lines(&[json!({"through": "1"}), json!({"end": true})]));
+    let finite = monitor(
+        &finite_path,
+        &lines(&[json!({"through": "1"}), json!({"end": true})]),
+    );
     let (events, summary) = finite.completed(20);
     assert_eq!(events[0]["disposition"]["cause"], "invalid-request");
     assert_eq!(events[0]["disposition"]["member"], "through");

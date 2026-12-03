@@ -30,30 +30,68 @@ fn sample(req: bool, ack: bool) -> String {
     format!(r#"{{"req":{{"boolean":{req}}},"ack":{{"boolean":{ack}}}}}"#)
 }
 
-fn feed(session: &mut MonitorSession<'_>, req: bool, ack: bool, stamp: ExactRational)
-    -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+fn feed(
+    session: &mut MonitorSession<'_>,
+    req: bool,
+    ack: bool,
+    stamp: ExactRational,
+) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
     let text = sample(req, ack);
-    session.step(MonitorObservation {
-        position: MonitorPosition::Sample(&text), stamp: Some(MonitorStamp::Exact(stamp)),
-        order_key: None, missing: &[],
-    }, &Cancel::new())
+    session.step(
+        MonitorObservation {
+            position: MonitorPosition::Sample(&text),
+            stamp: Some(MonitorStamp::Exact(stamp)),
+            order_key: None,
+            missing: &[],
+        },
+        &Cancel::new(),
+    )
 }
 
-fn batch(world: &World, name: &str, positions: &[(bool, bool, ExactRational)], through: Option<ExactRational>) -> spine::ClauseRunReport {
-    let rational = |value: ExactRational| filament_exact::Rational::new(value.numerator().into(), value.denominator().into()).unwrap();
-    let trace = TraceInput::Timed {
-        prefix: positions.iter().map(|(req, ack, stamp)| TimedObservation {
-            document: spine::sample_position(&sample(*req, *ack)), stamp: rational(*stamp),
-        }).collect(), repeat: vec![], period: None, through: through.map(rational), binding: None,
+fn batch(
+    world: &World,
+    name: &str,
+    positions: &[(bool, bool, ExactRational)],
+    through: Option<ExactRational>,
+) -> spine::ClauseRunReport {
+    let rational = |value: ExactRational| {
+        filament_exact::Rational::new(value.numerator().into(), value.denominator().into()).unwrap()
     };
-    let authentication = spine::authenticate_emission(world.unit.package(), &world.selections, &world.packages,
-        &SpineLimits::default(), &Cancel::new()).unwrap();
+    let trace = TraceInput::Timed {
+        prefix: positions
+            .iter()
+            .map(|(req, ack, stamp)| TimedObservation {
+                document: spine::sample_position(&sample(*req, *ack)),
+                stamp: rational(*stamp),
+            })
+            .collect(),
+        repeat: vec![],
+        period: None,
+        through: through.map(rational),
+        binding: None,
+    };
+    let authentication = spine::authenticate_emission(
+        world.unit.package(),
+        &world.selections,
+        &world.packages,
+        &SpineLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
     run_package_temporal(&PackageTemporalRequest {
-        package: world.unit.package(), packages: &world.packages,
-        model_limits: ModelNormalizationLimits::default(), snapshots: &DocumentProvision::new(),
-        observation_limits: ObservationLimits::default(), accounting: UNLIMITED, name,
-        trace: &trace, over: None, ledger: None, sources: &world.sources,
-        authentication: Some(authentication.temporal()), cancel: &Cancel::new(),
+        package: world.unit.package(),
+        packages: &world.packages,
+        model_limits: ModelNormalizationLimits::default(),
+        snapshots: &DocumentProvision::new(),
+        observation_limits: ObservationLimits::default(),
+        accounting: UNLIMITED,
+        name,
+        trace: &trace,
+        over: None,
+        ledger: None,
+        sources: &world.sources,
+        authentication: Some(authentication.temporal()),
+        cancel: &Cancel::new(),
     })
 }
 
@@ -61,25 +99,53 @@ fn batch(world: &World, name: &str, positions: &[(bool, bool, ExactRational)], t
 #[trace("FR-643-AC-10", "FR-642-AC-6")]
 fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
     let world = world_source(SOURCE);
-    let mut session = world.open(&["Ack"], MonitorTraceKind::Timed, None, 2).unwrap();
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 2)
+        .unwrap();
     let first = feed(&mut session, true, false, stamp(0, 1)).unwrap();
     assert!(!first.statuses[0].1.is_settled());
-    assert_eq!(members(first.statuses[0].1.record().report()), members(&batch(&world, "Ack", &[(true, false, stamp(0, 1))], None)));
+    assert_eq!(
+        members(first.statuses[0].1.record().report()),
+        members(&batch(&world, "Ack", &[(true, false, stamp(0, 1))], None))
+    );
     let second = feed(&mut session, false, true, stamp(250, 1)).unwrap();
     let status = &second.statuses[0].1;
     assert!(status.is_settled());
     assert_eq!(status.record().verdict, MonitorVerdict::Violated);
-    assert_eq!(members(status.record().report()), members(&batch(&world, "Ack", &[(true, false, stamp(0, 1)), (false, true, stamp(250, 1))], None)));
+    assert_eq!(
+        members(status.record().report()),
+        members(&batch(
+            &world,
+            "Ack",
+            &[(true, false, stamp(0, 1)), (false, true, stamp(250, 1))],
+            None
+        ))
+    );
     let reading = status.settlement().unwrap().reading.as_ref().unwrap();
     assert_eq!(reading.horizon, MonitorStamp::Exact(stamp(250, 1)));
     assert_eq!(reading.position, Some(0));
     assert_eq!(reading.through, None);
     let frozen = members(status.record().report());
     let saved = session.checkpoint().unwrap();
-    let open = MonitorOpen { clauses: clauses(&["Ack"]), kind: MonitorTraceKind::Timed,
-        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin, binding: None, cover: None,
-        ledger: None, packages: &world.packages, sources: &world.sources, temporal_selections: &world.selections };
-    let mut resumed = MonitorSession::resume(world.unit.package(), &saved, open, &limits(2), &Cancel::new()).unwrap();
+    let open = MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        open,
+        &limits(2),
+        &Cancel::new(),
+    )
+    .unwrap();
     let later = feed(&mut resumed, false, false, stamp(300, 1)).unwrap();
     assert_eq!(members(later.statuses[0].1.record().report()), frozen);
 }
@@ -88,47 +154,98 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[trace("FR-643-AC-10", "FR-643-AC-4")]
 fn through_decides_a_deadline_and_resumes_with_the_same_counted_call() {
     let world = world_source(SOURCE);
-    let mut session = world.open(&["Ack"], MonitorTraceKind::Timed, None, 1).unwrap();
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 1)
+        .unwrap();
     feed(&mut session, true, false, stamp(0, 1)).unwrap();
-    session.assert_through(stamp(100, 1), &Cancel::new()).unwrap();
+    session
+        .assert_through(stamp(100, 1), &Cancel::new())
+        .unwrap();
     let saved = session.checkpoint().unwrap();
-    let open = MonitorOpen { clauses: clauses(&["Ack"]), kind: MonitorTraceKind::Timed,
-        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin, binding: None, cover: None,
-        ledger: None, packages: &world.packages, sources: &world.sources, temporal_selections: &world.selections };
-    let mut resumed = MonitorSession::resume(world.unit.package(), &saved, open, &limits(1), &Cancel::new()).unwrap();
-    let original = session.assert_through(stamp(250, 1), &Cancel::new()).unwrap();
-    let restored = resumed.assert_through(stamp(250, 1), &Cancel::new()).unwrap();
-    assert_eq!(members(original.statuses[0].1.record().report()), members(restored.statuses[0].1.record().report()));
-    assert_eq!(original.statuses[0].1.settlement(), restored.statuses[0].1.settlement());
+    let open = MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        open,
+        &limits(1),
+        &Cancel::new(),
+    )
+    .unwrap();
+    let original = session
+        .assert_through(stamp(250, 1), &Cancel::new())
+        .unwrap();
+    let restored = resumed
+        .assert_through(stamp(250, 1), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        members(original.statuses[0].1.record().report()),
+        members(restored.statuses[0].1.record().report())
+    );
+    assert_eq!(
+        original.statuses[0].1.settlement(),
+        restored.statuses[0].1.settlement()
+    );
     let settlement = original.statuses[0].1.settlement().unwrap();
     assert_eq!(settlement.step, 3);
-    assert_eq!(settlement.reading.as_ref().unwrap().through, Some(stamp(250, 1)));
-    assert_eq!(original.statuses[0].1.record().verdict, MonitorVerdict::Violated);
+    assert_eq!(
+        settlement.reading.as_ref().unwrap().through,
+        Some(stamp(250, 1))
+    );
+    assert_eq!(
+        original.statuses[0].1.record().verdict,
+        MonitorVerdict::Violated
+    );
 }
 
 #[test]
 #[trace("FR-643-AC-10", "FR-642-AC-4")]
 fn timed_success_waits_for_finish_and_exact_fractional_stamps_are_retained() {
     let world = world_source(SOURCE);
-    let mut session = world.open(&["Ack", "Bound"], MonitorTraceKind::Timed, None, 1).unwrap();
+    let mut session = world
+        .open(&["Ack", "Bound"], MonitorTraceKind::Timed, None, 1)
+        .unwrap();
     feed(&mut session, true, false, stamp(0, 1)).unwrap();
     feed(&mut session, false, true, stamp(150, 1)).unwrap();
-    let complete = session.assert_through(stamp(500, 1), &Cancel::new()).unwrap();
-    assert!(complete.statuses.iter().all(|(_, status)| !status.is_settled()));
+    let complete = session
+        .assert_through(stamp(500, 1), &Cancel::new())
+        .unwrap();
+    assert!(complete
+        .statuses
+        .iter()
+        .all(|(_, status)| !status.is_settled()));
     let outcome = session.finish(&Cancel::new()).unwrap();
     assert_eq!(outcome.records[0].verdict, MonitorVerdict::Pending);
     assert_eq!(outcome.records[1].verdict, MonitorVerdict::Tested);
-    let mut fraction = world.open(&["Fraction"], MonitorTraceKind::Timed, None, 1).unwrap();
+    let mut fraction = world
+        .open(&["Fraction"], MonitorTraceKind::Timed, None, 1)
+        .unwrap();
     feed(&mut fraction, false, false, stamp(0, 1)).unwrap();
     let seen = feed(&mut fraction, false, true, stamp(1, 3)).unwrap();
     assert!(!seen.statuses[0].1.is_settled());
     assert_eq!(seen.statuses[0].1.record().verdict, MonitorVerdict::Tested);
-    assert_eq!(fraction.finish(&Cancel::new()).unwrap().records[0].verdict, MonitorVerdict::Tested);
+    assert_eq!(
+        fraction.finish(&Cancel::new()).unwrap().records[0].verdict,
+        MonitorVerdict::Tested
+    );
 }
 
 fn reason(failure: StageFailure<MonitorRefusal>) -> String {
-    let StageFailure::Refused(MonitorRefusal::ClauseRefused { failure, .. }) = failure else { panic!("expected timed refusal") };
-    let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = *failure else { panic!("expected admission record") };
+    let StageFailure::Refused(MonitorRefusal::ClauseRefused { failure, .. }) = failure else {
+        panic!("expected timed refusal")
+    };
+    let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = *failure else {
+        panic!("expected admission record")
+    };
     record.fields["reason"].clone()
 }
 
@@ -136,44 +253,104 @@ fn reason(failure: StageFailure<MonitorRefusal>) -> String {
 #[trace("FR-643-AC-10", "FR-643-AC-4")]
 fn decreasing_stamps_and_completeness_refuse_atomically() {
     let world = world_source(SOURCE);
-    let mut session = world.open(&["Ack"], MonitorTraceKind::Timed, None, 1).unwrap();
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 1)
+        .unwrap();
     feed(&mut session, true, false, stamp(0, 1)).unwrap();
     feed(&mut session, false, true, stamp(150, 1)).unwrap();
     let before = session.checkpoint().unwrap();
-    assert_eq!(reason(session.assert_through(stamp(100, 1), &Cancel::new()).unwrap_err()), "timed-through-before-last-stamp");
+    assert_eq!(
+        reason(
+            session
+                .assert_through(stamp(100, 1), &Cancel::new())
+                .unwrap_err()
+        ),
+        "timed-through-before-last-stamp"
+    );
     assert_eq!(session.checkpoint().unwrap(), before);
-    session.assert_through(stamp(300, 1), &Cancel::new()).unwrap();
+    session
+        .assert_through(stamp(300, 1), &Cancel::new())
+        .unwrap();
     let before = session.checkpoint().unwrap();
-    assert_eq!(reason(session.assert_through(stamp(250, 1), &Cancel::new()).unwrap_err()), "timed-stamps-decrease");
+    assert_eq!(
+        reason(
+            session
+                .assert_through(stamp(250, 1), &Cancel::new())
+                .unwrap_err()
+        ),
+        "timed-stamps-decrease"
+    );
     for time in [260, 300] {
-        assert_eq!(reason(feed(&mut session, false, true, stamp(time, 1)).unwrap_err()), "timed-stamps-decrease");
+        assert_eq!(
+            reason(feed(&mut session, false, true, stamp(time, 1)).unwrap_err()),
+            "timed-stamps-decrease"
+        );
         assert_eq!(session.checkpoint().unwrap(), before);
     }
     feed(&mut session, false, true, stamp(301, 1)).unwrap();
     assert_eq!(session.observations_seen(), 3);
     let finite_world = super::world();
-    let mut finite = finite_world.open(&["Reaches"], MonitorTraceKind::Finite, None, 1).unwrap();
-    assert!(matches!(finite.assert_through(stamp(1, 1), &Cancel::new()), Err(StageFailure::Refused(MonitorRefusal::Observation { member: "through", cause: "invalid-request" }))));
+    let mut finite = finite_world
+        .open(&["Reaches"], MonitorTraceKind::Finite, None, 1)
+        .unwrap();
+    assert!(matches!(
+        finite.assert_through(stamp(1, 1), &Cancel::new()),
+        Err(StageFailure::Refused(MonitorRefusal::Observation {
+            member: "through",
+            cause: "invalid-request"
+        }))
+    ));
 }
 
 #[test]
 #[trace("FR-643-AC-4")]
 fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
     let world = world_source(SOURCE);
-    let mut session = world.open(&["Ack"], MonitorTraceKind::Timed, None, 1).unwrap();
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 1)
+        .unwrap();
     feed(&mut session, true, false, stamp(0, 1)).unwrap();
     let saved = session.checkpoint().unwrap();
     let original: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
     for altered in [
-        { let mut v = original.clone(); v.as_object_mut().unwrap().remove("timed"); v },
-        { let mut v = original.clone(); v["timed"]["newest"] = serde_json::Value::Null; v },
-        { let mut v = original.clone(); v["timed"]["extra"] = serde_json::json!(1); v },
+        {
+            let mut v = original.clone();
+            v.as_object_mut().unwrap().remove("timed");
+            v
+        },
+        {
+            let mut v = original.clone();
+            v["timed"]["newest"] = serde_json::Value::Null;
+            v
+        },
+        {
+            let mut v = original.clone();
+            v["timed"]["extra"] = serde_json::json!(1);
+            v
+        },
     ] {
-        let open = MonitorOpen { clauses: clauses(&["Ack"]), kind: MonitorTraceKind::Timed,
-            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin, binding: None, cover: None,
-            ledger: None, packages: &world.packages, sources: &world.sources, temporal_selections: &world.selections };
+        let open = MonitorOpen {
+            clauses: clauses(&["Ack"]),
+            kind: MonitorTraceKind::Timed,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        };
         let state = MonitorState::from_bytes(serde_json::to_vec(&altered).unwrap());
-        assert!(matches!(MonitorSession::resume(world.unit.package(), &state, open, &limits(1), &Cancel::new()), Err(StageFailure::Refused(MonitorRefusal::State { .. }))));
+        assert!(matches!(
+            MonitorSession::resume(
+                world.unit.package(),
+                &state,
+                open,
+                &limits(1),
+                &Cancel::new()
+            ),
+            Err(StageFailure::Refused(MonitorRefusal::State { .. }))
+        ));
     }
     assert_eq!(session.checkpoint().unwrap(), saved);
 }
