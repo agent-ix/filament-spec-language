@@ -5,9 +5,9 @@
 //! call the producer evaluator; the checker driver owns their execution.
 
 use filament_checked::model::dispatch::DispatchOperation;
-use filament_checked::node::{CheckedLiteral, NodeKind};
+use filament_checked::node::{CheckedLiteral, NodeKind, RecordField};
 use filament_exact::{EffectiveId, NodeKey, ValueType};
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -161,6 +161,22 @@ pub(super) enum World<'a> {
     Bare(&'a BareWorld),
 }
 impl<'a> World<'a> {
+    pub(super) fn record_slot(self, declaration: &NodeKey, field: &RecordField) -> Option<usize> {
+        match self {
+            Self::Source(graph) => graph.evaluator_scope().record_slot(declaration, field),
+            Self::Bare(world) => {
+                let CompositeShape::Record(fields) =
+                    world.types().composite(declaration.clone())?.shape()
+                else {
+                    return None;
+                };
+                fields
+                    .iter()
+                    .position(|candidate| candidate.name() == field.name())
+            }
+        }
+    }
+
     pub(super) fn types(self) -> &'a TypeEnvironment {
         match self {
             Self::Source(graph) => graph.evaluator_scope().types(),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned record/tuple construction and optional-field projection.
 
-use filament_checked::model::scope::CheckedScopeView;
+use super::bare_cursor::World;
 use fsl_eval::value::composite::{ConstructionSite, FieldRead};
 
 use filament_checked::node::{RecordField, RecordSlot};
@@ -106,7 +106,7 @@ pub(super) fn read_field(
     types: &TypeEnvironment,
     record: Value,
     field: &RecordField,
-    scope: &CheckedScopeView,
+    scope: World<'_>,
     optional: bool,
     value_type: &ValueType,
 ) -> Result<FieldRead, &'static str> {
