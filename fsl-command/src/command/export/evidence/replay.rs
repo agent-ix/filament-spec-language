@@ -182,6 +182,10 @@ pub(super) fn reproduces(
         return Ok(Err("the temporal clause qualified name is invalid"));
     };
     let target = ReplayTarget::state_clause(name);
+    let replay_target = match fsl_replay::ReplayTargetMembers::try_from(target) {
+        Ok(target) => target,
+        Err(_) => return Ok(Err("the selected replay target is internal")),
+    };
     let run_limits = fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS);
     for over_binding in candidates {
         let payload = TemporalCounterexample {
@@ -200,10 +204,7 @@ pub(super) fn reproduces(
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
             clause_node: Some(node.identity()),
-            replay_target: target
-                .clone()
-                .try_into()
-                .map_err(|_| "the selected replay target is internal")?,
+            replay_target: replay_target.clone(),
             profile_selections: Some(Vec::new()),
             run_limits: Some(run_limits),
             declared_domains: Some(Vec::<DeclaredDomain>::new()),
