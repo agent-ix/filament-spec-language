@@ -775,9 +775,6 @@ fn run_relation(
         );
         match settled {
             Ok(record) => {
-                super::accounting::update(&mut accounting, |core| {
-                    super::accounting::hyper_parameters(core, &record)
-                });
                 match super::reference_output::hyper(
                     &record,
                     Some(relation.occurrence()),
