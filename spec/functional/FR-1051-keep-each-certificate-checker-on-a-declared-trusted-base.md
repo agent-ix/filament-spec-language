@@ -238,8 +238,14 @@ remain checker-owned.
 
 #### Native interface data (B-12)
 
-B-12 additionally admits only these exact native type items, so query and
-bounded-measure producers and checkers retain one interface data definition:
+B-12 additionally admits only these exact native type items, so query,
+bounded-measure and hybrid-certificate producers and checkers retain one
+interface data definition:
+
+- `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`
+- `fsl_replay::hybrid_replay::certificate::wire::Body`
+- `fsl_replay::hybrid_replay::certificate::wire::WireStep`
+- `fsl_replay::hybrid_replay::certificate::wire::WireBox`
 
 - `fsl_eval::smt::kind::SmtQueryKind`
 - `fsl_eval::smt::limits::SmtEncodingLimits`
