@@ -206,7 +206,7 @@ fn reference_provider_substitutes_unused_arguments_and_lets_before_classifying()
         assert_eq!(cancel.tripped(), None);
     }
     let retained = format!(
-        "{}\nfunction retain using p(x: Rational[0, 20; 1, 2], d: Rational[2, 2; 1, 1]): Boolean pure {{ let value = x / d in value <= rational(0, 1) }}\n",
+        "{}\nfunction retain using p(x: Rational[0, 20; 1, 2], d: Rational[2, 2; 1, 1]): Boolean pure {{ let held = x / d in held <= rational(0, 1) }}\n",
         class_unit("v = 20 and a = 1", "-a", "retain(v, rational(2, 1))")
     );
     let world = world_of(&retained);
