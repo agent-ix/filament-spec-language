@@ -1227,7 +1227,7 @@ fn source_backed_protocol_liveness_reaches_the_scc_decision() {
         "sequence Main {{ {} }}",
         attempt("T", "setTwo", "TwoPre, TwoPost", "t", "true")
     );
-    let claim = "temporal Live using t0 over (k: M::Cell) clock \"model-steps\" \\
+    let claim = "temporal Live using t0 over (k: M::Cell) clock \"model-steps\" \
                  on origin { always eventually holds(k.v = 2) }\n";
     let world = World::new(&(unit(ORIGIN, "", "", &run) + claim), &["c"], &[0]);
     let letters = CellV {
