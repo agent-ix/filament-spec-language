@@ -1691,6 +1691,7 @@ impl<'a> Run<'_, 'a> {
     /// HC-8: explore each distinct subject's reachable graph once under the
     /// request's limits. A subject that alone reaches a limit stops the item
     /// before any product is built.
+    #[implements("FR-621-AC-37")]
     fn precheck(&self, totals: &mut Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
         let limits = self.request.limits.limits;
         for system in &self.systems {
@@ -1931,6 +1932,7 @@ impl<'a> Run<'_, 'a> {
 
     /// The retained graph of `product` under the limits `totals` leave.
     #[implements("FR-126-AC-34")]
+    #[implements("FR-621-AC-37")]
     fn retained<P>(
         &self,
         product: &P,

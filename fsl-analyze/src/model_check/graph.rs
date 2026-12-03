@@ -709,6 +709,7 @@ where
 }
 
 /// Retain an admitted graph while preserving actual fingerprint and spill events.
+#[implements("FR-621-AC-37")]
 pub(super) fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
     system: &S,
     group: &SymmetryGroup,

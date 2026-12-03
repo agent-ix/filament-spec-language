@@ -265,6 +265,7 @@ pub fn check_model_relation_input(
 }
 
 /// Retain each entered subject graph's metadata before relation settlement can discard it.
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_model_relation_input_with_accounting(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
