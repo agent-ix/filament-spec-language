@@ -537,7 +537,7 @@ fn settle_package_run_inner(
 ///
 /// # Errors
 /// Returns the original package, budget, subject or negotiation refusal.
-#[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 pub fn with_admitted_package_analyze<R>(
     run: PackageRun<'_>,
