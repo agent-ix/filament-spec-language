@@ -503,7 +503,7 @@ fn recursive_key_operands(
     }
 }
 
-#[trace("FSpec-FR-322-AC-137", "FR-356-AC-14")]
+#[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
     for depth in 0..6 {
@@ -545,7 +545,7 @@ fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
 /// 100,000 distinct operands costs O(n log n), rather than comparing every
 /// descendant on every ordered-map insertion. The root adds mixed text and
 /// shared operands without making the chain's wrappers nonuniform.
-#[trace("FSpec-FR-322-AC-137", "FR-356-AC-14")]
+#[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
     on_small_stack(|| {
@@ -600,7 +600,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
     });
 }
 
-#[trace("FSpec-FR-322-AC-137", "FR-356-AC-14")]
+#[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
     let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);

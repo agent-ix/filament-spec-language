@@ -1349,7 +1349,7 @@ fn dependency_wire_graph_cache_respects_aggregate_source_byte_budget() {
     assert!(foreign.graphs.contains_key(&first));
 }
 
-#[trace("FSpec-FR-322-AC-137", "FR-640-AC-17", "FR-264-AC-7")]
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
 #[test]
 fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling() {
     let world = World::new();

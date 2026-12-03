@@ -13160,7 +13160,7 @@ impl ForeignNodes {
 
     /// Positions for dependency nodes used by compositions. Refinement wire
     /// graphs are loaded lazily and kept only when a refinement uses them.
-    #[implements("FSpec-FR-322-AC-137", "FR-640-AC-17")]
+    #[implements("FR-640-AC-17")]
     fn of(package: &CheckedPackage, limits: EmitLimits) -> Result<Self, EmitRefusal> {
         let mut foreign = Self {
             graph_cache_limit: limits.output_bytes.min(MAX_FOREIGN_WIRE_GRAPH_CACHE_BYTES),
@@ -13227,7 +13227,7 @@ impl ForeignNodes {
 
     /// The dependency node's exact wire id, parsing each emitted dependency
     /// at most once even when several refinements refer to it.
-    #[implements("FSpec-FR-322-AC-137", "FR-640-AC-17")]
+    #[implements("FR-640-AC-17")]
     fn wire_id(
         &mut self,
         package: &CheckedPackage,
@@ -13260,7 +13260,7 @@ impl ForeignNodes {
     }
 }
 
-#[implements("FSpec-FR-322-AC-137", "FR-356-AC-14")]
+#[implements("FR-356-AC-14")]
 fn add_key_operands(key: &NodeKey, package: &str, operands: &mut BTreeMap<NodeKey, Box<str>>) {
     // A preseeded operand can still have unseen descendants. Track expansion
     // separately from the output map, and retain path order on the heap.
