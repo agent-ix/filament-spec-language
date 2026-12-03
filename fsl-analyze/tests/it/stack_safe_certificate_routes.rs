@@ -2,10 +2,11 @@
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
 use filament_checked::node::NodeKind;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, LimitKind};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
-    AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm, NegotiatedItem, SourceProvision,
-    SubjectBinding, TemporalItem,
+    checked_model_subject, AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm,
+    NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
@@ -13,8 +14,9 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{CheckedPackage, V2ReadLimits};
 use fsl_replay::{
-    check_closure, check_components, CertificateRequest, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ProofCertificate, TemporalCertificateCheck,
+    check_closure, check_components, CertificateRequest, CheckItem, IncompleteCause,
+    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
+    TemporalCertificateCheck,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
 use fsl_semantics::check::{
@@ -29,6 +31,7 @@ use crate::counter::{self, Documents, UNLIMITED};
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
+const CHECKER_RESULTS: u64 = DEPTH as u64 - 1;
 // Flat-ID sorting and source/use joins charge identifier bytes at O(N log N).
 // This fixed-depth qualification profile grants finite producer work and
 // metadata storage; each test still requires a complete proof and independent
@@ -92,6 +95,7 @@ struct Counter {
     initial: DocumentRef,
     source: String,
     clause: CheckedTemporalClause,
+    claim: OccurrenceKey,
 }
 
 impl Counter {
@@ -114,12 +118,14 @@ impl Counter {
         let site = &package.graph().temporal_clauses()[0];
         assert_deep_atom(site);
         let clause = site.clause().clone();
+        let claim = fsl_replay::node_occurrence(site);
         Self {
             package,
             documents,
             initial,
             source,
             clause,
+            claim,
         }
     }
 
@@ -168,17 +174,34 @@ impl Counter {
         }
     }
 
-    fn request<'a>(&'a self, letters: &'a dyn ModelLetters) -> CertificateRequest<'a> {
+    fn request(&self) -> CertificateRequest<'_> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: self.subject(),
-            item: ModelCheckItem::Clause {
-                clause: &self.clause,
-                letters,
-            },
+            subject: checked_model_subject(&self.subject()).expect("the subject names its package"),
+            item: CheckItem::Clause { claim: &self.claim },
             smt_encoding: Default::default(),
         }
     }
+
+    fn result_limited_request(&self) -> CertificateRequest<'_> {
+        let mut request = self.request();
+        request.subject.limits.meter.result_units = CHECKER_RESULTS;
+        request
+    }
+}
+
+fn assert_deep_evaluation_stopped(result: TemporalCertificateCheck) {
+    assert_eq!(
+        result,
+        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::ResultUnits,
+            },
+            value: CHECKER_RESULTS,
+            required: None,
+        }),
+        "the independent checker evaluates the retained atom: its 100,000 negations each retain a Boolean result"
+    );
 }
 
 #[trace("FR-356-AC-5", "TC-902")]
@@ -210,25 +233,29 @@ fn stack_safe_closure_certificate_deep() {
             letters.observations() > 0,
             "the producer evaluates the atom"
         );
-        let checked_letters = system.clause_letters(site).expect("fresh checker letters");
         assert!(!certificate.states.is_empty());
+        assert_deep_evaluation_stopped(
+            check_closure(
+                &world.result_limited_request(),
+                &certificate,
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the result-limited closure checker returns its typed stop"),
+        );
         eprintln!(
             "closure deep: independent check started at {:?}",
             started.elapsed()
         );
         assert_eq!(
             check_closure(
-                &world.request(&checked_letters),
+                &world.request(),
                 &certificate,
                 &ModelCheckLimits::default(),
                 &Cancel::new()
             )
             .expect("the closure checker completes"),
             TemporalCertificateCheck::Accepted,
-        );
-        assert!(
-            checked_letters.observations() > 0,
-            "the public checker evaluates the retained atom expression"
         );
         eprintln!(
             "closure deep: independent check accepted at {:?}",
@@ -252,21 +279,25 @@ fn stack_safe_component_certificate_deep() {
             letters.observations() > 0,
             "the producer evaluates the atom"
         );
-        let checked_letters = system.clause_letters(site).expect("fresh checker letters");
         assert!(!certificate.components.is_empty());
+        assert_deep_evaluation_stopped(
+            check_components(
+                &world.result_limited_request(),
+                &certificate,
+                &ModelCheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the result-limited component checker returns its typed stop"),
+        );
         assert_eq!(
             check_components(
-                &world.request(&checked_letters),
+                &world.request(),
                 &certificate,
                 &ModelCheckLimits::default(),
                 &Cancel::new()
             )
             .expect("the component checker completes"),
             TemporalCertificateCheck::Accepted,
-        );
-        assert!(
-            checked_letters.observations() > 0,
-            "the public checker evaluates the retained atom expression"
         );
     });
 }
