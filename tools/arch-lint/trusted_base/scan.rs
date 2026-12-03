@@ -529,6 +529,9 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        if self.collect_calls && node.sig.asyncness.is_some() {
+            return;
+        }
         if self.collect_calls {
             self.blocks.push(BlockScope::default());
         }
@@ -635,6 +638,9 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
         match item {
             syn::Item::Fn(node) => {
+                if self.collect_calls && node.sig.asyncness.is_some() {
+                    return;
+                }
                 // An uncalled nested function is not a call by its enclosing
                 // route; local-function dispatch is not resolved by this index.
                 if self.collect_calls && !self.within.is_empty() {

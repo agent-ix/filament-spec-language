@@ -183,6 +183,11 @@ fn only_a_resolved_callees_invoked_parameter_credits_its_callback() {
             outcome.report()
         );
     }
+    let asynchronous = run("pub fn closed(n:i32)->bool{n>=0}
+        async fn dispatch(callback:impl FnOnce()->bool)->bool{callback()}
+        pub fn source(n:i32)->bool{let unused=dispatch(||closed(n));n>=0}
+        pub fn package(n:i32)->bool{let unused=dispatch(||closed(n));n>=0}");
+    assert!(!asynchronous.passed(), "{}", asynchronous.report());
     for body in [
         "external::dispatch(||closed(n)); n>=0",
         "let dispatch=|callback| n>=0;dispatch(||closed(n))",
