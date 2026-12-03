@@ -1162,4 +1162,64 @@ mod persisted_analyze {
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
     }
+    #[test]
+    #[trace("FR-620-AC-19", "FR-620-AC-20", "FR-621-AC-34")]
+    fn admitted_analyze_typed_hit_retains_the_new_source_path_for_identical_content() {
+        let (case, paths) = paths(json!({"claim":"No","backend":BACKEND}));
+        let path = &paths[0];
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (fresh, bytes) = command::with_analyze_execution(
+            path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![engine(&calls)],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let fresh = compute.execute().expect("real refutation");
+                let bytes = reader.encode(&fresh, LIMITS).expect("native persistence");
+                (fresh, bytes)
+            },
+        )
+        .expect("original source admission");
+        case.write("copied.fsl", format!("{SOURCE}{FUNCTIONS}").as_bytes());
+        let mut copied: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        copied["request"]["program"]["source"]["file"] = "copied.fsl".into();
+        let copied_path = case.json("copied-request.json", &copied);
+        let hit = command::with_analyze_execution(
+            &copied_path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![engine(&calls)],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let value = reader
+                    .read(&bytes, LIMITS)
+                    .expect("same logical identity and content at another physical path");
+                compute
+                    .finish(&reader, value)
+                    .expect("new source owner finishes hit")
+            },
+        )
+        .expect("copied source admission");
+        assert_eq!(hit.value.as_value(), fresh.value.as_value());
+        assert_eq!(hit.exit_code, fresh.exit_code);
+        assert!(
+            hit.sources()
+                .as_slice()
+                .iter()
+                .any(|source| source.path().ends_with("copied.fsl")),
+            "the new invocation's sources remain authoritative"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "a relocated hit executes no provider"
+        );
+    }
 }
