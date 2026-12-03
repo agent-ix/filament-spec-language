@@ -637,9 +637,9 @@ impl Frame {
 }
 
 #[derive(Clone)]
-struct PhysicalDraw<Post = GuardedStep> {
-    probability: Rational,
-    pending: Vec<u8>,
+struct PhysicalDraw<Post = GuardedStep, Probability = Rational, Pending = Vec<u8>> {
+    probability: Probability,
+    pending: Pending,
     posts: Vec<Post>,
 }
 
@@ -661,10 +661,16 @@ impl<Post> PhysicalDraw<Post> {
 }
 
 #[derive(Clone)]
-struct PhysicalChoice<Post = GuardedStep> {
-    schedule: Schedule,
-    identity: ScheduledIdentity,
-    draws: Vec<PhysicalDraw<Post>>,
+struct PhysicalChoice<
+    Post = GuardedStep,
+    ScheduleMetadata = Schedule,
+    Identity = ScheduledIdentity,
+    Probability = Rational,
+    Pending = Vec<u8>,
+> {
+    schedule: ScheduleMetadata,
+    identity: Identity,
+    draws: Vec<PhysicalDraw<Post, Probability, Pending>>,
 }
 
 impl<Post> PhysicalChoice<Post> {
@@ -2592,9 +2598,23 @@ fn physical_expansion(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<GuardedSteps, Error> {
-    let mut expansion = timed
-        .guarded_expansion(&frame.state)
-        .map_err(reset_long_run::timed_stop)?;
+    let mut expansion = {
+        let mut admission = ProbabilityKeyAdmission::new(
+            budget.meter,
+            budget.storage,
+            budget.limits.storage_bytes,
+            budget.cancel,
+        );
+        timed
+            .guarded_expansion_with_budget(
+                &frame.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                budget.cancel,
+            )
+            .map_err(|error| admission.refusal(error))?
+            .map_err(reset_long_run::timed_stop)?
+    };
     if let Some(finding) = expansion.undefined.take() {
         return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
     }
@@ -2789,6 +2809,57 @@ fn schedule_of_transition(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
+        let document = crate::timed_world::document(&["x"], &[("pulse", &[])]);
+        let body = format!(
+            "{}\n\
+            pre Pulse using v on M::Call::pulse {{ true }}\n\
+            probabilistic Q using inf on M under every scheduler on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let frame = Frame::initial(&timed, &initial, &[2], &mut budget).unwrap();
+        let expansion = physical_expansion(&frame, &timed, &mut budget).unwrap();
+        assert!(!expansion.steps.is_empty());
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
+        assert!(matches!(physical_expansion(&frame, &timed, &mut budget),
+            Err(Error::Limit { limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                if bound == spent && actual > spent));
+        assert_eq!(
+            *budget.storage, spent,
+            "native first allocation denial retains the spent prefix"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            physical_expansion(&frame, &timed, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(
+            *budget.storage, spent,
+            "the original cancellation precedes a later storage refusal"
+        );
+    }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     #[test]

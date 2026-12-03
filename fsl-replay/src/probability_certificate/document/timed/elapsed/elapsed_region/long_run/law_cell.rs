@@ -1166,6 +1166,55 @@ impl LawCell {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<Vec<(bool, Self)>, Error> {
+        let mut original = self;
+        Self::split_atom_with(
+            &mut original,
+            racer,
+            ages,
+            atom,
+            scale,
+            budget,
+            |cell, _, budget| cell.fork(budget),
+        )
+    }
+
+    /// Consume an original cell into its final partition; independent sibling
+    /// relations still fork through the same native owner.
+    pub(super) fn split_atom_owned(
+        self,
+        racer: Option<usize>,
+        ages: &[Age],
+        atom: &PlaceConstraint,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<(bool, Self)>, Error> {
+        let mut original = Some(self);
+        Self::split_atom_with(
+            &mut original,
+            racer,
+            ages,
+            atom,
+            scale,
+            budget,
+            |original, last, budget| {
+                if last {
+                    original.take().ok_or_else(unavailable)
+                } else {
+                    original.as_ref().ok_or_else(unavailable)?.fork(budget)
+                }
+            },
+        )
+    }
+
+    fn split_atom_with<C>(
+        context: &mut C,
+        racer: Option<usize>,
+        ages: &[Age],
+        atom: &PlaceConstraint,
+        scale: u64,
+        budget: &mut Budget<'_>,
+        mut branch: impl FnMut(&mut C, bool, &mut Budget<'_>) -> Result<Self, Error>,
+    ) -> Result<Vec<(bool, Self)>, Error> {
         let negative: &[ClockOp] = match atom.op() {
             ClockOp::Less => &[ClockOp::GreaterOrEqual],
             ClockOp::LessOrEqual => &[ClockOp::Greater],
@@ -1174,10 +1223,11 @@ impl LawCell {
             ClockOp::Equal => &[ClockOp::Less, ClockOp::Greater],
         };
         let mut result = budget.vector(negative.len() + 1)?;
-        for (truth, op) in
-            std::iter::once((true, atom.op())).chain(negative.iter().map(|op| (false, *op)))
+        for (index, (truth, op)) in std::iter::once((true, atom.op()))
+            .chain(negative.iter().map(|op| (false, *op)))
+            .enumerate()
         {
-            let mut branch = self.fork(budget)?;
+            let mut branch = branch(context, index == negative.len(), budget)?;
             let timestamp = branch.timestamp(racer)?;
             if branch.constraint_at(timestamp, ages, atom, op, scale, budget)? {
                 result.push((truth, branch));
@@ -1208,33 +1258,55 @@ impl LawCell {
         ] {
             budget.work(1)?;
             let mut branch = self.fork(budget)?;
-            let holds = match (left, right) {
-                (Age::Origin(left), Age::Origin(right)) => {
-                    branch.comparison(*right, *left, op, &Integer::from(0_u64), budget)?;
-                    !branch.relation.is_empty()
-                }
-                (Age::Origin(_), Age::Fixed(value)) => {
-                    branch.age_constraint(branch.winner, left, op, value, budget)?
-                }
-                (Age::Fixed(value), Age::Origin(_)) => {
-                    let reverse = match op {
-                        ClockOp::Less => ClockOp::Greater,
-                        ClockOp::Equal => ClockOp::Equal,
-                        ClockOp::Greater => ClockOp::Less,
-                        ClockOp::LessOrEqual | ClockOp::GreaterOrEqual => return Err(unavailable()),
-                    };
-                    branch.age_constraint(branch.winner, right, reverse, value, budget)?
-                }
-                (Age::Fixed(left), Age::Fixed(right)) => compare(left, op, right),
-                (Age::Above(_) | Age::Inactive, _) | (_, Age::Above(_) | Age::Inactive) => {
-                    return Err(unavailable());
-                }
-            };
+            let holds = branch.age_comparison(left, right, op, budget)?;
             if holds {
                 result.push((truth, branch));
             }
         }
         Ok(result)
+    }
+
+    /// Intersect only the native equality side required by post equivalence.
+    /// Enabledness partitions retain their complete false sides separately.
+    pub(super) fn constrain_age_equality(
+        &mut self,
+        left: &Age,
+        right: &Age,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        budget.work(1)?;
+        self.age_comparison(left, right, ClockOp::Equal, budget)
+    }
+
+    fn age_comparison(
+        &mut self,
+        left: &Age,
+        right: &Age,
+        op: ClockOp,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        match (left, right) {
+            (Age::Origin(left), Age::Origin(right)) => {
+                self.comparison(*right, *left, op, &Integer::from(0_u64), budget)?;
+                Ok(!self.relation.is_empty())
+            }
+            (Age::Origin(_), Age::Fixed(value)) => {
+                self.age_constraint(self.winner, left, op, value, budget)
+            }
+            (Age::Fixed(value), Age::Origin(_)) => {
+                let reverse = match op {
+                    ClockOp::Less => ClockOp::Greater,
+                    ClockOp::Equal => ClockOp::Equal,
+                    ClockOp::Greater => ClockOp::Less,
+                    ClockOp::LessOrEqual | ClockOp::GreaterOrEqual => return Err(unavailable()),
+                };
+                self.age_constraint(self.winner, right, reverse, value, budget)
+            }
+            (Age::Fixed(left), Age::Fixed(right)) => Ok(compare(left, op, right)),
+            (Age::Above(_) | Age::Inactive, _) | (_, Age::Above(_) | Age::Inactive) => {
+                Err(unavailable())
+            }
+        }
     }
 
     /// Closure is available only after every whole strict source condition
@@ -1567,8 +1639,7 @@ pub(super) fn post_ages(
     if pre_live.len() != before.len() || timed.places().len() != before.len() {
         return Err(unavailable());
     }
-    budget.retain(before.len().saturating_mul(std::mem::size_of::<Age>()))?;
-    let mut after = before.to_vec();
+    let mut after = LawCell::fork_ages(before, budget)?;
     let mut assigned = BTreeSet::new();
     for (to, from) in step.carries() {
         budget.work(1)?;
@@ -1576,7 +1647,7 @@ pub(super) fn post_ages(
         if matches!(source, Age::Inactive) || !assigned.insert(*to) {
             return Err(unavailable());
         }
-        *after.get_mut(*to).ok_or_else(unavailable)? = source.clone();
+        *after.get_mut(*to).ok_or_else(unavailable)? = source.fork(budget)?;
     }
     for (place, reset) in step.resets() {
         budget.work(1)?;
@@ -1707,6 +1778,177 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn consumed_native_atom_keeps_every_strict_partition_and_final_original_storage() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&region, &[0], &[3], 1, 1, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let atom = PlaceConstraint::new(0, ClockOp::Equal, fraction(1, 1));
+        let borrowed = cell.split_atom(None, &ages, &atom, 1, &mut budget).unwrap();
+        let proposals = cell.proposals.as_ptr();
+        let source_ages = cell.source_ages.as_ptr();
+        let consumed = cell
+            .split_atom_owned(None, &ages, &atom, 1, &mut budget)
+            .unwrap();
+        assert_eq!(consumed.len(), 3);
+        assert_eq!(
+            consumed.iter().map(|(truth, _)| *truth).collect::<Vec<_>>(),
+            vec![true, false, false]
+        );
+        assert_eq!(consumed[2].1.proposals.as_ptr(), proposals);
+        assert_eq!(consumed[2].1.source_ages.as_ptr(), source_ages);
+        let ready = ClockValuation::new(vec![fraction(0, 1)]);
+        for elapsed in [
+            fraction(0, 1),
+            fraction(1, 2),
+            fraction(1, 1),
+            fraction(3, 2),
+            fraction(2, 1),
+        ] {
+            let mut old_matches = Vec::new();
+            let mut new_matches = Vec::new();
+            for ((old_truth, old), (new_truth, new)) in borrowed.iter().zip(&consumed) {
+                let old_holds = old
+                    .contains_ready_fire(&ready, &elapsed, 1, &mut budget)
+                    .unwrap();
+                let new_holds = new
+                    .contains_ready_fire(&ready, &elapsed, 1, &mut budget)
+                    .unwrap();
+                assert_eq!(new_holds, old_holds);
+                if old_holds {
+                    old_matches.push(*old_truth);
+                }
+                if new_holds {
+                    new_matches.push(*new_truth);
+                }
+            }
+            assert_eq!(old_matches, vec![elapsed == fraction(1, 1)]);
+            assert_eq!(
+                new_matches, old_matches,
+                "consumption cannot omit either strict false side"
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn consumed_native_atom_preserves_spent_prefix_and_first_denial_before_cancel() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&region, &[0], &[3], 1, 1, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let cancelled = cell.fork(&mut budget).unwrap();
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
+        let bytes = u64::try_from(3 * std::mem::size_of::<(bool, LawCell)>()).unwrap();
+        let atom = PlaceConstraint::new(0, ClockOp::Equal, fraction(1, 1));
+        assert!(
+            matches!(cell.split_atom_owned(None, &ages, &atom, 1, &mut budget),
+            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                if bound == spent && actual == spent + bytes)
+        );
+        assert_eq!(
+            *budget.storage, spent,
+            "result-vector refusal precedes any branch acquisition"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            cancelled.split_atom_owned(None, &ages, &atom, 1, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(*budget.storage, spent);
+    }
+
+    #[trace("FR-204-AC-45", "FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn native_truth_only_age_intersection_matches_full_partition_without_false_branch_storage() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&region, &[0], &[3], 1, 1, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let fixed = Age::Fixed(Integer::from(1_u64));
+        let all = cell
+            .split_age_equality(&ages[0], &fixed, &mut budget)
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        let mut equal = cell.fork(&mut budget).unwrap();
+        assert!(equal
+            .constrain_age_equality(&ages[0], &fixed, &mut budget)
+            .unwrap());
+        let ready = ClockValuation::new(vec![fraction(0, 1)]);
+        for elapsed in [fraction(1, 2), fraction(1, 1), fraction(3, 2)] {
+            let expected = all.iter().filter(|(truth, _)| *truth).any(|(_, branch)| {
+                branch
+                    .contains_ready_fire(&ready, &elapsed, 1, &mut budget)
+                    .unwrap()
+            });
+            assert_eq!(
+                equal
+                    .contains_ready_fire(&ready, &elapsed, 1, &mut budget)
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(expected, elapsed == fraction(1, 1));
+        }
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
+        assert!(cell
+            .constrain_age_equality(&ages[0], &ages[0], &mut budget)
+            .unwrap());
+        assert_eq!(
+            *budget.storage, spent,
+            "entailed equality acquires no discarded false partitions"
+        );
+        assert!(matches!(
+            cell.split_age_equality(&ages[0], &ages[0], &mut budget),
+            Err(Error::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        assert!(
+            cell.constrain_age_equality(&Age::Above(Integer::from(2_u64)), &ages[0], &mut budget)
+                .is_err(),
+            "forgotten saturation cannot be promoted to equality"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert!(matches!(
+            cell.constrain_age_equality(&ages[0], &ages[0], &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(*budget.storage, spent);
     }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-18")]

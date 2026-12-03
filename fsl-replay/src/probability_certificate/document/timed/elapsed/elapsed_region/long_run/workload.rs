@@ -2,6 +2,7 @@
 //! Independent PM-2 shares at original Ready; no probability over free proposals.
 
 use super::*;
+use std::borrow::Borrow;
 
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn arithmetic(
@@ -238,18 +239,26 @@ pub(super) fn qualify_post_effects(
 /// Actual cells preserve saturated source origins; a legacy forgotten Above
 /// value remains an unavailable boundary rather than an equality witness.
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-pub(super) fn qualify_post_effects_in_cell<Post: std::borrow::Borrow<GuardedStep>>(
+pub(super) fn qualify_post_effects_in_cell<
+    Post: std::borrow::Borrow<GuardedStep>,
+    ScheduleMetadata,
+    Identity,
+    Probability: std::borrow::Borrow<Rational>,
+    Pending,
+>(
     cell: law_cell::LawCell,
-    frame: &Frame,
+    _frame: &Frame,
     ages: &[law_cell::Age],
-    choice: &PhysicalChoice<Post>,
+    pre_live: &[bool],
+    choice: &PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>,
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     let mut cells = budget.vector(1)?;
     cells.push(cell);
     for draw in &choice.draws {
-        if draw.probability.is_zero() {
+        let probability: &Rational = draw.probability.borrow();
+        if probability.is_zero() {
             continue;
         }
         let Some(first) = draw.posts.first() else {
@@ -261,14 +270,7 @@ pub(super) fn qualify_post_effects_in_cell<Post: std::borrow::Borrow<GuardedStep
         }
         for post in draw.posts.iter().skip(1) {
             let post: &GuardedStep = std::borrow::Borrow::borrow(post);
-            let mut next = Vec::new();
-            for cell in cells {
-                for cell in same_effect_in_cell(cell, frame, ages, first, post, source, budget)? {
-                    budget.reserve_vector(&mut next, 1)?;
-                    next.push(cell);
-                }
-            }
-            cells = next;
+            cells = same_effect_in_cells(cells, ages, pre_live, first, post, source, budget)?;
             if cells.is_empty() {
                 return Ok(cells);
             }
@@ -277,26 +279,25 @@ pub(super) fn qualify_post_effects_in_cell<Post: std::borrow::Borrow<GuardedStep
     Ok(cells)
 }
 
-/// The same native data/reset/carry effect comparison with an original law
-/// relation instead of a sampled firing time.
+/// Derive one native post-pair image before intersecting its existing cells.
+/// The cells retain distinct relations; native data/age facts depend only on
+/// this same original frame and post pair.
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-fn same_effect_in_cell(
-    cell: law_cell::LawCell,
-    frame: &Frame,
+fn same_effect_in_cells(
+    mut cells: Vec<law_cell::LawCell>,
     ages: &[law_cell::Age],
+    pre_live: &[bool],
     left: &GuardedStep,
     right: &GuardedStep,
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
-    if !same_data_effect(left, right, source.timed, budget)? {
+    if cells.is_empty() || !same_data_effect(left, right, source.timed, budget)? {
         return Ok(Vec::new());
     }
-    let pre_live = budget.live_places(source.timed, &frame.state)?;
-    let l = law_cell::post_ages(source.timed, &pre_live, ages, left, source.scale, budget)?;
-    let r = law_cell::post_ages(source.timed, &pre_live, ages, right, source.scale, budget)?;
-    let mut cells = budget.vector(1)?;
-    cells.push(cell);
+    let l = law_cell::post_ages(source.timed, pre_live, ages, left, source.scale, budget)?;
+    let r = law_cell::post_ages(source.timed, pre_live, ages, right, source.scale, budget)?;
+    let mut equal = Vec::new();
     for (slot, place) in source.timed.places().iter().enumerate() {
         budget.work(1)?;
         if !budget.live(source.timed, place, left.post())? {
@@ -314,16 +315,14 @@ fn same_effect_in_cell(
         }
         let l = l.get(slot).ok_or_else(unavailable)?;
         let r = r.get(slot).ok_or_else(unavailable)?;
-        let mut equal = Vec::new();
-        for cell in cells {
-            for (holds, branch) in cell.split_age_equality(l, r, budget)? {
-                if holds {
-                    budget.reserve_vector(&mut equal, 1)?;
-                    equal.push(branch);
-                }
+        equal.clear();
+        for mut cell in cells.drain(..) {
+            if cell.constrain_age_equality(l, r, budget)? {
+                budget.reserve_vector(&mut equal, 1)?;
+                equal.push(cell);
             }
         }
-        cells = equal;
+        std::mem::swap(&mut cells, &mut equal);
         if cells.is_empty() {
             break;
         }
@@ -340,10 +339,16 @@ fn same_effect_in_cell(
     "FSpec-FR-725-AC-20",
     "FSpec-FR-406-AC-7"
 )]
-pub(super) fn selection_probabilities<Post: std::borrow::Borrow<GuardedStep>>(
+pub(super) fn selection_probabilities<
+    Post: std::borrow::Borrow<GuardedStep>,
+    ScheduleMetadata: std::borrow::Borrow<Schedule>,
+    Identity: std::borrow::Borrow<ScheduledIdentity>,
+    Probability,
+    Pending,
+>(
     inventory: &[PhysicalChoice],
     remaining: &[Schedule],
-    choices: &[PhysicalChoice<Post>],
+    choices: &[PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>],
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
@@ -383,15 +388,15 @@ pub(super) fn selection_probabilities<Post: std::borrow::Borrow<GuardedStep>>(
         }
     }
     for pair in choices.windows(2) {
+        let left: &Schedule = pair[0].schedule.borrow();
+        let right: &Schedule = pair[1].schedule.borrow();
         budget.work(
-            pair[0]
-                .schedule
-                .as_bytes()
+            left.as_bytes()
                 .len()
-                .saturating_add(pair[1].schedule.as_bytes().len())
+                .saturating_add(right.as_bytes().len())
                 .saturating_add(1),
         )?;
-        if pair[0].schedule >= pair[1].schedule {
+        if left >= right {
             return Err(unavailable());
         }
     }
@@ -399,16 +404,18 @@ pub(super) fn selection_probabilities<Post: std::borrow::Borrow<GuardedStep>>(
     let mut total = Rational::from_integer(Integer::from(0_u64));
     for choice in choices {
         budget.work(1)?;
+        let schedule: &Schedule = choice.schedule.borrow();
+        let identity: &ScheduledIdentity = choice.identity.borrow();
         let original = inventory
             .iter()
-            .find(|racer| racer.schedule == choice.schedule)
+            .find(|racer| &racer.schedule == schedule)
             .ok_or_else(unavailable)?;
-        if remaining.binary_search(&choice.schedule).is_err()
-            || choice.identity.operation != original.identity.operation
+        if remaining.binary_search(schedule).is_err()
+            || identity.operation != original.identity.operation
         {
             return Err(unavailable());
         }
-        let operation = choice.identity.operation.as_str();
+        let operation = identity.operation.as_str();
         let count = counts
             .iter()
             .find(|(known, _)| *known == operation)
@@ -460,9 +467,10 @@ pub(super) fn selection_probabilities<Post: std::borrow::Borrow<GuardedStep>>(
         // The fallback is over the enabled original due identities only.
         // Replacing zero operation weights by one retains the Ready counts.
         for (choice, share) in choices.iter().zip(&mut shares) {
+            let identity: &ScheduledIdentity = choice.identity.borrow();
             let count = counts
                 .iter()
-                .find(|(operation, _)| *operation == choice.identity.operation)
+                .find(|(operation, _)| *operation == identity.operation)
                 .map(|(_, count)| *count)
                 .ok_or_else(unavailable)?;
             *share = arithmetic(
@@ -1560,10 +1568,11 @@ pub(in crate::probability_certificate) mod tests {
         )
         .unwrap();
         cell.minimum(&[0, 1], &mut budget).unwrap();
-        let equal = same_effect_in_cell(
-            cell.fork(&mut budget).unwrap(),
-            &frame,
+        let pre_live = budget.live_places(&timed, &frame.state).unwrap();
+        let equal = same_effect_in_cells(
+            vec![cell.fork(&mut budget).unwrap()],
             &ages,
+            &pre_live,
             left,
             left,
             &source,
@@ -1571,11 +1580,24 @@ pub(in crate::probability_certificate) mod tests {
         )
         .unwrap();
         assert!(!equal.is_empty());
-        assert!(equal.iter().any(|cell| cell
-            .contains_ready_fire(initial.clocks(), &fraction(1, 2), 1, &mut budget)
-            .unwrap()));
-        assert!(same_effect_in_cell(cell, &frame, &ages, left, right, &source, &mut budget).unwrap().is_empty(),
-            "two real admitted native reset effects with equal data cannot be certified as one PM3 effect");
+        assert!(equal.iter().any(|cell| {
+            cell.contains_ready_fire(initial.clocks(), &fraction(1, 2), 1, &mut budget)
+                .unwrap()
+        }));
+        assert!(
+            same_effect_in_cells(
+                vec![cell],
+                &ages,
+                &pre_live,
+                left,
+                right,
+                &source,
+                &mut budget
+            )
+            .unwrap()
+            .is_empty(),
+            "two real admitted native reset effects with equal data cannot be certified as one PM3 effect"
+        );
         assert!(!same_effect(&frame, Some(&point), left, right, &timed, 1, &mut budget).unwrap());
         // These posts belong to two admitted operations; this is a scoped
         // comparator control, not a nondeterministic-reset model claim.
