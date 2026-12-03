@@ -69,8 +69,19 @@ impl Frame {
     /// Copy each owned frame payload through its original admitted owner.
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        self.fork_with_state(timed, &self.state, budget)
+    }
+
+    /// Copy the same carrier with its retained discrete state source.
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    fn fork_with_state(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        state: &ModelSimState,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
         Ok(Self {
-            state: budget.state_copy(timed, &self.state)?,
+            state: budget.state_copy(timed, state)?,
             live_slots: budget.copy_slice(&self.live_slots)?,
             region: budget.region_copy(&self.region)?,
             corner: budget.copy_slice(&self.corner)?,

@@ -1533,7 +1533,14 @@ fn symbolic_node(
             for schedule in &disabled {
                 for (cell, pending) in &branches {
                     let next = queue_symbolic_post(
-                        frame, None, before, remaining, schedule, pending, source, budget,
+                        frame,
+                        None,
+                        before,
+                        remaining,
+                        schedule,
+                        fork_pending(pending, source.timed, budget)?,
+                        source,
+                        budget,
                     )?;
                     budget.reserve_vector(&mut result, 1)?;
                     result.push((cell.fork(budget)?, next));
@@ -1556,26 +1563,44 @@ fn symbolic_node(
                     continue;
                 }
             }
+            let originals = if workload.is_some() || at + 1 == choices.len() {
+                std::mem::take(&mut branches)
+            } else {
+                let mut copied = budget.vector(branches.len())?;
+                for (cell, pending) in &branches {
+                    copied.push((
+                        cell.fork(budget)?,
+                        fork_pending(pending, source.timed, budget)?,
+                    ));
+                }
+                copied
+            };
             let mut selected = Vec::new();
-            for (cell, pending) in &branches {
+            for (cell, pending) in originals {
                 let cells = match workload {
                     Some(_) => super::workload::qualify_post_effects_in_cell(
-                        cell.fork(budget)?,
-                        frame,
-                        before,
-                        choice,
-                        source,
-                        budget,
+                        cell, frame, before, choice, source, budget,
                     )?,
                     None => {
                         let mut cells = budget.vector(1)?;
-                        cells.push(cell.fork(budget)?);
+                        cells.push(cell);
                         cells
                     }
                 };
-                for cell in cells {
+                let count = cells.len();
+                let mut pending = Some(pending);
+                for (index, cell) in cells.into_iter().enumerate() {
+                    let next = if index + 1 == count {
+                        pending.take().ok_or_else(unavailable)?
+                    } else {
+                        fork_pending(
+                            pending.as_deref().ok_or_else(unavailable)?,
+                            source.timed,
+                            budget,
+                        )?
+                    };
                     budget.reserve_vector(&mut selected, 1)?;
-                    selected.push((cell, fork_pending(pending, source.timed, budget)?));
+                    selected.push((cell, next));
                 }
             }
             for draw in &choice.draws {
@@ -1584,7 +1609,9 @@ fn symbolic_node(
                 }
                 let mut alternatives = Vec::new();
                 for (cell, pending) in selected {
-                    for post in &draw.posts {
+                    let mut cell = Some(cell);
+                    let mut pending = Some(pending);
+                    for (index, post) in draw.posts.iter().enumerate() {
                         let after = law_cell::post_ages(
                             source.timed,
                             &pre_live,
@@ -1593,18 +1620,33 @@ fn symbolic_node(
                             source.scale,
                             budget,
                         )?;
+                        let last = index + 1 == draw.posts.len();
+                        let branch = if last {
+                            cell.take().ok_or_else(unavailable)?
+                        } else {
+                            cell.as_ref().ok_or_else(unavailable)?.fork(budget)?
+                        };
+                        let next_pending = if last {
+                            pending.take().ok_or_else(unavailable)?
+                        } else {
+                            fork_pending(
+                                pending.as_deref().ok_or_else(unavailable)?,
+                                source.timed,
+                                budget,
+                            )?
+                        };
                         let next = queue_symbolic_post(
                             frame,
                             Some(post),
                             &after,
                             remaining,
                             &choice.schedule,
-                            &pending,
+                            next_pending,
                             source,
                             budget,
                         )?;
                         budget.reserve_vector(&mut alternatives, 1)?;
-                        alternatives.push((cell.fork(budget)?, next));
+                        alternatives.push((branch, next));
                     }
                 }
                 selected = alternatives;
@@ -1640,7 +1682,7 @@ fn queue_symbolic_post(
     ages: &[law_cell::Age],
     remaining: &[Schedule],
     selected: &Schedule,
-    pending: &[PendingTree],
+    mut pending: Vec<PendingTree>,
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PendingTree>, Error> {
@@ -1653,14 +1695,11 @@ fn queue_symbolic_post(
     if rest.len() >= remaining.len() {
         return Err(unavailable());
     }
-    let mut next = fork_pending(pending, source.timed, budget)?;
     if !rest.is_empty() {
-        let mut frame = frame.fork(source.timed, budget)?;
-        if let Some(post) = post {
-            frame.state = budget.state_copy(source.timed, post.post())?;
-        }
-        budget.reserve_vector(&mut next, 1)?;
-        next.push((frame, None, LawCell::fork_ages(ages, budget)?, rest, false));
+        let state = post.map_or(&frame.state, |post| post.post());
+        let frame = frame.fork_with_state(source.timed, state, budget)?;
+        budget.reserve_vector(&mut pending, 1)?;
+        pending.push((frame, None, LawCell::fork_ages(ages, budget)?, rest, false));
     }
-    Ok(next)
+    Ok(pending)
 }
