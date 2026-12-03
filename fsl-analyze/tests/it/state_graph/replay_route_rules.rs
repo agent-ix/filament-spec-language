@@ -29,10 +29,15 @@ const DIRECT_DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\n\
 
 /// `send` takes `phase` from 0 to 2 once `x` passes `guard`.
 fn guarded(guard: &str) -> timed_world::World {
+    guarded_with_invariant(guard, "")
+}
+
+fn guarded_with_invariant(guard: &str, invariant: &str) -> timed_world::World {
     let body = format!(
         "{}\
          pre Send using v on M::Call::send {{ self.phase = 0 and {guard} }}\n\
          post Sent using v on M::Call::send {{ self.phase = 2 and self.x = 0 ms }}\n\
+         {invariant}\n\
          {CLAIMS}",
         DIRECT_DENSE
     );
@@ -318,8 +323,19 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
             assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
         }
     }
-    for guard in ["self.x > 1 ms", "self.x < 1 ms"] {
-        let strict = guarded(guard);
+    let mut strict_subjects = Vec::new();
+    for op in [">", "<"] {
+        let guard = format!("self.x {op} 1 ms");
+        strict_subjects.push((guard.clone(), guarded(&guard)));
+        let family = format!("forall(c in M::calls: c.x {op} 1 ms)");
+        strict_subjects.push((family.clone(), guarded(&family)));
+        let invariant = format!("time invariant Bound when {{ true }} {{ self.x {op} 1 ms }}");
+        strict_subjects.push((
+            invariant.clone(),
+            guarded_with_invariant("self.x >= 1 ms", &invariant),
+        ));
+    }
+    for (constraint, strict) in strict_subjects {
         for evidence in [
             Evidence::IdleWitness,
             Evidence::NeverTrap,
@@ -329,12 +345,12 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
             assert_eq!(
                 mismatch(from_source(&strict, &evidence, timing(true))),
                 "digital_subject",
-                "source: {guard}"
+                "source: {constraint}"
             );
             assert_eq!(
                 mismatch(from_package(&strict, &evidence, timing(true))),
                 "digital_subject",
-                "package: {guard}"
+                "package: {constraint}"
             );
         }
     }
