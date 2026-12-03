@@ -902,9 +902,13 @@ impl<'a> MonitorSession<'a> {
                                 assertion,
                                 fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
                             )
-                            .map_err(|disposition| match *disposition {
-                                ClauseDisposition::ProgressContradiction(refusal) => {
-                                    StageFailure::Refused(MonitorRefusal::Contradiction(refusal))
+                            .map_err(|disposition| match &*disposition {
+                                ClauseDisposition::ProgressContradiction(_) => {
+                                    StageFailure::Refused(MonitorRefusal::Contradiction(
+                                        (*disposition)
+                                            .into_progress_refusal()
+                                            .expect("matched progress refusal disposition"),
+                                    ))
                                 }
                                 ClauseDisposition::Temporal(
                                     TemporalVerdict::ProgressLimitReached(limit),
@@ -913,9 +917,11 @@ impl<'a> MonitorSession<'a> {
                                     limit.value,
                                     u128::from(limit.value) + 1,
                                 )),
-                                ClauseDisposition::EvaluateFault(fault) => {
-                                    StageFailure::Fault(fault)
-                                }
+                                ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
+                                    (*disposition)
+                                        .into_evaluation_fault()
+                                        .expect("matched evaluation fault disposition"),
+                                ),
                                 _ => state_fault("progress-admission-has-typed-result"),
                             })?;
                         cancelled(cancel)?;

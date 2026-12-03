@@ -18,6 +18,10 @@
 //! of the key (0 for none). It is never saturated: once past its upper end
 //! the obligation is a constant.
 
+use core::{convert::Infallible, fmt, marker::PhantomData};
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
+};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -116,7 +120,6 @@ impl Span {
 
 /// A claim formula as written, for the checker to put in negation normal
 /// form itself. B7 builds it from the checked formula's nodes.
-#[derive(Clone, Debug)]
 pub(super) enum Written {
     Truth(bool),
     /// A state predicate; `reads_clock` when it holds a clock atom.
@@ -188,73 +191,112 @@ impl Clause {
         self.nodes.len() - 1
     }
 
+    #[implements("FR-204-AC-21")]
     fn lower(&mut self, written: &Written, positive: bool) -> usize {
-        match written {
-            Written::Truth(value) => self.push(Node::Truth(*value == positive)),
-            Written::Predicate { index, reads_clock } => self.push(Node::Predicate {
-                index: *index,
-                positive,
-                reads_clock: *reads_clock,
-            }),
-            Written::Not(inner) => self.lower(inner, !positive),
-            Written::And(a, b) | Written::Or(a, b) => {
-                let a = self.lower(a, positive);
-                let b = self.lower(b, positive);
-                // De Morgan: a negated `and` is an `or` and the reverse.
-                let conjunction = matches!(written, Written::And(..)) == positive;
-                self.push(if conjunction {
-                    Node::Both(a, b)
-                } else {
-                    Node::Either(a, b)
-                })
-            }
-            Written::Implies(a, b) => {
-                // (not a) or b; negated: a and (not b).
-                let a = self.lower(a, !positive);
-                let b = self.lower(b, positive);
-                self.push(if positive {
-                    Node::Either(a, b)
-                } else {
-                    Node::Both(a, b)
-                })
-            }
-            Written::Eventually(span, inner) | Written::Always(span, inner) => {
-                let number = self.intervals.len();
-                self.intervals.push(Interval {
-                    kind: OpKind::Eventually,
-                    span: *span,
-                    target: 0,
-                    guard: None,
-                });
-                let target = self.lower(inner, positive);
-                let written_eventually = matches!(written, Written::Eventually(..));
-                self.intervals[number].kind = if written_eventually == positive {
-                    OpKind::Eventually
-                } else {
-                    OpKind::Always
-                };
-                self.intervals[number].target = target;
-                self.push(Node::Interval(number as u64))
-            }
-            Written::Until(span, left, right) => {
-                let number = self.intervals.len();
-                self.intervals.push(Interval {
-                    kind: if positive {
-                        OpKind::Until
+        enum Task<'a> {
+            Visit(&'a Written, bool),
+            Binary(bool),
+            Interval {
+                number: usize,
+                kind: OpKind,
+                guarded: bool,
+            },
+        }
+        let mut pending = vec![Task::Visit(written, positive)];
+        let mut results = Vec::new();
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Visit(written, positive) => match written {
+                    Written::Truth(value) => {
+                        results.push(self.push(Node::Truth(*value == positive)))
+                    }
+                    Written::Predicate { index, reads_clock } => {
+                        results.push(self.push(Node::Predicate {
+                            index: *index,
+                            positive,
+                            reads_clock: *reads_clock,
+                        }))
+                    }
+                    Written::Not(inner) => pending.push(Task::Visit(inner, !positive)),
+                    Written::And(a, b) | Written::Or(a, b) | Written::Implies(a, b) => {
+                        let implies = matches!(written, Written::Implies(..));
+                        let both = if implies {
+                            !positive
+                        } else {
+                            matches!(written, Written::And(..)) == positive
+                        };
+                        pending.push(Task::Binary(both));
+                        pending.push(Task::Visit(b, positive));
+                        pending.push(Task::Visit(a, if implies { !positive } else { positive }));
+                    }
+                    Written::Eventually(span, inner) | Written::Always(span, inner) => {
+                        let number = self.intervals.len();
+                        self.intervals.push(Interval {
+                            kind: OpKind::Eventually,
+                            span: *span,
+                            target: 0,
+                            guard: None,
+                        });
+                        let kind = if matches!(written, Written::Eventually(..)) == positive {
+                            OpKind::Eventually
+                        } else {
+                            OpKind::Always
+                        };
+                        pending.push(Task::Interval {
+                            number,
+                            kind,
+                            guarded: false,
+                        });
+                        pending.push(Task::Visit(inner, positive));
+                    }
+                    Written::Until(span, left, right) => {
+                        let number = self.intervals.len();
+                        let kind = if positive {
+                            OpKind::Until
+                        } else {
+                            OpKind::Release
+                        };
+                        self.intervals.push(Interval {
+                            kind,
+                            span: *span,
+                            target: 0,
+                            guard: None,
+                        });
+                        pending.push(Task::Interval {
+                            number,
+                            kind,
+                            guarded: true,
+                        });
+                        pending.push(Task::Visit(right, positive));
+                        pending.push(Task::Visit(left, positive));
+                    }
+                },
+                Task::Binary(both) => {
+                    let b = results.pop().expect("right node was lowered");
+                    let a = results.pop().expect("left node was lowered");
+                    results.push(self.push(if both {
+                        Node::Both(a, b)
                     } else {
-                        OpKind::Release
-                    },
-                    span: *span,
-                    target: 0,
-                    guard: None,
-                });
-                let guard = self.lower(left, positive);
-                let target = self.lower(right, positive);
-                self.intervals[number].guard = Some(guard);
-                self.intervals[number].target = target;
-                self.push(Node::Interval(number as u64))
+                        Node::Either(a, b)
+                    }));
+                }
+                Task::Interval {
+                    number,
+                    kind,
+                    guarded,
+                } => {
+                    let target = results.pop().expect("interval target was lowered");
+                    if guarded {
+                        self.intervals[number].guard =
+                            Some(results.pop().expect("interval guard was lowered"));
+                    }
+                    self.intervals[number].kind = kind;
+                    self.intervals[number].target = target;
+                    results.push(self.push(Node::Interval(number as u64)));
+                }
             }
         }
+        results.pop().expect("written root was lowered")
     }
 
     fn interval(&self, occurrence: u64) -> Option<&Interval> {
@@ -301,19 +343,44 @@ impl Clause {
     }
 
     /// FR-196's `H`.
+    #[implements("FR-196-AC-19")]
     fn horizon_of(&self, node: usize) -> u64 {
-        match &self.nodes[node] {
-            Node::Truth(_) | Node::Predicate { .. } => 0,
-            Node::Both(a, b) | Node::Either(a, b) => self.horizon_of(*a).max(self.horizon_of(*b)),
-            Node::Interval(number) => {
-                let interval = &self.intervals[*number as usize];
-                let below = interval
-                    .guard
-                    .map_or(0, |guard| self.horizon_of(guard))
-                    .max(self.horizon_of(interval.target));
-                interval.span.to.saturating_add(below)
+        enum Task {
+            Visit(usize),
+            Combine { count: usize, upper: u64 },
+        }
+        let mut pending = vec![Task::Visit(node)];
+        let mut results: Vec<u64> = Vec::new();
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Visit(at) => match &self.nodes[at] {
+                    Node::Truth(_) | Node::Predicate { .. } => results.push(0),
+                    Node::Both(a, b) | Node::Either(a, b) => {
+                        pending.extend([
+                            Task::Combine { count: 2, upper: 0 },
+                            Task::Visit(*b),
+                            Task::Visit(*a),
+                        ]);
+                    }
+                    Node::Interval(number) => {
+                        let interval = &self.intervals[*number as usize];
+                        pending.push(Task::Combine {
+                            count: 1 + usize::from(interval.guard.is_some()),
+                            upper: interval.span.to,
+                        });
+                        pending.push(Task::Visit(interval.target));
+                        if let Some(guard) = interval.guard {
+                            pending.push(Task::Visit(guard));
+                        }
+                    }
+                },
+                Task::Combine { count, upper } => {
+                    let below = results.drain(results.len() - count..).max().unwrap_or(0);
+                    results.push(upper.saturating_add(below));
+                }
             }
         }
+        results.pop().expect("horizon root was folded")
     }
 
     /// FR-196's `H` of the whole formula, in base units.
@@ -335,13 +402,276 @@ pub(super) struct Due<M> {
 }
 
 /// What is still owed (FR-196 "Residual").
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Owed<M> {
     Met,
     Broken,
     Wait(Due<M>),
     All(Vec<Owed<M>>),
     Any(Vec<Owed<M>>),
+}
+
+impl Drop for Written {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        drop_children(self, |node, out| {
+            let mut take = |child: &mut Box<Written>| {
+                out.push(core::mem::replace(&mut **child, Written::Truth(false)));
+            };
+            match node {
+                Written::Not(child) | Written::Eventually(_, child) | Written::Always(_, child) => {
+                    take(child)
+                }
+                Written::And(a, b)
+                | Written::Or(a, b)
+                | Written::Implies(a, b)
+                | Written::Until(_, a, b) => {
+                    take(a);
+                    take(b);
+                }
+                Written::Truth(_) | Written::Predicate { .. } => {}
+            }
+        });
+    }
+}
+
+impl<M> Drop for Owed<M> {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        drop_children(self, |node, out| match node {
+            Self::All(items) | Self::Any(items) => out.extend(items.drain(..).rev()),
+            Self::Met | Self::Broken | Self::Wait(_) => {}
+        });
+    }
+}
+
+struct OwedFold<'a, M, R, L, B> {
+    leaf: L,
+    branch: B,
+    marker: PhantomData<(&'a M, R)>,
+}
+
+impl<'a, M: 'a, R, L, B> Fold for OwedFold<'a, M, R, L, B>
+where
+    L: FnMut(&'a Owed<M>) -> R,
+    B: FnMut(bool, Vec<R>) -> R,
+{
+    type Node = &'a Owed<M>;
+    type Frame = bool;
+    type Out = Option<R>;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<bool, Option<R>>, Infallible> {
+        match node {
+            Owed::All(items) | Owed::Any(items) => {
+                kids.extend(items.iter());
+                Ok(Entered::Open(matches!(node, Owed::All(_))))
+            }
+            leaf => Ok(Entered::Done(Some((self.leaf)(leaf)))),
+        }
+    }
+
+    fn exit(&mut self, all: bool, kids: &mut [Option<R>]) -> Result<Option<R>, Infallible> {
+        let children = kids
+            .iter_mut()
+            .map(|child| child.take().expect("owed child was folded"))
+            .collect();
+        Ok(Some((self.branch)(all, children)))
+    }
+}
+
+fn fold_owed<'a, M, R>(
+    root: &'a Owed<M>,
+    leaf: impl FnMut(&'a Owed<M>) -> R,
+    branch: impl FnMut(bool, Vec<R>) -> R,
+) -> R {
+    let Ok(out) = fold(
+        &mut OwedFold {
+            leaf,
+            branch,
+            marker: PhantomData,
+        },
+        root,
+    );
+    out.expect("owed root was folded")
+}
+
+impl<M: Clone> Clone for Owed<M> {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        fold_owed(
+            self,
+            |leaf| match leaf {
+                Self::Met => Self::Met,
+                Self::Broken => Self::Broken,
+                Self::Wait(due) => Self::Wait(due.clone()),
+                Self::All(_) | Self::Any(_) => unreachable!("only leaves reach the leaf callback"),
+            },
+            |all, children| {
+                if all {
+                    Self::All(children)
+                } else {
+                    Self::Any(children)
+                }
+            },
+        )
+    }
+}
+
+impl<M: PartialEq> PartialEq for Owed<M> {
+    #[implements("FR-356-AC-14")]
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            match (left, right) {
+                (Self::Met, Self::Met) | (Self::Broken, Self::Broken) => {}
+                (Self::Wait(a), Self::Wait(b)) => {
+                    if a != b {
+                        return false;
+                    }
+                }
+                (Self::All(a), Self::All(b)) | (Self::Any(a), Self::Any(b)) => {
+                    if a.len() != b.len() {
+                        return false;
+                    }
+                    pending.extend(a.iter().zip(b).rev());
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+impl<M: Eq> Eq for Owed<M> {}
+
+impl<M: fmt::Debug> fmt::Debug for Owed<M> {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, self, |node| match node {
+            Self::Met => DebugNode::unit("Met"),
+            Self::Broken => DebugNode::unit("Broken"),
+            Self::Wait(due) => DebugNode::tuple("Wait", [DebugField::Value(due)]),
+            Self::All(items) | Self::Any(items) => DebugNode::tuple(
+                if matches!(node, Self::All(_)) {
+                    "All"
+                } else {
+                    "Any"
+                },
+                [DebugField::Nodes(items.iter().collect())],
+            ),
+        })
+    }
+}
+
+struct CopyWritten<'a>(PhantomData<&'a Written>);
+impl<'a> Fold for CopyWritten<'a> {
+    type Node = &'a Written;
+    type Frame = &'a Written;
+    type Out = Option<Written>;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'a Written,
+        kids: &mut Kids<'_, '_, &'a Written>,
+    ) -> Result<Entered<&'a Written, Option<Written>>, Infallible> {
+        match node {
+            Written::Not(child) | Written::Eventually(_, child) | Written::Always(_, child) => {
+                kids.push(child)
+            }
+            Written::And(a, b)
+            | Written::Or(a, b)
+            | Written::Implies(a, b)
+            | Written::Until(_, a, b) => {
+                kids.push(a);
+                kids.push(b);
+            }
+            Written::Truth(_) | Written::Predicate { .. } => {}
+        }
+        Ok(Entered::Open(node))
+    }
+
+    fn exit(
+        &mut self,
+        node: &'a Written,
+        kids: &mut [Option<Written>],
+    ) -> Result<Option<Written>, Infallible> {
+        let mut children = kids.iter_mut();
+        let mut next = || {
+            Box::new(
+                children
+                    .next()
+                    .and_then(Option::take)
+                    .expect("written child was folded"),
+            )
+        };
+        Ok(Some(match node {
+            Written::Truth(value) => Written::Truth(*value),
+            Written::Predicate { index, reads_clock } => Written::Predicate {
+                index: *index,
+                reads_clock: *reads_clock,
+            },
+            Written::Not(_) => Written::Not(next()),
+            Written::And(..) => Written::And(next(), next()),
+            Written::Or(..) => Written::Or(next(), next()),
+            Written::Implies(..) => Written::Implies(next(), next()),
+            Written::Eventually(span, _) => Written::Eventually(*span, next()),
+            Written::Always(span, _) => Written::Always(*span, next()),
+            Written::Until(span, ..) => Written::Until(*span, next(), next()),
+        }))
+    }
+}
+
+impl Clone for Written {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        let Ok(out) = fold(&mut CopyWritten(PhantomData), self);
+        out.expect("written root was folded")
+    }
+}
+
+impl fmt::Debug for Written {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, self, |node| match node {
+            Self::Truth(value) => DebugNode::tuple("Truth", [DebugField::Value(value)]),
+            Self::Predicate { index, reads_clock } => DebugNode::record(
+                "Predicate",
+                [
+                    ("index", DebugField::Value(index)),
+                    ("reads_clock", DebugField::Value(reads_clock)),
+                ],
+            ),
+            Self::Not(child) => DebugNode::tuple("Not", [DebugField::Node(&**child)]),
+            Self::And(a, b) | Self::Or(a, b) | Self::Implies(a, b) => DebugNode::tuple(
+                match node {
+                    Self::And(..) => "And",
+                    Self::Or(..) => "Or",
+                    _ => "Implies",
+                },
+                [DebugField::Node(&**a), DebugField::Node(&**b)],
+            ),
+            Self::Eventually(span, child) | Self::Always(span, child) => DebugNode::tuple(
+                if matches!(node, Self::Eventually(..)) {
+                    "Eventually"
+                } else {
+                    "Always"
+                },
+                [DebugField::Value(span), DebugField::Node(&**child)],
+            ),
+            Self::Until(span, a, b) => DebugNode::tuple(
+                "Until",
+                [
+                    DebugField::Value(span),
+                    DebugField::Node(&**a),
+                    DebugField::Node(&**b),
+                ],
+            ),
+        })
+    }
 }
 
 impl<M: Clone> Owed<M> {
@@ -375,42 +705,52 @@ impl<M: Clone> Owed<M> {
         out
     }
 
+    #[implements("FR-204-AC-21")]
     fn each_due(&self, change: &mut dyn FnMut(&Due<M>) -> Self) -> Self {
-        match self {
-            Self::Wait(due) => change(due),
-            Self::All(items) => Self::All(items.iter().map(|item| item.each_due(change)).collect()),
-            Self::Any(items) => Self::Any(items.iter().map(|item| item.each_due(change)).collect()),
-            settled => settled.clone(),
-        }
+        fold_owed(
+            self,
+            |leaf| match leaf {
+                Self::Wait(due) => change(due),
+                Self::All(_) | Self::Any(_) => unreachable!("only leaves reach the leaf callback"),
+                settled => settled.clone(),
+            },
+            |all, children| {
+                if all {
+                    Self::All(children)
+                } else {
+                    Self::Any(children)
+                }
+            },
+        )
     }
 }
 
 // --- The key member: text, bytes, normal form -----------------------------
 
+#[implements("FR-356-AC-14")]
 fn member<M>(owed: &Owed<M>) -> Value {
     let text = |words: &[&str]| Value::Array(words.iter().map(|word| Value::from(*word)).collect());
-    match owed {
-        Owed::Met => text(&["accept"]),
-        Owed::Broken => text(&["reject"]),
-        Owed::Wait(due) => text(&[
-            due.kind.wire(),
-            &due.occurrence.to_string(),
-            &due.whole.to_string(),
-            &due.rank.to_string(),
-        ]),
-        Owed::All(items) | Owed::Any(items) => {
-            let head = if matches!(owed, Owed::All(_)) {
-                "and"
-            } else {
-                "or"
-            };
+    fold_owed(
+        owed,
+        |leaf| match leaf {
+            Owed::Met => text(&["accept"]),
+            Owed::Broken => text(&["reject"]),
+            Owed::Wait(due) => text(&[
+                due.kind.wire(),
+                &due.occurrence.to_string(),
+                &due.whole.to_string(),
+                &due.rank.to_string(),
+            ]),
+            Owed::All(_) | Owed::Any(_) => unreachable!("only leaves reach the leaf callback"),
+        },
+        |all, children| {
             Value::Array(
-                std::iter::once(Value::from(head))
-                    .chain(items.iter().map(member))
+                std::iter::once(Value::from(if all { "and" } else { "or" }))
+                    .chain(children)
                     .collect(),
             )
-        }
-    }
+        },
+    )
 }
 
 fn bytes_of(value: &Value) -> Vec<u8> {
@@ -428,35 +768,33 @@ pub(super) fn write_member<M>(owed: &Owed<M>) -> (Value, Vec<u8>) {
 /// Fold, flatten, drop repeats and order by bytes, bottom up: the operands
 /// of a connective go into a map keyed by their bytes, which both sorts and
 /// deduplicates them.
+#[implements("FR-196-AC-19")]
 fn tidy<M: Clone>(owed: &Owed<M>) -> Owed<M> {
-    let (items, all) = match owed {
-        Owed::All(items) => (items, true),
-        Owed::Any(items) => (items, false),
-        leaf => return leaf.clone(),
-    };
-    let mut kept: BTreeMap<Vec<u8>, Owed<M>> = BTreeMap::new();
-    let mut pending: Vec<Owed<M>> = items.iter().map(tidy).collect();
-    while let Some(item) = pending.pop() {
-        match (item, all) {
-            // `and` with reject, `or` with accept: decided.
-            (Owed::Broken, true) => return Owed::Broken,
-            (Owed::Met, false) => return Owed::Met,
-            // The neutral constant leaves.
-            (Owed::Met, true) | (Owed::Broken, false) => {}
-            (Owed::All(inner), true) | (Owed::Any(inner), false) => pending.extend(inner),
-            (other, _) => {
-                let (_, bytes) = write_member(&other);
-                kept.entry(bytes).or_insert(other);
+    fold_owed(owed, Clone::clone, |all, mut pending| {
+        let mut kept: BTreeMap<Vec<u8>, Owed<M>> = BTreeMap::new();
+        while let Some(mut item) = pending.pop() {
+            match (&mut item, all) {
+                // `and` with reject, `or` with accept: decided.
+                (Owed::Broken, true) => return Owed::Broken,
+                (Owed::Met, false) => return Owed::Met,
+                // The neutral constant leaves.
+                (Owed::Met, true) | (Owed::Broken, false) => {}
+                (Owed::All(inner), true) | (Owed::Any(inner), false) => pending.append(inner),
+                _ => {
+                    let (value, bytes) = write_member(&item);
+                    quire_canonical::drop_value(value);
+                    kept.entry(bytes).or_insert(item);
+                }
             }
         }
-    }
-    let mut items: Vec<Owed<M>> = kept.into_values().collect();
-    match items.len() {
-        0 => Owed::truth(all),
-        1 => items.remove(0),
-        _ if all => Owed::All(items),
-        _ => Owed::Any(items),
-    }
+        let mut items: Vec<Owed<M>> = kept.into_values().collect();
+        match items.len() {
+            0 => Owed::truth(all),
+            1 => items.remove(0),
+            _ if all => Owed::All(items),
+            _ => Owed::Any(items),
+        }
+    })
 }
 
 /// Give the fraction ranks of `model` and of every obligation the ranks
@@ -512,30 +850,7 @@ fn enter<M: Clone>(
     truth: &dyn Fn(usize) -> bool,
     mark: &M,
 ) -> Owed<M> {
-    match &clause.nodes[node] {
-        Node::Truth(value) => Owed::truth(*value),
-        Node::Predicate {
-            index, positive, ..
-        } => Owed::truth(truth(*index) == *positive),
-        Node::Both(a, b) => Owed::All(vec![
-            enter(clause, *a, truth, mark),
-            enter(clause, *b, truth, mark),
-        ]),
-        Node::Either(a, b) => Owed::Any(vec![
-            enter(clause, *a, truth, mark),
-            enter(clause, *b, truth, mark),
-        ]),
-        Node::Interval(number) => {
-            let due = Due {
-                kind: clause.intervals[*number as usize].kind,
-                occurrence: *number,
-                whole: 0,
-                rank: 0,
-                mark: mark.clone(),
-            };
-            observe(clause, &due, truth, mark)
-        }
-    }
+    progress(clause, Progress::Enter(node), truth, mark)
 }
 
 /// `R` of one obligation at a position.
@@ -546,29 +861,130 @@ fn observe<M: Clone>(
     truth: &dyn Fn(usize) -> bool,
     mark: &M,
 ) -> Owed<M> {
-    let Some(interval) = clause.interval(due.occurrence) else {
-        return Owed::Wait(due.clone());
-    };
-    let inside = interval.span.holds(due.whole, due.rank);
-    let itself = Owed::Wait(due.clone());
-    let target = |outside: bool| {
-        if inside {
-            enter(clause, interval.target, truth, mark)
-        } else {
-            Owed::truth(outside)
+    progress(
+        clause,
+        Progress::Observe(DueInput::Borrowed(due)),
+        truth,
+        mark,
+    )
+}
+
+enum DueInput<'a, M> {
+    Borrowed(&'a Due<M>),
+    Owned(Due<M>),
+}
+
+enum Progress<'a, M> {
+    Enter(usize),
+    Observe(DueInput<'a, M>),
+    Ready(Owed<M>),
+    Binary(bool),
+    Observed {
+        kind: OpKind,
+        itself: Owed<M>,
+        _input: DueInput<'a, M>,
+    },
+}
+
+#[implements("FR-204-AC-21")]
+fn progress<M: Clone>(
+    clause: &Clause,
+    root: Progress<'_, M>,
+    truth: &dyn Fn(usize) -> bool,
+    mark: &M,
+) -> Owed<M> {
+    let mut pending = vec![root];
+    let mut results = Vec::new();
+    while let Some(task) = pending.pop() {
+        match task {
+            Progress::Ready(value) => results.push(value),
+            Progress::Enter(at) => match &clause.nodes[at] {
+                Node::Truth(value) => results.push(Owed::truth(*value)),
+                Node::Predicate {
+                    index, positive, ..
+                } => results.push(Owed::truth(truth(*index) == *positive)),
+                Node::Both(a, b) | Node::Either(a, b) => {
+                    pending.push(Progress::Binary(matches!(clause.nodes[at], Node::Both(..))));
+                    pending.push(Progress::Enter(*b));
+                    pending.push(Progress::Enter(*a));
+                }
+                Node::Interval(number) => pending.push(Progress::Observe(DueInput::Owned(Due {
+                    kind: clause.intervals[*number as usize].kind,
+                    occurrence: *number,
+                    whole: 0,
+                    rank: 0,
+                    mark: mark.clone(),
+                }))),
+            },
+            Progress::Binary(all) => {
+                let b = results.pop().expect("right progression was evaluated");
+                let a = results.pop().expect("left progression was evaluated");
+                results.push(if all {
+                    Owed::All(vec![a, b])
+                } else {
+                    Owed::Any(vec![a, b])
+                });
+            }
+            Progress::Observe(input) => {
+                let due = match &input {
+                    DueInput::Borrowed(due) => *due,
+                    DueInput::Owned(due) => due,
+                };
+                let Some(interval) = clause.interval(due.occurrence) else {
+                    results.push(Owed::Wait(due.clone()));
+                    continue;
+                };
+                let inside = interval.span.holds(due.whole, due.rank);
+                let itself = Owed::Wait(due.clone());
+                let kind = interval.kind;
+                pending.push(Progress::Observed {
+                    kind,
+                    itself,
+                    _input: input,
+                });
+                if matches!(kind, OpKind::Until | OpKind::Release) {
+                    pending.push(
+                        interval
+                            .guard
+                            .map_or(Progress::Ready(Owed::Met), Progress::Enter),
+                    );
+                }
+                pending.push(if inside {
+                    Progress::Enter(interval.target)
+                } else {
+                    Progress::Ready(Owed::truth(matches!(
+                        kind,
+                        OpKind::Always | OpKind::Release
+                    )))
+                });
+            }
+            Progress::Observed {
+                kind,
+                itself,
+                _input,
+            } => {
+                let guard = if matches!(kind, OpKind::Until | OpKind::Release) {
+                    Some(results.pop().expect("guard progression was evaluated"))
+                } else {
+                    None
+                };
+                let target = results.pop().expect("target progression was evaluated");
+                results.push(match kind {
+                    OpKind::Eventually => Owed::Any(vec![target, itself]),
+                    OpKind::Always => Owed::All(vec![target, itself]),
+                    OpKind::Until => Owed::Any(vec![
+                        target,
+                        Owed::All(vec![guard.expect("until has a guard result"), itself]),
+                    ]),
+                    OpKind::Release => Owed::All(vec![
+                        target,
+                        Owed::Any(vec![guard.expect("release has a guard result"), itself]),
+                    ]),
+                });
+            }
         }
-    };
-    let guard = || {
-        interval
-            .guard
-            .map_or(Owed::Met, |guard| enter(clause, guard, truth, mark))
-    };
-    match interval.kind {
-        OpKind::Eventually => Owed::Any(vec![target(false), itself]),
-        OpKind::Always => Owed::All(vec![target(true), itself]),
-        OpKind::Until => Owed::Any(vec![target(false), Owed::All(vec![guard(), itself])]),
-        OpKind::Release => Owed::All(vec![target(true), Owed::Any(vec![guard(), itself])]),
     }
+    results.pop().expect("progression root was evaluated")
 }
 
 /// The residual at position zero: `S` of the whole formula.
@@ -690,13 +1106,39 @@ pub(super) fn after_delay<M: Clone>(
 /// holds (FSpec FR-416 "How claims read a time-lock").
 #[implements("FR-204-AC-21")]
 pub(super) fn at_time_lock<M: Clone>(owed: &Owed<M>) -> bool {
-    match owed {
-        Owed::Met => true,
-        Owed::Broken => false,
-        Owed::Wait(due) => due.kind.on_expiry(),
-        Owed::All(items) => items.iter().all(at_time_lock),
-        Owed::Any(items) => items.iter().any(at_time_lock),
+    let mut pending = vec![(std::slice::from_ref(owed).iter(), true)];
+    let mut value = true;
+    while let Some((items, all)) = pending.last_mut() {
+        let Some(item) = items.next() else {
+            pending.pop();
+            if let Some((parent, parent_all)) = pending.last_mut() {
+                if value != *parent_all {
+                    *parent = [].iter();
+                } else {
+                    value = *parent_all;
+                }
+            }
+            continue;
+        };
+        match item {
+            Owed::All(children) | Owed::Any(children) => {
+                value = matches!(item, Owed::All(_));
+                pending.push((children.iter(), value));
+            }
+            leaf => {
+                value = match leaf {
+                    Owed::Met => true,
+                    Owed::Broken => false,
+                    Owed::Wait(due) => due.kind.on_expiry(),
+                    _ => unreachable!(),
+                };
+                if value != *all {
+                    *items = [].iter();
+                }
+            }
+        }
     }
+    value
 }
 
 // --- The reader -----------------------------------------------------------
@@ -733,48 +1175,87 @@ fn number<N: std::str::FromStr>(value: &Value) -> Result<N, WindowKeyError> {
     }
 }
 
+#[implements("FR-196-AC-19")]
 fn parse(clause: &Clause, value: &Value) -> Result<Owed<()>, WindowKeyError> {
-    let Some(items) = value.as_array() else {
-        return Err(WindowKeyError::NotAMember);
-    };
-    let Some(head) = items.first().and_then(Value::as_str) else {
-        return Err(WindowKeyError::NotAMember);
-    };
-    if head == "accept" || head == "reject" {
-        return if items.len() == 1 {
-            Ok(Owed::truth(head == "accept"))
-        } else {
-            Err(WindowKeyError::WrongLength)
-        };
+    struct Frame<'a> {
+        items: std::slice::Iter<'a, Value>,
+        all: bool,
+        parts: Vec<Owed<()>>,
+        last: Option<Vec<u8>>,
+        child: &'a Value,
     }
-    if head == "and" || head == "or" {
-        if items.len() < 3 {
+    let mut pending: Vec<Frame<'_>> = Vec::new();
+    let mut current = value;
+    loop {
+        let Some(items) = current.as_array() else {
+            return Err(WindowKeyError::NotAMember);
+        };
+        let Some(head) = items.first().and_then(Value::as_str) else {
+            return Err(WindowKeyError::NotAMember);
+        };
+        if (head == "accept" || head == "reject") && items.len() != 1 {
             return Err(WindowKeyError::WrongLength);
         }
-        let all = head == "and";
-        let mut parts = Vec::new();
-        let mut last: Option<Vec<u8>> = None;
-        for item in &items[1..] {
-            let part = parse(clause, item)?;
+        if head == "and" || head == "or" {
+            if items.len() < 3 {
+                return Err(WindowKeyError::WrongLength);
+            }
+            let all = head == "and";
+            let mut children = items[1..].iter();
+            let child = children
+                .next()
+                .expect("a connective has at least two children");
+            pending.push(Frame {
+                items: children,
+                all,
+                parts: Vec::new(),
+                last: None,
+                child,
+            });
+            current = child;
+            continue;
+        }
+        let mut part = if head == "accept" || head == "reject" {
+            Owed::truth(head == "accept")
+        } else {
+            parse_due(clause, items, head)?
+        };
+        loop {
+            let Some(frame) = pending.last_mut() else {
+                return Ok(part);
+            };
             if part.settled().is_some() {
                 return Err(WindowKeyError::ConstantInsideConnective);
             }
-            if matches!((&part, all), (Owed::All(_), true) | (Owed::Any(_), false)) {
+            if matches!(
+                (&part, frame.all),
+                (Owed::All(_), true) | (Owed::Any(_), false)
+            ) {
                 return Err(WindowKeyError::SameConnectiveInside);
             }
-            let bytes = bytes_of(item);
-            if last.as_ref().is_some_and(|last| bytes <= *last) {
+            let bytes = bytes_of(frame.child);
+            if frame.last.as_ref().is_some_and(|last| bytes <= *last) {
                 return Err(WindowKeyError::OutOfOrder);
             }
-            last = Some(bytes);
-            parts.push(part);
+            frame.last = Some(bytes);
+            frame.parts.push(part);
+            if let Some(child) = frame.items.next() {
+                frame.child = child;
+                current = child;
+                break;
+            }
+            let frame = pending.pop().expect("the connective frame is present");
+            part = if frame.all {
+                Owed::All(frame.parts)
+            } else {
+                Owed::Any(frame.parts)
+            };
         }
-        return Ok(if all {
-            Owed::All(parts)
-        } else {
-            Owed::Any(parts)
-        });
     }
+}
+
+#[implements("FR-196-AC-19")]
+fn parse_due(clause: &Clause, items: &[Value], head: &str) -> Result<Owed<()>, WindowKeyError> {
     if items.len() != 4 {
         return Err(WindowKeyError::WrongLength);
     }
@@ -831,6 +1312,7 @@ pub(super) fn read_window_member(
 pub(super) fn read_window_key(clause: &Clause, key: &[u8]) -> Result<Owed<()>, WindowKeyError> {
     let shape = WindowKeyError::NotAWindowKey;
     let root: Value = serde_json::from_slice(key).map_err(|_| shape)?;
+    let root = crate::MonitorMember::from(root);
     let monitor = root.get(5).and_then(Value::as_array).ok_or(shape)?;
     let [tag, residual] = monitor.as_slice() else {
         return Err(shape);
@@ -1091,20 +1573,30 @@ pub(super) fn grid_classes(subdivisions: u64, model: &[(u64, u64)], owed: &Owed<
 }
 
 /// The residual without its marks.
+#[implements("FR-204-AC-21")]
 pub(super) fn forget<M: Clone>(owed: &Owed<M>) -> Owed<()> {
-    match owed {
-        Owed::Met => Owed::Met,
-        Owed::Broken => Owed::Broken,
-        Owed::Wait(due) => Owed::Wait(Due {
-            kind: due.kind,
-            occurrence: due.occurrence,
-            whole: due.whole,
-            rank: due.rank,
-            mark: (),
-        }),
-        Owed::All(items) => Owed::All(items.iter().map(forget).collect()),
-        Owed::Any(items) => Owed::Any(items.iter().map(forget).collect()),
-    }
+    fold_owed(
+        owed,
+        |leaf| match leaf {
+            Owed::Met => Owed::Met,
+            Owed::Broken => Owed::Broken,
+            Owed::Wait(due) => Owed::Wait(Due {
+                kind: due.kind,
+                occurrence: due.occurrence,
+                whole: due.whole,
+                rank: due.rank,
+                mark: (),
+            }),
+            Owed::All(_) | Owed::Any(_) => unreachable!("only leaves reach the leaf callback"),
+        },
+        |all, children| {
+            if all {
+                Owed::All(children)
+            } else {
+                Owed::Any(children)
+            }
+        },
+    )
 }
 
 // --- The idle tail --------------------------------------------------------
@@ -1154,49 +1646,70 @@ fn idle_bytes(idle: &Idle) -> Vec<u8> {
     } else {
         "idle-ready"
     };
-    bytes_of(&Value::Array(vec![
+    let value = Value::Array(vec![
         Value::from(tag),
         Value::Array(clocks),
         member(&idle.owed),
-    ]))
+    ]);
+    let bytes = bytes_of(&value);
+    quire_canonical::drop_value(value);
+    bytes
 }
 
 /// The tail truth of a node at `q`'s letter (FR-196 item 3).
+#[implements("FR-196-AC-19")]
 fn tail_truth_of(clause: &Clause, node: usize, truth: &dyn Fn(usize) -> bool) -> Option<bool> {
-    match &clause.nodes[node] {
-        Node::Truth(value) => Some(*value),
-        Node::Predicate {
-            reads_clock: true, ..
-        } => None,
-        Node::Predicate {
-            index, positive, ..
-        } => Some(truth(*index) == *positive),
-        Node::Both(a, b) => match (
-            tail_truth_of(clause, *a, truth),
-            tail_truth_of(clause, *b, truth),
-        ) {
-            (Some(false), _) | (_, Some(false)) => Some(false),
-            (Some(true), Some(true)) => Some(true),
-            _ => None,
-        },
-        Node::Either(a, b) => match (
-            tail_truth_of(clause, *a, truth),
-            tail_truth_of(clause, *b, truth),
-        ) {
-            (Some(true), _) | (_, Some(true)) => Some(true),
-            (Some(false), Some(false)) => Some(false),
-            _ => None,
-        },
-        Node::Interval(number) => {
-            let interval = &clause.intervals[*number as usize];
-            let target = tail_truth_of(clause, interval.target, truth);
-            match (interval.kind, target) {
-                (OpKind::Eventually | OpKind::Until, Some(false)) => Some(false),
-                (OpKind::Always | OpKind::Release, Some(true)) => Some(true),
-                _ => None,
+    enum Task {
+        Visit(usize),
+        Binary(bool),
+        Interval(OpKind),
+    }
+    let mut pending = vec![Task::Visit(node)];
+    let mut results = Vec::new();
+    while let Some(task) = pending.pop() {
+        match task {
+            Task::Visit(at) => match &clause.nodes[at] {
+                Node::Truth(value) => results.push(Some(*value)),
+                Node::Predicate {
+                    reads_clock: true, ..
+                } => results.push(None),
+                Node::Predicate {
+                    index, positive, ..
+                } => results.push(Some(truth(*index) == *positive)),
+                Node::Both(a, b) | Node::Either(a, b) => {
+                    pending.extend([
+                        Task::Binary(matches!(clause.nodes[at], Node::Both(..))),
+                        Task::Visit(*b),
+                        Task::Visit(*a),
+                    ]);
+                }
+                Node::Interval(number) => {
+                    let interval = &clause.intervals[*number as usize];
+                    pending.extend([Task::Interval(interval.kind), Task::Visit(interval.target)]);
+                }
+            },
+            Task::Binary(all) => {
+                let b = results.pop().expect("right tail truth was evaluated");
+                let a = results.pop().expect("left tail truth was evaluated");
+                results.push(if a == Some(!all) || b == Some(!all) {
+                    Some(!all)
+                } else if a == Some(all) && b == Some(all) {
+                    Some(all)
+                } else {
+                    None
+                });
+            }
+            Task::Interval(kind) => {
+                let target = results.pop().expect("target tail truth was evaluated");
+                results.push(match (kind, target) {
+                    (OpKind::Eventually | OpKind::Until, Some(false)) => Some(false),
+                    (OpKind::Always | OpKind::Release, Some(true)) => Some(true),
+                    _ => None,
+                });
             }
         }
     }
+    results.pop().expect("tail truth root was evaluated")
 }
 
 /// `K` of item 5 (c), saturating.
@@ -1347,6 +1860,9 @@ pub(super) fn idle_tail_value(
         layer += 1;
     }
 }
+
+#[cfg(test)]
+mod stack_tests;
 
 #[cfg(test)]
 mod tests {

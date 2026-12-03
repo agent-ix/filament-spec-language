@@ -1994,6 +1994,7 @@ struct ImportedCommandDetails {
 struct WitnessSplice<'d> {
     document: &'d Document,
     element: RefCell<Option<NodeRef<'d>>>,
+    temporal: RefCell<Option<NodeRef<'d>>>,
 }
 
 /// Keep command details in the canonical arena while serde checks the fixed
@@ -2025,6 +2026,7 @@ impl Encode for DetailSplice<'_> {
 }
 
 impl Encode for WitnessSplice<'_> {
+    #[implements("FR-356-AC-14")]
     #[ix_trace_rs::string_edge]
     fn encode_into<S: Sink + ?Sized>(
         &self,
@@ -2037,7 +2039,24 @@ impl Encode for WitnessSplice<'_> {
         writer.begin_object()?;
         for (name, member) in members {
             writer.name(name)?;
-            if name == "witness" {
+            if name == "disposition" {
+                if let Node::Object(disposition) = member.node() {
+                    writer.begin_object()?;
+                    for (name, value) in disposition {
+                        writer.name(name)?;
+                        if name == "temporal" {
+                            self.temporal.replace(Some(value));
+                            writer.begin_object()?;
+                            writer.end_object()?;
+                        } else {
+                            value.encode_into(writer)?;
+                        }
+                    }
+                    writer.end_object()?;
+                } else {
+                    member.encode_into(writer)?;
+                }
+            } else if name == "witness" {
                 if let Node::Object(witness) = member.node() {
                     writer.begin_object()?;
                     for (name, value) in witness {
@@ -2233,7 +2252,7 @@ pub fn read_outcome_diagnostics(
 /// working-byte bounds. An over-long input is refused before it is decoded;
 /// a growth past the working bound is refused before it happens, with no
 /// partial result.
-#[implements("FR-267-AC-17")]
+#[implements("FR-267-AC-17", "FR-356-AC-14")]
 #[ix_trace_rs::string_edge]
 pub fn read_native_run_result_bounded(
     bytes: &[u8],
@@ -2275,6 +2294,7 @@ pub fn read_native_run_result_bounded(
         let splice = WitnessSplice {
             document: &tree,
             element: RefCell::new(None),
+            temporal: RefCell::new(None),
         };
         let shallow = budget
             .canonical(&splice)
@@ -2314,8 +2334,8 @@ pub fn read_native_run_result_bounded(
             let bytes = serde_json::to_vec(ledger).map_err(|error| invalid(error.to_string()))?;
             super::clause::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
         }
-        if let Some(value) = &document.disposition.temporal {
-            let record = temporal::decode(value)?;
+        if let Some(value) = splice.temporal.into_inner() {
+            let record = temporal::decode_native(value, &mut budget)?;
             let counterexample = match &record {
                 TemporalRecord::Violated { counterexample, .. }
                 | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),

@@ -3127,12 +3127,16 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
 #[test]
 fn timestamped_binding_is_required_and_authenticated() {
     let refusal = |request: ClauseRunRequest| {
-        let refused = report(request);
+        let mut refused = report(request);
         assert_eq!(refused.disposition.stage(), ClauseRunStage::Admit);
         assert!(refused.authenticated_temporal_selection.is_none());
         assert_eq!(refused.usage.temporal_visits, 0);
         assert_eq!(refused.usage.admission_consumed.objects, 0);
-        let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = refused.disposition
+        assert!(matches!(&refused.disposition, ClauseDisposition::Admit(_)));
+        let AdmissionFailure::Refused(record) = refused
+            .disposition
+            .take_admission()
+            .expect("matched admission disposition")
         else {
             panic!("expected an admission refusal");
         };
@@ -3289,11 +3293,15 @@ fn progressed_binding_dimensions_are_each_authenticated_and_retained() {
         decimal: decimal.into(),
     };
     let refused_fields = |request: ClauseRunRequest| {
-        let refused = report(request);
+        let mut refused = report(request);
         assert_eq!(refused.disposition.stage(), ClauseRunStage::Admit);
         assert!(refused.authenticated_temporal_selection.is_none());
         assert_eq!(refused.usage.temporal_visits, 0);
-        let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = refused.disposition
+        assert!(matches!(&refused.disposition, ClauseDisposition::Admit(_)));
+        let AdmissionFailure::Refused(record) = refused
+            .disposition
+            .take_admission()
+            .expect("matched admission disposition")
         else {
             panic!("expected an admission refusal");
         };
@@ -3938,9 +3946,9 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
     let refused =
         crate::spine::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
             .expect_err("another identity at a stamp the retained assertion covered");
-    let ClauseDisposition::ProgressContradiction(contradiction) = *refused else {
-        panic!("expected a progress contradiction");
-    };
+    let contradiction = (*refused)
+        .into_progress_refusal()
+        .expect("expected a progress contradiction");
     assert_eq!(
         contradiction
             .record

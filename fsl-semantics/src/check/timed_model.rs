@@ -69,6 +69,7 @@ use crate::family::CheckContext;
 use crate::value::member::AcceptedPoint;
 
 mod collection_write;
+mod owned_operations;
 mod quantified;
 mod reading;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -518,7 +519,6 @@ impl ElementBinding {
 
 /// One convex part of an operation's guard: its data predicate, `None` for
 /// `true`, and a conjunction of atomic clock constraints.
-#[derive(Debug)]
 pub struct ConvexPart {
     data: Option<CheckedTimedPredicate>,
     presences: Vec<(ClockId, bool)>,
@@ -572,7 +572,6 @@ impl Drop for ConvexPart {
 /// `n` enables one of [`Self::parts`] (`each`), or some slot below `n` does.
 /// The parts are templates whose element bindings and clock constraints
 /// name [`SlotRef::Family`], read at each slot in turn.
-#[derive(Debug)]
 pub struct QuantifiedFamily {
     path: Vec<String>,
     each: bool,

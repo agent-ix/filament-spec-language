@@ -18,8 +18,9 @@ pub struct NativeResult(Value);
 
 impl NativeResult {
     /// The native result document's canonical RFC 8785 bytes.
+    #[implements("FR-286-AC-26", "FR-286-AC-32")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-        fsl_foundation::canonical_json::encode(&self.0)
+        fsl_foundation::canonical_json::encode_value(&self.0)
     }
 
     /// The FR-661 build inventory emitted by `version`.
@@ -44,8 +45,13 @@ impl NativeResult {
 
     /// The FR-1038 plan run result: FSpec FR-824's outcome as the
     /// `verification_plan` member.
+    #[implements("FR-1038-AC-1")]
     pub(super) fn plan_document(document: Value) -> Self {
-        Self(serde_json::json!({"verification_plan": document}))
+        Self(Value::Object(
+            [("verification_plan".to_owned(), document)]
+                .into_iter()
+                .collect(),
+        ))
     }
 
     /// The FR-621 `analyze` document, written by `fsl-analyze`.
@@ -161,6 +167,13 @@ impl NativeResult {
     /// Inspect the encoded observations without changing the admitted shape.
     pub fn as_value(&self) -> &Value {
         &self.0
+    }
+}
+
+impl Drop for NativeResult {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
     }
 }
 
@@ -1323,6 +1336,29 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::CallOutcome;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1038-AC-1", "FR-286-AC-26", "FR-356-AC-14")]
+    fn plan_output_wraps_encodes_and_releases_deep_owned_json() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut document = Value::Null;
+                for _ in 0..100_000 {
+                    document = Value::Array(vec![document]);
+                }
+                let result = NativeResult::plan_document(document);
+                let bytes = result
+                    .to_bytes()
+                    .expect("native output encodes its borrowed JSON");
+                assert!(bytes.starts_with(b"{\"verification_plan\":[[["));
+                assert_eq!(bytes.len(), 200_026);
+                assert!(result.as_value().get("verification_plan").is_some());
+            })
+            .expect("small-stack worker starts")
+            .join()
+            .expect("wrapping, native encoding and normal cleanup complete");
+    }
 
     fn formal_source() -> FormalSource {
         let source = fsl_foundation::Source::read(
