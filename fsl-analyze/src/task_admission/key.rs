@@ -11,8 +11,10 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_replay::{TaskArrivalPhase, TaskJobPhase, TaskProductKeyRefusal, TaskSchedulerControl};
+use ix_trace_rs::implements;
 
 /// The job's rank among preceding jobs of its task, without a saturating cast.
+#[implements("FSpec-FR-418-AC-13")]
 pub(crate) fn live_job_rank(jobs: &[LiveJob], position: usize) -> Option<u64> {
     let task = jobs.get(position)?.task_index;
     let preceding = jobs[..position]
@@ -38,6 +40,7 @@ impl TaskProductKey {
     ///
     /// [`TaskProductKeyRefusal`] when the control's jobs, queue or changes
     /// are not a consistent finite renaming.
+    #[implements("FSpec-FR-418-AC-13")]
     pub fn new(
         source: StateKey,
         mut control: TaskSchedulerControl,
@@ -138,6 +141,7 @@ impl TaskProductKey {
     ///
     /// [`TaskProductKeyRefusal::Transition`] when a transition identity has
     /// no canonical spelling.
+    #[implements("FSpec-FR-418-AC-12", "FSpec-FR-418-AC-13")]
     pub fn octets(&self) -> Result<StateKey, TaskProductKeyRefusal> {
         let control = &self.control;
         let key_control = TaskKeyControl {
@@ -244,7 +248,7 @@ mod tests {
     }
 
     /// The octets use the task-search key's grammar and transport.
-    #[trace("TC-371", "FR-418-AC-9")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
     #[test]
     fn the_key_is_the_task_search_grammar_in_unpadded_base64url() {
         let key = TaskProductKey::new(

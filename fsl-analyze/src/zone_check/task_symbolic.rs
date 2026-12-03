@@ -1290,6 +1290,7 @@ fn identity_key(identity: &SymbolicIdentity) -> Option<IdentityKey> {
 /// The complete source-plus-scheduler product key of a location. The queue
 /// lists the ready jobs in `(task, rank)` order under every policy: the
 /// policy order is carried by the region's diagonal truth, not the key.
+#[implements("FSpec-FR-418-AC-13")]
 fn product_key(location: &TaskLocation) -> Option<StateKey> {
     let control = location.control();
     let arrivals = control

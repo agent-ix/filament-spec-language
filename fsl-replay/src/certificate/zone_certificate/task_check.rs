@@ -438,12 +438,14 @@ impl Explorer<'_, '_, '_, '_> {
             .ok_or(QuotientStop::Work)
     }
 
+    #[implements("FR-249-AC-3")]
     fn data(&mut self, location: &TaskLocation) -> Explored<(StateKey, Rc<LocationData>)> {
         let key = self.automaton.product_key(location)?;
         let data = self.data_with_key(location, &key)?;
         Ok((key, data))
     }
 
+    #[implements("FR-249-AC-3")]
     fn data_with_key(
         &mut self,
         location: &TaskLocation,
