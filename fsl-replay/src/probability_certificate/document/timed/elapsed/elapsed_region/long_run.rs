@@ -231,6 +231,64 @@ impl Frame {
             Ok(None)
         }
     }
+    /// Retain an independently reached physical Ready without replacing its
+    /// clock tuple by a region representative. The corner is only geometry.
+    fn at_point(
+        timed: &TimedSystem<'_, '_>,
+        actual: &TimedState,
+        caps: &[u64],
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        if scale == 0
+            || caps.len() != timed.places().len()
+            || actual.clocks().values().len() != caps.len()
+            || caps.contains(&0)
+        {
+            return Err(unavailable());
+        }
+        let mut live_slots = budget.vector(caps.len())?;
+        let mut live_caps = budget.vector(caps.len())?;
+        let mut values = budget.vector(caps.len())?;
+        for (slot, place) in timed.places().iter().enumerate() {
+            budget.work(1)?;
+            if budget.live(timed, place, actual.discrete())? {
+                let value = actual.clocks().get(slot).ok_or_else(unavailable)?;
+                crate::probability_certificate::document::check_scalar(value, budget.limits)?;
+                if value.numerator().is_negative() {
+                    return Err(unavailable());
+                }
+                live_slots.push(slot);
+                live_caps.push(caps[slot]);
+                values.push(budget.rational_copy(timed, value)?);
+            }
+        }
+        let region =
+            CheckerRegion::from_valuation(&values, &live_caps, scale).ok_or_else(unavailable)?;
+        let mut corner = budget.vector(live_slots.len())?;
+        for (place, cap) in region.places().into_iter().zip(&live_caps) {
+            budget.work(1)?;
+            corner.push(match place {
+                ClockPlace::Integer(integer) | ClockPlace::Open { integer, .. } => integer,
+                ClockPlace::Saturated => cap.checked_sub(1).ok_or_else(unavailable)?,
+            });
+        }
+        let frame = Self {
+            state: budget.state_copy(timed, actual.discrete())?,
+            live_slots,
+            region,
+            corner,
+            commit: None,
+        };
+        plans::authenticate_ready(
+            &frame,
+            actual,
+            &SourceContext::new(timed, caps, scale),
+            budget,
+        )?;
+        Ok(frame)
+    }
+
     #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn initial(
         timed: &TimedSystem<'_, '_>,
@@ -2619,6 +2677,139 @@ fn schedule_of_transition(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn general_actual_ready_frame_keeps_fraction_order_and_original_physical_clocks() {
+        let document = crate::timed_world::document(&["x", "y"], &[("reset", &["x"])]);
+        let body = format!(
+            "{}\
+            pre Reset using v on M::Call::reset {{ true }}\n\
+            post ResetX using v on M::Call::reset {{ self.x = 0 ms }}\n\
+            time invariant BoundX when {{ true }} {{ self.x <= 2 ms }}\n\
+            time invariant BoundY when {{ true }} {{ self.y <= 2 ms }}\n\
+            probabilistic Law using inf on M under every scheduler on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE,
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let fraction = |n, d| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let delayed = timed
+            .delay(&initial, &fraction(1_u64, 2_u64))
+            .unwrap()
+            .unwrap();
+        let reset = timed.steps(&delayed).unwrap().remove(0).1;
+        let actual = timed
+            .delay(&reset, &fraction(1_u64, 4_u64))
+            .unwrap()
+            .unwrap();
+        let caps = [3, 3];
+        let frame = Frame::at_point(&timed, &actual, &caps, 1, &mut budget).unwrap();
+        assert_eq!(actual.clocks().values(), &[fraction(1, 4), fraction(3, 4)]);
+        assert_eq!(frame.live_slots, [0, 1]);
+        assert_eq!(frame.corner, [0, 0]);
+        assert_eq!(frame.commit, None);
+        assert_eq!(
+            frame.region.places(),
+            [
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2
+                },
+            ]
+        );
+        assert!(frame.region.closure_vertices().contains(&frame.corner));
+        assert_ne!(
+            frame.physical(&timed, 1, &mut budget).unwrap().clocks(),
+            actual.clocks(),
+            "the region representative is not the actual reached tuple"
+        );
+        plans::authenticate_ready(
+            &frame,
+            &actual,
+            &SourceContext::new(&timed, &caps, 1),
+            &mut budget,
+        )
+        .unwrap();
+        assert!(
+            Frame::initial(&timed, &actual, &caps, &mut budget).is_err(),
+            "later actual Ready does not masquerade as an initial zero-clock state"
+        );
+        let saturated = Frame::at_point(&timed, &actual, &[1, 1], 1, &mut budget).unwrap();
+        assert_eq!(
+            saturated.region.places(),
+            [ClockPlace::Saturated, ClockPlace::Saturated]
+        );
+        assert_eq!(saturated.corner, [0, 0]);
+        assert!(Frame::at_point(&timed, &actual, &[3], 1, &mut budget).is_err());
+        assert!(Frame::at_point(&timed, &actual, &caps, 0, &mut budget).is_err());
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_actual_ready_frame_retains_original_spent_prefix_and_cancellation() {
+        super::super::source_lock::tests::original_source(
+            true,
+            false,
+            |timed, _, limits, cancel, meter, storage| {
+                let mut budget = Budget {
+                    limits,
+                    cancel,
+                    meter,
+                    storage,
+                };
+                let initial = budget.initial_states(timed).unwrap().remove(0);
+                let quarter = Rational::new(Integer::from(1_u64), Integer::from(4_u64)).unwrap();
+                let actual = timed.delay(&initial, &quarter).unwrap().unwrap();
+                let frame = Frame::at_point(timed, &actual, &[2], 1, &mut budget).unwrap();
+                assert_eq!(
+                    frame.region.places(),
+                    [ClockPlace::Open {
+                        integer: 0,
+                        class: 1
+                    }]
+                );
+                let prefix = *budget.storage;
+                assert!(prefix > 0);
+                budget.limits.storage_bytes = prefix;
+                let error = Frame::at_point(timed, &actual, &[2], 1, &mut budget)
+                    .err()
+                    .unwrap();
+                assert!(
+                    matches!(error, Error::Limit { limit: crate::probability_certificate::document::ProbabilityDocumentLimit::StorageBytes, bound, actual }
+                    if bound == prefix && actual > prefix)
+                );
+                assert_eq!(*budget.storage, prefix);
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+                assert!(matches!(
+                    Frame::at_point(timed, &actual, &[2], 1, &mut budget),
+                    Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                ));
+                assert_eq!(*budget.storage, prefix);
+            },
+        );
+    }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
     #[test]
