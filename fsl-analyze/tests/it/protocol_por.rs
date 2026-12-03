@@ -15,12 +15,14 @@ fn binding() -> Value {
 fn body(claim: &str) -> String {
     format!(
         "{}\
+         pre LeftPre using w on M::Cell::inc {{ self.w = 0 }}\n\
+         pre RightPre using w on M::Cell::inc {{ self.w = 1 }}\n\
          protocol Independent using pp over (k: M::Cell) on origin {{\
            role left on M::Cell; role right on M::Cell;\
            scheduling adversarial;\
            run sequence Main {{ parallel Both memory sc {{\
-             branch l sequence L {{ attempt A by left on M::Cell::inc contracts [IncPre, IncPost] as (a: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
-             branch r sequence R {{ attempt B by right on M::Cell::inc contracts [IncPre, IncPost] as (b: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
+             branch l sequence L {{ attempt A by left on M::Cell::inc contracts [LeftPre, IncPost] as (a: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
+             branch r sequence R {{ attempt B by right on M::Cell::inc contracts [RightPre, IncPost] as (b: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
            }} join all [l, r]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
