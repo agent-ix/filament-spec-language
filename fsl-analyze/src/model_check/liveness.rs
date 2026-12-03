@@ -191,7 +191,7 @@ pub enum LivenessRefusal {
 ///
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it,
 /// and [`LivenessRefusal`] for a clause this engine does not decide yet.
-#[implements("FR-940-AC-61")]
+#[implements("FR-126-AC-34", "FR-940-AC-61")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -738,6 +738,7 @@ type ProductIdentity = (StateKey, PropertyKey, u64);
 type ProductKeyCache = RefCell<ByteCache<ProductIdentity, Arc<[u8]>>>;
 
 /// The retained product of `product` under `group` and `ample`.
+#[implements("FR-126-AC-34")]
 fn retained<'l, S: LiveSubject>(
     run: &Run<'_, S>,
     product: &LassoSystem<'l, S>,

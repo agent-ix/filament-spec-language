@@ -321,6 +321,7 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         }
     }
 
+    #[implements("FR-126-AC-34")]
     fn frontier(
         &self,
         head: ProductStateId,
@@ -429,6 +430,7 @@ pub enum RetainError {
 }
 
 impl RetainError {
+    #[implements("FR-126-AC-35")]
     pub(super) fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
             Self::Initial(error) => ModelCheckRefusal::Protocol(error),
@@ -518,7 +520,7 @@ where
 }
 
 /// [`retain`] with the request's selected state identity mode.
-#[implements("FR-126-AC-33")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub(super) fn retain_with_fingerprint<S: RetainedTransitionSystem>(
     system: &S,
     limits: Limits,
@@ -634,9 +636,13 @@ where
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
 /// returns must be the exact FR-101 encoding of the system's typed key.
-#[implements("FR-126-AC-26")]
-#[implements("FR-126-AC-32")]
-#[implements("FR-126-AC-33")]
+#[implements(
+    "FR-126-AC-26",
+    "FR-126-AC-32",
+    "FR-126-AC-33",
+    "FR-126-AC-34",
+    "FR-126-AC-35"
+)]
 pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
     system: &S,
     group: &SymmetryGroup,

@@ -921,6 +921,7 @@ pub(super) fn refuse_capture_read(item: ModelCheckItem<'_>) -> Result<(), ModelC
 /// unbounded, the item is a guarded `on each` clause or has no
 /// property automaton, or an identity cannot be encoded; no outcome is
 /// settled then.
+#[implements("FR-126-AC-34")]
 pub fn check_model(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
@@ -1006,7 +1007,7 @@ pub(crate) fn check_model_retaining_system<'a>(
     )
 }
 
-#[implements("FR-126-AC-33", "FR-126-AC-35", "FR-940-AC-61")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1557,6 +1558,7 @@ pub fn protocol_certificate_request<'a>(
 /// and [`ModelCheckRefusal::Protocol`] when the protocol system does not
 /// build.
 #[implements("FR-225-AC-4")]
+#[implements("FR-126-AC-34")]
 pub fn check_protocol(
     request: ProtocolCheckRequest<'_>,
     cancel: &Cancel,
@@ -1570,7 +1572,7 @@ pub fn check_protocol(
 /// `retained`.
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
-#[implements("FR-126-AC-33")]
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
@@ -1831,6 +1833,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 #[implements("FR-212-AC-1")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
+#[implements("FR-126-AC-34")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,

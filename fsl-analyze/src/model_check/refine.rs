@@ -242,7 +242,7 @@ impl From<ModelCheckRefusal> for End {
 /// an internal fault. A fault of the liveness half is a refusal, not a
 /// `Fault` outcome, as FR-126's liveness phase returns it; the safety half
 /// and its certificate are discarded with it.
-#[implements("FR-126-AC-33", "FR-126-AC-35")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_refinement(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
@@ -259,7 +259,7 @@ type ClassesOf = fn(
     &[ModelTransition],
 ) -> Result<Vec<AbstractClass>, InternalFault>;
 
-#[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-26", "FR-126-AC-34")]
 fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,

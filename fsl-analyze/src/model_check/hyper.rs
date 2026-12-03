@@ -329,7 +329,7 @@ pub enum HyperRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it
 /// for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause this engine does not decide.
-#[implements("FR-126-AC-33", "FR-126-AC-35")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
@@ -1898,6 +1898,7 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// The retained graph of `product` under the limits `totals` leave.
+    #[implements("FR-126-AC-34")]
     fn retained<P>(
         &self,
         product: &P,
