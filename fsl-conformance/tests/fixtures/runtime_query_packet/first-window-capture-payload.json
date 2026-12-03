@@ -1,0 +1,25 @@
+{
+  "trigger_identity": "trigger:refund-request",
+  "anchor": {
+    "kind": "timestamp",
+    "instant_nanos": "10"
+  },
+  "bindings": [
+    {
+      "capture_identity": "capture:refund:0",
+      "binding_identity": "binding:refund",
+      "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+      "value_type": "signed-integer",
+      "canonical_value": "1",
+      "unit": "USD"
+    },
+    {
+      "capture_identity": "capture:refund:1",
+      "binding_identity": "binding:refund",
+      "observation_identity": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125",
+      "value_type": "signed-integer",
+      "canonical_value": "1",
+      "unit": "USD"
+    }
+  ]
+}

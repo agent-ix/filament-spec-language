@@ -18,6 +18,8 @@ use crate::Outcome;
 
 mod adapters;
 #[cfg(feature = "test-support")]
+pub mod runtime_owner_test_fixture;
+#[cfg(feature = "test-support")]
 pub mod specialized_test_fixture;
 
 #[path = "backend_agreement.rs"]

@@ -10,6 +10,9 @@ mod runtime_i11_contract;
 #[path = "qualification_adapters/runtime_authority_packet.rs"]
 mod runtime_authority_packet;
 
+#[path = "qualification_adapters/runtime_query_packet.rs"]
+mod runtime_query_packet;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};

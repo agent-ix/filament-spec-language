@@ -99,6 +99,7 @@ fn locus(value: NativeJoinLocus) -> Value {
                 PackageReadStage::OperationEffects => "operation-effects",
                 PackageReadStage::OperationBodies => "operation-bodies",
                 PackageReadStage::CheckedTermData => "checked-term-data",
+                PackageReadStage::TypeInvariantForms => "type-invariant-forms",
                 PackageReadStage::Retained => "retained",
             };
             json!({"variant":"package-read","stage":stage,"index":index})

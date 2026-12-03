@@ -1,0 +1,255 @@
+{
+  "capture": {
+    "bytes": "snapshot-capture.native.json",
+    "selection": [
+      "trigger:refund-request",
+      {
+        "kind": "timestamp-nanos",
+        "instant": "10"
+      },
+      [
+        [
+          "capture:refund:0",
+          "binding:refund",
+          "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+        ],
+        [
+          "capture:refund:1",
+          "binding:refund",
+          "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52"
+        ]
+      ]
+    ]
+  },
+  "progress": {
+    "bytes": "snapshot-progress.native.json",
+    "selection": [
+      [
+        "clock:event-time",
+        "1"
+      ],
+      [
+        "source:payments"
+      ],
+      {
+        "clock_family": "timestamped-event",
+        "lower_nanos": "0",
+        "upper_inclusive_nanos": "29",
+        "carrier_end_exclusive_nanos": "30",
+        "watermark_nanos": "30"
+      },
+      "closed",
+      "trigger:refund-request",
+      [
+        "clock:event-time",
+        "1",
+        "40",
+        "ingestion-time-at-or-before",
+        "1"
+      ],
+      "restoration:O1"
+    ]
+  },
+  "closure": {
+    "bytes": "snapshot-closure.native.json",
+    "selection": [
+      "clock:event-time",
+      "1",
+      [
+        "source:payments"
+      ],
+      {
+        "clock_family": "timestamped-event",
+        "lower_nanos": "0",
+        "upper_inclusive_nanos": "29",
+        "carrier_end_exclusive_nanos": "30",
+        "watermark_nanos": "30"
+      },
+      "closed"
+    ]
+  },
+  "completeness": {
+    "bytes": "snapshot-completeness.native.json",
+    "selection": [
+      "boundary:O1",
+      {
+        "clock_family": "timestamped-event",
+        "lower_nanos": "0",
+        "upper_inclusive_nanos": "29",
+        "carrier_end_exclusive_nanos": "30",
+        "watermark_nanos": "30"
+      },
+      [
+        [
+          "member:refund:0",
+          "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+          "available"
+        ],
+        [
+          "member:refund:1",
+          "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52",
+          "available"
+        ]
+      ]
+    ]
+  },
+  "activation": {
+    "bytes": "snapshot-activation.native.json",
+    "selection": {
+      "trigger": [
+        "obligation:refund",
+        "binding:refund",
+        "trigger:refund-request",
+        "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+      ],
+      "interval": [
+        "clock:event-time",
+        "1",
+        "USD",
+        "8",
+        "12"
+      ],
+      "captures": [
+        [
+          "capture:refund:0",
+          "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+          "signed-integer",
+          "4",
+          "source:payments"
+        ],
+        [
+          "capture:refund:1",
+          "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52",
+          "signed-integer",
+          "6",
+          "source:payments"
+        ]
+      ],
+      "deadline": [
+        "clock:event-time",
+        "1",
+        "USD",
+        "0",
+        "29"
+      ],
+      "progress": [
+        "clock:event-time",
+        "1",
+        "USD",
+        "30",
+        "30"
+      ],
+      "event": [
+        "clock:event-time",
+        "1",
+        "USD",
+        "8",
+        "12"
+      ],
+      "cutoff": [
+        "clock:event-time",
+        "1",
+        "USD",
+        "10",
+        "20"
+      ],
+      "proofs": [
+        true,
+        true,
+        true
+      ],
+      "contributions": [
+        null,
+        null
+      ]
+    }
+  },
+  "position": {
+    "bytes": "snapshot-position.native.json",
+    "selection": [
+      "ledger:query",
+      "clock:event-time",
+      "1",
+      [
+        [
+          0,
+          "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52"
+        ],
+        [
+          1,
+          "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+        ]
+      ]
+    ]
+  },
+  "population": {
+    "bytes": "snapshot-population.native.json"
+  },
+  "clock": {
+    "bytes": "snapshot-clock.native.json",
+    "selection": [
+      "clock:event-time",
+      "1"
+    ]
+  },
+  "partial": {
+    "bytes": "snapshot-partial.native.json",
+    "selection": [
+      "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+      [
+        false,
+        true,
+        "known"
+      ],
+      [
+        "clock:event-time",
+        "1",
+        "USD",
+        "8",
+        "12"
+      ],
+      "11"
+    ]
+  },
+  "availability": {
+    "bytes": "snapshot-availability.native.json",
+    "selection": [
+      [
+        "result:query"
+      ],
+      [
+        "result:query"
+      ],
+      "available",
+      "available"
+    ]
+  },
+  "observations": [
+    {
+      "bytes": "snapshot-observation-0.native.json",
+      "selection": [
+        "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+        [
+          "clock:event-time",
+          "1",
+          "40",
+          "ingestion-time-at-or-before",
+          "1"
+        ]
+      ]
+    },
+    {
+      "bytes": "snapshot-observation-1.native.json",
+      "selection": [
+        "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52",
+        [
+          "clock:event-time",
+          "1",
+          "40",
+          "ingestion-time-at-or-before",
+          "1"
+        ]
+      ]
+    }
+  ]
+}

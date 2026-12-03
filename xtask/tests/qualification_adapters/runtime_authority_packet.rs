@@ -44,44 +44,26 @@ fn packet() -> Fixture {
 
 fn execute(fixture: &Fixture) -> Value {
     fixture.write();
-    let interpreter = Interpreter;
-    let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
-        fspec: fixture.fspec.clone(),
-        operands: vec![
+    let reports = xtask::qualification::runtime_owner_test_fixture::execute_corpus_vectors(
+        &fixture.fspec,
+        &[
             OsString::from("--corpus"),
             fixture.corpus.clone().into_os_string(),
             OsString::from("--limit"),
             OsString::from("i2.work_units=100000000"),
         ],
-        // These substitutions isolate corpus comparison; no provider cohort or
-        // lifecycle coverage is claimed by this focused negative control.
-        matrix: Some(vec![]),
-        parity: Some(xtask::qualify::ParityTestOverride {
-            reference: &interpreter,
-            backends: vec![],
-        }),
-        parity_count: Some(0),
-    })
+    )
     .unwrap();
-    let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
-    assert_eq!(
-        execution.outcome.code, 1,
-        "a single negative must not qualify this Runtime scope"
-    );
-    assert_eq!(report["verdict"], "not-qualified");
-    report
+    // No lifecycle, parity or whole-corpus qualification verdict is produced.
+    Value::Array(reports)
 }
 
 fn vector(report: &Value) -> &Value {
-    report["capabilities"]
+    report
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["capability_id"] == "V1-RUN-006")
-        .unwrap()["vectors"]
-        .as_array()
-        .unwrap()
-        .first()
+        .find(|row| row["id"] == "V1-RUN-006-independent-empty-progress")
         .unwrap()
 }
 
