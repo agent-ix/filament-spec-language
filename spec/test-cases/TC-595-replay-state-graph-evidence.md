@@ -42,7 +42,7 @@ units, and the edited envelopes FR-170-AC-3 and AC-4 name.
    reading over a closed timed subject: an empty witness for a predicate
    that is always true and an empty trap for a predicate that is always
    false. Repeat over subjects with strict `<` and `>` clock constraints
-   in guards, nested guard families and time invariants, using witness,
+   in guards and nested guard families, and strict `<` time invariants, using witness,
    trap, undefined and path-pair evidence forms.
 9. Write two state-graph envelopes with equal evidence over a universe and
    its reverse; replay one over the proved subject, and, from source and from
