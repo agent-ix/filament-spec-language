@@ -445,7 +445,12 @@ fn finite_samples(levels: &[i64]) -> Value {
     json!({"finite": levels.iter().map(|level| json!({"sample": {"level": {"integer": level.to_string()}}})).collect::<Vec<_>>()})
 }
 
-#[trace("FR-531-AC-76", "FR-850-AC-2")]
+fn progressed_samples(levels: &[i64]) -> Value {
+    let through = u64::try_from(levels.len()).expect("fixture length");
+    json!({"progressed": {"positions": finite_samples(levels)["finite"], "progress": {"watermark": through, "completeness": {"complete": {"through": through}}, "scope": "open", "execution": "open"}, "lower_boundary": "authoritative-origin", "binding": {"profile": "filament.temporal.event-position.false-extension/v1", "clock": "events", "parameters": {"kind": "event_position", "sequence_authority": "events"}}}})
+}
+
+#[trace("FR-531-AC-76", "FR-531-AC-78", "FR-850-AC-2")]
 #[test]
 fn clause_fact_inventory_aggregate_record_trace() {
     let mut failures = Vec::new();
@@ -462,43 +467,43 @@ fn clause_fact_inventory_aggregate_record_trace() {
             1,
             10,
         ),
+        ("progressed", progressed_samples(&[0, 2, 3]), 5, 0),
         (
-            "progressed",
-            json!({"progressed": {"positions": [{"sample": {"level": {"integer": "0"}}}, {"sample": {"level": {"integer": "2"}}}, {"sample": {"level": {"integer": "3"}}}], "progress": {"watermark": 3, "completeness": {"complete": {"through": 3}}, "scope": "open", "execution": "open"}, "lower_boundary": "authoritative-origin", "binding": {"profile": "filament.temporal.event-position.false-extension/v1", "clock": "events", "parameters": {"kind": "event_position", "sequence_authority": "events"}}}}),
-            5,
-            20,
+            "progressed-refutation",
+            progressed_samples(&[0, 2, 3]),
+            1,
+            10,
         ),
     ] {
         let formula = format!("always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold})");
         let (source, package) = aggregate_record_pair(name, &formula, trace, None);
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
-        if name != "progressed" {
-            if package.exit != source.exit || package.document() != source.document() {
-                failures.push(name);
-            }
-        } else {
-            assert!(
-                source
-                    .document()
-                    .to_string()
-                    .contains("unsupported-window-aggregate"),
-                "{}",
-                source.document()
-            );
-            assert_eq!(package.exit, source.exit, "{}", package.document());
-            assert!(
-                package
-                    .document()
-                    .to_string()
-                    .contains("unsupported-window-aggregate"),
-                "{}",
-                package.document()
-            );
+        if package.exit != source.exit || package.document() != source.document() {
+            failures.push(name);
         }
     }
     assert!(
         failures.is_empty(),
         "source-supported aggregate parity: {failures:?}"
+    );
+}
+
+#[trace("FR-531-AC-78", "FR-850-AC-2")]
+#[test]
+fn progressed_aggregate_keeps_the_callers_zero_work_allowance() {
+    let (source, package) = aggregate_record_pair(
+        "progressed-zero-work",
+        "always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)",
+        progressed_samples(&[0, 2, 3]),
+        Some(0),
+    );
+    assert_eq!(source.exit, 22, "{}", source.document());
+    assert!(source.document().to_string().contains("work_units"));
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(
+        package.document(),
+        source.document(),
+        "original progressed zero-work report"
     );
 }
 
