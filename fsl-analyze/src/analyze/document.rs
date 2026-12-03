@@ -46,6 +46,8 @@ pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 use fsl_eval::simulation::model::PopulationUniverse;
 
 pub mod effect_decision;
+mod admitted;
+pub use admitted::{AdmittedAnalyze, AnalyzeSelection};
 
 /// The request document format FR-620 reads.
 pub const REQUEST_FORMAT: &str = fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str();
@@ -4690,13 +4692,50 @@ pub fn settle_run_with_temporal_smt_outcomes(
     )
 }
 
-fn settle_run_for_operation(
-    run: AnalyzeRun<'_>,
+fn settle_run_for_operation<'a>(
+    run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
-    evidence: &[TemporalSmtOutcomeEvidence],
+    cancel: &'a Cancel,
+    evidence: &'a [TemporalSmtOutcomeEvidence],
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    with_settlement(run, negotiate, cancel, evidence, operation, |_, _, execute| execute())?
+}
+
+/// Visit an admitted and negotiated source analyze operation before any engine runs.
+///
+/// `registry` is the registry used to resolve `run.items`. The callback owns a
+/// one-shot execution continuation; its output may retain a caller's own typed error.
+/// The borrowed original operation remains alive through the callback.
+///
+/// # Errors
+/// Returns the original admission or negotiation refusal before visiting the operation.
+pub fn with_admitted_analyze<'a, R>(
+    run: AnalyzeRun<'a>,
+    registry: &'a Registry,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    visit: impl FnOnce(AdmittedAnalyze<'a, AnalyzeDocumentError>) -> R,
+) -> Result<R, AnalyzeDocumentError> {
+    with_settlement(
+        run, negotiate, cancel, &[], fsl_replay::Operation::Analyze,
+        |selected, requests, execute| {
+            visit(AdmittedAnalyze::new(registry, selected, requests, execute))
+        },
+    )
+}
+
+fn with_settlement<'a, R>(
+    run: AnalyzeRun<'a>,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    evidence: &'a [TemporalSmtOutcomeEvidence],
+    operation: fsl_replay::Operation,
+    visit: impl FnOnce(
+        Vec<BackendId>, Vec<Value>,
+        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + 'a>,
+    ) -> R,
+) -> Result<R, AnalyzeDocumentError> {
     let AnalyzeRun {
         package,
         binding,
@@ -4814,6 +4853,11 @@ fn settle_run_for_operation(
             }
         }
     }
+    let selected = negotiated.iter().filter_map(|item| {
+        item.disposition.target().map(|target| target.id().clone())
+    }).collect();
+    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let execute = Box::new(move || {
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
     let components = components
@@ -5159,6 +5203,8 @@ fn settle_run_for_operation(
         engines,
         operation,
     )
+    });
+    Ok(visit(selected, requests, execute))
 }
 
 /// FR-1044, FSpec FR-331 "Result entries": the producer's proof guard. A

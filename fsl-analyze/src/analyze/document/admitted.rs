@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The scoped, one-shot admitted analyze execution boundary (FR-620).
+
+use fsl_foundation::BackendId;
+use fsl_route::{BackendDescriptor, Registry};
+use serde_json::Value;
+
+use super::SettledRun;
+
+/// The original admitted registry and the request items selected for execution.
+pub struct AnalyzeSelection<'a> {
+    registry: &'a Registry,
+    selected: Vec<BackendId>,
+    requests: Vec<Value>,
+}
+
+impl AnalyzeSelection<'_> {
+    /// The same registry that resolved the operation's items.
+    pub fn registry(&self) -> &Registry {
+        self.registry
+    }
+
+    /// The selected descriptors, in negotiated item order, preserving origins.
+    pub fn providers(&self) -> impl Iterator<Item = &BackendDescriptor> {
+        self.selected.iter().filter_map(|id| {
+            self.registry.descriptors().find(|descriptor| descriptor.id() == id)
+        })
+    }
+
+    /// The owner's effective FR-331 request items in request-index order.
+    pub fn requests(&self) -> &[Value] {
+        &self.requests
+    }
+}
+
+/// An admitted operation with its original one-shot execution continuation.
+///
+/// The continuation retains the original native owners and spent allowances.
+/// A caller's callback can return any type, including its own operational error.
+pub struct AdmittedAnalyze<'a, E> {
+    selection: AnalyzeSelection<'a>,
+    execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
+}
+
+impl<'a, E> AdmittedAnalyze<'a, E> {
+    pub(super) fn new(
+        registry: &'a Registry,
+        selected: Vec<BackendId>,
+        requests: Vec<Value>,
+        execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
+    ) -> Self {
+        Self { selection: AnalyzeSelection { registry, selected, requests }, execute }
+    }
+
+    /// Borrow admission facts before deciding whether to execute.
+    pub fn selection(&self) -> &AnalyzeSelection<'a> {
+        &self.selection
+    }
+
+    /// Execute exactly once and retain admission facts for subsequent recording.
+    ///
+    /// # Errors
+    /// Returns the existing settlement error unchanged.
+    pub fn execute(self) -> Result<(AnalyzeSelection<'a>, SettledRun), E> {
+        let result = (self.execute)()?;
+        Ok((self.selection, result))
+    }
+}
