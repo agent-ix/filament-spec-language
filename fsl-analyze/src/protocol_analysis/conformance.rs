@@ -872,7 +872,7 @@ fn package_role_bindings(
     program
         .roles
         .iter()
-        .filter(|role| !role.replicated)
+        .filter(|role| !role.replicated && !role.whole_model)
         .filter_map(|role| {
             let package = role.model_package.as_str();
             packages

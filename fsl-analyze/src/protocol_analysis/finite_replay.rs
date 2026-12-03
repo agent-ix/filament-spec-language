@@ -659,6 +659,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
     /// The package identity each static role is played by: the model its
     /// `on` names, else the subject's one selected model.
+    #[implements("FR-205-AC-1")]
     pub(crate) fn roles(&self) -> Vec<RoleBinding> {
         let selected: std::collections::BTreeSet<String> = self
             .binding
@@ -672,7 +673,7 @@ impl<'a> ReplaySubject<'a, '_> {
         self.protocol
             .roles
             .iter()
-            .filter(|role| !role.replicated)
+            .filter(|role| !role.replicated && role.context.is_some())
             .filter_map(|role| {
                 let named = role
                     .model_selection
@@ -1282,7 +1283,7 @@ pub(crate) fn package_finite_replay_item<'a>(
             let roles = program
                 .roles
                 .iter()
-                .filter(|role| !role.replicated)
+                .filter(|role| !role.replicated && !role.whole_model)
                 .filter_map(|role| {
                     let model = role.model_package.as_str();
                     selected.contains(model).then(|| RoleBinding {
