@@ -81,14 +81,29 @@ fn reference_diagnostic(error: &filament_observation::ReferenceRefusal) -> Strin
 }
 
 #[implements("FR-1063-AC-1")]
+fn subject_diagnostic(subject: &filament_observation::QualifiedSubject) -> String {
+    let authority = subject.authority();
+    json!({
+        "authority": {
+            "bundle_identity": authority.bundle_identity,
+            "bundle_revision": authority.bundle_revision,
+            "digest": authority.digest,
+        },
+        "kind": subject.kind().as_bytes(),
+        "identity": subject.identity().as_bytes(),
+    })
+    .to_string()
+}
+
+#[implements("FR-1063-AC-1")]
 fn required_relationship_diagnostic(
     required: &filament_observation::RequiredRelationship,
 ) -> String {
     format!(
-        "{} from {:?} to {:?}",
+        "{} from {} to {}",
         required.declaration_identity(),
-        required.source().identity().as_bytes(),
-        required.target().identity().as_bytes()
+        subject_diagnostic(required.source()),
+        subject_diagnostic(required.target())
     )
 }
 
@@ -97,8 +112,10 @@ fn admission_diagnostic(outcome: &AdmissionOutcome) -> String {
     use filament_observation::{IncompleteReason, RefusalCause};
     match outcome {
         AdmissionOutcome::Available { observation } => format!(
-            "available observation {} unexpectedly reached unmapped context path",
-            observation.binding().identity.as_str()
+            "available observation unexpectedly reached unmapped context path: package={:?}; producer={:?}; binding={:?}; subject={}; relationships={:?}; required_relationships={:?}; scope={:?}; records={:?}; limits={:?}",
+            observation.package(), observation.producer(), observation.binding(),
+            subject_diagnostic(observation.expected_subject()), observation.relationships(),
+            observation.required_relationships(), observation.scope(), observation.records(), observation.limits()
         ),
         AdmissionOutcome::Incomplete { reasons } => {
             let reasons = reasons
