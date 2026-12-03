@@ -28,6 +28,7 @@ pub(super) struct Reference {
 struct BlockScope {
     names: HashMap<String, Resolved>,
     closures: HashMap<String, Vec<Reference>>,
+    parameters: HashMap<String, usize>,
     globs: Vec<Resolved>,
 }
 
@@ -41,6 +42,8 @@ struct Scanner<'a> {
     collect_calls: bool,
     local_call: bool,
     calls: Vec<Reference>,
+    invoked_parameters: Option<&'a BTreeSet<(String, usize)>>,
+    parameter_calls: BTreeSet<(String, usize)>,
 }
 
 impl Scanner<'_> {
@@ -50,9 +53,11 @@ impl Scanner<'_> {
             return Vec::new();
         }
         let enclosing = std::mem::take(&mut self.calls);
+        let parameter_calls = std::mem::take(&mut self.parameter_calls);
         self.blocks.push(BlockScope::default());
         syn::visit::visit_expr_closure(self, node);
         self.blocks.pop();
+        self.parameter_calls = parameter_calls;
         std::mem::replace(&mut self.calls, enclosing)
     }
 
@@ -65,6 +70,25 @@ impl Scanner<'_> {
             }
         }
         None
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn called_parameter(&mut self, path: &syn::ExprPath) {
+        let Some(name) = path.path.get_ident() else {
+            return;
+        };
+        let name = name.to_string();
+        for scope in self.blocks.iter().rev() {
+            if scope.names.contains_key(&name) {
+                if let Some(position) = scope.parameters.get(&name) {
+                    self.parameter_calls.insert((
+                        format!("{}::{}", self.index.modules[self.module].path, self.within),
+                        *position,
+                    ));
+                }
+                return;
+            }
+        }
     }
 
     fn record(&mut self, target: &Resolved, line: usize) {
@@ -545,6 +569,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 return;
             }
             if let syn::Expr::Path(path) = function {
+                self.called_parameter(path);
                 if let Some(calls) = self.bound_closure(path) {
                     self.calls.extend(calls);
                 }
@@ -563,10 +588,30 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 );
                 self.local_call = local;
                 let calls = std::mem::replace(&mut self.found, saved);
-                self.calls.extend(calls.into_iter().filter(|reference| {
-                    matches!(reference.target, Resolved::Value(id)
-                        if self.index.values[id].item.kind == Kind::Function)
-                }));
+                for reference in calls {
+                    let Resolved::Value(id) = reference.target else {
+                        continue;
+                    };
+                    let callee = &self.index.values[id].item;
+                    if callee.kind != Kind::Function {
+                        continue;
+                    }
+                    for (position, argument) in node.args.iter().enumerate() {
+                        if self.invoked_parameters.is_some_and(|parameters| {
+                            parameters.contains(&(callee.path.clone(), position))
+                        }) {
+                            let calls = match argument {
+                                syn::Expr::Closure(closure) => self.closure_calls(closure),
+                                syn::Expr::Path(path) => {
+                                    self.bound_closure(path).unwrap_or_default()
+                                }
+                                _ => Vec::new(),
+                            };
+                            self.calls.extend(calls);
+                        }
+                    }
+                    self.calls.push(reference);
+                }
             }
         }
         syn::visit::visit_expr_call(self, node);
@@ -815,10 +860,45 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     // A bare constant or unit variant in a pattern parses as a binding.
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_fn_arg(&mut self, node: &'ast syn::FnArg) {
+        syn::visit::visit_fn_arg(self, node);
+        if !self.collect_calls {
+            return;
+        }
+        let syn::FnArg::Typed(argument) = node else {
+            return;
+        };
+        let syn::Pat::Ident(binding) = argument.pat.as_ref() else {
+            return;
+        };
+        if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some() {
+            return;
+        }
+        let path = format!("{}::{}", self.index.modules[self.module].path, self.within);
+        let position = self
+            .index
+            .values
+            .iter()
+            .find(|value| value.item.path == path)
+            .and_then(|value| value.signature.as_ref())
+            .and_then(|signature| {
+                signature.inputs.iter().position(|input| {
+                    matches!(input, syn::FnArg::Typed(argument)
+                    if matches!(argument.pat.as_ref(), syn::Pat::Ident(parameter)
+                        if parameter.ident == binding.ident))
+                })
+            });
+        if let (Some(position), Some(scope)) = (position, self.blocks.last_mut()) {
+            scope.parameters.insert(binding.ident.to_string(), position);
+        }
+    }
+
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         if self.collect_calls {
             if let Some(scope) = self.blocks.last_mut() {
                 scope.closures.remove(&node.ident.to_string());
+                scope.parameters.remove(&node.ident.to_string());
                 scope
                     .names
                     .insert(node.ident.to_string(), Resolved::Unknown);
@@ -859,6 +939,8 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
             collect_calls: false,
             local_call: false,
             calls: Vec::new(),
+            invoked_parameters: None,
+            parameter_calls: BTreeSet::new(),
         };
         for item in &index.files[record.file].syntax.items {
             scanner.visit_item(item);
@@ -872,27 +954,44 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
 /// A function imported or mentioned without invocation contributes no edge.
 #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn calls(index: &Index) -> Vec<Reference> {
+    let mut invoked_parameters = BTreeSet::new();
     let mut calls = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (module, record) in index.modules.iter().enumerate() {
-        if !seen.insert(record.file) {
-            continue;
+    for parameters_only in [true, false] {
+        let mut observed_parameters = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        for (module, record) in index.modules.iter().enumerate() {
+            if !seen.insert(record.file) {
+                continue;
+            }
+            let mut scanner = Scanner {
+                index,
+                module,
+                within: String::new(),
+                self_type: None,
+                blocks: Vec::new(),
+                found: Vec::new(),
+                collect_calls: true,
+                local_call: false,
+                calls: Vec::new(),
+                invoked_parameters: if parameters_only {
+                    None
+                } else {
+                    Some(&invoked_parameters)
+                },
+                parameter_calls: BTreeSet::new(),
+            };
+            for item in &index.files[record.file].syntax.items {
+                scanner.visit_item(item);
+            }
+            if parameters_only {
+                observed_parameters.append(&mut scanner.parameter_calls);
+            } else {
+                calls.append(&mut scanner.calls);
+            }
         }
-        let mut scanner = Scanner {
-            index,
-            module,
-            within: String::new(),
-            self_type: None,
-            blocks: Vec::new(),
-            found: Vec::new(),
-            collect_calls: true,
-            local_call: false,
-            calls: Vec::new(),
-        };
-        for item in &index.files[record.file].syntax.items {
-            scanner.visit_item(item);
+        if parameters_only {
+            invoked_parameters = observed_parameters;
         }
-        calls.append(&mut scanner.calls);
     }
     calls
 }
@@ -933,6 +1032,8 @@ mod tests {
                     collect_calls: false,
                     local_call: false,
                     calls: Vec::new(),
+                    invoked_parameters: None,
+                    parameter_calls: BTreeSet::new(),
                 };
                 scanner.serde_paths(&meta);
                 scanner

@@ -48,6 +48,21 @@ fn guarded_with_invariant(guard: &str, invariant: &str) -> timed_world::World {
     )
 }
 
+fn family_guarded(op: &str) -> timed_world::World {
+    let body = format!(
+        "{DIRECT_DENSE}pre Send using v on M::Call::send {{
+         forall(e in self.ts: e.x {op} 1 ms) }}\n{CLAIMS}"
+    );
+    timed_world::world_holding(
+        &timed_world::timers_document(1, &[("send", &["phase"])]),
+        "",
+        &body,
+        &serde_json::json!({"ts": {"sequence": [{"record": {
+            "type": timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}
+        }}]}}),
+    )
+}
+
 /// The same steps over a clock no clause reads, the one timed subject the
 /// package route reads.
 fn unguarded() -> timed_world::World {
@@ -327,8 +342,7 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
     for op in [">", "<"] {
         let guard = format!("self.x {op} 1 ms");
         strict_subjects.push((guard.clone(), guarded(&guard)));
-        let family = format!("forall(c in M::calls: c.x {op} 1 ms)");
-        strict_subjects.push((family.clone(), guarded(&family)));
+        strict_subjects.push((format!("guard family: {op}"), family_guarded(op)));
         let invariant = format!("time invariant Bound when {{ true }} {{ self.x {op} 1 ms }}");
         strict_subjects.push((
             invariant.clone(),

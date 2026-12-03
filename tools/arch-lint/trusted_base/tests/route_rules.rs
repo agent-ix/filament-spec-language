@@ -150,6 +150,56 @@ fn invoked_local_and_immediate_closures_credit_their_own_calls() {
     }
 }
 
+#[trace("FR-1051-AC-20", "FR-1051-AC-22")]
+#[test]
+fn only_a_resolved_callees_invoked_parameter_credits_its_callback() {
+    for (dispatch, expected) in [
+        (
+            "fn dispatch(callback:impl FnOnce()->bool,n:i32)->bool{callback()}",
+            true,
+        ),
+        (
+            "fn dispatch(callback:impl FnOnce()->bool,n:i32)->bool{let unused=||callback();n>=0}",
+            false,
+        ),
+        (
+            "fn dispatch(callback:impl FnOnce()->bool,n:i32)->bool{let callback=||n>=0;callback()}",
+            false,
+        ),
+        (
+            "fn dispatch(callback:impl FnOnce()->bool,n:i32)->bool{n>=0}",
+            false,
+        ),
+    ] {
+        let outcome = run(&format!(
+            "pub fn closed(n:i32)->bool{{n>=0}} {dispatch}
+             pub fn source(n:i32)->bool{{dispatch(||closed(n),n)}}
+             pub fn package(n:i32)->bool{{use self::dispatch as alias;alias(||closed(n),n)}}"
+        ));
+        assert_eq!(
+            outcome.passed(),
+            expected,
+            "{dispatch}: {}",
+            outcome.report()
+        );
+    }
+    for body in [
+        "external::dispatch(||closed(n)); n>=0",
+        "let dispatch=|callback| n>=0;dispatch(||closed(n))",
+    ] {
+        let outcome = run(&format!(
+            "pub fn closed(n:i32)->bool{{n>=0}}
+             pub fn source(n:i32)->bool{{{body}}}
+             pub fn package(n:i32)->bool{{{body}}}"
+        ));
+        assert!(
+            !outcome.passed(),
+            "unresolved callback: {body}: {}",
+            outcome.report()
+        );
+    }
+}
+
 #[trace("FR-1051-AC-20")]
 #[test]
 fn a_rule_owner_must_exist_once_on_the_checker_side() {
