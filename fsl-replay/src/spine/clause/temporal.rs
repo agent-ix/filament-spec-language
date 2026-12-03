@@ -1454,7 +1454,7 @@ pub fn run_package_temporal_bounded(
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the
 /// trace names (FR-820).
-#[implements("FR-194-AC-3")]
+#[implements("FR-194-AC-3", "FR-643-AC-12")]
 pub(crate) fn run_package_temporal_over(
     request: &PackageTemporalRequest<'_>,
     tape: Option<TapeInput<'_>>,
@@ -2170,11 +2170,17 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
 }
 
 /// Evaluate with the caller's meter, shared with carried-state work.
-#[implements("FR-330-AC-18", "FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-3")]
+#[implements(
+    "FR-330-AC-18",
+    "FR-194-AC-2",
+    "FR-194-AC-3",
+    "FR-820-AC-3",
+    "FR-643-AC-12"
+)]
 fn run_temporal_meter(
     run: &CompiledRun<'_>,
     request: &TemporalRun<'_>,
-    mut meter: &mut Meter,
+    meter: &mut Meter,
 ) -> ClauseRunReport {
     let TemporalRun {
         max_window_values,
@@ -2399,13 +2405,13 @@ fn run_temporal_meter(
                         .iter()
                         .map(observation_identity)
                         .collect();
-                    held.extend_progressed(&facts, identities, assertion, &mut meter)
+                    held.extend_progressed(&facts, identities, assertion, meter)
                         .map(|extended| extended.map(|()| None))
                 }
                 None => {
                     trace_positions = documents.len();
                     let identities = documents.iter().map(observation_identity).collect();
-                    TimestampedTrace::admit_progressed(&facts, identities, assertion, &mut meter)
+                    TimestampedTrace::admit_progressed(&facts, identities, assertion, meter)
                         .map(|admitted| admitted.map(Some))
                 }
             };
@@ -2631,7 +2637,7 @@ fn run_temporal_meter(
             stamps,
             loop_start,
             through.clone(),
-            &mut meter,
+            meter,
         );
         let (disposition, refused_at) =
             observed_disposition(timed.stopped, timed.result, graph, run.sources);
@@ -2642,7 +2648,7 @@ fn run_temporal_meter(
         };
         let (disposition, counterexample) =
             with_counterexample(node.clause(), trace, disposition, timed.undefined);
-        let usage = ClauseRunUsage::from_meter(&meter, admitted);
+        let usage = ClauseRunUsage::from_meter(meter, admitted);
         let mut finished = report(disposition, usage, authenticated_temporal_selection.clone());
         finished.counterexample = counterexample.map(Into::into);
         finished.refused_at = refused_at;
@@ -2663,7 +2669,7 @@ fn run_temporal_meter(
             node,
             observing,
             shape,
-            &mut meter,
+            meter,
         ) {
             Ok(positions) => late(ClauseDisposition::TemporalValuation(Box::new(
                 super::TemporalValuation::from_node(node, graph, Some(positions.into()), None),
@@ -2814,7 +2820,7 @@ fn run_temporal_meter(
             (&[], silent_from, max_window_values),
             observing,
             tape.and_then(|tape| tape.window),
-            &mut meter,
+            meter,
         );
         drop(held);
         // A violation carries its counterexample (FR-330 Outputs) over record
@@ -2839,7 +2845,7 @@ fn run_temporal_meter(
                         shape,
                         reference,
                         silent_from,
-                        &mut meter,
+                        meter,
                     );
                     captures = std::mem::take(&mut observed.captures);
                     progressed_search(observed)
@@ -2857,7 +2863,7 @@ fn run_temporal_meter(
                     seeking,
                     disposition,
                     counterexample,
-                    &mut meter,
+                    meter,
                 )
             }
             None => match (snapshot, &disposition) {
@@ -2868,14 +2874,14 @@ fn run_temporal_meter(
                             prefix.saturating_add(loop_len)
                         }
                     };
-                    let seeking = (snapshot.descend)(*at, len, silent_from, &mut meter)
-                        .map(progressed_search);
+                    let seeking =
+                        (snapshot.descend)(*at, len, silent_from, meter).map(progressed_search);
                     with_decisive_by(
                         seeking,
                         disposition,
                         counterexample,
                         |atom, meter| (snapshot.record)(run, atom, meter),
-                        &mut meter,
+                        meter,
                     )
                 }
                 _ => (disposition, counterexample, None),
@@ -2886,7 +2892,7 @@ fn run_temporal_meter(
             filament_semantic_value::catalog::Category::Refusal
                 | filament_semantic_value::catalog::Category::InternalFailure
         );
-        let mut usage = ClauseRunUsage::from_meter(&meter, admitted);
+        let mut usage = ClauseRunUsage::from_meter(meter, admitted);
         usage.temporal_visits = window.visits;
         usage.trace_positions = u64::try_from(trace_positions).unwrap_or(u64::MAX);
         usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);
@@ -2922,7 +2928,7 @@ fn run_temporal_meter(
                 max_window_values,
             ),
             &mut trace_positions,
-            &mut meter,
+            meter,
         );
         // A violation carries its counterexample (FR-330 Outputs) over record
         // samples as over snapshots: the samples are its steps.
@@ -2933,7 +2939,7 @@ fn run_temporal_meter(
             filament_semantic_value::catalog::Category::Refusal
                 | filament_semantic_value::catalog::Category::InternalFailure
         );
-        let mut usage = ClauseRunUsage::from_meter(&meter, admitted);
+        let mut usage = ClauseRunUsage::from_meter(meter, admitted);
         usage.temporal_visits = window.visits;
         usage.trace_positions = u64::try_from(trace_positions).unwrap_or(u64::MAX);
         usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);
@@ -2949,25 +2955,14 @@ fn run_temporal_meter(
         return finished;
     }
     let observed = match observing {
-        ObservedPositions::Objects { environments, over } => evaluate_observed_decisive(
-            run.package,
-            node,
-            environments,
-            shape,
-            over,
-            None,
-            &mut meter,
-        ),
+        ObservedPositions::Objects { environments, over } => {
+            evaluate_observed_decisive(run.package, node, environments, shape, over, None, meter)
+        }
         positions @ (ObservedPositions::Samples(_)
         | ObservedPositions::Tape(_)
-        | ObservedPositions::ObjectTape { .. }) => fsl_eval::temporal::evaluate_positions(
-            run.package,
-            node,
-            positions,
-            shape,
-            None,
-            &mut meter,
-        ),
+        | ObservedPositions::ObjectTape { .. }) => {
+            fsl_eval::temporal::evaluate_positions(run.package, node, positions, shape, None, meter)
+        }
     };
     let inactive = observed.inactive;
     let (disposition, refused_at) = observed_disposition(
@@ -2998,7 +2993,7 @@ fn run_temporal_meter(
                 observed.decisive,
                 disposition,
                 counterexample,
-                &mut meter,
+                meter,
             )
         }
         None => {
@@ -3012,7 +3007,7 @@ fn run_temporal_meter(
         filament_semantic_value::catalog::Category::Refusal
             | filament_semantic_value::catalog::Category::InternalFailure
     );
-    let mut usage = ClauseRunUsage::from_meter(&meter, admitted);
+    let mut usage = ClauseRunUsage::from_meter(meter, admitted);
     usage.ledger_positions = u64::try_from(ledger_positions).unwrap_or(u64::MAX);
     let mut report = report(disposition, usage, authenticated_temporal_selection);
     report.counterexample = counterexample.map(Into::into);

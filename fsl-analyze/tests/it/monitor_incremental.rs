@@ -2628,7 +2628,7 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
             }
             .into(),
             profile: if name == "Counted" { STAMPED } else { EVENTS }.into(),
-            unit: "ms".into(),
+            unit: if name == "Counted" { "ms" } else { "events" }.into(),
             cover: ClockCover::Exact,
         },
         (0..2)
@@ -2711,6 +2711,9 @@ fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
             "{name}"
         );
         let limit = main_work.max(cache_work);
+        eprintln!(
+            "{name}: main work {main_work}, cache work {cache_work}, total {total}, limit {limit}"
+        );
         assert!(
             main_work <= limit && cache_work <= limit && total > limit,
             "{name}: main {main_work}, cache {cache_work}, total {total}"
@@ -2795,6 +2798,7 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
             .evaluation_admissions
             .checked_sub(cache_charges)
             .unwrap();
+        eprintln!("{name}: main charges {main_charges}, cache charges {cache_charges}, cancellation charge {last}");
         assert!(
             cache_charges > 1 && u64::try_from(last).unwrap() > main_charges,
             "{name}: cancellation is after main evaluation, inside caching"

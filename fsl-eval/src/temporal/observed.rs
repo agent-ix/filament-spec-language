@@ -2903,7 +2903,13 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// applies when reducing an anchor to its letter.
 /// Meter denial is returned to the caller; other non-letter readings keep
 /// their sample for the clause's ordinary evaluation.
-#[implements("FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-2")]
+#[implements(
+    "FR-194-AC-2",
+    "FR-194-AC-3",
+    "FR-820-AC-2",
+    "FR-643-AC-12",
+    "FR-820-AC-3"
+)]
 pub fn read_anchor_letter(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,

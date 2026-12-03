@@ -186,7 +186,7 @@ pub struct Advance {
 /// A decision on the current report, or the separate open-scope reading.
 enum ClauseDecision {
     Current,
-    Open(ClauseRunReport),
+    Open(Box<ClauseRunReport>),
 }
 
 /// Complete the call's usage before either report is shared with the caller.
@@ -197,23 +197,20 @@ fn finish_advance(
     meter: &Meter,
 ) -> Advance {
     let decision = match decision {
-        Some(ClauseDecision::Open(open))
-            if matches!(
-                open.disposition,
-                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_))
-            ) =>
-        {
+        Some(ClauseDecision::Open(open)) => {
             if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
-                open.disposition
+                &open.disposition
             {
-                cache_incomplete(&mut report, incomplete);
+                cache_incomplete(&mut report, incomplete.clone());
+                None
+            } else {
+                Some(ClauseDecision::Open(open))
             }
-            None
         }
         decision => decision,
     };
     let account = |report: &mut ClauseRunReport| {
-        let usage = ClauseRunUsage::from_meter(meter, report.usage.admission_consumed.clone());
+        let usage = ClauseRunUsage::from_meter(meter, report.usage.admission_consumed);
         report.usage.evaluation_admissions = usage.evaluation_admissions;
         report.usage.evaluation_consumed = usage.evaluation_consumed;
     };
@@ -223,7 +220,7 @@ fn finish_advance(
         ClauseDecision::Current => Arc::clone(&report),
         ClauseDecision::Open(mut open) => {
             account(&mut open);
-            Arc::new(open)
+            Arc::from(open)
         }
     });
     Advance { report, decided }
@@ -1012,6 +1009,7 @@ impl<'a> ClauseState<'a> {
     /// once into the stream, which keeps no position by value; only a
     /// position whose reading stopped is held, so each report reads its stop
     /// again.
+    #[implements("FR-643-AC-12", "FR-820-AC-3")]
     fn advance_streamed(
         &mut self,
         position: AdmittedPosition<'_>,
@@ -2107,7 +2105,7 @@ impl<'a> ClauseState<'a> {
             TemporalProfile::EventPositionFalseExtension
             | TemporalProfile::FixedSampleFalseExtension => self
                 .open_scope(assertion, cancel, meter)?
-                .map(ClauseDecision::Open),
+                .map(|report| ClauseDecision::Open(Box::new(report))),
             TemporalProfile::Timed => matches!(
                 report.disposition,
                 ClauseDisposition::Temporal(
@@ -2338,7 +2336,7 @@ impl<'a> ClauseState<'a> {
     /// [`ClauseRefusal::StateMismatch`] for bytes that are not this clause's
     /// closed `filament.clause-state/1`.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-643-AC-4")]
+    #[implements("FR-643-AC-4", "FR-820-AC-3")]
     pub fn from_bytes(
         package: &'a fsl_package::CheckedPackage,
         clause: &'a TemporalClauseNode,
