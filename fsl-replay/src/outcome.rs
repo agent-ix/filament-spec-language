@@ -4366,6 +4366,19 @@ impl OutcomeDocument {
                     )],
                 )
             }
+            RunRefusal::PopulationIncomplete { incomplete, .. } => {
+                let mut document =
+                    Self::new(operation, Some(OutcomeStage::S6a), refusal.category());
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteLimit {
+                    limit: incomplete.limit_kind.setting().name(),
+                }));
+                document.with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("insufficient-next-charge"),
+                    refusal.code().as_str(),
+                    None,
+                    refusal.to_string(),
+                )])
+            }
             RunRefusal::Unsupported(entry) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(

@@ -107,6 +107,8 @@ pub struct CallSnapshot {
     pub observation: super::SuppliedObservation,
     /// FR-106's admission limits.
     pub limits: fsl_semantics::model::observation::ObservationLimits,
+    /// FR-153's caller-selected population-binding admission limits.
+    pub admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits,
     /// FR-1045's caller-selected correlation request, when present.
     pub relationship_selection: Option<serde_json::Value>,
     /// The original snapshot relationship extents, before identity stripping
@@ -512,6 +514,15 @@ pub enum RunRefusal {
     /// record names the code, cause, object and attribute.
     #[error("the object environment is refused: {0:?}")]
     ObjectEnvironment(Box<filament_semantic_value::admission::AdmissionRecord>),
+    /// A call's required population could not be bound because its caller's
+    /// population-admission budget denied a charge.
+    #[error("the population argument at position {position} was incomplete: {incomplete:?}")]
+    PopulationIncomplete {
+        /// The parameter's zero-based declared position.
+        position: usize,
+        /// The exact denied population-admission charge.
+        incomplete: fsl_semantics::model::population::AdmissionIncomplete,
+    },
     /// FR-296, FR-294: the chosen backend is not supplied, or did not
     /// prepare the entry (category unsupported, `unimplemented_capability`).
     #[error(transparent)]
@@ -576,6 +587,7 @@ impl RunRefusal {
             | Self::Supplied(_)
             | Self::UnsupportedHelper(_)
             | Self::ObjectEnvironment(_)
+            | Self::PopulationIncomplete { .. }
             | Self::Unsupported(_)
             | Self::PrepareLimit(_)
             | Self::PackageProjection(_)
@@ -618,6 +630,7 @@ impl RunRefusal {
             | Self::DanglingReference { .. }
             | Self::UnsupportedHelper(_)
             | Self::ObjectEnvironment(_)
+            | Self::PopulationIncomplete { .. }
             | Self::Unsupported(_)
             | Self::PrepareLimit(_)
             | Self::SourceNotSupplied { .. }
@@ -677,6 +690,7 @@ impl RunRefusal {
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
+            Self::PopulationIncomplete { .. } => Code::ResourceExhausted,
         }
     }
 
@@ -762,6 +776,18 @@ impl RunRefusal {
             | Self::WrongValueKind { position }
             | Self::DanglingReference { position }
             | Self::Storage { position, .. } => object(json!({"position": position})),
+            Self::PopulationIncomplete {
+                position,
+                incomplete,
+            } => object(json!({
+                "position": position,
+                "limit_kind": incomplete.limit_kind.as_str(),
+                "limit": incomplete.limit,
+                "setting": incomplete.limit_kind.setting().name(),
+                "consumed": incomplete.consumed,
+                "next_charge": incomplete.next_charge,
+                "charge_point": incomplete.charge_point.as_str(),
+            })),
             Self::Admission { position, refusal } => match &refusal.cause {
                 ModelRefusalCause::ForeignUniverse { actual, expected } => object(json!({
                     "position": position,
@@ -1909,6 +1935,9 @@ pub(super) fn bind_snapshot_populations<'a>(
     parameters: &[(String, ValueType)],
     call: &Call,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
+    let Some(snapshot) = call.snapshot.as_ref() else {
+        return Ok(objects.clone());
+    };
     let mut environment = objects.clone();
     for (position, (name, value_type)) in parameters.iter().enumerate() {
         let ValueType::Population(maximum) = value_type else {
@@ -1923,8 +1952,14 @@ pub(super) fn bind_snapshot_populations<'a>(
         else {
             continue;
         };
-        environment =
-            bind_snapshot_population_views(environment, views.clone(), named, *maximum, position)?;
+        environment = bind_snapshot_population_views(
+            environment,
+            views.clone(),
+            named,
+            *maximum,
+            position,
+            snapshot.admission_limits,
+        )?;
     }
     Ok(environment)
 }
@@ -1945,6 +1980,7 @@ pub(super) fn bind_snapshot_population(
         named,
         maximum,
         position,
+        fsl_semantics::model::population::PopulationAdmissionLimits::default(),
     )
 }
 
@@ -1955,12 +1991,12 @@ fn bind_snapshot_population_views<'a>(
     named: &str,
     maximum: Option<u64>,
     position: usize,
+    admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
-        PopulationDocument, PopulationMember,
+        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationDocument, PopulationMember,
     };
 
     let Some(members) = objects.population_members(named) else {
@@ -1998,16 +2034,25 @@ fn bind_snapshot_population_views<'a>(
         model_identity: view.model_selection().identity.clone(),
         members: documents,
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-    let AdmissionOutcome::Admitted(binding) = admit_binding(
+    let mut meter = AdmissionMeter::new(admission_limits);
+    let binding = match admit_binding(
         view,
         &document,
         &key,
         GeneralizationClosure::Closed,
         maximum,
         &mut meter,
-    ) else {
-        return Err(wrong());
+    ) {
+        AdmissionOutcome::Admitted(binding) => binding,
+        AdmissionOutcome::Incomplete(incomplete) => {
+            return Err(Box::new(RunRefusal::PopulationIncomplete {
+                position,
+                incomplete,
+            }));
+        }
+        AdmissionOutcome::Refused(_) | AdmissionOutcome::UnknownClosure(_) => {
+            return Err(wrong());
+        }
     };
     objects.with_population(binding).map_err(|_| wrong())
 }
