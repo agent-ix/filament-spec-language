@@ -812,7 +812,8 @@ pub(super) fn run(
     let mut ledger_positions = 0;
     let mut accepted_ledger = None;
     let fresh = super::ProgressLedger::new();
-    if let Some(ledger) = ledger.or_else(|| (!context.sources.is_empty()).then_some(&fresh)) {
+    {
+        let ledger = ledger.unwrap_or(&fresh);
         let Some((assertion, positions)) = trace.progress() else {
             return Ok(*super::disposition_report(
                 super::refused("invalid-value", BTreeMap::new()),
