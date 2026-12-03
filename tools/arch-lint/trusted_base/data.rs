@@ -557,14 +557,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         )],
     ),
     row(
-        "P-8",
-        Rule::ProducerCall,
-        &[(
-            "certificate/closed_form/task_set.rs",
-            &["fsl-replay/src/certificate/closed_form/task_set.rs"],
-        )],
-    ),
-    row(
         "P-9",
         Rule::ProducerCall,
         &[
@@ -590,24 +582,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
             "certificate/zone.rs",
             &["fsl-replay/src/certificate/zone.rs"],
         )],
-    ),
-    row(
-        "O-5",
-        Rule::ProducerObject,
-        &[
-            (
-                "model_check/hyper_replay.rs",
-                &["fsl-replay/src/model_check/hyper_replay.rs"],
-            ),
-            (
-                "model_check/finite_hyper_replay.rs",
-                &["fsl-replay/src/model_check/finite_hyper_replay.rs"],
-            ),
-            (
-                "certificate/product.rs",
-                &["fsl-replay/src/certificate/product.rs"],
-            ),
-        ],
     ),
 ];
 

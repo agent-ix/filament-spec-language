@@ -401,6 +401,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
+    ("fsl_replay::certificate::closed_form::task_set::TaskSet::name", "C-3"),
+    ("fsl_replay::certificate::closed_form::task_set::ScheduleSubject::task_set", "C-3"),
+    ("fsl_replay::certificate::closed_form::task_set::ScheduleSubject::claim", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source_key", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::control", "C-3"),

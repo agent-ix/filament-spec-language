@@ -490,16 +490,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     call(
-        "P-8",
-        "fsl_replay::certificate::closed_form::task_set::ScheduleSubject::new",
-        2,
-    ),
-    call(
-        "P-8",
-        "fsl_replay::certificate::closed_form::task_set::TaskSet::new",
-        2,
-    ),
-    call(
         "P-9",
         "fsl_replay::certificate::task_product::key::TaskProductKey::new",
         1,
@@ -581,40 +571,4 @@ pub(super) const ENTRIES: &[Entry] = &[
         2,
     ),
     call("P-13", "fsl_replay::certificate::zone::Zone::zero", 1),
-    object(
-        "O-5",
-        "fsl_replay::model_check::finite_hyper_replay::replay_finite_hyper_refutation",
-        "closure",
-        1,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::model_check::finite_hyper_replay::replay_finite_hyper_refutation",
-        "FiniteQuantifier",
-        1,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::model_check::finite_hyper_replay::replay_finite_hyper_refutation",
-        "FiniteTracePopulation",
-        1,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::model_check::finite_hyper_replay::reproduce_finite_hyper_refutation",
-        "closure",
-        1,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::model_check::finite_hyper_replay::reproduce_finite_hyper_refutation",
-        "FiniteQuantifier",
-        1,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::model_check::finite_hyper_replay::reproduce_finite_hyper_refutation",
-        "FiniteTracePopulation",
-        1,
-    ),
 ];
