@@ -505,6 +505,14 @@ pub fn read_analyze_record(
         })?;
     if let Some(reached) = &result.limit_reached {
         use crate::ModelCheckLimit;
+        if reached.required.is_some() {
+            return Err(fault(
+                "/cause/required",
+                EntryCause::UnsupportedFeature {
+                    feature: "statistical prerequisite limits".to_owned(),
+                },
+            ));
+        }
         let limit = [
             ModelCheckLimit::ValueCheckMaxCases,
             ModelCheckLimit::MaxStates,
@@ -527,7 +535,7 @@ pub fn read_analyze_record(
             crate::IncompleteCause::LimitReached {
                 limit,
                 value: reached.value,
-                required: reached.required.clone(),
+                required: None,
             },
         );
     }
