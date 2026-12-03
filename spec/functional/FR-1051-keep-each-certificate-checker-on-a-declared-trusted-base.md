@@ -258,11 +258,46 @@ bounded-measure producers and checkers retain one interface data definition:
 - `fsl_eval::probabilistic::Amount`
 - `fsl_eval::probabilistic::key::MeasureProductKey`
 - `fsl_eval::probabilistic::key::RewardKey`
+- `fsl_eval::simulation::model::task_automaton::AutomatonClock`
+- `fsl_eval::simulation::model::task_automaton::AutomatonDiagonal`
+- `fsl_eval::simulation::model::task_automaton::BoundedSubtraction`
+- `fsl_eval::simulation::model::task_automaton::CertificationRefusal`
+- `fsl_eval::simulation::model::task_automaton::ClockAtom`
+- `fsl_eval::simulation::model::task_automaton::ClockCarry`
+- `fsl_eval::simulation::model::task_automaton::ClockReset`
+- `fsl_eval::simulation::model::task_automaton::ClockRole`
+- `fsl_eval::simulation::model::task_automaton::EdgeKind`
+- `fsl_eval::simulation::model::task_automaton::Guard`
+- `fsl_eval::simulation::model::task_automaton::JobPhase`
+- `fsl_eval::simulation::model::task_automaton::LiveJob`
+- `fsl_eval::simulation::model::task_automaton::LocationInfo`
+- `fsl_eval::simulation::model::task_automaton::Overflow`
+- `fsl_eval::simulation::model::task_automaton::Successors`
+- `fsl_eval::simulation::model::task_automaton::TaskAutomatonRefusal`
+- `fsl_eval::simulation::model::task_automaton::TaskControl`
+- `fsl_eval::simulation::model::task_automaton::TaskEdge`
+- `fsl_eval::simulation::model::task_automaton::TaskLocation`
+- `fsl_eval::simulation::model::task_automaton::TaskTemplate`
+- `fsl_eval::simulation::model::task_product::AllowancePhase`
+- `fsl_eval::simulation::model::task_product::CriticalityMode`
+- `fsl_eval::simulation::model::task_product::TaskProductClock`
+- `fsl_eval::simulation::model::task_product::TaskProductClockKind`
+- `fsl_eval::simulation::model::task_product::TaskProductModeSwitch`
+- `fsl_eval::simulation::model::task_product::TaskProductPlan`
+- `fsl_eval::simulation::model::task_product::TaskProductPlanRefusal`
+- `fsl_eval::simulation::model::task_product::TaskProductRelease`
+- `fsl_eval::simulation::model::task_product::TaskProductTask`
+- `fsl_eval::simulation::model::task_product::TaskTransitionAction`
 
 This is a type-only extent. It admits no other SMT or probabilistic type,
 including `Term`, and no method or trait implementation, encoder, normalizer,
 monitor, query derivation, measure transition, payoff, key validation or key
 restoration. The native measure-key `Encode` implementation is not admitted.
+The task entries above admit only supplied records, enum variants and refusal
+data. They admit neither `TaskAutomaton` nor `TaskProductSystem`, nor task
+selection, plan construction, scheduling, rank, lowering, transition, key or
+replay methods. Producer and checker derive those rules independently over
+the same native storage.
 A stored-member
 accessor is shared only when separately recorded under its actual codec class.
 The checker constructs any semantic request fields from its own checked owner;
