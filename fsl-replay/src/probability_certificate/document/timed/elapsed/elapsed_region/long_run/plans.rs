@@ -27,6 +27,7 @@ pub(super) struct Plan {
 }
 
 /// Authenticate the native live order and region using the actual clock tuple.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn authenticate_ready(
     ready: &Frame,
     actual: &TimedState,
@@ -189,6 +190,12 @@ pub(super) fn eligible_racers(
 }
 
 /// Eligibility uses every complete window branch on this actual Ready fiber.
+#[implements(
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-20"
+)]
 pub(super) fn eligible_racers_at_point(
     ready: &Frame,
     actual: &TimedState,
@@ -200,6 +207,12 @@ pub(super) fn eligible_racers_at_point(
     eligible_racers_with(ready, Some(actual), given, source, budget)
 }
 
+#[implements(
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-20"
+)]
 fn eligible_racers_with(
     ready: &Frame,
     actual: Option<&TimedState>,
@@ -271,6 +284,7 @@ fn eligible_racers_with(
 }
 
 /// Complete every original racer's no-operation window before fixing a minimum.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn complete_cells(
     ready: &Frame,
     given: &[(Schedule, u64)],
@@ -314,6 +328,7 @@ fn complete_cells(
 
 /// Retain existential laws for one original Given/minimum history at an exact
 /// physical point. These alternatives carry no additional probability mass.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn laws_at_fire(
     ready: &Frame,
     actual_ready: &TimedState,

@@ -107,6 +107,7 @@ pub(super) fn observation(
 /// Read at one actual observation, retaining the pre-read phase and failure
 /// locus. Waiting/false returns no target reading; a true guard activates
 /// before the target is attempted at this same point.
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-196-AC-13", "FR-921-AC-33")]
 fn activation_at_state(
     state: &fsl_eval::simulation::model::ModelSimState,
     timed: &TimedSystem<'_, '_>,
@@ -179,6 +180,7 @@ fn activation_at_state(
     Ok((next, None))
 }
 
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-196-AC-13", "FR-921-AC-33")]
 fn target_at_point(
     point: &TimedState,
     timed: &TimedSystem<'_, '_>,
@@ -213,6 +215,7 @@ fn target_at_point(
 
 /// Evaluate only a genuine actual observation. Failure retains its original
 /// reading and the phase at the guard or target boundary.
+#[implements("FR-875-AC-9", "FR-875-AC-10", "FR-196-AC-13", "FR-921-AC-33")]
 pub(super) fn observation_at_point(
     point: &TimedState,
     timed: &TimedSystem<'_, '_>,

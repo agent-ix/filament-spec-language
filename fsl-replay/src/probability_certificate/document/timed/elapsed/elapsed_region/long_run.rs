@@ -2321,6 +2321,7 @@ fn physical_choices_from_templates(
 }
 
 /// Qualify the original complete draw law on a supplied physical fiber.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn physical_choices_at_point(
     point: &TimedState,
     templates: &[PhysicalChoice],

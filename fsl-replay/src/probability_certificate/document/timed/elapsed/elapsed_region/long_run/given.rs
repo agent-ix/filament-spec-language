@@ -109,6 +109,12 @@ pub(super) fn conditioned_racers(
 
 /// Condition on the entire original window at the actual Ready, before any
 /// other racer fires. A support point is not conditioned on the observed hop.
+#[implements(
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 pub(super) fn conditioned_racers_at_point(
     ready: &Frame,
     actual: &TimedState,
@@ -126,6 +132,12 @@ pub(super) fn conditioned_racers_at_point(
     )
 }
 
+#[implements(
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 fn conditioned_racers_with(
     ready: &Frame,
     timed: &TimedSystem<'_, '_>,
@@ -841,6 +853,13 @@ pub(super) fn tied(
 /// Original tied enabledness and neutral discharge, shared by graph and
 /// physical replay. A workload retains disabled identities while any original
 /// due identity is enabled, so a later post may re-enable them.
+#[implements(
+    "FR-196-AC-28",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 pub(super) fn remaining_choices(
     frame: &Frame,
     actual: Option<&TimedState>,
@@ -934,6 +953,7 @@ pub(super) fn ordered_tree(
 
 /// Complete all positive draws at their actual points. Distinct causal post
 /// selections are existential alternatives, never independent law samples.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn ordered_trees_at_point(
     cell: LawCell,
     frame: &Frame,
@@ -964,6 +984,7 @@ type PendingTree = (
     bool,
 );
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn fork_pending(
     pending: &[PendingTree],
     timed: &TimedSystem<'_, '_>,
@@ -990,6 +1011,7 @@ fn fork_pending(
     Ok(result)
 }
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-18")]
 fn fork_point(
     point: &TimedState,
     timed: &TimedSystem<'_, '_>,
@@ -1005,6 +1027,7 @@ fn fork_point(
     ))
 }
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,

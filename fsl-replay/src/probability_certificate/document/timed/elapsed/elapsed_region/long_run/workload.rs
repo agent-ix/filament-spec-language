@@ -182,6 +182,7 @@ fn same_effect(
 
 /// PM3 inspects every qualified post of every positive current draw. Equal
 /// data alone does not equate actual reset/carry effects or task releases.
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 pub(super) fn qualify_post_effects(
     frame: &Frame,
     actual: Option<&TimedState>,
@@ -220,6 +221,13 @@ pub(super) fn qualify_post_effects(
 
 /// PM2 probabilities aligned with the enabled remaining original choices.
 /// The denominator of each operation share is its immutable Ready inventory.
+#[implements(
+    "FR-204-AC-19",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-20",
+    "FSpec-FR-406-AC-7"
+)]
 pub(super) fn selection_probabilities(
     inventory: &[PhysicalChoice],
     remaining: &[Schedule],
@@ -372,7 +380,12 @@ pub(super) fn selection_probabilities(
 
 /// A single automatic chance row dispatches only currently enabled due
 /// identities, with their immutable original Ready operation shares.
-#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+#[implements(
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-20",
+    "FSpec-FR-406-AC-7"
+)]
 pub(super) fn dispatch(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
