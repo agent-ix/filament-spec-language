@@ -468,7 +468,6 @@ impl Lowering<'_> {
     /// The claim's `form`, `over`, `activation` and `confidence` bindings as
     /// a statement, lowering the predicates, formula and trigger it reads.
     #[implements("FR-531-AC-65")]
-    #[implements("FR-531-AC-73")]
     fn claim_statement(
         &mut self,
         claim: &CheckedProbabilisticClaim,
@@ -511,14 +510,18 @@ impl Lowering<'_> {
             |over| Statement::Ref(over.clone()),
         );
         let activation = match (&claim.activation, trigger) {
-            (ClaimActivation::Each { guard, .. }, Some(trigger)) => {
+            (
+                ClaimActivation::Each {
+                    guard,
+                    guard_slot_names,
+                    ..
+                },
+                Some(trigger),
+            ) => {
                 let guard = match guard {
                     Some(guard) => {
-                        let mut binders = Binders::new(guard.slot_names(), &scope);
-                        let body = guard
-                            .body()
-                            .ok_or_else(|| stage_fault(&at, "activation-guard-has-source-body"))?;
-                        let term = self.captured_expression(body, &mut binders)?;
+                        let mut binders = Binders::new(guard_slot_names, &scope);
+                        let term = self.captured_expression(guard.root(), &mut binders)?;
                         uses.direct.push((UseSlot::ActivationGuard, term.edge));
                         self.statement_ref(term.term, &cx)?
                     }
@@ -1563,7 +1566,6 @@ mod stack_safe_tests {
             scheduler: ProbScheduler::Every,
             fairness: Vec::new(),
             fairness_declaring: Vec::new(),
-            activation: ClaimActivation::Origin,
             over: None,
             over_node: None,
             time_unit: None,

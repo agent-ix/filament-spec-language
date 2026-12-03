@@ -928,11 +928,6 @@ pub(crate) fn evaluate_state_graph_predicate(
 }
 
 #[implements("FR-940-AC-39")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the shared predicate evaluator retains the original owner, bindings and meter"
-)]
-#[implements("FR-531-AC-73")]
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -940,14 +935,13 @@ pub(crate) fn evaluate_probability_predicate(
     predicate: &filament_exact::NodeKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
-    further: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let predicate = package
         .project_probability_predicate_node(claim, predicate)
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
-    evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, meter)
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, Vec::new(), meter)
 }
 
 fn evaluate_projected_state_predicate(

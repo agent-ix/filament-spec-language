@@ -801,26 +801,17 @@ pub enum ClaimActivation {
         /// The object type whose population supplies instances.
         value_type: Box<ValueType>,
         /// The checked activation guard, when written.
-        guard: Option<Box<CheckedPredicate>>,
+        guard: Option<Box<CheckedBody>>,
+        /// The guard's evaluation slot count.
+        guard_slots: usize,
+        /// The name each slot of the guard was bound under.
+        guard_slot_names: Vec<String>,
+        /// The guard's stable normal-form encoding.
+        guard_normal_form: Option<Vec<u8>>,
     },
 }
 
 impl ClaimActivation {
-    /// Retain a per-instance activation read from admitted package parameters
-    /// and its package-owned guard, without constructing a source body.
-    #[implements("FR-531-AC-73")]
-    pub fn from_package_each(
-        binder: String,
-        value_type: ValueType,
-        guard: CheckedPredicate,
-    ) -> Self {
-        Self::Each {
-            binder,
-            value_type: Box::new(value_type),
-            guard: Some(Box::new(guard)),
-        }
-    }
-
     /// The object type whose population supplies the instances of an
     /// `on each` activation, absent for `on origin`.
     pub fn instance_type(&self) -> Option<&ValueType> {
@@ -832,13 +823,16 @@ impl ClaimActivation {
 
     /// The checked `when` guard of an `on each` activation as a state
     /// predicate, absent for `on origin` and for an unguarded `on each`.
-    #[implements("FR-531-AC-73")]
     pub fn guard(&self) -> Option<ActivationGuard<'_>> {
         match self {
             Self::Each {
-                guard: Some(predicate),
+                guard: Some(body),
+                guard_slots,
                 ..
-            } => Some(ActivationGuard { predicate }),
+            } => Some(ActivationGuard {
+                body,
+                slots: *guard_slots,
+            }),
             Self::Origin | Self::Each { guard: None, .. } => None,
         }
     }
@@ -848,32 +842,21 @@ impl ClaimActivation {
 /// the claim's `over` parameter, when it has one, and the activation binder.
 #[derive(Clone, Copy, Debug)]
 pub struct ActivationGuard<'a> {
-    predicate: &'a CheckedPredicate,
+    body: &'a CheckedBody,
+    slots: usize,
 }
 
 impl StatePredicate for ActivationGuard<'_> {
-    #[implements("FR-531-AC-73")]
     fn body(&self) -> Option<CheckedNode<'_>> {
-        self.predicate.body()
+        Some(self.body.root())
     }
 
-    #[implements("FR-531-AC-73")]
-    fn package_claim(&self) -> Option<&OccurrenceKey> {
-        self.predicate.package_claim()
-    }
-
-    #[implements("FR-531-AC-73")]
-    fn package_predicate_node(&self) -> Option<&NodeKey> {
-        self.predicate.package_node()
-    }
-
-    #[implements("FR-531-AC-73")]
     fn slots(&self) -> usize {
-        self.predicate.slots()
+        self.slots
     }
 }
 
-/// The admitted facts of an exact package claim. Its
+/// The admitted facts of an origin-activated exact package claim. Its
 /// predicates are identified by package nodes and the owning claim, not by
 /// reconstructed source bodies.
 #[derive(Debug)]
@@ -896,8 +879,6 @@ pub struct PackageProbabilityClaimForm {
     pub fairness: Vec<FairnessConstraint>,
     /// The admitted declaration key for each fairness operation.
     pub fairness_declaring: Vec<Option<DeclarationKey>>,
-    /// The admitted origin or per-instance activation and package-owned guard.
-    pub activation: ClaimActivation,
     /// The over binder and its admitted effective object type.
     pub over: Option<(String, EffectiveId)>,
     /// The admitted parameter node that declares the over binder.
@@ -971,7 +952,6 @@ impl CheckedProbabilisticClaim {
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
-    #[implements("FR-531-AC-73")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
@@ -983,7 +963,6 @@ impl CheckedProbabilisticClaim {
             scheduler,
             fairness,
             fairness_declaring,
-            activation,
             over,
             over_node,
             time_unit,
@@ -1049,7 +1028,7 @@ impl CheckedProbabilisticClaim {
             scheduler,
             fairness,
             fairness_declaring,
-            activation,
+            activation: ClaimActivation::Origin,
             form,
             confidence: None,
             over: over.map(|(name, object)| OverBinding {
@@ -1716,7 +1695,6 @@ impl Pass<'_, '_> {
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.
-    #[implements("FR-531-AC-73")]
     fn activation(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -1764,6 +1742,9 @@ impl Pass<'_, '_> {
                 binder: parameter.name.name.clone(),
                 value_type: Box::new(value_type),
                 guard: None,
+                guard_slots: 0,
+                guard_slot_names: Vec::new(),
+                guard_normal_form: None,
             });
         };
         let location = claim.location(guard)?;
@@ -1812,16 +1793,13 @@ impl Pass<'_, '_> {
         Ok(ClaimActivation::Each {
             binder: parameter.name.name.clone(),
             value_type: Box::new(value_type),
-            guard: Some(Box::new(CheckedPredicate {
-                body: PredicateBody::Source(body),
-                slots,
-                slot_names: guard_slot_names,
-                normal_form: Some(encode_predicate(
-                    &guard.expression,
-                    Some(parameter.name.name.as_str()),
-                )),
-                clock: None,
-            })),
+            guard_normal_form: Some(encode_predicate(
+                &guard.expression,
+                Some(parameter.name.name.as_str()),
+            )),
+            guard: Some(Box::new(body)),
+            guard_slots: slots,
+            guard_slot_names,
         })
     }
 
@@ -3156,7 +3134,6 @@ impl Pass<'_, '_> {
     }
 
     /// The claim's normal form: what its S4 claim node will be keyed over.
-    #[implements("FR-531-AC-73")]
     fn normal_form(
         &self,
         claim: &ClaimCx<'_>,
@@ -3194,14 +3171,15 @@ impl Pass<'_, '_> {
         let activation = match activation {
             ClaimActivation::Origin => node_bytes(b"origin", &[]),
             ClaimActivation::Each {
-                value_type, guard, ..
+                value_type,
+                guard_normal_form,
+                ..
             } => node_bytes(
                 b"each",
                 &[
                     self.type_bytes(value_type)?,
-                    guard
-                        .as_ref()
-                        .and_then(|predicate| predicate.normal_form.clone())
+                    guard_normal_form
+                        .clone()
                         .unwrap_or_else(|| node_bytes(b"no-guard", &[])),
                 ],
             ),

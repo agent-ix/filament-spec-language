@@ -3163,7 +3163,6 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
 
 impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-940-AC-39")]
-    #[implements("FR-531-AC-73")]
     fn evaluate_probability_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -3174,14 +3173,7 @@ impl ModelEvaluator for BarePackage<'_> {
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_probability_predicate(
-            self,
-            types,
-            claim,
-            predicate,
-            objects,
-            over,
-            Vec::new(),
-            meter,
+            self, types, claim, predicate, objects, over, meter,
         )
     }
 
@@ -3605,7 +3597,6 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[implements("FR-940-AC-39")]
-    #[implements("FR-531-AC-73")]
     fn evaluate_state_predicate(
         &self,
         predicate: &dyn StatePredicate,
@@ -3615,14 +3606,6 @@ impl ModelEvaluator for BarePackage<'_> {
         further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
-        if let Some(claim) = predicate.package_claim() {
-            let node = predicate.package_predicate_node().ok_or_else(|| {
-                InternalFault::new("FR-940", "package-probability-predicate-is-present")
-            })?;
-            return crate::value::evaluate_bare_probability_predicate(
-                self, types, claim, node, current, over, further, meter,
-            );
-        }
         let expression = predicate
             .package_expression()
             .ok_or_else(|| InternalFault::new("FR-940", "package-timed-predicate-is-present"))?;

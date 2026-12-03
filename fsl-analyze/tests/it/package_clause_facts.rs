@@ -203,7 +203,7 @@ fn clause_fact_inventory_candidate_bounded_probability_formula() {
     assert!(failures.is_empty(), "probability fact parity: {failures:?}");
 }
 
-#[trace("FR-940-AC-39", "FR-940-AC-58")]
+#[trace("FR-531-AC-74", "FR-531-AC-75", "FR-940-AC-39", "FR-940-AC-58")]
 #[test]
 fn clause_fact_inventory_candidate_probability_profiles() {
     const UNIT: &str =
@@ -216,7 +216,6 @@ fn clause_fact_inventory_candidate_probability_profiles() {
     for (name, declaration) in [
         ("MixedMeasureProfiles", "temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }"),
         ("MixedBoundedProfiles", "temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ] }"),
-        ("MixedLongRunProfiles", "probabilistic Other using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 } probabilistic Claim using inf on M over (m: M::Msg) under Even on origin { long_run_fraction holds(m.delivered) >= rational(9,10) }"),
     ] {
         let ws = Workspace::new(&format!("clause-fact-probability-{name}"));
         let base = UNIT.replace("model M =", "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =");
@@ -244,8 +243,44 @@ fn clause_fact_inventory_on_each_probability() {
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
     const START: &[u8] =
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-    let ws = Workspace::new("clause-fact-probability-EachEventually");
-    let unit = format!("{UNIT}\nprobabilistic Claim using inf on M under Even on each (m: M::Msg) when (not m.delivered) {{ probability >= rational(9,10) [ eventually holds(m.delivered) ] }}");
+    for (name, guard, threshold, exit) in [
+        ("guarded-proof", "when (not m.delivered)", "9,10", 0),
+        ("guarded-refutation", "when (not m.delivered)", "99,100", 10),
+        ("unguarded-proof", "", "9,10", 0),
+    ] {
+        let ws = Workspace::new(&format!("clause-fact-probability-{name}"));
+        let unit = format!("{UNIT}\nprobabilistic Claim using inf on M under Even on each (m: M::Msg) {guard} {{ probability >= rational({threshold}) [ eventually holds(m.delivered) ] }}");
+        let path = request_over(
+            &ws,
+            &unit,
+            MODEL,
+            &[START.to_vec()],
+            json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
+        );
+        let source = analyze(&path);
+        assert_eq!(source.exit, exit, "{name}: {}", source.document());
+        let package = package_run(&ws, &path);
+        assert_pair(name, &source, &package);
+    }
+}
+
+/// STD-768 and IR-1649 own the missing per-claim provenance. This preserves
+/// the observed source-success/package-refusal pair without guessing a row.
+#[trace("FR-531-AC-75")]
+#[test]
+fn mixed_long_run_profiles_require_the_shared_contract() {
+    const UNIT: &str =
+        include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    const MODEL: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+    const START: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    let ws = Workspace::new("clause-fact-probability-MixedLongRunProfiles");
+    let base = UNIT.replace(
+        "model M =",
+        "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
+    );
+    let unit = format!("{base}\nprobabilistic Other using ev on M over (m: M::Msg) under Even on origin {{ mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }} probabilistic Claim using inf on M over (m: M::Msg) under Even on origin {{ long_run_fraction holds(m.delivered) >= rational(9,10) }}");
     let path = request_over(
         &ws,
         &unit,
@@ -255,8 +290,16 @@ fn clause_fact_inventory_on_each_probability() {
     );
     let source = analyze(&path);
     assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(source.item(0)["record"]["result"], "proved");
     let package = package_run(&ws, &path);
-    assert_pair("EachEventually", &source, &package);
+    assert_eq!(package.exit, 21, "{}", package.document());
+    assert!(
+        package.document()["diagnostics"]
+            .to_string()
+            .contains("probabilistic-measure-profile"),
+        "{}",
+        package.document()
+    );
 }
 
 #[trace("FR-940-AC-16", "FR-850-AC-2")]

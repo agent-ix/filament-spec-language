@@ -7,8 +7,8 @@ use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
-    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent, ProbabilisticExact,
-    ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
+    ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
+    ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
 };
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -29,7 +29,6 @@ struct Reader<'a, 'p> {
 
 impl BarePackage<'_> {
     #[implements("FR-940-AC-39")]
-    #[implements("FR-531-AC-73")]
     pub(super) fn additional_probability_form(
         &self,
         claim: &OccurrenceKey,
@@ -59,7 +58,8 @@ impl BarePackage<'_> {
             row,
             declaration_index: self.probability_declaration_index(claim)?,
         };
-        if read.confidence.is_some() {
+        if !matches!(read.activation, ProbabilisticActivation::Origin) || read.confidence.is_some()
+        {
             return Err(reader.pending("probabilistic-origin-exact-form"));
         }
         let mut time_unit = None;
