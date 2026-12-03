@@ -102,14 +102,33 @@ fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
         ),
         json!({"disposition":"value","value":{}}),
     );
-    fixture.file("call", "inputs/call.json", br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#);
-    std::fs::write(fixture.corpus.join("inputs/i11-descriptor.json"), include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json")).unwrap();
+    fixture.file(
+        "call",
+        "inputs/call.json",
+        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+    );
+    std::fs::write(
+        fixture.corpus.join("inputs/i11-descriptor.json"),
+        include_bytes!(
+            "../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json"
+        ),
+    )
+    .unwrap();
     std::fs::write(fixture.corpus.join("inputs/manifest-selection.txt"), include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/manifest-selection.txt")).unwrap();
     fixture.value["vectors"].as_array_mut().unwrap().push(json!({"id":"native-caller-no-function","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"inputs/i11-descriptor.json"},{"kind":"bytes","path":"inputs/manifest-selection.txt"}]}}));
     fixture.write();
     let interpreter = Interpreter;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];
-    let report = run_parity(&backends, &ParityInputs { count: 0, ..ParityInputs::new(&fixture.corpus) }, &ParityLimits::default(), &Cancel::new()).unwrap();
+    let report = run_parity(
+        &backends,
+        &ParityInputs {
+            count: 0,
+            ..ParityInputs::new(&fixture.corpus)
+        },
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
     assert_eq!(report.units, 1);
     assert_eq!(report.not_selected, 1);
     assert_eq!(report.backends[0].compared, 1);
