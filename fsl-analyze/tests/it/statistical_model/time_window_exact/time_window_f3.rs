@@ -52,6 +52,18 @@ fn d2b_timed_quantile_treats_censoring_as_infinite() {
     assert_eq!((word.as_str(), value), ("refuted", Some(ratio(0, 1))));
 }
 
+/// Activation at 2 ms precedes the origin-based horizon at 11 ms, but
+/// completion at 12 ms does not. The censored value is infinite, so the
+/// conditional probability of a value strictly below 5 is 0, below 1/2.
+#[trace("TC-709", "FR-204-AC-56")]
+#[test]
+fn d2e_timed_quantile_lower_bound_includes_censored_runs() {
+    let (word, value) = exact_settled(&send(
+        "quantile 0.5 of (steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) >= 5",
+    ));
+    assert_eq!((word.as_str(), value), ("proved", Some(ratio(0, 1))));
+}
+
 #[trace("TC-709", "FR-204-AC-56")]
 #[test]
 fn d2c_timed_quantile_is_vacuous_without_activation() {
