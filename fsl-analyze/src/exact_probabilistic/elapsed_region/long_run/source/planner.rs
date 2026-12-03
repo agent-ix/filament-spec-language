@@ -284,7 +284,32 @@ where
             return Ok(Vec::new());
         }
         let model = std::rc::Rc::clone(&self.source.positions[ready].model);
-        let actual = self.laws_in(&model, geometry, self.source.positions[ready].phase)?;
+        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+            self.potential_laws_in(
+                &model,
+                geometry,
+                self.source.positions[ready].phase,
+                |builder, _, actual| {
+                    builder.complete_ties_with_laws(
+                        ready, geometry, &ready_key, &windows, given, &actual,
+                    )
+                },
+            )
+        } else {
+            let actual = self.laws_in(&model, geometry, self.source.positions[ready].phase)?;
+            self.complete_ties_with_laws(ready, geometry, &ready_key, &windows, given, &actual)
+        }
+    }
+
+    fn complete_ties_with_laws<E>(
+        &mut self,
+        ready: usize,
+        geometry: &Geometry,
+        ready_key: &ProbabilityProductKey,
+        windows: &[&Window],
+        given: &[(Schedule, u64)],
+        actual: &[Law<E>],
+    ) -> Result<Vec<Vec<Schedule>>, Error> {
         self.reserve(windows.len().saturating_mul(std::mem::size_of::<bool>()))?;
         let mut tied = vec![false; windows.len()];
         let mut result = Vec::new();
@@ -296,7 +321,7 @@ where
                 })
             {
                 if let Some(tie) =
-                    self.complete_assignment(ready, geometry, &ready_key, &windows, &tied, given)?
+                    self.complete_assignment(ready, geometry, ready_key, windows, &tied, given)?
                 {
                     self.reserve(std::mem::size_of::<Vec<Schedule>>())?;
                     result.push(tie);
@@ -395,7 +420,7 @@ where
                 self.limits.scalar_bits,
                 &mut self.admission,
             )? {
-                self.complete_tied_law_in(ready, fire_geometry, &tie)?;
+                self.complete_tied_law_in(ready, fire_geometry, &tie, windows)?;
                 if law_cell::finish(
                     &original,
                     &ready_geometry,
@@ -424,15 +449,17 @@ where
         }
     }
 
-    /// Before closing the strict assignment cell, traverse every possible
-    /// original tie order, every positive current argument outcome and every
-    /// feasible post. No post is selected to make an assignment feasible.
+    /// Before closing the strict assignment cell, retain every scheduler
+    /// branch or positive original-Ready PM2 branch, every positive current
+    /// argument outcome and every feasible post. Reads of P belong to the
+    /// later actual post, never this law-completion traversal.
     #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
     fn complete_tied_law_in(
         &mut self,
         ready: usize,
         geometry: &Geometry,
         tie: &[Schedule],
+        windows: &[&Window],
     ) -> Result<(), Error> {
         self.reserve_region(&geometry.region)?;
         self.reserve_corners(&geometry.region)?;
@@ -460,14 +487,67 @@ where
             if remaining.is_empty() {
                 continue;
             }
-            let laws = self.laws_in(&position.model, &position.geometry, position.phase)?;
-            for due in &remaining {
+            let system = self.system;
+            if let ProbScheduler::Workload(name) = &self.claim.scheduler {
+                let workload = system
+                    .input()
+                    .probabilistic
+                    .workload(name)
+                    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+                self.potential_laws_in(
+                    &position.model,
+                    &position.geometry,
+                    position.phase,
+                    |builder, physical, mut laws| {
+                        let weights = builder.workload_weights_for(
+                            workload,
+                            &remaining,
+                            &laws,
+                            windows.iter().copied(),
+                        )?;
+                        for (index, due) in remaining.iter().enumerate() {
+                            if weights[index].is_zero() {
+                                continue;
+                            }
+                            let law = laws
+                                .iter_mut()
+                                .find(|law| &law.schedule == due)
+                                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+                            builder.validate_current_law(physical, &position.geometry, law)?;
+                        }
+                        builder.queue_tied_law_posts(
+                            &position,
+                            &remaining,
+                            laws,
+                            Some(&weights),
+                            &mut pending,
+                        )
+                    },
+                )?;
+            } else {
+                let laws = self.laws_in(&position.model, &position.geometry, position.phase)?;
+                self.queue_tied_law_posts(&position, &remaining, laws, None, &mut pending)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn queue_tied_law_posts<E>(
+        &mut self,
+        position: &Position,
+        remaining: &[Schedule],
+        laws: Vec<Law<E>>,
+        weights: Option<&[Rational]>,
+        pending: &mut std::collections::VecDeque<(Position, Vec<Schedule>)>,
+    ) -> Result<(), Error> {
+        if weights.is_none() {
+            for due in remaining {
                 if laws.iter().any(|law| &law.schedule == due) {
                     continue;
                 }
                 self.reserve_region(&position.geometry.region)?;
                 self.reserve_corners(&position.geometry.region)?;
-                self.reserve_due(&remaining)?;
+                self.reserve_due(remaining)?;
                 self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
                 let geometry = Geometry {
                     live: position.geometry.live.clone(),
@@ -492,22 +572,28 @@ where
                     .collect();
                 pending.push_back((post, next));
             }
-            for law in laws {
-                if !remaining.iter().any(|schedule| schedule == &law.schedule) {
-                    continue;
-                }
-                for draw in law.draws {
-                    for post in draw.posts {
-                        self.work(1)?;
-                        self.reserve_due(&remaining)?;
-                        self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
-                        let next = remaining
-                            .iter()
-                            .filter(|schedule| *schedule != &law.schedule)
-                            .cloned()
-                            .collect();
-                        pending.push_back((post, next));
-                    }
+        }
+        for law in laws {
+            let Some(index) = remaining
+                .iter()
+                .position(|schedule| schedule == &law.schedule)
+            else {
+                continue;
+            };
+            if weights.is_some_and(|weights| weights[index].is_zero()) {
+                continue;
+            }
+            for draw in law.draws {
+                for post in draw.posts {
+                    self.work(1)?;
+                    self.reserve_due(remaining)?;
+                    self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
+                    let next = remaining
+                        .iter()
+                        .filter(|schedule| *schedule != &law.schedule)
+                        .cloned()
+                        .collect();
+                    pending.push_back((post, next));
                 }
             }
         }

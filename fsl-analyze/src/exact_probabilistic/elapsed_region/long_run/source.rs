@@ -735,8 +735,36 @@ where
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
-    fn enabled(&mut self, at: usize, laws: &[Law]) -> Result<(), Error> {
+    fn record_enabled(&mut self, at: usize) -> Result<(), Error> {
+        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+            let model = Rc::clone(&self.source.positions[at].model);
+            let geometry = self.cloned_geometry(at)?;
+            self.potential_laws_in(
+                &model,
+                &geometry,
+                self.source.positions[at].phase,
+                |builder, _, laws| builder.enabled_with(at, &laws, true),
+            )
+        } else {
+            let laws = self.laws(at)?;
+            self.enabled(at, &laws)
+        }
+    }
+
+    fn enabled<E>(&mut self, at: usize, laws: &[Law<E>]) -> Result<(), Error> {
+        self.enabled_with(at, laws, false)
+    }
+
+    fn enabled_with<E>(
+        &mut self,
+        at: usize,
+        laws: &[Law<E>],
+        complete_only: bool,
+    ) -> Result<(), Error> {
         for law in laws {
+            if complete_only && !self.has_complete_draws(law)? {
+                continue;
+            }
             let selected = self
                 .system
                 .clone_transition_with_budget(
@@ -750,6 +778,41 @@ where
             self.source.enabled[at].push(selected);
         }
         Ok(())
+    }
+
+    fn has_complete_draws<E>(&mut self, law: &Law<E>) -> Result<bool, Error> {
+        for draw in &law.draws {
+            self.work(1)?;
+            if draw.posts.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn first_complete_due<E>(
+        &mut self,
+        remaining: &[Schedule],
+        laws: &[Law<E>],
+    ) -> Result<Option<usize>, Error> {
+        for due in remaining {
+            for (index, law) in laws.iter().enumerate() {
+                self.work(
+                    u64::try_from(
+                        due.as_bytes()
+                            .len()
+                            .min(law.schedule.as_bytes().len())
+                            .checked_add(1)
+                            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?,
+                    )
+                    .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+                )?;
+                if due == &law.schedule && self.has_complete_draws(law)? {
+                    return Ok(Some(index));
+                }
+            }
+        }
+        Ok(None)
     }
 
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
@@ -828,8 +891,7 @@ where
 
     #[implements("FR-196-AC-30", "FR-196-AC-31", "FR-204-AC-10", "FR-204-AC-11")]
     fn expand_ready(&mut self, at: usize) -> Result<(), Error> {
-        let laws = self.laws(at)?;
-        self.enabled(at, &laws)?;
+        self.record_enabled(at)?;
         if self.source.positions[at].tail == DigitalTail::Running {
             let given = self.draw_given(at)?;
             self.note_workload_delays(at, given)?;
@@ -877,8 +939,7 @@ where
 
     #[implements("FR-196-AC-29", "FR-196-AC-30")]
     fn expand_free(&mut self, at: usize) -> Result<(), Error> {
-        let laws = self.laws(at)?;
-        self.enabled(at, &laws)?;
+        self.record_enabled(at)?;
         if self.source.positions[at].tail == DigitalTail::Running {
             if admitted_quiescent(
                 self.timed,
@@ -943,18 +1004,69 @@ where
         "FSpec-FR-725-AC-20"
     )]
     fn expand_fire(&mut self, at: usize) -> Result<(), Error> {
-        let laws = self.laws(at)?;
-        self.enabled(at, &laws)?;
+        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+            let model = Rc::clone(&self.source.positions[at].model);
+            let geometry = self.cloned_geometry(at)?;
+            self.potential_laws_in(
+                &model,
+                &geometry,
+                self.source.positions[at].phase,
+                |builder, physical, laws| {
+                    builder.emit_fire_laws(at, laws, true, |builder, law| {
+                        builder.validate_current_law(physical, &geometry, law)
+                    })
+                },
+            )
+        } else {
+            let laws = self.laws(at)?;
+            self.emit_fire_laws(at, laws, false, |_, _| Ok(()))
+        }
+    }
+
+    fn emit_fire_laws<E>(
+        &mut self,
+        at: usize,
+        mut laws: Vec<Law<E>>,
+        complete_only: bool,
+        mut prepare: impl FnMut(&mut Self, &mut Law<E>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if !complete_only {
+            self.enabled(at, &laws)?;
+        }
         let (fire, remaining) = self.due(at)?;
         let weights = self.workload_weights(&fire, &remaining, &laws)?;
-        let representative = if weights.is_some() {
+        if complete_only {
+            let weights = weights
+                .as_ref()
+                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+            for (index, due) in remaining.iter().enumerate() {
+                if weights[index].is_zero() {
+                    continue;
+                }
+                let law = laws
+                    .iter_mut()
+                    .find(|law| &law.schedule == due)
+                    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+                prepare(self, law)?;
+            }
+            self.enabled_with(at, &laws, true)?;
+        }
+        let representative = if complete_only {
+            self.first_complete_due(&remaining, &laws)?
+        } else if weights.is_some() {
             remaining
                 .iter()
-                .find_map(|schedule| laws.iter().find(|law| &law.schedule == schedule))
+                .find_map(|schedule| laws.iter().position(|law| &law.schedule == schedule))
         } else {
             None
         };
         if weights.is_some() && representative.is_none() {
+            if weights
+                .as_ref()
+                .is_some_and(|weights| weights.iter().any(|weight| !weight.is_zero()))
+            {
+                return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
+            }
             if let Some(first) = remaining.first() {
                 self.skip_due(at, &fire, &remaining, first)?;
             }
@@ -969,12 +1081,14 @@ where
                     continue;
                 }
             }
-            let Some(law) = laws.iter().find(|law| &law.schedule == due) else {
+            let Some(law_index) = laws.iter().position(|law| &law.schedule == due) else {
                 if weights.is_none() {
                     self.skip_due(at, &fire, &remaining, due)?;
                 }
                 continue;
             };
+            let law = &laws[law_index];
+            let representative = representative.map(|index| &laws[index]);
             for draw in &law.draws {
                 let geometry = self.cloned_geometry(at)?;
                 let physical_pre = self.key_at(at)?;
@@ -1066,8 +1180,49 @@ where
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
             .1
             .clone();
-        let laws = self.laws(at)?;
-        self.enabled(at, &laws)?;
+        if matches!(self.claim.scheduler, ProbScheduler::Workload(_)) {
+            let model = Rc::clone(&self.source.positions[at].model);
+            let geometry = self.cloned_geometry(at)?;
+            self.potential_laws_in(
+                &model,
+                &geometry,
+                self.source.positions[at].phase,
+                |builder, physical, laws| {
+                    builder.emit_operation_laws(
+                        at,
+                        selected,
+                        expected,
+                        laws,
+                        true,
+                        |builder, law| builder.validate_current_law(physical, &geometry, law),
+                    )
+                },
+            )
+        } else {
+            let laws = self.laws(at)?;
+            self.emit_operation_laws(at, selected, expected, laws, false, |_, _| Ok(()))
+        }
+    }
+
+    fn emit_operation_laws<E>(
+        &mut self,
+        at: usize,
+        selected: ModelTransition,
+        expected: Vec<u8>,
+        mut laws: Vec<Law<E>>,
+        complete_only: bool,
+        mut prepare: impl FnMut(&mut Self, &mut Law<E>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if complete_only {
+            let law = laws
+                .iter_mut()
+                .find(|law| law.selected == selected)
+                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+            prepare(self, law)?;
+            self.enabled_with(at, &laws, true)?;
+        } else {
+            self.enabled(at, &laws)?;
+        }
         let mut law = laws
             .into_iter()
             .find(|law| law.selected == selected)
@@ -3335,6 +3490,10 @@ mod potential_law_tests {
     }
 
     fn mixed_world() -> crate::timed_world::World {
+        mixed_world_for("W", "")
+    }
+
+    pub(super) fn mixed_world_for(workload: &str, delays: &str) -> crate::timed_world::World {
         let mut document: serde_json::Value =
             serde_json::from_slice(&crate::timed_world::document(
                 &["x"],
@@ -3343,7 +3502,8 @@ mod potential_law_tests {
             .unwrap();
         document["types"][1]["operations"][1]["params"] =
             serde_json::json!([crate::timed_world::boolean_parameter("b", "hit")]);
-        let body = format!("{}\n\
+        let body = format!(
+            "{}\n\
             pre A using v on M::Call::a {{ self.phase = 0 }}\n\
             post APost using v on M::Call::a {{ self.phase = 1 }}\n\
             pre B using v on M::Call::b {{ true }}\n\
@@ -3353,10 +3513,12 @@ mod potential_law_tests {
             time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
             time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
             random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
-            workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
+            {delays}workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
             workload Quiet on M {{ weight Call::a = 1; weight Call::b = 0; weight Call::c = 1; }}\n\
-            probabilistic Q using inf on M under W on origin {{\
-            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n", crate::timed_world::DENSE);
+            probabilistic Q using inf on M under {workload} on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
         crate::timed_world::world(
             &serde_json::to_vec(&document).unwrap(),
             crate::timed_hand_models::PROFILES,

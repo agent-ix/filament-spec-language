@@ -2,6 +2,7 @@
 //! Original Ready shares for automatic PM-2 dispatch.
 
 use super::*;
+use filament_checked::model::task::Workload;
 use filament_exact::RationalArithmetic;
 
 /// Normalize the currently enabled remaining due identities against their
@@ -271,11 +272,11 @@ where
     /// The original window inventory fixes each operation's identity count.
     /// Re-reading it at the original Ready is independent of later Tied posts.
     #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
-    pub(super) fn workload_weights(
+    pub(super) fn workload_weights<E>(
         &mut self,
         fire: &ProbabilityProductKey,
         remaining: &[Schedule],
-        laws: &[Law],
+        laws: &[Law<E>],
     ) -> Result<Option<Vec<Rational>>, Error> {
         let ProbScheduler::Workload(name) = &self.claim.scheduler else {
             return Ok(None);
@@ -317,6 +318,24 @@ where
                 eligible.push(index);
             }
         }
+        self.workload_weights_for(
+            workload,
+            remaining,
+            laws,
+            eligible.iter().map(|index| &windows[*index]),
+        )
+        .map(Some)
+    }
+
+    /// Resolve current due shares against the caller's immutable original
+    /// eligible windows. Borrowed effect metadata stays in its native query.
+    pub(super) fn workload_weights_for<'window, E>(
+        &mut self,
+        workload: &Workload,
+        remaining: &[Schedule],
+        laws: &[Law<E>],
+        eligible: impl Clone + ExactSizeIterator<Item = &'window planner::Window>,
+    ) -> Result<Vec<Rational>, Error> {
         self.reserve(
             remaining
                 .len()
@@ -336,16 +355,13 @@ where
                     return Ok(None);
                 };
                 let window = eligible
-                    .iter()
-                    .map(|index| &windows[*index])
+                    .clone()
                     .find(|window| window.schedule == law.schedule)
                     .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
                 builder.work(u64::try_from(eligible.len()).unwrap_or(u64::MAX))?;
                 let count = eligible
-                    .iter()
-                    .filter(|index| {
-                        windows[**index].identity.operation == window.identity.operation
-                    })
+                    .clone()
+                    .filter(|candidate| candidate.identity.operation == window.identity.operation)
                     .count();
                 let mut weight = None;
                 for (operation, value) in workload.operations() {
@@ -396,7 +412,7 @@ where
             },
             |builder, operation| builder.arithmetic(operation),
         )?;
-        Ok(Some(weights))
+        Ok(weights)
     }
 }
 
@@ -448,6 +464,13 @@ mod tests {
     }
 
     fn native_source(world: &crate::timed_world::World, name: &str) -> Source {
+        native_source_result(world, name).unwrap()
+    }
+
+    fn native_source_result(
+        world: &crate::timed_world::World,
+        name: &str,
+    ) -> Result<Source, Error> {
         let original = world.system();
         let cancel = Cancel::new();
         let work = filament_exact::WorkScope::new(original.meter_limits());
@@ -492,7 +515,6 @@ mod tests {
             &cancel,
             admission,
         )
-        .unwrap()
     }
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
@@ -858,5 +880,95 @@ mod tests {
                 crate::exact_probabilistic::ExtRational::Finite(value)
             );
         }
+    }
+    #[trace("FR-204-AC-20", "FR-187-AC-3", "FR-196-AC-29")]
+    #[test]
+    fn original_given_workload_completion_suppresses_mixed_zero_before_native_disabling_post() {
+        let world = super::super::potential_law_tests::mixed_world_for(
+            "Quiet",
+            "delay M::Call::a ~ discrete { 1 ms: 1 };\n\
+             delay M::Call::b ~ discrete { 1 ms: 1 };\n\
+             delay M::Call::c ~ discrete { 1 ms: 1 };\n",
+        );
+        let source = native_source(&world, "Q");
+        let fire = source
+            .positions
+            .iter()
+            .position(|position| {
+                matches!(
+                    &position.control, GeneralLongRunControl::Fire { given, tie, .. }
+                    if given.len() == 3 && tie.len() == 3
+                )
+            })
+            .expect("one original complete three-Given minimum");
+        let first = source.product.outgoing(ProbStateId(fire));
+        assert_eq!(
+            first.len(),
+            2,
+            "only the two positive original identities stage Operations"
+        );
+        let a = first
+            .iter()
+            .find(|edge| {
+                source.positions[edge.to.index()]
+                    .selected
+                    .as_ref()
+                    .unwrap()
+                    .operation()
+                    .contains("Call/a")
+            })
+            .unwrap();
+        assert_eq!(a.probability, fraction(1, 2));
+        let after_a = post_of(&source, a.to);
+        let GeneralLongRunControl::Tied { remaining, .. } =
+            &source.positions[after_a.index()].control
+        else {
+            panic!("original B and C remain due after the actual A post");
+        };
+        assert_eq!(remaining.len(), 2);
+        assert!(
+            !source.enabled[after_a.index()]
+                .iter()
+                .any(|identity| identity.operation().contains("Call/b")),
+            "fairness keeps ALL-positive-draw-complete enabledness, separately from potential PM2 inventory"
+        );
+        let next = source.product.outgoing(after_a);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].probability, one());
+        assert!(source.positions[next[0].to.index()]
+            .selected
+            .as_ref()
+            .unwrap()
+            .operation()
+            .contains("Call/c"));
+        assert!(
+            source
+                .positions
+                .iter()
+                .filter_map(|position| position.selected.as_ref())
+                .all(|identity| !identity.operation().contains("Call/b")),
+            "zero B never stages a draw before C's genuine disabling post"
+        );
+    }
+
+    #[trace("FR-204-AC-20", "FR-187-AC-3", "FR-196-AC-29")]
+    #[test]
+    fn original_given_workload_completion_keeps_a_positive_mixed_draw_refusal() {
+        let world = super::super::potential_law_tests::mixed_world_for(
+            "W",
+            "delay M::Call::a ~ discrete { 1 ms: 1 };\n\
+             delay M::Call::b ~ discrete { 1 ms: 1 };\n\
+             delay M::Call::c ~ discrete { 1 ms: 1 };\n",
+        );
+        let error = native_source_result(&world, "Q")
+            .err()
+            .expect("positive B after A has a missing native post");
+        let Error::Product(ProductRefusal::NotMarkov(cause)) = error else {
+            panic!("the original selected-law refusal must remain typed");
+        };
+        assert_eq!(cause.post_states, 0);
+        assert!(cause.post_state_examples.is_empty());
+        assert!(cause.transition.operation.contains("Call/b"));
+        assert_eq!(cause.random.len(), 1);
     }
 }

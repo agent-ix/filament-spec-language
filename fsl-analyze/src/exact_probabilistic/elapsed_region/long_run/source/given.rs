@@ -277,8 +277,7 @@ where
 
     #[implements("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
     pub(super) fn commit_given(&mut self, at: usize) -> Result<(), Error> {
-        let laws = self.laws(at)?;
-        self.enabled(at, &laws)?;
+        self.record_enabled(at)?;
         let GeneralLongRunControl::Given { held, ready, given } =
             &self.source.positions[at].control
         else {
@@ -414,8 +413,7 @@ where
 
     #[implements("FR-196-AC-28", "FR-196-AC-31", "FR-922-AC-13", "FR-204-AC-45")]
     pub(super) fn wait_given(&mut self, at: usize) -> Result<(), Error> {
-        let laws = self.laws(at)?;
-        self.enabled(at, &laws)?;
+        self.record_enabled(at)?;
         let GeneralLongRunControl::Wait { fire, .. } = &self.source.positions[at].control else {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
         };
