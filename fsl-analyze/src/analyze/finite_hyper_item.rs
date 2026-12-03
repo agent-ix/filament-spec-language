@@ -11,6 +11,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde_json::Value as Json;
+use ix_trace_rs::implements;
 
 use super::{AnalyzeItem, EngineReport, FiniteHyperReport, Refusal, RunInput, SubjectBinding};
 use crate::analyze::{AnalyzeLimits, ClaimItem, FiniteHyperItem};
@@ -28,6 +29,7 @@ impl PartialEq for FiniteRecord {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-898-AC-3", "FR-898-AC-4", "FR-898-AC-6")]
 pub(super) fn item<'a>(
     analysis: &'a RunInput<'a>,
     binding: &SubjectBinding<'a>,

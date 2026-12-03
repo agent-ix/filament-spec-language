@@ -11,6 +11,7 @@ use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::DocumentRef;
 use serde_json::Value as Json;
+use ix_trace_rs::implements;
 
 use crate::certificate::subject::SubjectBinding;
 use crate::execute::ReplayRefusal;
@@ -74,6 +75,7 @@ impl ReproducedFiniteHyperRefutation {
 ///
 /// # Errors
 /// Returns native input, cancellation, evaluator and scalar limit failures.
+#[implements("FR-898-AC-6")]
 pub fn replay_finite_hyper_refutation(
     request: &FiniteHyperReplayRequest<'_, '_>,
     counterexample: &[FiniteFalseTuple],
@@ -263,6 +265,7 @@ pub fn replay_finite_hyper_refutation(
 ///
 /// # Errors
 /// Returns the same native failures as [`replay_finite_hyper_refutation`].
+#[implements("FR-898-AC-6")]
 pub fn reproduce_finite_hyper_refutation(
     request: &FiniteHyperReplayRequest<'_, '_>,
     counterexample: &[FiniteFalseTuple],
@@ -300,6 +303,7 @@ struct Prefix {
     witnesses: Vec<FiniteFalseTuple>,
 }
 
+#[implements("FR-898-AC-4", "FR-898-AC-5", "FR-898-AC-6")]
 fn quantify(
     request: &FiniteHyperReplayRequest<'_, '_>,
     clause: &CheckedFiniteHyperClause,
@@ -377,6 +381,7 @@ fn quantify(
     }
 }
 
+#[implements("FSpec-FR-739-AC-1")]
 fn project_value(
     value: &Json,
     value_type: &ValueType,

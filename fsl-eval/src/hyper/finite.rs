@@ -2,6 +2,7 @@
 //! FR-898 finite trace-set quantification.
 
 use std::collections::BTreeSet;
+use ix_trace_rs::implements;
 
 /// A quantifier in a finite trace population prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +66,7 @@ pub enum FinitePopulationError {
 impl<T> FiniteTracePopulation<T> {
     /// Construct a population, rejecting empty identities, empty traces, and
     /// every repeated identity, including identical repeated traces.
+    #[implements("FR-898-AC-4")]
     pub fn new(
         identity: impl Into<String>,
         record_type: impl Into<String>,
@@ -155,6 +157,7 @@ enum Truth {
 /// `body` evaluates the checked temporal formula over one full trace tuple,
 /// using lockstep alignment; absent aligned records must produce
 /// [`FiniteTupleOutcome::Incomplete`].
+#[implements("FR-898-AC-3", "FR-898-AC-4", "FR-898-AC-5")]
 pub fn evaluate_finite_hyper<T>(
     population: &FiniteTracePopulation<T>,
     bound: u64,
