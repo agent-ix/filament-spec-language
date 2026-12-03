@@ -29,7 +29,9 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
     fixture.file(
         "input",
         "inputs/descriptor.json",
-        include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json"),
+        include_bytes!(
+            "../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json"
+        ),
     );
     let files: &[(&str, &[u8])] = &[
         ("producer.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/producer.json")),
@@ -45,7 +47,8 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
     // not a receipt assembled into a substitute executable request.
     let listed: Vec<String> = serde_json::from_slice(include_bytes!(
         "../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/listed-inputs.json"
-    )).unwrap();
+    ))
+    .unwrap();
     assert_eq!(files.len(), listed.len());
     for (path, bytes) in files {
         assert!(listed.iter().any(|reference| reference == path));

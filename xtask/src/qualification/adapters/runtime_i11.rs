@@ -163,12 +163,20 @@ mod tests {
     use super::*;
 
     fn select(files: &[(InputKind, &[u8])]) -> Result<Option<Vec<u8>>, Failure> {
-        let declarations: Vec<_> = files.iter().enumerate().map(|(index, (kind, _))| InputFile {
-            kind: *kind,
-            path: format!("inputs/{index}"),
-        }).collect();
+        let declarations: Vec<_> = files
+            .iter()
+            .enumerate()
+            .map(|(index, (kind, _))| InputFile {
+                kind: *kind,
+                path: format!("inputs/{index}"),
+            })
+            .collect();
         let inputs = Inputs {
-            files: declarations.iter().zip(files).map(|(file, (_, bytes))| (file, bytes.to_vec())).collect(),
+            files: declarations
+                .iter()
+                .zip(files)
+                .map(|(file, (_, bytes))| (file, bytes.to_vec()))
+                .collect(),
             unreadable_bytes: Vec::new(),
         };
         request(&inputs).map(|request| request.map(|(_, bytes)| bytes.to_vec()))
@@ -178,16 +186,26 @@ mod tests {
     #[trace("FR-1061-AC-6")]
     fn named_manifest_routes_original_opaque_descriptor_with_owner_terminal_newlines() {
         let original = include_bytes!("../../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json");
-        for manifest in [b"refund-fixture/1".as_slice(), b"refund-fixture/1\n", b"refund-fixture/1\n\n"] {
+        for manifest in [
+            b"refund-fixture/1".as_slice(),
+            b"refund-fixture/1\n",
+            b"refund-fixture/1\n\n",
+        ] {
             let selected = select(&[(InputKind::Bytes, manifest), (InputKind::Input, original)])
                 .unwrap_or_else(|failure| panic!("{}", serde_json::to_string(&failure).unwrap()));
             assert_eq!(selected.as_deref(), Some(original.as_slice()));
         }
         // A malformed or duplicate-member descriptor is still opaque here;
         // only the native owner can decode/refuse it after this route decision.
-        for original in [b"not JSON".as_slice(), br#"{"steps":[],"steps":[],"producer":"p"}"#] {
-            let selected = select(&[(InputKind::Bytes, b"refund-fixture/1"), (InputKind::Input, original)])
-                .unwrap_or_else(|failure| panic!("{}", serde_json::to_string(&failure).unwrap()));
+        for original in [
+            b"not JSON".as_slice(),
+            br#"{"steps":[],"steps":[],"producer":"p"}"#,
+        ] {
+            let selected = select(&[
+                (InputKind::Bytes, b"refund-fixture/1"),
+                (InputKind::Input, original),
+            ])
+            .unwrap_or_else(|failure| panic!("{}", serde_json::to_string(&failure).unwrap()));
             assert_eq!(selected.as_deref(), Some(original));
         }
     }
@@ -200,7 +218,10 @@ mod tests {
         for (files, message) in [
             (vec![manifest], "missing Input input"),
             (vec![manifest, input, input], "more than one Input input"),
-            (vec![manifest, input, (InputKind::Call, b"{}")], "I11 descriptor mixed with a call"),
+            (
+                vec![manifest, input, (InputKind::Call, b"{}")],
+                "I11 descriptor mixed with a call",
+            ),
         ] {
             let failure = match select(&files) {
                 Err(failure) => failure,
@@ -221,8 +242,15 @@ mod tests {
             br#"{"fixture":"closed-population-query"}"#,
             br#"{"contract_version":"filament.effect-decision/v1"}"#,
         ] {
-            for manifest in [b"different-fixture/1".as_slice(), b"refund-fixture/1 ", b"refund-fixture/1\r\n"] {
-                assert!(matches!(select(&[(InputKind::Input, original), (InputKind::Bytes, manifest)]), Ok(None)));
+            for manifest in [
+                b"different-fixture/1".as_slice(),
+                b"refund-fixture/1 ",
+                b"refund-fixture/1\r\n",
+            ] {
+                assert!(matches!(
+                    select(&[(InputKind::Input, original), (InputKind::Bytes, manifest)]),
+                    Ok(None)
+                ));
             }
             assert!(matches!(select(&[(InputKind::Input, original)]), Ok(None)));
         }
