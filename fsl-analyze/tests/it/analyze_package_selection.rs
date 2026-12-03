@@ -1142,36 +1142,46 @@ fn a_package_simulation_follows_a_supported_clause() {
     }
 }
 
-/// loop items run over checked source; until the package contract
-/// admits their item kinds, either spelling refuses the entire package
-/// request as unsupported, before resolving or running any claim.
-#[trace("TC-2022", "FR-850")]
+/// Loop proofs name a protocol repeat (FR-730, FSpec FR-368), not a
+/// Counter clause or model. Missing repeat anchors settle per item on
+/// both routes, while the preceding ordinary claim still proves.
+/// The explicit Missing cases assert FR-620-AC-4 and FR-850-AC-5; the
+/// remaining selector cases also assert source/package parity.
+#[trace("TC-1580", "TC-2410", "FR-620-AC-4", "FR-850-AC-5")]
 #[test]
-fn package_loop_proof_kinds_refuse_typed_unsupported() {
+fn non_repeat_loop_proof_selections_settle_without_blocking_siblings() {
     let ws = Workspace::new("package-loop-proof-wire");
     let (mut members, _) = package_request(&ws, &bounded(), json!([]));
     for kind in ["loop-invariant", "loop-termination"] {
-        for claim in [json!("Bounded"), json!("test/counter"), Value::Null] {
+        for claim in [
+            json!("Bounded"),
+            json!("test/counter"),
+            Value::Null,
+            json!("Missing"),
+        ] {
             members["items"] = json!([
                 {"claim": "Bounded"},
                 {"claim": claim, "temporal": {"item_kind": kind}}
             ]);
             let run = analyze_members(&ws, "analyze-loop.json", &members);
-            let diagnostic = first_diagnostic(&run);
-            assert_eq!(run.exit, 21, "{}", run.document());
-            assert_eq!(diagnostic["code"], "unsupported_construct", "{diagnostic}");
-            assert_eq!(diagnostic["cause"], "not-yet-implemented", "{diagnostic}");
-            assert!(
-                diagnostic["message"].as_str().is_some_and(
-                    |message| message.contains(&format!("items[1] names the {kind} family"))
-                ),
-                "{diagnostic}"
-            );
+            let source = analyze(&counter_request(&ws, &bounded(), members["items"].clone()));
+            let document = run.document();
             assert_eq!(
-                run.document()["items"],
-                json!([]),
-                "the earlier claim must not run"
+                document["items"].as_array().expect("items").len(),
+                2,
+                "{kind}/{claim}: {document}"
             );
+            assert_eq!(run.exit, 20, "{kind}/{claim}: {document}");
+            assert_eq!(source.exit, run.exit, "{}", source.document());
+            assert_eq!(label(&run.item(0)), "proved", "{document}");
+            assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+            let refused = run.item(1);
+            assert_eq!(refused["category"], "refusal", "{refused}");
+            let diagnostic = &refused["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "invalid_capability", "{diagnostic}");
+            assert_eq!(diagnostic["cause"], "unknown-claim", "{diagnostic}");
+            assert_eq!(run.item(0)["record"], source.item(0)["record"]);
+            assert_eq!(refused["record"], source.item(1)["record"]);
         }
     }
 }

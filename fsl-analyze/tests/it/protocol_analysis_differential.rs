@@ -252,7 +252,7 @@ fn realizable_protocols_have_no_unexplained_deadlock() {
             "protocol on-each; realizability and projection: {item}"
         );
         assert_eq!(
-            item["record"]["diagnostic"]["code"], "unsupported_projection",
+            item["record"]["cause"]["code"], "unsupported_projection",
             "protocol on-each; typed realizability and projection result: {item}"
         );
     }
