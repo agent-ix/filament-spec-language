@@ -65,4 +65,28 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         let result = (self.execute)()?;
         Ok((self.selection, result))
     }
+
+    /// Retain a settlement that an existing non-analyze command already completed.
+    /// No engine is invoked by the returned continuation.
+    pub fn completed(registry: &'a Registry, result: SettledRun) -> Self {
+        Self::new(registry, Vec::new(), Vec::new(), Box::new(move || Ok(result)))
+    }
+
+    /// Adapt the settlement at a downstream ownership boundary.
+    ///
+    /// This leaves admission and one-shot execution unchanged; the adapter may
+    /// preserve its native error and finish the original owner's result.
+    pub fn map_settlement<F>(
+        self,
+        finish: impl FnOnce(Result<SettledRun, E>) -> Result<SettledRun, F> + 'a,
+    ) -> AdmittedAnalyze<'a, F>
+    where
+        E: 'a,
+        F: 'a,
+    {
+        AdmittedAnalyze {
+            selection: self.selection,
+            execute: Box::new(move || finish((self.execute)())),
+        }
+    }
 }

@@ -546,6 +546,19 @@ pub fn with_admitted_package_analyze<R>(
     with_package_settlement(run, None, negotiate, cancel, fsl_replay::Operation::Analyze, visit)
 }
 
+/// Visit an existing prove package operation using the same admitted boundary.
+///
+/// # Errors
+/// Preserves the package operation's original refusal before visiting execution.
+pub fn with_admitted_package_prove<R>(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
+) -> Result<R, PackageRunError> {
+    with_package_settlement(run, None, negotiate, cancel, fsl_replay::Operation::Prove, visit)
+}
+
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
