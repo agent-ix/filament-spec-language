@@ -169,7 +169,7 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
     )
     .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
     let system = world.system();
-    let initials = system.initial();
+    let initials = system.try_initial().expect("the initial states construct");
     let model_keys = initials
         .iter()
         .map(|state| {

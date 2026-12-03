@@ -1102,6 +1102,7 @@ mod tests {
         };
         let stop = |limit| {
             Err(RealizabilityRefusal::Stopped(ExpansionStop {
+                allocation_requested: None,
                 cause: filament_semantic_value::catalog::CatalogCode::new(
                     "resource_exhausted",
                     "insufficient-next-charge",

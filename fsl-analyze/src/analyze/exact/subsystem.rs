@@ -365,8 +365,12 @@ pub(super) fn refute(
         Ok(initial_key) => initial_key,
         Err(error) => return document_failure(error, subject),
     };
-    let Some(initial_state) = super::model_initial_state(system, product, start) else {
-        return broken();
+    let initial_state = match super::model_initial_state(system, product, start) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
     };
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),

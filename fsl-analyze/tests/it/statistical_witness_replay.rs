@@ -110,7 +110,10 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
-    let start = system.initial().remove(0);
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let is_one = |value: Option<&Value>| matches!(value, Some(Value::Integer(integer)) if *integer == Integer::from(1_i64));
     let found = (8_u64..).take(512).find_map(|seed| {
         let mut provenance = verdict.provenance.clone();

@@ -208,10 +208,16 @@ fn refute_symbolic(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let Some(initial_state) =
-        super::model_initial_state(request.system, request.product, request.start)
-    else {
-        return broken();
+    let initial_state = match super::model_initial_state(
+        request.system,
+        request.product,
+        request.start,
+    ) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
     };
     let initial_key = match key_of(&request.product.states[request.start.index()]) {
         Ok(key) => key,
@@ -336,6 +342,9 @@ pub(super) fn run(
     }
     let route = timed_route(&system, &timed, claim, &limits, cancel);
     match route {
+        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
+            stop,
+        ))) => return EngineReport::Refused(crate::analyze::items::native_construction(stop)),
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
             limit,
             value,

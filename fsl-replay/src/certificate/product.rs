@@ -412,6 +412,9 @@ pub(crate) fn complete_package_hyper_scope(
 /// A malformed original input or an invariant failure while reconstructing.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProductClosureRefusal {
+    /// The original native construction failed physically during reconstruction.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// A budget or cancellation stopped product reconstruction.
     #[error("hyper product certificate recomputation stopped")]
     Stopped(IncompleteCause),
@@ -427,6 +430,26 @@ pub enum ProductClosureRefusal {
     /// The product could not be constructed or expanded.
     #[error("hyper certificate recomputation failed: {0}")]
     Recompute(&'static str),
+}
+
+impl ProductClosureRefusal {
+    /// The original physical request retained by product reconstruction.
+    #[implements("FR-262-AC-14")]
+    pub fn allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::Admission(failure) => failure.allocation_requested(),
+            Self::Stopped(_) | Self::FamilyIncomplete(_) | Self::Input(_) | Self::Recompute(_) => {
+                None
+            }
+        }
+    }
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for ProductClosureRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::NativeConstruction(stop)
+    }
 }
 
 /// Canonicalize a product key without a digest or search-location identity.
@@ -1091,7 +1114,13 @@ impl<'r, 's> Product<'r, 's> {
             Self::Witness(product) => product.start(),
             Self::Projected(product) => product.start(),
         };
-        result.map_err(|_| ProductClosureRefusal::Recompute("initial-product"))
+        result.map_err(|stop| {
+            if stop.allocation_requested.is_some() {
+                ProductClosureRefusal::NativeConstruction(stop)
+            } else {
+                ProductClosureRefusal::Recompute("initial-product")
+            }
+        })
     }
 
     fn automaton(&self) -> std::cell::Ref<'_, PropertyAutomaton> {
@@ -1131,6 +1160,24 @@ fn product_stop(
             .take_halt()
             .ok_or(ProductClosureRefusal::Recompute("product-halt"))?
         {
+            Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+                ProductClosureRefusal::NativeConstruction(stop)
+            }
+            Halt::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested }) => {
+                ProductClosureRefusal::NativeConstruction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                )
+            }
+            Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+            )) => ProductClosureRefusal::NativeConstruction(
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
+            ),
+            Halt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
+                if stop.allocation_requested.is_some() =>
+            {
+                ProductClosureRefusal::NativeConstruction(stop)
+            }
             Halt::Automaton(value) => stopped(ModelCheckLimit::MaxAutomatonStates, value),
             Halt::WitnessSet(_) => stopped(ModelCheckLimit::MaxWitnessSet, limits.max_witness_set),
             Halt::Meter(counter) => stopped(

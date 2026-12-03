@@ -2700,6 +2700,8 @@ impl PackageDeclarations {
         "FR-096-AC-1",
         "FR-136-AC-11"
     )]
+    #[implements("FSpec-FR-322-AC-267")]
+    #[implements("FR-397-AC-10")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -3543,7 +3545,12 @@ impl PackageDeclarations {
             || self
                 .hyper_clauses
                 .iter()
-                .any(hyper_clause::declaration_has_ieee_literal);
+                .any(hyper_clause::declaration_has_ieee_literal)
+            || self.synthesis_forms.iter().any(|form| {
+                form.objective.as_ref().is_some_and(|objective| {
+                    objective.expression.expression.contains_ieee_literal()
+                }) || form.satisfies.expression.contains_ieee_literal()
+            });
         scope
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
@@ -8033,6 +8040,7 @@ impl PackageDeclarations {
                     spans: form.spans,
                     has_result: typed.has_result,
                     bounds: typed.bounds,
+                    presence_only_postcondition: form.presence_only_postcondition,
                 })
             })
             .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;

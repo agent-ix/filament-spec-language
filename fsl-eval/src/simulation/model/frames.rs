@@ -431,11 +431,11 @@ fn argument_domains(
                 &application.name,
                 position,
             ) {
-                Some(support) => Some(Domain::Listed(support.values())),
+                Some(support) => Ok(Some(Domain::Listed(support.values()))),
                 None => walk.value_domain(value_type, &references),
             }
         })
-        .collect::<Option<Vec<_>>>()
+        .collect::<Result<Option<Vec<_>>, _>>()?
         .ok_or_else(|| stop(BROKEN))
 }
 
@@ -545,6 +545,7 @@ struct ApplicationContext<'a, 'c> {
 
 /// Apply one typed argument vector through the same native relation used by
 /// every model caller. Enumeration and source-plan cursors share this path.
+#[implements("FR-262-AC-14")]
 fn apply_argument(
     walk: &Walk<'_, '_>,
     context: ApplicationContext<'_, '_>,
@@ -628,7 +629,7 @@ fn apply_argument(
                     walk.visit(super::NativeCandidateEvent::Undetermined {
                         transition: &transition,
                         clause: &clause,
-                        outcome: &evaluation,
+                        outcome: evaluation,
                     })?;
                     continue;
                 }
@@ -1599,7 +1600,9 @@ impl Run<'_, '_, '_> {
         let result = match self.application.declaration.result() {
             None => None,
             Some(result_type) => {
-                let domain = self.walk.value_domain(result_type, &self.walk.references());
+                let domain = self
+                    .walk
+                    .value_domain(result_type, &self.walk.references())?;
                 match domain.and_then(|domain| domain.nth(0)) {
                     Some(value) => Some(value),
                     None => return Ok(None),
@@ -1677,9 +1680,11 @@ impl Run<'_, '_, '_> {
                                 .find(|candidate| candidate.name == field)
                                 .map(|candidate| &candidate.value_type);
                             if field_type
-                                .and_then(|field_type| {
+                                .map(|field_type| {
                                     self.walk.value_domain(field_type, &self.walk.references())
                                 })
+                                .transpose()?
+                                .flatten()
                                 .is_some_and(|domain| match value.as_ref() {
                                     Some(value @ Value::Integer(_)) => {
                                         domain.index_of(value).is_none()
@@ -1857,7 +1862,7 @@ impl Run<'_, '_, '_> {
                 }
                 let domain = self
                     .walk
-                    .field_domain(member.type_key, field, &post_references)
+                    .field_domain(member.type_key, field, &post_references)?
                     .or_else(|| {
                         let targets = plan.narrowing?.get(&field.name)?;
                         let [Some(Value::Float(target))] = targets.equations.as_slice() else {
@@ -2195,7 +2200,7 @@ impl Run<'_, '_, '_> {
                 // A field with no finite domain is writable only when the
                 // frame accepts a direct float probe; solved candidates still
                 // come from the postcondition, not from this probe.
-                let domain = self.walk.value_domain(&field.value_type, &references);
+                let domain = self.walk.value_domain(&field.value_type, &references)?;
                 let mut different: Option<Option<Value>> = None;
                 if field.optional && current.is_some() {
                     different = Some(None);
@@ -2344,6 +2349,7 @@ impl Run<'_, '_, '_> {
     ///
     /// A result domain with more than [`RESULT_ORDER_LIMIT`] values cannot be
     /// ordered and stops the expansion.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
     fn result_order(
         &self,
         post_references: &[ObjectReference],
@@ -2360,7 +2366,7 @@ impl Run<'_, '_, '_> {
         let values = match known {
             Some(values) => values,
             None => {
-                let candidates = match self.walk.value_domain(result_type, post_references) {
+                let candidates = match self.walk.value_domain(result_type, post_references)? {
                     Some(domain) => {
                         if domain.len() > RESULT_ORDER_LIMIT {
                             return Err(stop(EXHAUSTED));
@@ -2673,6 +2679,8 @@ impl Run<'_, '_, '_> {
     /// Pair `candidate` with each result and keep it as a successor when some
     /// pair's effective postcondition is true, its effect naming the
     /// collections `written`.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+    #[implements("FR-262-AC-14")]
     fn complete(&self, context: CompletionContext<'_>) -> Result<(), ExpansionStop> {
         let CompletionContext {
             candidate: (candidate, written),
@@ -2689,7 +2697,9 @@ impl Run<'_, '_, '_> {
             self.application
                 .declaration
                 .result()
-                .and_then(|result_type| self.walk.value_domain(result_type, post_references))
+                .map(|result_type| self.walk.value_domain(result_type, post_references))
+                .transpose()?
+                .flatten()
         } else {
             None
         };
@@ -2781,7 +2791,7 @@ impl Run<'_, '_, '_> {
                             self.walk.visit(super::NativeCandidateEvent::Undetermined {
                                 transition: self.transition,
                                 clause: &clause,
-                                outcome: &evaluation,
+                                outcome: evaluation,
                             })?;
                             continue;
                         }

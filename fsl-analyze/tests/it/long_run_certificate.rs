@@ -1244,7 +1244,10 @@ fn a_component_state_may_leave_for_a_better_component_and_a_pinned_value_is_reje
         claims,
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let zero_state = system.initial()[0].clone();
+    let zero_state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (one_state, go) = apply(&world, &zero_state, "go");
     let (_, stay0) = apply(&world, &zero_state, "idle0");
     let (_, stay) = apply(&world, &one_state, "park");
@@ -1314,7 +1317,10 @@ fn under_minimum_a_component_state_may_leave_for_a_worse_component_and_a_pinned_
         every_claim("MinW", "s.phase = 0", ">= rational(1,2)"),
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let zero_state = system.initial()[0].clone();
+    let zero_state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (one_state, _) = apply(&world, &zero_state, "go");
     let (_, stay0) = apply(&world, &zero_state, "idle0");
     let (_, stay) = apply(&world, &one_state, "park");
@@ -1373,7 +1379,10 @@ fn equalities_under_the_policy_do_not_suffice_when_another_action_breaks_an_ineq
     // inequality h(u) >= h(v): the pair is not the maximum, and a document
     // claiming `<= 1/4` from it is rejected.
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let u = system.initial()[0].clone();
+    let u = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (v, _) = apply(&world, &u, "toV");
     let (_, b) = apply(&world, &u, "keepU");
     let (_, c) = apply(&world, &v, "toU");

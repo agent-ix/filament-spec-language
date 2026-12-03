@@ -1099,6 +1099,7 @@ impl Run<'_, '_> {
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
             )));
         }
+        let record = record.map_err(ReplayFault::Stopped)?;
         let on_each = self.protocol_activates_on_each();
         let wire = record.counterexample.as_ref().and_then(|_| {
             over_reference(self.subject.simulation(), &self.protocol.name, &over).map(|over| {
@@ -1140,7 +1141,9 @@ fn report_fault(error: ReplayFault) -> EngineReport {
             }
             EngineReport::Refused(crate::analyze::admission(&failure))
         }
-        ReplayFault::Stopped(stop) => EngineReport::Refused(Refusal::Failed(stop.cause)),
+        ReplayFault::Stopped(stop) => {
+            EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
         ReplayFault::UnboundCapacity | ReplayFault::RequiresBound => {
             EngineReport::Refused(Refusal::RequiresBound)
         }

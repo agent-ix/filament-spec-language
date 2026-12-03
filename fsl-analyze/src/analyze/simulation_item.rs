@@ -184,6 +184,8 @@ pub struct SimulationItem {
 
 /// Why a simulation item has no document.
 pub(crate) enum SimulationFault {
+    /// Original native physical failure data, not a semantic simulation finding.
+    NativeConstruction(ClauseOutcome),
     /// The subject does not admit: the whole request refuses (FR-624).
     Binding(AdmissionFailure),
     /// The original reference owner or output policy refused conversion.
@@ -456,6 +458,14 @@ fn enumerate(
     }) {
         Ok(run) => run,
         Err(refused) => {
+            if let Some(requested) = refused.allocation_requested() {
+                return Err(SimulationFault::NativeConstruction(
+                    ClauseOutcome::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ));
+            }
             let (category, cause) = not_simulated(&refused);
             document.insert("cause".to_owned(), cause);
             document.insert("traces".to_owned(), json!([]));
@@ -596,17 +606,22 @@ fn finding_value(
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));
     if let Some(evaluation) = evaluation {
-        entry.insert("cause".to_owned(), clause_cause(evaluation));
+        entry.insert("cause".to_owned(), clause_cause(evaluation)?);
     }
     Ok(Some(Value::Object(entry)))
 }
 
 /// The typed cause of an invariant clause evaluation that decided no Boolean.
-fn clause_cause(outcome: &ClauseOutcome) -> Value {
+fn clause_cause(outcome: &ClauseOutcome) -> Result<Value, SimulationFault> {
     if let Some(cause) = outcome.undefined_cause() {
-        return json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)});
+        return Ok(
+            json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)}),
+        );
     }
-    match outcome {
+    Ok(match outcome {
+        outcome @ ClauseOutcome::Allocation { .. } => {
+            return Err(SimulationFault::NativeConstruction(outcome.clone()))
+        }
         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
             json!({"kind": "undefined-evaluation"})
         }
@@ -623,7 +638,7 @@ fn clause_cause(outcome: &ClauseOutcome) -> Value {
             "occurrence_index": cause.occurrence_index,
         }),
         ClauseOutcome::NotBoolean => json!({"kind": "not-boolean"}),
-    }
+    })
 }
 
 #[implements("FR-940-AC-61")]
@@ -650,6 +665,14 @@ fn sample(
     }) {
         Ok(draw) => draw,
         Err(refused) => {
+            if let Some(requested) = refused.allocation_requested() {
+                return Err(SimulationFault::NativeConstruction(
+                    ClauseOutcome::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ));
+            }
             let (category, cause) = not_simulated(&refused);
             document.insert("cause".to_owned(), cause);
             document.insert("traces".to_owned(), json!([]));

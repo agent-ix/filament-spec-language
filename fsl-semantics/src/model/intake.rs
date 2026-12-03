@@ -4504,6 +4504,7 @@ fn read_contract_clauses(
 /// members. The interface itself is original-only; its operations retain the
 /// normal operation records for signature checking.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-7")]
 pub(super) fn read_persistence_interface(
     package: &str,
     node: &str,
@@ -5389,6 +5390,7 @@ pub(super) fn read_clauses(
 
 /// Namespace data is original-only: it never grants a type or frame role.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-8")]
 pub(super) fn read_namespace(
     package: &str,
     node: &str,

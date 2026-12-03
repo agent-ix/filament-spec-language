@@ -154,7 +154,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         &mut self.model.fresh_meter(),
                     )
                     .map_err(|_| broken())?
-                    .outcome
             }
             ChannelKey::Package { binder, slot } => {
                 let package = self.package_program.as_ref().ok_or_else(broken)?;
@@ -172,16 +171,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .evaluate_package_protocol_slot(slot, &supply, &mut self.model.fresh_meter())
                     .map_err(|_| broken())?
                 {
-                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
-                        evaluation.outcome
-                    }
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
                         return Err(broken().into())
                     }
                 }
             }
         };
-        match super::value_outcome(outcome) {
+        match super::value_outcome(outcome)? {
             Ok(value) => {
                 let enc = value_enc(&value, self.model.typing());
                 Ok(Ok(QueueKey {

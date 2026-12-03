@@ -3097,7 +3097,30 @@ impl OutcomeDiagnostic {
             }),
             CallRefusal::Record { locus: None, .. } | CallRefusal::Family { .. } => None,
         };
-        Self::new(Some(code.cause()), code.code(), locus, code.to_string())
+        let diagnostic = Self::new(Some(code.cause()), code.code(), locus, code.to_string());
+        match refusal {
+            CallRefusal::Record {
+                code,
+                fields,
+                location,
+                ..
+            } if *code == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
+                let mut details: serde_json::Map<String, serde_json::Value> = fields
+                    .iter()
+                    .map(|(name, value)| {
+                        ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                    })
+                    .collect();
+                if let Some(location) = location {
+                    details.insert(
+                        "location".to_owned(),
+                        crate::result::expression_location_json(location),
+                    );
+                }
+                diagnostic.with_details(Some(details))
+            }
+            _ => diagnostic,
+        }
     }
 
     /// The diagnostic of a refused call site: its catalog code and cause, the
@@ -3706,6 +3729,26 @@ impl OutcomeDocument {
             StageFailure::Fault(fault) => Self::faulted(Operation::Check, fault),
         }
     }
+    /// Report an original native physical allocation failure, retaining its
+    /// request and the original expression point when evaluation supplied one.
+    #[implements("FR-286-AC-43")]
+    pub fn native_allocation(
+        operation: Operation,
+        requested: usize,
+        location: Option<&ExpressionLocation>,
+    ) -> Self {
+        let details = native_allocation_details(requested, location);
+        Self::new(operation, None, Category::Incomplete).with_diagnostics(vec![
+            OutcomeDiagnostic::new(
+                Some("allocation-failed"),
+                Code::ResourceExhausted.as_str(),
+                None,
+                "the original native allocation failed",
+            )
+            .with_details(Some(details)),
+        ])
+    }
+
     /// A document of `operation` that last reached `last_stage` with the
     /// outcome's `category`, and no items, diagnostics or artifacts.
     pub fn new(operation: Operation, last_stage: Option<OutcomeStage>, category: Category) -> Self {
@@ -4150,6 +4193,18 @@ impl OutcomeDocument {
             }
             _ => None,
         };
+        if let ReplayRefusal::ObservedTemporalRefusal(
+            fsl_eval::temporal::TemporalRefusal::NativeConstruction(
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                },
+            ),
+        ) = refusal
+        {
+            return Self::native_allocation(Operation::Replay, *requested, location.as_ref())
+                .with_last_stage(replay_stage(refusal));
+        }
         Self::new(
             Operation::Replay,
             replay_stage(refusal),
@@ -7673,4 +7728,24 @@ mod tests {
         let pair = OutcomeDiagnostic::new(Some("missing-selection"), "missing_import", None, "m");
         assert_eq!(pair.clone().with_selection(None), pair);
     }
+}
+
+/// FR-286's physical native allocation payload, using the original expression
+/// location codec without inventing source regions or configured limits.
+#[implements("FR-286-AC-43")]
+pub fn native_allocation_details(
+    requested: usize,
+    location: Option<&ExpressionLocation>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut details = serde_json::Map::from_iter([(
+        "requested".to_owned(),
+        serde_json::Value::String(requested.to_string()),
+    )]);
+    if let Some(location) = location {
+        details.insert(
+            "location".to_owned(),
+            crate::result::expression_location_json(location),
+        );
+    }
+    details
 }

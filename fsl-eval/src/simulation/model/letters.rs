@@ -585,7 +585,7 @@ impl ClauseLetters<'_, '_> {
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome);
+                return reading(&evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
@@ -647,7 +647,7 @@ impl ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Evaluate a clause's captures at an activation and return their typed
@@ -738,7 +738,7 @@ impl ClauseLetters<'_, '_> {
                 values.push(value.clone());
                 continue;
             }
-            let reading = match verdict(&evaluation.outcome) {
+            let reading = match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
                 Verdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         CaptureReading::Undefined {
@@ -911,8 +911,11 @@ fn fault(invariant: &'static str) -> AtomStop {
 
 /// The reading of a condition's clause `outcome`.
 #[implements("FR-090-AC-27")]
-fn reading(outcome: &FamilyOutcome<Value>) -> Result<AtomReading, AtomStop> {
-    match verdict(outcome) {
+fn reading(
+    outcome: &FamilyOutcome<Value>,
+    location: Option<&filament_semantic_value::location::ExpressionLocation>,
+) -> Result<AtomReading, AtomStop> {
+    match verdict(outcome, location) {
         Verdict::True => Ok(AtomReading::True),
         Verdict::False => Ok(AtomReading::False),
         Verdict::Undecided(outcome) => {
@@ -1012,7 +1015,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome);
+                return reading(&evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = node
@@ -1070,7 +1073,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-337 "Capture observation": the captures in source order, each
@@ -1185,7 +1188,7 @@ mod family_incomplete_atom_tests {
         let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
             UnavailableObservation::new(2),
         )));
-        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome) else {
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome, None) else {
             panic!("a semantic incomplete remains distinct at the atom boundary")
         };
 
@@ -1209,9 +1212,12 @@ mod family_incomplete_atom_tests {
             next_charge: filament_exact::Integer::from(1_u64),
             charge_point: ChargePoint::FunctionCall,
         }));
-        assert!(matches!(reading(&meter), Err(AtomStop::Incomplete(_))));
+        assert!(matches!(
+            reading(&meter, None),
+            Err(AtomStop::Incomplete(_))
+        ));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
-        assert!(matches!(reading(&refused), Err(AtomStop::Refused(_))));
+        assert!(matches!(reading(&refused, None), Err(AtomStop::Refused(_))));
     }
 }

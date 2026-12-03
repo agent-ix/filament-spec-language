@@ -123,6 +123,9 @@ impl NotStatisticalRequest {
 /// A refusal FR-192 settles with no terminal record.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnsettledRefusal {
+    /// The original native resource failure has no statistical verdict row.
+    #[error("native model construction stopped: {0:?}")]
+    NativeConstruction(ExpansionStop),
     /// FR-191's `Workers` refusal: invalid request input reported by EN-4's
     /// caller, not a terminal statistical outcome.
     #[error("statistical.workers must be greater than zero")]
@@ -147,11 +150,12 @@ pub enum UnsettledRefusal {
 
 /// FR-192: settle `outcome` as one terminal record. `subject` supplies the
 /// configured bound an expansion stop naming a limit settles with.
+#[implements("FR-262-AC-14")]
 pub fn settle_statistical(
     outcome: &StatisticalOutcome,
     subject: SubjectLimits<'_>,
-) -> StatisticalRecord {
-    match outcome {
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    Ok(match outcome {
         // FSpec FR-410 requires an `estimate` value of the verdict and of
         // every test row. A test that counted no sample, or a regenerative
         // run with no cycle of positive weight, has none (a test an
@@ -192,12 +196,12 @@ pub fn settle_statistical(
                 value: *value,
                 required: Some(required.clone()),
             })),
-            StatisticalStop::Expansion(stop) => expansion_stop(stop, subject),
             StatisticalStop::FamilyIncomplete(cause) => {
                 StatisticalRecord::of(TerminalValue::Incomplete(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
                 ))
             }
+            StatisticalStop::Expansion(stop) => expansion_stop(stop, subject)?,
             StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop.clone())),
             ),
@@ -237,14 +241,20 @@ pub fn settle_statistical(
                 }
             }))
         }
-    }
+    })
 }
 
 /// FR-192's expansion rows: a named limit settles `limit-reached` with its
 /// configured bound; an unnamed stop settles `failed`, with
 /// `runtime_invariant`/`established-invariant-broken` for an internal
 /// failure and the stop's own cause otherwise.
-fn expansion_stop(stop: &ExpansionStop, subject: SubjectLimits<'_>) -> StatisticalRecord {
+fn expansion_stop(
+    stop: &ExpansionStop,
+    subject: SubjectLimits<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    if stop.allocation_requested.is_some() {
+        return Err(UnsettledRefusal::NativeConstruction(*stop));
+    }
     let reached = |limit, value| {
         StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit,
@@ -252,7 +262,7 @@ fn expansion_stop(stop: &ExpansionStop, subject: SubjectLimits<'_>) -> Statistic
             required: None,
         }))
     };
-    match stop.limit {
+    Ok(match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
             ModelCheckLimit::EvaluationMeter { counter },
             meter_bound(subject.meter, counter),
@@ -263,7 +273,7 @@ fn expansion_stop(stop: &ExpansionStop, subject: SubjectLimits<'_>) -> Statistic
         ),
         None if stop.is_internal_failure() => StatisticalRecord::failed(BROKEN),
         None => StatisticalRecord::failed(stop.cause),
-    }
+    })
 }
 
 /// FR-192: settle `refusal`, a request EN-4 refused with no outcome.
@@ -281,6 +291,9 @@ pub fn settle_statistical_refusal(
         ))
     };
     Ok(match refusal {
+        StatisticalRefusal::NativeConstruction(stop) => {
+            return Err(UnsettledRefusal::NativeConstruction(*stop))
+        }
         StatisticalRefusal::NotStatistical { method, form } => {
             return Err(UnsettledRefusal::NotStatistical(NotStatisticalRequest {
                 method: *method,
@@ -290,7 +303,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::RequiresBound(_) => return Err(UnsettledRefusal::RequiresBound),
         StatisticalRefusal::Admission(_) => return Err(UnsettledRefusal::Admission),
         StatisticalRefusal::Symmetry(_) => return Err(UnsettledRefusal::Symmetry),
-        StatisticalRefusal::PredicateRefused(outcome) => predicate_refused(outcome),
+        StatisticalRefusal::PredicateRefused(outcome) => predicate_refused(outcome)?,
         StatisticalRefusal::GeneratorMismatch { .. } => {
             request(StatisticalRequestRefusal::GeneratorMismatch)
         }
@@ -349,6 +362,9 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
         | OnEachRead::Document(
             Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
         ) => cancelled(*cause),
+        OnEachRead::Document(Document::Graph(Graph::NativeConstruction(stop))) => {
+            return Err(UnsettledRefusal::NativeConstruction(*stop))
+        }
         OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
             return Err(UnsettledRefusal::RequiresBound)
         }
@@ -376,8 +392,13 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
 /// `failed` with the refusal's own code and cause; an exhausted accounting
 /// counter is `incomplete` naming the counter and its configured bound
 /// (FR-255 Behavior 9); every other outcome is a broken invariant.
-fn predicate_refused(outcome: &ClauseOutcome) -> StatisticalRecord {
-    match outcome {
+fn predicate_refused(outcome: &ClauseOutcome) -> Result<StatisticalRecord, UnsettledRefusal> {
+    Ok(match outcome {
+        ClauseOutcome::Allocation { requested, .. } => {
+            return Err(UnsettledRefusal::NativeConstruction(
+                fsl_eval::simulation::ExpansionStop::allocation(*requested),
+            ))
+        }
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
             (Some(code), Some(cause)) => StatisticalRecord::failed(CatalogCode::new(code, cause)),
             _ => StatisticalRecord::failed(BROKEN),
@@ -400,7 +421,7 @@ fn predicate_refused(outcome: &ClauseOutcome) -> StatisticalRecord {
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => StatisticalRecord::failed(BROKEN),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -533,6 +554,7 @@ mod tests {
                 meter: &meter(),
             },
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// `record`'s outcome item, as the wire writes it.
@@ -653,6 +675,7 @@ mod tests {
 
         let expansion = |limit, cause| {
             settle(&stopped(StatisticalStop::Expansion(ExpansionStop {
+                allocation_requested: None,
                 cause,
                 limit,
             })))
@@ -721,6 +744,7 @@ mod tests {
         assert_eq!(internal.category(), Category::InternalFailure);
         let refused = CatalogCode::new("unsupported_construct", "not-yet-implemented");
         assert!(!ExpansionStop {
+            allocation_requested: None,
             cause: refused,
             limit: None
         }

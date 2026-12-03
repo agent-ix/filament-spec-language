@@ -3555,6 +3555,9 @@ fn progressed_search(observed: fsl_eval::temporal::ObservedRun) -> DecisiveSearc
     Err(match observed.result {
         Ok(TemporalOutcome::Incomplete(incomplete)) => DecisiveStop::Incomplete(incomplete),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => DecisiveStop::FamilyIncomplete(cause),
+        Err(TemporalRefusal::NativeConstruction(outcome)) => {
+            DecisiveStop::NativeConstruction(outcome)
+        }
         Err(TemporalRefusal::Encoding(error)) => DecisiveStop::Encoding(error),
         Err(TemporalRefusal::Fault(fault)) => DecisiveStop::Fault(fault),
         _ => DecisiveStop::Fault(filament_semantic_value::catalog::InternalFault::new(
@@ -3631,6 +3634,11 @@ pub(crate) fn with_decisive_by<C>(
     let atom = match search {
         None | Some(Ok(None)) => return (disposition, counterexample, None),
         Some(Ok(Some(atom))) => atom,
+        Some(Err(DecisiveStop::NativeConstruction(outcome))) => {
+            return stopped(ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::NativeConstruction(outcome),
+            ))
+        }
         Some(Err(DecisiveStop::Incomplete(incomplete))) => {
             return stopped(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
                 incomplete,
@@ -4451,6 +4459,9 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
     match refusal {
+        TemporalRefusal::NativeConstruction(outcome) => {
+            TemporalTraceRefusal::NativeConstruction(outcome)
+        }
         TemporalRefusal::Encoding(error) => TemporalTraceRefusal::Encoding(error),
         TemporalRefusal::EmptyTrace => TemporalTraceRefusal::EmptyTrace,
         TemporalRefusal::TupleArity { expected, found } => {

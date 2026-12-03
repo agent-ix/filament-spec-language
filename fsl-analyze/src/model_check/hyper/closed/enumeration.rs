@@ -68,7 +68,12 @@ impl Run<'_, '_> {
                 .get(*subject)
                 .ok_or_else(|| fault("a-finite-variable-names-a-subject"))?;
             let mut paths = Vec::new();
-            for (index, state) in system.initial().into_iter().enumerate() {
+            for (index, state) in system
+                .try_initial()
+                .map_err(|stop| Stop::Expansion(*subject, stop))?
+                .into_iter()
+                .enumerate()
+            {
                 charge(meter, self.cancel)?;
                 paths.push(ClosedExecution {
                     initial: index,

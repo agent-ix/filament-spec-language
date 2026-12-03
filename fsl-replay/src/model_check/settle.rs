@@ -308,25 +308,37 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
 /// `Failed`.
 ///
 /// [`replay_model_trace`]: crate::model_check::replay::replay_model_trace
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_model_check(
     outcome: &ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
     cancel: &Cancel,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> ModelCheckRecord {
+) -> Result<ModelCheckRecord, ExpansionStop> {
     settle(
         outcome,
         limits,
         |proof| match proof {
             ProofCertificate::Closure(closure) => {
                 Row::of_check(check_closure(certificate, closure, limits, cancel), || {
-                    Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
                 })
             }
             ProofCertificate::Component(components) => Row::of_check(
                 check_components(certificate, components, limits, cancel),
-                || Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope),
+                || {
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
+                },
             ),
         },
         replay,
@@ -336,13 +348,18 @@ pub fn settle_model_check(
 /// Settle an SMT backend's temporal proof through FR-314. A missing
 /// certificate still requires an admissible bounded-complete horizon, then
 /// settles Uncertified without invoking the checker or spending its limits.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_smt_proof(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
     limits: &crate::CertificateCheckLimits,
     cancel: &Cancel,
-) -> TerminalValue {
-    settle_smt_proof_with_evidence(request, outcome, None, limits, cancel).value
+) -> Result<TerminalValue, fsl_eval::simulation::ExpansionStop> {
+    settle_smt_proof_with_evidence(request, outcome, None, limits, cancel)
+        .map(|settlement| settlement.value)
 }
 
 /// The terminal result and FR-621 checker evidence of an SMT proof settlement.
@@ -405,6 +422,10 @@ pub fn smt_query_digest(query: &[u8]) -> [u8; 32] {
 /// This is the production entry point for callers that write an FR-621 item:
 /// it runs FR-314 once, keeping CG's `cross_check` run for FR-290's table and returning the settled terminal and the checker identity
 /// only when that check accepted the certificate.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-290-AC-16")]
 pub fn settle_smt_proof_with_evidence(
     request: &CertificateRequest<'_>,
@@ -412,18 +433,18 @@ pub fn settle_smt_proof_with_evidence(
     cross_check: Option<crate::CrossCheckRun>,
     limits: &crate::CertificateCheckLimits,
     cancel: &Cancel,
-) -> SmtProofSettlement {
+) -> Result<SmtProofSettlement, fsl_eval::simulation::ExpansionStop> {
     let basis = outcome.basis.proof_basis();
     if let Err(rejection) = validate_smt_proof_basis(request, &outcome.basis) {
-        return SmtProofSettlement {
-            value: Row::of_smt_check(Err(rejection), basis).value,
+        return Ok(SmtProofSettlement {
+            value: Row::of_smt_check(Err(rejection), basis)?.value,
             checker: None,
             query_digests: None,
             cross_check,
-        };
+        });
     }
     let Some(certificate) = &outcome.certificate else {
-        return SmtProofSettlement {
+        return Ok(SmtProofSettlement {
             value: TerminalValue::Proved {
                 basis,
                 certification: Certification::Uncertified,
@@ -431,7 +452,7 @@ pub fn settle_smt_proof_with_evidence(
             checker: None,
             query_digests: None,
             cross_check,
-        };
+        });
     };
     let check = check_smt_proof(request, &outcome.basis, certificate, limits, cancel);
     let checker =
@@ -445,37 +466,49 @@ pub fn settle_smt_proof_with_evidence(
             crate::smt_query_digest(&step.query),
         ],
     });
-    SmtProofSettlement {
-        value: Row::of_smt_check(check, basis).value,
+    Ok(SmtProofSettlement {
+        value: Row::of_smt_check(check, basis)?.value,
         checker,
         query_digests,
         cross_check,
-    }
+    })
 }
 
 /// [`settle_model_check`] for an outcome of EN-1's run over the item's
 /// stutter closure (FSpec FR-380): a liveness proof's component certificate is
 /// checked over the same closure the run explored, so a `certified` proof is
 /// one the core checked for the claimed property.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_model_check_over_stutter_closure(
     outcome: &ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
     cancel: &Cancel,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> ModelCheckRecord {
+) -> Result<ModelCheckRecord, ExpansionStop> {
     settle(
         outcome,
         limits,
         |proof| match proof {
             ProofCertificate::Closure(closure) => {
                 Row::of_check(check_closure(certificate, closure, limits, cancel), || {
-                    Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
                 })
             }
             ProofCertificate::Component(components) => Row::of_check(
                 check_components_over_stutter_closure(certificate, components, limits, cancel),
-                || Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope),
+                || {
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
+                },
             ),
         },
         replay,
@@ -491,6 +524,10 @@ pub fn settle_model_check_over_stutter_closure(
 /// production [`replay_protocol_trace`]).
 ///
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-226-AC-13")]
 #[implements("FR-1048-AC-5")]
 pub fn settle_protocol_check(
@@ -501,22 +538,32 @@ pub fn settle_protocol_check(
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> ModelCheckRecord<ProtocolTransition> {
+) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
     let mut record = settle(
         outcome,
         limits,
         |proof| match proof {
             ProofCertificate::Closure(closure) => Row::of_check(
                 check_protocol_closure(certificate, closure, limits, cancel),
-                || Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope),
+                || {
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
+                },
             ),
             ProofCertificate::Component(components) => Row::of_check(
                 check_protocol_components(certificate, components, limits, cancel),
-                || Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope),
+                || {
+                    Ok(Row::proved(
+                        ProofBasis::Exhaustive,
+                        SettlementBasis::ClosedScope,
+                    ))
+                },
             ),
         },
         replay,
-    );
+    )?;
     record.verdict_cancellation =
         Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
     let bound = match SubjectMemory::of(
@@ -603,7 +650,7 @@ pub fn settle_protocol_check(
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
     });
-    record
+    Ok(record)
 }
 
 /// FR-226: EN-1's pre-check warnings for `subject`, one per load-buffering
@@ -694,14 +741,14 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
-    check: impl FnOnce(&ProofCertificate) -> Row,
+    check: impl FnOnce(&ProofCertificate) -> Result<Row, ExpansionStop>,
     replay: impl FnOnce(&TemporalCounterexample<T>) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> ModelCheckRecord<T> {
+) -> Result<ModelCheckRecord<T>, ExpansionStop> {
     let mut counterexample = None;
     let mut hints = Vec::new();
     let mut depth = None;
     let row = match outcome {
-        ModelCheckOutcome::Holds { certificate, .. } => check(certificate),
+        ModelCheckOutcome::Holds { certificate, .. } => check(certificate)?,
         // ADR-021 RV-1: a reduced proof is its own technique, and a
         // constraint-only proof explored the subject without a certificate.
         ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
@@ -842,7 +889,7 @@ fn settle<T: SubjectTransition>(
             {
                 Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
             }
-            Err(refusal) => Row::refused(&refusal),
+            Err(refusal) => Row::refused(&refusal)?,
         },
     };
     let checker = match (outcome, &row.value) {
@@ -858,7 +905,7 @@ fn settle<T: SubjectTransition>(
         },
         _ => None,
     };
-    ModelCheckRecord {
+    Ok(ModelCheckRecord {
         canonical_refusal: row.canonical_refusal,
         value: row.value,
         label: row.label,
@@ -883,7 +930,7 @@ fn settle<T: SubjectTransition>(
             _ => Some(outcome.stats()),
         },
         checker,
-    }
+    })
 }
 
 /// One row of an EN-1 settlement map: the terminal value with its label,
@@ -1002,11 +1049,14 @@ impl Row {
 
     /// A refused replay: `ReplayRefused` with its code, or `failed` for a
     /// fault.
-    pub(super) fn refused(refusal: &ReplayRefusal) -> Self {
-        match refusal {
+    pub(super) fn refused(refusal: &ReplayRefusal) -> Result<Self, ExpansionStop> {
+        if let Some(requested) = refusal.native_allocation_requested() {
+            return Err(ExpansionStop::allocation(requested));
+        }
+        Ok(match refusal {
             ReplayRefusal::Fault(_) => Self::failed(),
             refusal => Self::inconclusive(InconclusiveCause::from_replay_refusal(refusal)),
-        }
+        })
     }
 
     /// A run that `cause` stopped at `limit`: a limit stop names it as
@@ -1032,10 +1082,20 @@ impl Row {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn of_check(
         check: Result<TemporalCertificateCheck, ClosureRefusal>,
-        accepted: impl FnOnce() -> Self,
-    ) -> Self {
-        match check {
-            Ok(TemporalCertificateCheck::Accepted) => accepted(),
+        accepted: impl FnOnce() -> Result<Self, ExpansionStop>,
+    ) -> Result<Self, ExpansionStop> {
+        if let Err(ClosureRefusal::Admission(failure)) = &check {
+            if let Some(requested) = failure.allocation_requested() {
+                return Err(ExpansionStop::allocation(requested));
+            }
+        }
+        if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
+            if let Some(requested) = refusal.allocation_requested() {
+                return Err(ExpansionStop::allocation(requested));
+            }
+        }
+        Ok(match check {
+            Ok(TemporalCertificateCheck::Accepted) => return accepted(),
             Ok(TemporalCertificateCheck::Rejected(CertificateRejection { rule, at })) => {
                 Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
             }
@@ -1085,8 +1145,8 @@ impl Row {
                             value: limit.configured_bound(),
                         }),
                     ),
-                    fsl_eval::simulation::EncodingRefusal::Allocation { .. } => {
-                        Self::incomplete(IncompleteCause::ResourceExhausted, None)
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                        return Err(ExpansionStop::allocation(*requested));
                     }
                     fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Self::failed(),
                 };
@@ -1098,15 +1158,16 @@ impl Row {
                 Self::inconclusive(InconclusiveCause::NoInitialState)
             }
             Err(_) => Self::failed(),
-        }
+        })
     }
 
     /// FR-127's FR-314 settlement map for an SMT proof check.
     pub(super) fn of_smt_check(
         check: Result<SmtProofCheck, CertificateRejection>,
         basis: ProofBasis,
-    ) -> Self {
-        match check {
+    ) -> Result<Self, fsl_eval::simulation::ExpansionStop> {
+        Ok(match check {
+            Ok(SmtProofCheck::NativeConstruction(stop)) => return Err(stop),
             Ok(SmtProofCheck::Verified) => Self::proved(basis, SettlementBasis::ClosedScope),
             Ok(SmtProofCheck::Unverifiable { .. } | SmtProofCheck::Unencodable { .. }) => {
                 Self::proof(
@@ -1129,7 +1190,7 @@ impl Row {
             Err(CertificateRejection { rule, at }) => {
                 Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
             }
-        }
+        })
     }
 }
 
@@ -1211,7 +1272,8 @@ mod family_incomplete_settlement_tests {
         let row = Row::of_check(
             Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
             || panic!("an incomplete certificate is not accepted"),
-        );
+        )
+        .expect("a semantic incomplete report needs no native construction");
 
         assert_eq!(row.basis, SettlementBasis::Unavailable);
         assert_eq!(row.limit_reached, None);
@@ -1241,7 +1303,18 @@ mod family_incomplete_settlement_tests {
                     KeyRefusal::Canonical(error.clone()),
                 ))),
             ] {
-                let row = Row::of_check(Err(refusal), || panic!("a resource stop cannot accept"));
+                let settled =
+                    Row::of_check(Err(refusal), || panic!("a resource stop cannot accept"));
+                if let EncodingRefusal::Allocation { requested } = &error {
+                    let Err(stop) = settled else {
+                        panic!("a physical allocator failure publishes no record");
+                    };
+                    assert_eq!(stop.allocation_requested, Some(*requested));
+                    assert_eq!(stop.cause, fsl_foundation::diagnostic::ALLOCATION_FAILED);
+                    assert_eq!(stop.limit, None);
+                    continue;
+                }
+                let row = settled.expect("canonical byte limits retain their structured cause");
                 assert!(matches!(row.value, TerminalValue::Incomplete(_)));
                 assert_eq!(row.execution, Execution::ResourceIncomplete);
                 assert_eq!(row.canonical_refusal, Some(error.clone()));

@@ -810,6 +810,14 @@ impl PreparedRun {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RunCause {
+    /// The original runtime constructor stopped with its actual native cause.
+    #[error("resource_exhausted/allocation-failed: {requested} bytes")]
+    NativeConstruction {
+        /// The original physically refused allocator request.
+        requested: usize,
+        /// The original checked expression point, when retained by evaluation.
+        location: Option<filament_semantic_value::location::ExpressionLocation>,
+    },
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1429,6 +1437,7 @@ impl RunCause {
     /// Stable catalogued code for this cause, independent of its display message.
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeConstruction { .. } => Code::ResourceExhausted,
             Self::Io { .. } => Code::IoError,
             Self::Json(_) => Code::InvalidRequest,
             Self::ClauseRequest { .. }
@@ -1624,6 +1633,10 @@ impl RunError {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
         match &self.cause {
+            RunCause::NativeConstruction {
+                requested,
+                location,
+            } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
             RunCause::Spine(failure) => OutcomeDocument::new(
                 operation,
                 Some(failure.refusal.stage().into()),
@@ -2585,13 +2598,8 @@ fn run_configured(
     };
     let prepared = prepare_run_with_overrides(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
-    execute_prepared(
-        prepared,
-        &settle,
-        execution_backend,
-        execution_backends,
-    )
-    .map_err(|cause| Box::new(RunError { cause, sources }))
+    execute_prepared(prepared, &settle, execution_backend, execution_backends)
+        .map_err(|cause| Box::new(RunError { cause, sources }))
 }
 
 #[cfg(feature = "quire-extraction")]
@@ -6553,7 +6561,7 @@ mod tests {
         ));
     }
 
- /// FR-869: a raised `s1.input_bytes` raises check's source read
+    /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
     #[trace("TC-2457")]
@@ -6772,7 +6780,7 @@ mod host_allocation_tests {
     use crate::checked_handoff;
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
-        NativeJoinLocusSource, PackageReadStage,
+        NativeJoinLocusSource,
     };
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
@@ -6784,25 +6792,45 @@ mod host_allocation_tests {
     #[trace("FSpec-FR-330-AC-17", "FR-096-AC-24")]
     #[test]
     fn inspect_preserves_an_injected_package_reader_host_allocation_failure() {
-        let failure = CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::Envelope,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-                form: "package_bytes",
-            },
-            requested: 32,
-            consumed: 64,
-        };
-        let error =
-            checked_handoff::admit(CheckedPackageDispatchResult::HostAllocationFailed(failure))
-                .expect_err("injected reader failure must be surfaced");
-        let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
+        // Supplied native payloads: transport controls, not allocator injection.
+        for (stage, ordinal, form, requested, consumed, stage_name) in [
+            (
+                filament_contract_model::PackageReadStage::Envelope,
+                0,
+                "package_bytes",
+                32,
+                64,
+                "Envelope",
+            ),
+            (
+                filament_contract_model::PackageReadStage::Graph,
+                7,
+                "model_correspondence_node_ref_order",
+                128,
+                512,
+                "Graph",
+            ),
+        ] {
+            let failure = CheckedPackageHostAllocationFailed {
+                stage,
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::PackageRead(stage, ordinal),
+                    form,
+                },
+                requested,
+                consumed,
+            };
+            let error =
+                checked_handoff::admit(CheckedPackageDispatchResult::HostAllocationFailed(failure))
+                    .expect_err("injected reader failure must be surfaced");
+            let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
 
-        assert_eq!(outcome.category(), Category::InternalFailure);
-        let diagnostic = &outcome.diagnostics()[0];
-        assert_eq!(diagnostic.code(), "runtime_invariant");
-        assert!(diagnostic.message().contains("Envelope"));
-        assert!(diagnostic.message().contains("32 bytes"));
+            assert_eq!(outcome.category(), Category::InternalFailure);
+            let diagnostic = &outcome.diagnostics()[0];
+            assert_eq!(diagnostic.code(), "runtime_invariant");
+            assert!(diagnostic.message().contains(stage_name));
+            assert!(diagnostic.message().contains(&format!("{requested} bytes")));
+        }
     }
 }
 
@@ -6835,7 +6863,7 @@ mod quire_fence_route_tests {
         .expect("named artifact");
         fs::write(
             root.join("ignored.md"),
-            "malformed frontmatter : [\n```quire\n(",
+            "malformed frontmatter : [\n```filament\n(",
         )
         .expect("unlisted artifact");
         let root_arg = root.to_string_lossy().into_owned();

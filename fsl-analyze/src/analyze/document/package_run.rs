@@ -1245,6 +1245,9 @@ fn with_package_settlement<R>(
                     model, &binding, &limits, item, cancel,
                 ) {
                     Ok(written) => simulated.push(written),
+                    Err(super::super::simulation_item::SimulationFault::NativeConstruction(
+                        outcome,
+                    )) => return Err(AnalyzeDocumentError::NativeConstruction(outcome).into()),
                     Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
                         return Err(AnalyzeDocumentError::Refused(
                             super::super::AnalyzeRefusal::Binding(failure),

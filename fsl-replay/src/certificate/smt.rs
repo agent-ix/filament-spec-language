@@ -141,6 +141,8 @@ pub enum SmtProofCertificate {
 /// What an SMT proof check that rejects nothing returns (FR-314).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SmtProofCheck {
+    /// The original native query constructor failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// Every proof refutes its query with checked rules alone.
     Verified,
     /// No rule rejects, and the command numbered `step` of `part`'s proof
@@ -495,6 +497,11 @@ fn check_temporal(
                     CertificateLocus::Query { part },
                 ));
             }
+            Err(SmtEncodingRefusal::Allocation { requested }) => {
+                return Err(Halt::Check(SmtProofCheck::NativeConstruction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                )));
+            }
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }
@@ -571,6 +578,11 @@ fn check(
                 ));
             }
             Err(SmtEncodingRefusal::Refused(_)) => None,
+            Err(SmtEncodingRefusal::Allocation { requested }) => {
+                return Err(Halt::Check(SmtProofCheck::NativeConstruction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                )));
+            }
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }

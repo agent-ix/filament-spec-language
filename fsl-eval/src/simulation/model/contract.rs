@@ -190,7 +190,7 @@ impl DeclaredStates<'_, '_> {
             let fields = system.fields.get(type_key).ok_or_else(broken)?;
             for field in fields {
                 let domain = system
-                    .field_domain(type_key, field, &references)
+                    .field_domain(type_key, field, &references)?
                     .ok_or_else(broken)?;
                 dimensions.push(Dimension {
                     population: slot.population.clone(),

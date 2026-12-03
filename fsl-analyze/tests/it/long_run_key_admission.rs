@@ -131,7 +131,11 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
 fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
     for world in [growth(), World::new(&reward_model(growth_model()))] {
         let system = ModelSystem::new(world.subject().simulation).unwrap();
-        let initial = system.initial().pop().unwrap();
+        let initial = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .pop()
+            .unwrap();
         let initial_bytes = system
             .state_key(
                 &initial,
@@ -270,7 +274,11 @@ fn producer_cancellation_observes_real_larger_candidate_representation() {
 fn caller_storage_and_work_remain_cumulative_across_raw_keys() {
     let world = availability();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system.initial().pop().unwrap();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .pop()
+        .unwrap();
     let cancel = Cancel::new();
     let mut meter = Meter::new(limits().accounting);
     let mut first_storage = 0;
@@ -376,7 +384,11 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
 fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let world = availability();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system.initial().pop().unwrap();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .pop()
+        .unwrap();
     let binding = claim_binding(&system, world.claim("Lower")).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
     let cancel = Cancel::new();
@@ -467,7 +479,11 @@ impl ModelKeyBudget for CancelProductReservation<'_> {
 fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
     let world = availability();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system.initial().pop().unwrap();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .pop()
+        .unwrap();
     let raw = system
         .state_key(
             &initial,

@@ -769,7 +769,9 @@ fn a_read_outside_the_footprint_stops_the_expansion_naming_it() {
     let mut subject = counters_subject();
     let start = counters_start(&mut subject);
     let system = subject.system(start, &COUNTER_KEYS);
-    let state = &system.initial()[0];
+    let state = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let a = subject.reference("Counter", "a");
     let bump_a = transition("Counter", "bump", &a, Vec::new());
 
@@ -814,7 +816,9 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
     let mut subject = counters_subject();
     let start = counters_start(&mut subject);
     let system = subject.system(start, &COUNTER_KEYS);
-    let state = &system.initial()[0];
+    let state = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let (a, b) = (
         subject.reference("Counter", "a"),
         subject.reference("Counter", "b"),
@@ -861,7 +865,9 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let system = subject.system(start.clone(), &COUNTER_KEYS);
     let a = subject.reference("Counter", "a");
 
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
 
     // Every step of every reachable state, with no free key to create under,
     // is admitted by the frame decision and by its footprint.
@@ -871,7 +877,9 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             .expect("a state key encodes")
     };
     let mut seen = BTreeSet::new();
-    let mut pending = closed.initial();
+    let mut pending = closed
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let mut steps = 0_usize;
     while let Some(state) = pending.pop() {
         if !seen.insert(state_bytes(&state)) {

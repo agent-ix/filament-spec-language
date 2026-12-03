@@ -461,7 +461,8 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
         &request,
         &Cancel::new(),
         |_| panic!("a diagnostic lasso must not enter standard replay"),
-    );
+    )
+    .expect("the complete TSO fixture settles");
     assert!(matches!(
         record.value,
         fsl_replay::TerminalValue::Inconclusive(

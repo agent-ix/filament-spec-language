@@ -55,6 +55,7 @@ fn receipt_failure(
     match error.into_analyze_error() {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -630,6 +631,9 @@ fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
         }
         PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
             reference_output_cause(error)
+        }
+        PackageRunError::Document(AnalyzeDocumentError::NativeConstruction(outcome)) => {
+            native_construction_cause(outcome)
         }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
         PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
@@ -1931,6 +1935,7 @@ fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }
@@ -2755,5 +2760,20 @@ mod diagnostic_grant_intake_tests {
                 );
             }
         }
+    }
+}
+
+pub(super) fn native_construction_cause(
+    outcome: fsl_eval::simulation::model::ClauseOutcome,
+) -> RunCause {
+    match outcome {
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        } => RunCause::NativeConstruction {
+            requested,
+            location,
+        },
+        _ => RunCause::AnalyzeFault,
     }
 }

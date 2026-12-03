@@ -49,6 +49,9 @@ use crate::plan_search::{
 /// Why a checked synthesis cannot be judged as a plan.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlanSourceError {
+    /// An original native model constructor stopped before a domain existed.
+    #[error("native model construction stopped: {0:?}")]
+    Native(fsl_eval::simulation::ExpansionStop),
     /// An admitted source form whose plan adapter is not implemented yet.
     #[error("source planning of {form} is not yet implemented")]
     UnsupportedForm {
@@ -192,6 +195,7 @@ impl<'a> SourcePlan<'a> {
         "FSpec-FR-808-AC-2",
         "FSpec-FR-808-AC-3"
     )]
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -239,12 +243,15 @@ impl<'a> SourcePlan<'a> {
                 .find(|declaration| declaration.name() == operation.name)
                 .ok_or_else(|| PlanSourceError::UnknownOperation(operation.name.clone()))?;
             if let Some(result) = declaration.result() {
-                if !system.has_complete_native_result_domain(
-                    package,
-                    &operation.declaring,
-                    &operation.name,
-                    result,
-                ) {
+                if !system
+                    .has_complete_native_result_domain(
+                        package,
+                        &operation.declaring,
+                        &operation.name,
+                        result,
+                    )
+                    .map_err(PlanSourceError::Native)?
+                {
                     let profile = synthesis
                         .profile_identity()
                         .ok_or_else(|| {
@@ -308,24 +315,28 @@ impl<'a> SourcePlan<'a> {
             .is_some_and(|body| reads_field(body, &plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
-            let unique = system.initial().iter().all(|state| {
-                state
-                    .state()
-                    .populations
-                    .values()
-                    .flat_map(|objects| objects.values())
-                    .filter(|object| {
-                        system
-                            .type_identity(&object.type_identity)
-                            .is_some_and(|identity| {
-                                plan.scope()
-                                    .types()
-                                    .conforms(identity, shape.grammar.clone())
-                            })
-                    })
-                    .count()
-                    == 1
-            });
+            let unique = system
+                .try_initial()
+                .map_err(PlanSourceError::Native)?
+                .iter()
+                .all(|state| {
+                    state
+                        .state()
+                        .populations
+                        .values()
+                        .flat_map(|objects| objects.values())
+                        .filter(|object| {
+                            system
+                                .type_identity(&object.type_identity)
+                                .is_some_and(|identity| {
+                                    plan.scope()
+                                        .types()
+                                        .conforms(identity, shape.grammar.clone())
+                                })
+                        })
+                        .count()
+                        == 1
+                });
             let deletes = shape.operations.iter().any(|operation| {
                 plan.scope()
                     .operations()
@@ -448,20 +459,33 @@ impl<'a> SourcePlan<'a> {
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-262-AC-14")]
     fn timed_state_of_prefix(
         &self,
         prefix: &PlanView<'_>,
-    ) -> Option<fsl_eval::simulation::model::TimedState> {
-        let timed = self.timed.as_ref()?;
-        let first = prefix.states.first()?;
-        let mut current = timed
-            .initial()
+    ) -> Result<Option<fsl_eval::simulation::model::TimedState>, fsl_eval::simulation::ExpansionStop>
+    {
+        let Some(timed) = self.timed.as_ref() else {
+            return Ok(None);
+        };
+        let Some(first) = prefix.states.first() else {
+            return Ok(None);
+        };
+        let Some(mut current) = timed
+            .initial()?
             .into_iter()
-            .find(|state| self.same_state(state.discrete(), first))?;
+            .find(|state| self.same_state(state.discrete(), first))
+        else {
+            return Ok(None);
+        };
         for (index, step) in prefix.steps.iter().enumerate() {
-            let (receiver, arguments) = step.native_values()?;
-            let delayed = timed.delay(&current, step.delay()).ok()??;
-            current = timed
+            let Some((receiver, arguments)) = step.native_values() else {
+                return Ok(None);
+            };
+            let Some(delayed) = timed.delay(&current, step.delay()).ok().flatten() else {
+                return Ok(None);
+            };
+            let Some((_, reached)) = timed
                 .steps_for_candidate(
                     &delayed,
                     step.invocation(),
@@ -469,15 +493,19 @@ impl<'a> SourcePlan<'a> {
                     arguments,
                     &prefix.states[index + 1],
                 )
-                .ok()?
-                .into_iter()
-                .find(|(candidate, reached)| {
-                    self.same_state(candidate.post(), &prefix.states[index + 1])
-                        && self.same_state(reached.discrete(), &prefix.states[index + 1])
-                })?
-                .1;
+                .ok()
+                .and_then(|states| {
+                    states.into_iter().find(|(candidate, reached)| {
+                        self.same_state(candidate.post(), &prefix.states[index + 1])
+                            && self.same_state(reached.discrete(), &prefix.states[index + 1])
+                    })
+                })
+            else {
+                return Ok(None);
+            };
+            current = reached;
         }
-        Some(current)
+        Ok(Some(current))
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -1662,6 +1690,7 @@ impl PlanRules for SourcePlan<'_> {
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-262-AC-14")]
     fn prepare_step(
         &mut self,
         prefix: &PlanView<'_>,
@@ -1688,7 +1717,9 @@ impl PlanRules for SourcePlan<'_> {
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
             fsl_semantics::source::TimeSourceKind::Dense => {
-                let current = self.timed_state_of_prefix(prefix);
+                let current = self
+                    .timed_state_of_prefix(prefix)
+                    .map_err(RuleStop::NativeConstruction)?;
                 let Some(current) = current else {
                     self.fault
                         .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());

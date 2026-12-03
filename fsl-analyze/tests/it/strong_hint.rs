@@ -94,7 +94,8 @@ fn settled(
         .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         replay,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     (replay(payload).expect("replays"), record)
 }
 

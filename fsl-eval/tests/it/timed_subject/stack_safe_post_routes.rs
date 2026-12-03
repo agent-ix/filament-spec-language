@@ -39,7 +39,7 @@ fn reply_successors(document: Vec<u8>, objects: Json, keys: &[&str], body: &str)
     );
     let held = system_over(&world, keys);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed.initial().expect("the initial state enumerates")[..] else {
         panic!("one initial state");
     };
     timed.steps(initial).expect("the state steps").len()
@@ -156,7 +156,7 @@ fn stack_safe_post_routes_match_recursive() {
             );
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M").expect("timed subject");
-            let [initial] = &timed.initial()[..] else {
+            let [initial] = &timed.initial().expect("the initial state enumerates")[..] else {
                 panic!("one initial state")
             };
             let run = || format!("{:?}", timed.steps(initial));
@@ -218,7 +218,7 @@ fn deep_reply(body: String, depth: usize, expected: usize, site: &'static str) {
             );
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M").expect("timed subject");
-            let [initial] = &timed.initial()[..] else {
+            let [initial] = &timed.initial().expect("the initial state enumerates")[..] else {
                 panic!("one initial state")
             };
             let (steps, visited) = fsl_eval::value::chain_oracle::observed(|| timed.steps(initial));

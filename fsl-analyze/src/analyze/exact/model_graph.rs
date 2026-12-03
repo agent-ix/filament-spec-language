@@ -259,7 +259,11 @@ pub(super) fn build(
     cancel: &Cancel,
 ) -> Result<Graph, Built> {
     poll(cancel)?;
-    let initials = system.initial();
+    let initials = system.try_initial().map_err(|stop| {
+        Built::Refused(ProbabilityDocumentError::Build(Box::new(
+            ExactProbBuildIssue::Expansion(stop),
+        )))
+    })?;
     if initials.is_empty() {
         return Err(Built::Graph(ExactProbabilityGraphError::NoInitialState));
     }

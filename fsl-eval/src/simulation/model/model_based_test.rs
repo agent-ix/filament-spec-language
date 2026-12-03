@@ -1281,7 +1281,9 @@ fn run_model_based_test_with_system_and_admission(
     );
     let reached = match &outcome {
         Err(ModelBasedTestError::Expansion(ExpansionStop {
-            limit: Some(limit), ..
+            allocation_requested: None,
+            limit: Some(limit),
+            ..
         })) => Some((
             *limit,
             match *limit {

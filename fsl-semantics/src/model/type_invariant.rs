@@ -18,13 +18,13 @@ use ix_trace_rs::implements;
 /// What a type-level clause is (FR-366 "Classification").
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ClauseRole {
-    /// A `quire` clause no transition names as its guard and no operation
+    /// A `filament` clause no transition names as its guard and no operation
     /// names in `pre` or `post`: evaluated for every value of its type.
     Invariant,
-    /// A `quire` clause a transition of its state machine names as its
+    /// A `filament` clause a transition of its state machine names as its
     /// `guard`: not an invariant, not conjoined to any, not evaluated here.
     Guard,
-    /// A `quire` clause an operation names in `pre` or `post`: that
+    /// A `filament` clause an operation names in `pre` or `post`: that
     /// operation's `requires` or `ensures` (FR-103), not an invariant.
     Contract,
     /// A clause in another language: kept, never parsed, checked or

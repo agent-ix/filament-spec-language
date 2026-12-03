@@ -5133,6 +5133,7 @@ fn float32_and_float64_native_result_order_uses_bit_identity() {
             bit_patterns[0], bit_patterns[1], bit_patterns[2], bit_patterns[3]
         );
         let mut observed_nan_ordinals = Vec::new();
+        // Keep all four outcomes; only the selected NaN reaches the goal state.
         for (nan_index, expected_ordinal) in [(2, 2), (3, 3)] {
             let selected_nan = bit_patterns[nan_index];
             let unit = format!(
@@ -5142,8 +5143,7 @@ fn float32_and_float64_native_result_order_uses_bit_identity() {
                  profile n = \"filament.value.complete/v1\";\n\
                  model Config = \"example/config-version\";\n\
                  post FiniteResults using n on Config::ConfigVersion::attemptUpdate {{ {finite_results} }}\n\
-                 post SelectNaN using n on Config::ConfigVersion::attemptUpdate {{ filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{selected_nan})) }}\n\
-                 post PreserveState using g on Config::ConfigVersion::attemptUpdate {{ self.versionNumber = pre(self.versionNumber) }}\n\
+                 post SelectNaN using g on Config::ConfigVersion::attemptUpdate {{ if filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{selected_nan})) then self.versionNumber = 0 else self.versionNumber = 1 }}\n\
                  type Lengths = Int[1,1];\n\
                  synthesis Reach using v grammar Config::ConfigVersion domain Lengths\n\
                    minimize Reach.length satisfies {{ Reach.final.versionNumber = 0 }};\n"

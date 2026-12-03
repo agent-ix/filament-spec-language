@@ -126,6 +126,10 @@ pub struct StateGraphRecord {
 /// the outcome's row; a disagreement is
 /// `ReplayParity`; a stopped trap replay is `Incomplete(LimitReached)`; a
 /// refusal is `ReplayRefused`, except an internal fault, which is `Failed`.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-169-AC-19", "FR-160-AC-2")]
 pub fn settle_state_graph(
     instance: &StateGraphInstanceOutcome,
@@ -135,7 +139,7 @@ pub fn settle_state_graph(
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     replay: impl FnOnce(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
-) -> StateGraphRecord {
+) -> Result<StateGraphRecord, fsl_eval::simulation::ExpansionStop> {
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no
     // root is a fault of the request. The item settles `Failed` (or
@@ -149,14 +153,14 @@ pub fn settle_state_graph(
     // recompiled declaration to compare it with.
     match subject.simulation.source_package() {
         None if subject.simulation.input.admitted_package().is_some() => {}
-        None => return record_of(Row::failed(), instance, method, None, None),
+        None => return Ok(record_of(Row::failed(), instance, method, None, None)),
         Some(package) => {
             let held = package
                 .graph()
                 .state_graph_claim(claim.name())
                 .is_some_and(|own| own.occurrence() == claim.occurrence());
             if !held {
-                return record_of(Row::failed(), instance, method, None, None);
+                return Ok(record_of(Row::failed(), instance, method, None, None));
             }
             if let Err(refusal) = StateGraphIdentity::resolve_for_run(
                 &subject.simulation,
@@ -187,7 +191,7 @@ pub fn settle_state_graph(
                     | ClauseRootRefusal::Unresolved(_)
                     | ClauseRootRefusal::Package(_) => Row::failed(),
                 };
-                return record_of(row, instance, method, None, None);
+                return Ok(record_of(row, instance, method, None, None));
             }
         }
     }
@@ -197,7 +201,7 @@ pub fn settle_state_graph(
     let Some(checked) =
         super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
     else {
-        return record_of(Row::failed(), instance, method, None, None);
+        return Ok(record_of(Row::failed(), instance, method, None, None));
     };
     let check = Certified {
         request: StateGraphCertificateRequest {
@@ -232,9 +236,9 @@ pub fn settle_state_graph(
                     SettlementBasis::DecisiveWitness,
                 )
             })
-        }),
+        })?,
         StateGraphOutcome::Holds { certificate } => check.row(certificate, || {
-            if method.state_constraint {
+            Ok(if method.state_constraint {
                 Row::proof(
                     ProofBasis::Exhaustive,
                     Certification::Uncertified,
@@ -242,8 +246,8 @@ pub fn settle_state_graph(
                 )
             } else {
                 Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
-            }
-        }),
+            })
+        })?,
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
@@ -255,7 +259,7 @@ pub fn settle_state_graph(
                 Certification::Uncertified,
                 SettlementBasis::ClosedScope,
             )
-        }),
+        })?,
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: None,
@@ -298,19 +302,19 @@ pub fn settle_state_graph(
                     sources: sources(paths),
                 })
             }
-        }),
+        })?,
         StateGraphOutcome::Trapped { .. } => replayed(replay(instance), || {
             Row::refuted(SettlementBasis::ClosedScope)
-        }),
+        })?,
         StateGraphOutcome::PathPair { .. } => replayed(replay(instance), || {
             Row::refuted(SettlementBasis::DecisiveCounterexample)
-        }),
+        })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
         } => replayed(replay(instance), || {
             undefined = Some(found.clone());
             Row::refuted(SettlementBasis::DecisiveCounterexample)
-        }),
+        })?,
         StateGraphOutcome::NoDecision {
             end: RunEnd::Stopped { cause, limit },
             ..
@@ -344,7 +348,7 @@ pub fn settle_state_graph(
         StateGraphOutcome::NoInitialState => Row::inconclusive(InconclusiveCause::NoInitialState),
         StateGraphOutcome::NoInstance => Row::inconclusive(InconclusiveCause::NoInstance),
     };
-    record_of(row, instance, method, end, undefined)
+    Ok(record_of(row, instance, method, end, undefined))
 }
 
 /// `row` as the terminal record of `instance` under `method`.
@@ -385,7 +389,11 @@ struct Certified<'r, 'a> {
 impl Certified<'_, '_> {
     /// `accepted`'s row when the core accepts `certificate`; the check's row
     /// otherwise.
-    fn row(&self, certificate: &StateGraphCertificate, accepted: impl FnOnce() -> Row) -> Row {
+    fn row(
+        &self,
+        certificate: &StateGraphCertificate,
+        accepted: impl FnOnce() -> Result<Row, fsl_eval::simulation::ExpansionStop>,
+    ) -> Result<Row, fsl_eval::simulation::ExpansionStop> {
         Row::of_check(
             check_state_graph(&self.request, certificate, self.limits, self.cancel),
             accepted,
@@ -398,8 +406,8 @@ impl Certified<'_, '_> {
 fn replayed(
     result: Result<GraphReplayResult, ReplayRefusal>,
     reproduced: impl FnOnce() -> Row,
-) -> Row {
-    match result {
+) -> Result<Row, fsl_eval::simulation::ExpansionStop> {
+    Ok(match result {
         Ok(GraphReplayResult { settlement, .. }) => match settlement {
             GraphReplaySettlement::Reproduced => reproduced(),
             GraphReplaySettlement::Inconclusive(cause) => {
@@ -414,8 +422,8 @@ fn replayed(
                 Some(reached),
             ),
         },
-        Err(refusal) => Row::refused(&refusal),
-    }
+        Err(refusal) => Row::refused(&refusal)?,
+    })
 }
 
 /// Each witness's source, in initial-state order.

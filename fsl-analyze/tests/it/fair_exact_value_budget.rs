@@ -89,7 +89,7 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
         .evidence();
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("checked W model");
-    let initial = &system.initial()[0];
+    let initial = &system.try_initial().expect("the initial states construct")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")
@@ -137,7 +137,7 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
         .evidence();
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("checked R model");
-    let initial = &system.initial()[0];
+    let initial = &system.try_initial().expect("the initial states construct")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")

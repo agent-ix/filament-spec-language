@@ -261,7 +261,10 @@ fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
         }]
         .into()
     );
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let visible = |key: &str| {
         let transition = system
             .successors(&initial)
@@ -1196,6 +1199,7 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 fn run_reaches_two(
@@ -1357,7 +1361,10 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
         ]
         .into()
     );
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let bumps: Vec<ModelTransition> = system
         .successors(&initial)
         .expect("expands")
@@ -1530,7 +1537,10 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
         .into()),
     );
     let instances = counter_instance("a");
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let visible = |guarded: bool, key: &str| {
         let por = Por::new(
             &system,

@@ -221,6 +221,42 @@ mod tests {
             .expect("mapping, formatting and normal cleanup complete");
     }
 
+    /// Supplied-record ownership control, not an injected native allocator test.
+    #[test]
+    #[trace("FR-356-AC-14", "FR-643-AC-12")]
+    fn native_construction_extraction_keeps_the_leaf_through_consuming_slots() {
+        use crate::spine::clause::TemporalTraceRefusal;
+        use fsl_eval::simulation::model::ClauseOutcome;
+
+        for depth in [0, 1, 4] {
+            let mut disposition = ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::NativeConstruction(ClauseOutcome::Allocation {
+                    requested: 8192,
+                    location: None,
+                }),
+            );
+            for formula_ordinal in 0..depth {
+                disposition = ClauseDisposition::ConsumingSlot {
+                    original: Box::new(disposition),
+                    slot: CheckedUseLocationSlot::Holds { formula_ordinal },
+                };
+            }
+            assert!(matches!(
+                disposition.take_native_construction(),
+                Some(ClauseOutcome::Allocation {
+                    requested: 8192,
+                    location: None,
+                })
+            ));
+            // The moved-from owner is discarded, never emitted or settled.
+            drop(disposition);
+        }
+        let mut ordinary =
+            ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)));
+        assert!(ordinary.take_native_construction().is_none());
+        assert_eq!(ordinary.truth(), Some(true));
+    }
+
     #[test]
     #[trace("FR-356-AC-14")]
     fn owned_extraction_keeps_fault_admission_and_original_progress_payloads() {

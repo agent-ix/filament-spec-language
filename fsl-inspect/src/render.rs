@@ -15,6 +15,7 @@ use fsl_foundation::{
     },
 };
 use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::{
@@ -59,10 +60,11 @@ pub enum RenderCause {
 }
 
 impl CatalogCoded for RenderCause {
+    #[implements("FR-298-AC-5")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::UnsupportedForm { .. } => {
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             }
         }
     }
@@ -2348,7 +2350,7 @@ mod tests {
             let code = cause.catalog_code();
             assert_eq!(
                 code,
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             );
             let fields = cause.catalog_fields().expect("the cause carries payload");
             assert_eq!(fields["view"], kind);

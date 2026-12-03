@@ -21,6 +21,10 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../../tests/support/ring_queue.rs"]
+mod native_allocation_location_fixture;
+
 /// FR-286: the typed refusal pairs produced by analysis.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("cancelled", "caller-cancelled"),

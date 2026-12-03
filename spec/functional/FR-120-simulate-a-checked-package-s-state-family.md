@@ -318,6 +318,42 @@ first, and the engine keeps the first-reached state for a key. In a sampled
 trace, each step's state is anchored to that step's own transition. The anchor appears in each invariant
 finding.
 
+### Key and restoration allocation purpose
+
+A purpose-aware native key entry SHALL require the caller to choose temporary
+output or emitted output explicitly. Emitted output SHALL require the original
+caller's result-admission callback; neither purpose nor callback has a default.
+The entry SHALL use the original projection and canonical writer, preserving
+key bytes, declaration authority, ordering and identity limits.
+
+Physical permission SHALL retain the native reservation's full requested
+capacity meaning. Choosing temporary output SHALL NOT disable an existing
+General or probability-key working-capacity quota. An ordinary B6 caller may
+lend FR-262's explicit no-quota native policy for physical allocation; that
+policy adds no counter, debit, cancellation poll or allocator request of its
+own. Native work and integer representation admission SHALL retain the actual
+caller's live meter and existing policy, including any consumed prefix.
+
+The original final output sink SHALL invoke emitted-result admission for each
+actual ready byte chunk before appending it or growing its output, including
+an append within spare capacity. The callback SHALL retain its caller's declared
+units and charge point; no universal capacity-to-result tariff is implied.
+Temporary ordering keys, projection arenas, native reader/writer scratch and
+restoration's canonical-comparison bytes SHALL NOT invoke this callback.
+Restoration SHALL choose temporary output explicitly for its comparison key
+and borrow the same original meter. Retained replay cells keep their original
+consuming caller's admission; temporary initialization does not make them results.
+
+A latched caller admission denial or cancellation, or an already-produced native
+physical allocation failure, SHALL preserve its original typed cause and
+admitted prefix, with no published partial key; a later cancellation SHALL NOT
+replace that cause. Native physical failure SHALL retain the original requested
+size where its owner provides it, separately from denial, cancellation and
+malformed input. Native malformed, limit and other non-admission outcomes,
+including an unsupported projection latched by the writer, SHALL retain the original
+post-action cancellation precedence. Successful native work SHALL retain that
+same existing post-action cancellation boundary.
+
 ### Frame and observation seam
 
 `fsl_semantics::model::state` is the public layer-3 seam `ModelSystem`
@@ -1023,6 +1059,7 @@ identity text of operation `op`.
 | FR-120-AC-39 | Each reader of an operation string that has no checked package (the observed model step of a clause request, the certificate source-transition reader and the native run result's model arm), and the reference codec's transition restore and the temporal counterexample reader over no package, read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |
 | FR-120-AC-40 | Every writer of a written transition—temporal counterexample steps, task transitions, certificate edges and verdicts, cause identities, the reference codec's transition encoder and a simulation item's trace steps—writes the `node` URI of `test/counters/Counter/increment` as `operation`; the name identity `"tick"` (quotes included) is written `tick`. The temporal counterexample reader, the task-product reader and the codec's transition restore, each holding the checked package, resolve the URI back to the same declaration identity text and refuse an `ix://` string that names no operation of the checked subject; the certificate source-transition reader and the native run result's model arm hold no package and read the URI as a name, and the two spellings of one operation compare equal by wire spelling; `tick` reads back as `"tick"` with its quotes. The name identity `"Cell::set"` is written `Cell::set` and reads back as itself, and a name identity whose content is itself an identity text, `"{}"`, is written as the identity text. The certificate source-transition reader reads `true`, `false`, `null`, `1` and `[1]` as names and refuses an object, boolean, number or array member. | Test (TC-471) |
 | FR-120-AC-41 | Each scheduled identity in a probabilistic counterexample's witness scheduler writes `operation` as one string by the same rule: the node URI of its operation declaration, and the name identity `"tick"` as `tick`. | Test (TC-471) |
+| FR-120-AC-42 | Over original source and strict-package states, temporary and emitted key entries produce identical original key bytes. Only final emitted chunks invoke the actual caller result callback, before growth and spare-capacity append; temporary sort keys and restoration comparison invoke none. The existing General/probability working-capacity quota still applies to temporary output, while ordinary no-quota physical permission consumes no result units. Preconsumed work and integer representation policy survive restoration on the same meter. A latched caller denial/cancellation or genuine native allocator failure preserves its original typed cause and admitted prefix before later cancellation, publishes no partial key, and retains the allocator request separately from malformed input. Malformed, limit, latched unsupported and other non-admission outcomes, as well as success, retain their original post-action cancellation precedence. | Test |
 
 ## Dependencies
 
