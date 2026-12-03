@@ -3438,6 +3438,7 @@ pub enum GenerateTarget {
 
 impl GenerateTarget {
     /// Read the exact closed generation target spelling.
+    #[implements("FR-286-AC-44")]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "proof-harness" => Some(Self::ProofHarness),
@@ -3448,6 +3449,7 @@ impl GenerateTarget {
     }
 
     /// The canonical wire spelling of this target.
+    #[implements("FR-286-AC-44")]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ProofHarness => "proof-harness",
@@ -3509,6 +3511,7 @@ pub struct GenerateSourceMapEntry {
 
 impl GenerateSourceMapEntry {
     /// Attribute the complete artifact to its authenticated checked occurrence.
+    #[implements("FR-286-AC-44")]
     pub fn whole_artifact(
         occurrence: &filament_semantic_value::provenance::OccurrenceKey,
         byte_len: usize,
@@ -3535,6 +3538,7 @@ impl GenerateSourceMapEntry {
 
 impl GenerateArtifact {
     /// Associate an existing artifact payload with its request item.
+    #[implements("FR-286-AC-44")]
     pub fn from_data(request_index: usize, data: GenerateArtifactData) -> Self {
         Self {
             request_index,

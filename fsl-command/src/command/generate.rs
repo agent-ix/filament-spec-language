@@ -354,6 +354,7 @@ impl GeneratePackageInputs {
     /// Derive a single owned candidate context and route item from the
     /// strictly admitted package, charging the same native-join ledger used
     /// by its reader. Candidate selection remains with the driver.
+    #[implements("FR-280-AC-12")]
     pub fn route_context(
         &mut self,
         row_index: usize,
@@ -581,6 +582,7 @@ impl GeneratePackageItemError {
     /// per-item refusal. The request index, requested capability, target,
     /// and admitted occurrence stay attached to the failure; this method is
     /// therefore called only after the executor has resolved the row's item.
+    #[implements("FSpec-FR-834-AC-5")]
     pub fn settlement_for_item(
         &self,
         request_index: usize,
@@ -659,6 +661,7 @@ impl GeneratePackageItemError {
     }
 }
 
+#[implements("FR-280-AC-12")]
 fn checked_occurrence_role(role: &filament_contract_model::CheckedOccurrenceRole) -> &'static str {
     use filament_contract_model::CheckedOccurrenceRole;
     match role {
@@ -671,6 +674,7 @@ fn checked_occurrence_role(role: &filament_contract_model::CheckedOccurrenceRole
     }
 }
 
+#[implements("FR-280-AC-12")]
 fn capability_from_row(
     kind: filament_contract_model::CapabilityKind,
 ) -> fsl_semantics::check::Capability {
@@ -692,6 +696,7 @@ fn capability_from_row(
     }
 }
 
+#[implements("FR-280-AC-12")]
 fn domain_kind_from_row(
     kind: filament_contract_model::DomainKind,
 ) -> fsl_foundation::bound::DomainKind {
@@ -802,6 +807,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// Resolve a request claim against the exact strict package read used by
     /// preparation. The returned context cannot be constructed from a caller
     /// string or a driver-selected backend.
+    #[implements("FSpec-FR-834-AC-5")]
     pub fn claim_context(
         &self,
         name: &str,
@@ -864,6 +870,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
 
     /// Derive the owned FSL candidate constraints and typed route item parts
     /// together, consuming the same admitted package views and native ledger.
+    #[implements("FR-280-AC-12")]
     pub fn route_context(
         &self,
         row_index: usize,
@@ -1031,6 +1038,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
 
     /// Candidate constraints canonically recoverable from the strict row and
     /// package views. No registry filtering is performed here.
+    #[implements("FR-280-AC-12")]
     pub fn candidate_context(
         &self,
         row_index: usize,
@@ -1199,6 +1207,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         })
     }
 
+    #[implements("FR-280-AC-12")]
     fn claim_extent(
         &self,
         row_index: usize,
@@ -1259,6 +1268,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             == Some(&CheckedNodeKind::Claim(ClaimForm::Hyperproperty))
     }
 
+    #[implements("FR-280-AC-12")]
     fn add_model_candidate_context(
         &self,
         row_index: usize,
@@ -1377,6 +1387,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         Ok(())
     }
 
+    #[implements("FSpec-FR-834-AC-5")]
     fn claim_context_for_row(
         &self,
         row_index: usize,
@@ -1399,6 +1410,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         ))
     }
 
+    #[implements("FR-280-AC-12")]
     fn temporal_profile_context(
         &self,
         row_index: usize,
@@ -1606,6 +1618,8 @@ impl GenerateRequest {
     /// Read and admit one native-generate/1 request document through the
     /// shared FSL request-shape reader.
     #[implements("FR-280-AC-12")]
+    #[implements("FSpec-FR-834-AC-3")]
+    #[implements("FSpec-FR-834-AC-4")]
     pub fn read(bytes: &[u8]) -> Result<Self, GenerateAdmissionError> {
         super::request_shape::admit(super::request_shape::Family::Generate, bytes).map_err(
             |cause| GenerateAdmissionError {
@@ -1625,6 +1639,9 @@ impl GenerateRequest {
     /// Shared source, package and document members are retained for the
     /// driver's normal FSL admission and lowering path.
     #[implements("FR-280-AC-12")]
+    #[implements("FSpec-FR-834-AC-3")]
+    #[implements("FSpec-FR-834-AC-4")]
+    #[implements("FSpec-FR-834-AC-20")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
         let document = crate::unique_json::Deep::new(document);
         let invalid = |pointer: &str, message: &str| GenerateAdmissionError {
@@ -1790,6 +1807,7 @@ impl GenerateRequest {
         })
     }
 
+    #[implements("FSpec-FR-834-AC-18")]
     fn effective_limits(
         &self,
         caller: &super::limits::CommandLimits,
@@ -1852,6 +1870,8 @@ impl GenerateRequest {
     }
 }
 
+#[implements("FSpec-FR-834-AC-19")]
+#[implements("FSpec-FR-834-AC-20")]
 fn parse_kani_context(
     value: &Value,
     invalid: &impl Fn(&str, &str) -> GenerateAdmissionError,
@@ -1900,6 +1920,7 @@ fn parse_kani_context(
     })
 }
 
+#[implements("FSpec-FR-834-AC-18")]
 fn parse_request_limits(
     value: Option<&Value>,
 ) -> Result<RequestGenerateLimits, GenerateAdmissionError> {
@@ -1988,6 +2009,7 @@ impl GenerateClaimContext {
 impl GenerateSelection {
     /// Preserve the driver's FR-290 disposition without selecting or
     /// substituting a backend in FSL.
+    #[implements("FR-280-AC-12")]
     pub fn from_disposition(
         disposition: fsl_route::routing::Disposition,
         diagnostic: Option<GenerateDispositionDiagnostic>,
@@ -2103,6 +2125,7 @@ impl GenerateSettlement {
 
     /// Construct a typed terminal item settlement without exposing FR-331
     /// JSON records or diagnostics to the caller.
+    #[implements("FR-280-AC-12")]
     pub fn from_diagnostic(
         terminal: GenerateTerminal,
         diagnostic: fsl_replay::outcome::OutcomeDiagnostic,
@@ -2118,6 +2141,7 @@ impl GenerateSettlement {
     }
 
     /// Construct a successful item settlement owned by the selected backend.
+    #[implements("FR-280-AC-12")]
     pub fn generated(backend: impl Into<String>) -> Self {
         Self {
             result: GenerateItemResult::Generated,
@@ -2137,6 +2161,7 @@ impl GenerateSettlement {
     /// Construct the FR-331 disposition record from typed FSL diagnostics.
     /// The first diagnostic owns the record; remaining diagnostics retain
     /// their order in the item's diagnostic list.
+    #[implements("FR-280-AC-12")]
     pub fn from_diagnostics(
         terminal: GenerateTerminal,
         diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>,
@@ -2157,6 +2182,7 @@ impl GenerateSettlement {
     /// Preserve the ordinary FSL check or package lifecycle mapping for a
     /// source preparation failure, including its terminal category,
     /// diagnostics and last completed stage.
+    #[implements("FSpec-FR-834-AC-9")]
     pub fn from_front_end_failure(
         operation: fsl_replay::Operation,
         failure: fsl_replay::spine::FrontEndFailure,
@@ -2178,6 +2204,7 @@ impl GenerateSettlement {
 
     /// Preserve the FSL check lifecycle's typed result and diagnostics when
     /// source/profile checking refuses before target selection.
+    #[implements("FSpec-FR-834-AC-9")]
     pub fn from_profile_check_failure(
         failure: fsl_replay::spine::ProfileCheckFailure,
     ) -> Result<Self, GenerateSettlementError> {
@@ -2235,6 +2262,7 @@ impl GenerateSettlement {
     }
 }
 
+#[implements("FR-286-AC-44")]
 fn item_result(terminal: GenerateTerminal) -> GenerateItemResult {
     match terminal {
         GenerateTerminal::InvalidRequest => GenerateItemResult::InvalidRequest,
@@ -2245,6 +2273,7 @@ fn item_result(terminal: GenerateTerminal) -> GenerateItemResult {
     }
 }
 
+#[implements("FR-280-AC-12")]
 fn terminal_for_category(
     category: filament_semantic_value::catalog::Category,
 ) -> Result<GenerateTerminal, GenerateSettlementError> {
@@ -2278,6 +2307,7 @@ pub enum GenerateSettlementError {
     UnexpectedPreparationOperation,
 }
 
+#[implements("FSpec-FR-834-AC-9")]
 fn profile_closure_diagnostic(
     profile_use: &fsl_replay::spine::ProfileUseResult,
 ) -> fsl_replay::outcome::OutcomeDiagnostic {
@@ -2458,6 +2488,14 @@ pub fn generate<E: GenerateExecutor>(
     )
 }
 
+#[implements("FR-280-AC-12")]
+#[implements("FSpec-FR-834-AC-5")]
+#[implements("FSpec-FR-834-AC-8")]
+#[implements("FSpec-FR-834-AC-10")]
+#[implements("FSpec-FR-834-AC-12")]
+#[implements("FSpec-FR-834-AC-13")]
+#[implements("FSpec-FR-834-AC-14")]
+#[implements("FSpec-FR-834-AC-16")]
 fn generate_admitted<E: GenerateExecutor>(
     request: GenerateRequest,
     mut inputs: GenerateAdmittedInputs,
@@ -2641,6 +2679,8 @@ fn generate_admitted<E: GenerateExecutor>(
 }
 
 /// Read, admit and settle a native-generate/1 request document.
+#[implements("FR-280-AC-12")]
+#[implements("FSpec-FR-834-AC-9")]
 pub fn generate_bytes<E: GenerateExecutor>(
     directory: &Path,
     bytes: &[u8],
@@ -2785,6 +2825,7 @@ fn publish_artifacts(path: &Path, files: &[(usize, usize, Vec<u8>)]) -> std::io:
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[implements("FSpec-FR-834-AC-13")]
 fn rename_directory_noreplace(stage: &Path, target: &Path) -> std::io::Result<()> {
     rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -2797,6 +2838,7 @@ fn rename_directory_noreplace(stage: &Path, target: &Path) -> std::io::Result<()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[implements("FSpec-FR-834-AC-13")]
 fn rename_directory_noreplace(_stage: &Path, _target: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -2804,6 +2846,7 @@ fn rename_directory_noreplace(_stage: &Path, _target: &Path) -> std::io::Result<
     ))
 }
 
+#[implements("FR-286-AC-44")]
 fn outcome_item(
     index: usize,
     item: &GenerateRequestItem,
@@ -2840,6 +2883,7 @@ fn outcome_item(
     )
 }
 
+#[implements("FR-286-AC-44")]
 fn strict_result(
     items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
     registry: Vec<GenerateRegistryEntry>,
@@ -2848,6 +2892,7 @@ fn strict_result(
     strict_result_with(items, registry, diagnostics)
 }
 
+#[implements("FSpec-FR-834-AC-13")]
 fn output_failure_result(
     request: GenerateRequest,
     registry: Vec<GenerateRegistryEntry>,
@@ -2878,6 +2923,7 @@ fn output_failure_result(
     )
 }
 
+#[implements("FSpec-FR-834-AC-13")]
 fn output_failure_settlement() -> GenerateSettlement {
     let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
         Some("output-failure"),
@@ -2912,6 +2958,7 @@ fn internal_invariant_settlement(message: &str) -> GenerateSettlement {
     }
 }
 
+#[implements("FR-286-AC-44")]
 fn strict_result_with(
     items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
     registry: Vec<GenerateRegistryEntry>,
@@ -2925,6 +2972,7 @@ fn strict_result_with(
     )
 }
 
+#[implements("FR-286-AC-44")]
 fn strict_result_at(
     items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
     registry: Vec<GenerateRegistryEntry>,
@@ -2954,6 +3002,7 @@ fn strict_result_at(
     })
 }
 
+#[implements("FSpec-FR-834-AC-10")]
 fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement {
     let details = serde_json::Map::from_iter([
         ("setting".to_owned(), Value::String(setting.to_owned())),
@@ -2977,6 +3026,7 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
     }
 }
 
+#[implements("FR-280-AC-12")]
 fn stopped_settlement(
     result: &str,
     category: &str,
@@ -3409,7 +3459,7 @@ mod tests {
 
     #[test]
     #[trace("FR-280-AC-12")]
-    #[trace("FR-286-AC-44")]
+    #[trace("FR-286-AC-44", "FSpec-FR-834-AC-12", "FSpec-FR-331-AC-37")]
     fn generated_files_are_published_only_after_a_complete_outcome() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let target = directory.path().join("artifacts");

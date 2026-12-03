@@ -1128,6 +1128,7 @@ fn read<'d>(
 /// existing Analyze request reader and its bounded `Intake`. The generation
 /// item list is removed before this call because its FR-290 shape is owned by
 /// the generate lifecycle, not by Analyze's item reader.
+#[implements("FR-280-AC-12", "FSpec-FR-834-AC-9")]
 pub(super) fn admit_generate_inputs(
     directory: &Path,
     document: &serde_json::Value,
