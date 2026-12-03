@@ -32,7 +32,7 @@
 //! A cancelled [`Cancel`] settles every item that would run `incomplete`,
 //! with the cancellation cause kept.
 
-pub(crate) mod clause_item;
+mod clause_item;
 mod derived_item;
 mod digital_item;
 pub mod document;
@@ -93,7 +93,10 @@ use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
-pub(crate) use clause_item::{replay_protocol_over, ProtocolReplayInputs, ReplayShape};
+pub(crate) use clause_item::{
+    read_package, replay_protocol_over, request_and_envelope, ProtocolReplayInputs, ReplayShape,
+    WireParts,
+};
 pub use clause_item::{
     ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
 };

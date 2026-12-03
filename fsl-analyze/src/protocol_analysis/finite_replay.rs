@@ -331,6 +331,10 @@ pub(crate) enum ReplayFault {
     /// Two initial records of one universe key differ in type: the subject's
     /// admission refusal (FR-125-AC-13, AC-23; FR-315 row 7).
     ConflictingIdentity(Box<fsl_eval::simulation::ConflictingIdentity>),
+    /// Preserve the admitted package projection's original typed refusal.
+    PackageClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// Preserve the expression reader's original consuming-use refusal.
+    PackageUse(Box<fsl_package::occurrence_source::UseSourceRefusal>),
 }
 
 impl ReplayFault {
@@ -366,7 +370,7 @@ enum RequiredClause<'a> {
     Source(&'a TemporalClauseNode),
     Package {
         clause: Box<fsl_semantics::check::CheckedTemporalClause>,
-        key: filament_exact::NodeKey,
+        occurrence: OccurrenceKey,
     },
 }
 
@@ -419,15 +423,22 @@ fn read_clause<M: MemoryModel>(
 ) -> Result<Reading, ReplayFault> {
     let letters = match node {
         RequiredClause::Source(node) => system.model().clause_letters(node),
-        RequiredClause::Package { clause, key } => {
-            system.model().package_clause_letters(clause, key)
+        RequiredClause::Package { clause, occurrence } => {
+            system.model().package_clause_letters_for_use_with_identity(
+                clause,
+                occurrence,
+                system.model().identity_limits(),
+            )
         }
     }
     .map_err(|_| ReplayFault::Broken)?;
     let evaluator_clause = node.clause();
-    match evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting)
-        .map_err(|_| ReplayFault::Broken)?
-    {
+    let evaluated =
+        evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting);
+    if let Some(failure) = letters.take_use_failure() {
+        return Err(ReplayFault::PackageUse(Box::new(failure)));
+    }
+    match evaluated.map_err(|_| ReplayFault::Broken)? {
         ProtocolTraceEnd::Evaluated(run) => Ok(Reading {
             evaluation: run.outcome,
             undefined: run.undefined,
@@ -1099,6 +1110,10 @@ impl Run<'_, '_> {
 /// The engine report of a fault of the replay.
 fn report_fault(error: ReplayFault) -> EngineReport {
     match error {
+        ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
+            Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
+        )),
+        ReplayFault::PackageClause(error) => package_clause_failure(*error),
         ReplayFault::Admission(failure) => {
             if let fsl_semantics::model::observation::AdmissionFailure::Refused(record)
             | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) =
@@ -1118,6 +1133,59 @@ fn report_fault(error: ReplayFault) -> EngineReport {
             EngineReport::Refused(crate::analyze::items::conflicting_identity(&conflict))
         }
         ReplayFault::Protocol | ReplayFault::Broken => fault(),
+    }
+}
+
+/// Keep package projection budgets and unavailable facts distinct from a
+/// broken replay invariant.
+#[implements("FR-941-AC-4", "FR-850-AC-2")]
+fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm) -> EngineReport {
+    use filament_semantic_value::catalog::CatalogCoded;
+    use fsl_eval::simulation::model::PendingClauseForm;
+    use fsl_semantics::check::PackageClauseRefusal;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+    match error {
+        PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
+            fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
+        ))),
+        PendingClauseForm::BudgetUnavailable => EngineReport::Refused(Refusal::ReferenceOutput(
+            Box::new(fsl_replay::ReferenceOutputError::BudgetUnavailable),
+        )),
+        PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node }) => {
+            let mut detail = serde_json::Map::new();
+            detail.insert("fact".to_owned(), serde_json::json!(fact));
+            detail.insert("node".to_owned(), serde_json::json!(node));
+            EngineReport::Refused(Refusal::unsupported_with_detail(
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                detail,
+            ))
+        }
+        PendingClauseForm::Build(
+            PackageClauseRefusal::Horizon(limit)
+            | PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),
+        ) => report_fault(ReplayFault::Admission(Box::new(
+            AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
+                catalog: limit.catalog_code(),
+                fields: limit.catalog_fields().unwrap_or_default(),
+                path: Vec::new(),
+                kernel: None,
+            })),
+        ))),
+        PendingClauseForm::Build(PackageClauseRefusal::Domains(
+            fsl_semantics::family::ClassifyFailure::Fault(error),
+        )) => EngineReport::Refused(Refusal::Failed(error.catalog_code())),
+        PendingClauseForm::Build(PackageClauseRefusal::Profile(_)) => {
+            EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                "unsupported_construct",
+                "not-yet-implemented",
+            )))
+        }
+        PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(_))
+        | PendingClauseForm::Build(
+            PackageClauseRefusal::Arena
+            | PackageClauseRefusal::Shape
+            | PackageClauseRefusal::ClockBinding,
+        ) => fault(),
     }
 }
 
@@ -1288,10 +1356,10 @@ impl<'a> PackageFiniteReplay<'a> {
                         &occurrence,
                         filament_semantic_value::checking::CheckingLimits::default().nodes(),
                     )
-                    .map_err(|_| ReplayFault::Broken)?;
+                    .map_err(|error| ReplayFault::PackageClause(Box::new(error)))?;
                 Ok(RequiredClause::Package {
                     clause: Box::new(clause),
-                    key,
+                    occurrence,
                 })
             })
             .collect()
@@ -1305,7 +1373,7 @@ impl<'a> PackageFiniteReplay<'a> {
         payload: TemporalCounterexample<ProtocolTransition>,
         cancel: &filament_exact::Cancel,
     ) -> Result<RefutedClaim, ReplayFault> {
-        use crate::analyze::clause_item::{read_package, request_and_envelope, WireParts};
+        use crate::analyze::{read_package, request_and_envelope, WireParts};
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         let clause = match required {
@@ -1314,9 +1382,13 @@ impl<'a> PackageFiniteReplay<'a> {
             None => None,
         };
         let clause_letters = match required {
-            Some(RequiredClause::Package { clause, key }) => Some(
+            Some(RequiredClause::Package { clause, occurrence }) => Some(
                 model
-                    .package_clause_letters(clause, key)
+                    .package_clause_letters_for_use_with_identity(
+                        clause,
+                        occurrence,
+                        model.identity_limits(),
+                    )
                     .map_err(|_| ReplayFault::Broken)?,
             ),
             _ => None,
@@ -1332,17 +1404,17 @@ impl<'a> PackageFiniteReplay<'a> {
             .and_then(|form| self.package.package().node_key(form.protocol.clause()))
             .ok_or(ReplayFault::Broken)?;
         let (shape, claim) = match required {
-            Some(RequiredClause::Package { key, clause }) => {
+            Some(RequiredClause::Package { occurrence, clause }) => {
                 let name = QualifiedName::new(vec![
                     Identifier::new(clause.name()).map_err(|_| ReplayFault::Broken)?
                 ])
                 .map_err(|_| ReplayFault::Broken)?;
-                let claim = OccurrenceKey::declaration(key.clone());
+                let claim = occurrence.clone();
                 (
                     ReplayShape {
                         target: RequestTargetWire::state_clause(name.clone()),
                         members: ReplayTargetMembers::state_clause(name),
-                        node: key.clone(),
+                        node: occurrence.node().clone(),
                         occurrence: claim.clone(),
                         transcript: TRANSCRIPT,
                     },
@@ -1491,6 +1563,13 @@ pub(crate) fn package_finite_replay_item<'a>(
             let Some(form) = input.evaluator.package_protocol(&protocol) else {
                 return fault();
             };
+            let capacities = match Capacities::admit_input(&input, &protocol, &[]) {
+                Ok(capacities) => capacities,
+                Err(_) => return report_fault(ReplayFault::Protocol),
+            };
+            if !capacities.unbound().is_empty() {
+                return report_fault(ReplayFault::UnboundCapacity);
+            }
             let required = match run.required(&form) {
                 Ok(required) => required,
                 Err(error) => return report_fault(error),
@@ -1561,20 +1640,49 @@ pub(crate) fn package_finite_replay_item<'a>(
                     Ok(model) => model,
                     Err(failure) => return report_fault(ReplayFault::Admission(Box::new(failure))),
                 };
-                let system = match ProtocolSystem::new_package(
-                    model,
-                    &subject,
-                    fsl_eval::simulation::protocol::Sc,
-                ) {
-                    Ok(system) => system.with_max_live_instances(live_instance_bound(None)),
-                    Err(_) => return report_fault(ReplayFault::Protocol),
-                };
                 let formula = Formula {
                     required: &required,
                     instance: &instance,
                     accounting: limits.accounting,
                 };
-                match replay_steps(&system, &trace, &formula) {
+                let verdict = match SubjectMemory::of(&subject.memory, None, None) {
+                    SubjectMemory::Sc => ProtocolSystem::new_package(
+                        model,
+                        &subject,
+                        fsl_eval::simulation::protocol::Sc,
+                    )
+                    .map_err(|_| ReplayFault::Protocol)
+                    .and_then(|system| {
+                        replay_steps(
+                            &system.with_max_live_instances(live_instance_bound(None)),
+                            &trace,
+                            &formula,
+                        )
+                    }),
+                    SubjectMemory::Tso(memory) => {
+                        ProtocolSystem::new_package(model, &subject, memory)
+                            .map_err(|_| ReplayFault::Protocol)
+                            .and_then(|system| {
+                                replay_steps(
+                                    &system.with_max_live_instances(live_instance_bound(None)),
+                                    &trace,
+                                    &formula,
+                                )
+                            })
+                    }
+                    SubjectMemory::Ra(memory) => {
+                        ProtocolSystem::new_package(model, &subject, memory)
+                            .map_err(|_| ReplayFault::Protocol)
+                            .and_then(|system| {
+                                replay_steps(
+                                    &system.with_max_live_instances(live_instance_bound(None)),
+                                    &trace,
+                                    &formula,
+                                )
+                            })
+                    }
+                };
+                match verdict {
                     Ok(ReplayVerdict::Replayed(steps)) => {
                         return finite_report(FiniteReplayReport::Replayed(
                             u64::try_from(steps).unwrap_or(u64::MAX),
