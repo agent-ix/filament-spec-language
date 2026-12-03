@@ -2778,12 +2778,17 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let role = (kind == Capability::LocalProjection)
             .then(|| backend_options.remove("role"))
             .flatten();
+        let published_options = backend_options
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "role_knowledge" | "environment"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            &published_options,
         ) {
             return Ok(Resolution::Settled(refused));
         }
