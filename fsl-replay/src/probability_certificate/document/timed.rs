@@ -534,6 +534,7 @@ pub(super) fn formula_keys_admitted(
 }
 
 /// Admit the source/binding/draw relation without testing full product membership.
+#[implements("FR-196-AC-9")]
 pub(super) fn pending_keys_admitted<'a, 'b>(
     graph_keys: impl Iterator<Item = &'a ProbabilityProductKey>,
     keys: impl Iterator<Item = &'b ProbabilityProductKey>,
@@ -554,6 +555,7 @@ pub(super) fn pending_keys_admitted<'a, 'b>(
     )
 }
 
+#[implements("FR-196-AC-9")]
 fn fields_admitted<'a, 'b, const N: usize>(
     graph_keys: impl Iterator<Item = &'a ProbabilityProductKey>,
     keys: impl Iterator<Item = &'b ProbabilityProductKey>,
