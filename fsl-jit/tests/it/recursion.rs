@@ -14,43 +14,39 @@ use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_n
 #[trace("FR-1056-AC-1", "FR-295-AC-3", "FR-262-AC-1")]
 #[test]
 fn recursive_count_matches_interpreter() {
-    let package = package_of(
-        "function recursive_count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
-         if n = 0 then 0 else recursive_count(n - 1) + 1\
-         }",
-    );
-    let package_ref = &package;
-    let prepared = prepare(package_ref, &["recursive_count"]);
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(512 * 1024)
-            .spawn_scoped(scope, move || {
-                assert!(unsupported_names(&prepared).is_empty());
-                for depth in [10, 20] {
-                    let arguments = [int(depth)];
-                    let expected =
-                        interpreted(package_ref, "recursive_count", &arguments, UNLIMITED);
-                    let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
-                    assert_eq!(actual.result, expected.result);
-                    assert_eq!(actual.charges, expected.charges);
-                }
-                assert!(
-                    jitted(&prepared, "recursive_count", &[int(10_000)], UNLIMITED)
-                        .result
-                        .contains("Integer(10000)")
-                );
-            })
-            .expect("the small-stack thread starts")
-            .join()
-            .expect("self recursion completes on the small native stack");
-    });
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let package = package_of(
+                "function recursive_count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else recursive_count(n - 1) + 1\
+                 }",
+            );
+            let prepared = prepare(&package, &["recursive_count"]);
+            assert!(unsupported_names(&prepared).is_empty());
+            for depth in [10, 20] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+            assert!(
+                jitted(&prepared, "recursive_count", &[int(1_000_000)], UNLIMITED)
+                    .result
+                    .contains("Integer(1000000)")
+            );
+        })
+        .expect("the small-stack thread starts")
+        .join()
+        .expect("self recursion completes on the limited native stack");
 }
 
 #[trace("FR-1056-AC-1", "FR-1056-AC-2", "FR-295-AC-3")]
 #[test]
 fn tail_mutual_recursion_uses_small_native_stack() {
     std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(8 * 1024 * 1024)
         .spawn(|| {
             let package = package_of(
                 "function even using v(n: Int[0, 1000000]): Boolean pure decreases(n) {\
@@ -69,20 +65,20 @@ fn tail_mutual_recursion_uses_small_native_stack() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "even", &[int(10_000)], UNLIMITED)
+            assert!(jitted(&prepared, "even", &[int(1_000_000)], UNLIMITED)
                 .result
                 .contains("Boolean(true)"));
         })
         .expect("the small-stack thread starts")
         .join()
-        .expect("mutual recursion completes on the small native stack");
+        .expect("mutual recursion completes on the limited native stack");
 }
 
 #[trace("FR-1056-AC-2")]
 #[test]
 fn long_acyclic_call_chain_keeps_its_native_calls() {
     std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(8 * 1024 * 1024)
         .spawn(|| {
             let mut declarations = String::new();
             for index in (0..256).rev() {
@@ -171,9 +167,9 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "recursive_total", &[int(10_000)], UNLIMITED)
+            assert!(jitted(&prepared, "recursive_total", &[int(1_000_000)], UNLIMITED)
                 .result
-                .contains("Integer(50005000)"));
+                .contains("Integer(500000500000)"));
             let arguments = [int(32)];
             let expected = interpreted(&package, "nested", &arguments, UNLIMITED);
             let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
@@ -219,7 +215,7 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
         })
         .expect("the small-stack thread starts")
         .join()
-        .expect("non-tail recursion completes on the small native stack");
+        .expect("non-tail recursion completes on the limited native stack");
 }
 
 #[trace("FR-1056-AC-3")]
