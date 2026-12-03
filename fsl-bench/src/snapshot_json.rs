@@ -92,7 +92,7 @@ pub fn mutated_snapshot(
 }
 
 /// Run a mutated snapshot through invariant admission and evaluation.
-pub fn run(data: &[u8]) -> Result<u8, String> {
+pub fn run(data: &[u8]) -> Result<fsl_replay::spine::ClauseRunReport, String> {
     let (source, packages, snapshots) = mutated_snapshot(data)?;
     let selection = ClauseRunSelection::Clause(ClauseSelection {
         name: "Nonnegative".to_owned(),
@@ -129,24 +129,33 @@ pub fn run(data: &[u8]) -> Result<u8, String> {
         clocks: Default::default(),
     };
     let report = run_clause(request).map_err(|error| error.to_string())?;
-    Ok(report.disposition.exit_code())
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
 
-    #[trace("TC-465", "FR-106-AC-2", "FR-109-AC-1")]
-    #[test]
-    fn a_valid_snapshot_is_admitted() {
-        let result = super::run(&[0]);
-        assert!(matches!(result, Ok(0)), "{result:?}");
-    }
-
-    #[trace("TC-465", "FR-106-AC-15", "FR-109-AC-1")]
+    #[trace("TC-465", "FR-106-AC-3")]
     #[test]
     fn an_out_of_range_integer_is_refused_typed() {
-        let code = super::run(&[4]).expect("the refusal is a report");
-        assert_eq!(code, 20);
+        let admitted = super::run(&[0]).expect("the valid snapshot produces a report");
+        assert_eq!(admitted.disposition.exit_code(), 0);
+
+        let refused = super::run(&[4]).expect("the refusal is a report");
+        let fsl_replay::spine::ClauseDisposition::SnapshotAdmission {
+            failure: fsl_semantics::model::observation::AdmissionFailure::Refused(record),
+            ..
+        } = refused.disposition
+        else {
+            panic!(
+                "expected typed snapshot admission refusal: {:?}",
+                refused.disposition
+            );
+        };
+        assert_eq!(record.catalog.code(), "invalid_runtime_input");
+        assert_eq!(record.catalog.cause(), "invalid-value");
+        assert_eq!(record.fields.get("field").map(String::as_str), Some("v"));
+        assert_eq!(record.fields.get("object").map(String::as_str), Some("c0"));
     }
 }

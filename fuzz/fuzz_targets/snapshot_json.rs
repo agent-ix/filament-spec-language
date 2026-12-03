@@ -6,10 +6,11 @@
 use ix_trace_rs::trace;
 use libfuzzer_sys::fuzz_target;
 
-#[trace("TC-465", "FR-106-AC-2", "FR-109-AC-1")]
+#[trace("TC-465", "FR-106-AC-3")]
 fn snapshot_json(data: &[u8]) {
-    let exit_code = fsl_bench::snapshot_json::run(data)
+    let report = fsl_bench::snapshot_json::run(data)
         .unwrap_or_else(|error| panic!("snapshot runner failed before admission: {error}"));
+    let exit_code = report.disposition.exit_code();
     assert_ne!(
         exit_code, 30,
         "an admitted snapshot reached runtime_invariant"
