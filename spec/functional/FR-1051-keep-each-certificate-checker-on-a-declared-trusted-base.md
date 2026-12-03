@@ -209,6 +209,11 @@ key configurations. This permits their stored fields, not their derivation:
 
 - `fsl_eval::automaton::letter::Guard`
 - `fsl_eval::automaton::key::SubjectKind`
+- `fsl_eval::automaton::key::SafetyItem`
+- `fsl_eval::automaton::key::SafetyState`
+- `fsl_eval::automaton::key::KeyRefusal`
+- `fsl_eval::automaton::key::NotTranslated`
+- `fsl_eval::automaton::key::TranslationRefusal`
 - `fsl_eval::automaton::bounded::BoundedKind`
 - `fsl_eval::automaton::bounded::BoundedState`
 - `fsl_eval::automaton::key_buchi::BuchiPhase`
