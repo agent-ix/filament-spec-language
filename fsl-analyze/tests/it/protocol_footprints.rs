@@ -271,7 +271,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let footprint = |node: &str, writes: &BTreeSet<Location>| {
         let mut matching: Vec<_> = identities
             .iter()
-            .filter(|identity| identity.node().is_some_and(|path| last(identity) == node))
+            .filter(|identity| identity.node().is_some() && last(identity) == node)
             .filter_map(|identity| {
                 let footprint = system.por_footprint(identity).expect("static footprint");
                 (footprint.writes == *writes).then_some(footprint)
