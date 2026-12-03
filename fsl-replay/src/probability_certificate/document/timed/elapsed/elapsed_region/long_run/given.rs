@@ -1529,6 +1529,14 @@ fn symbolic_node(
     )
 }
 
+#[implements(
+    "FR-204-AC-45",
+    "FR-196-AC-28",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     cell: LawCell,
     frame: &Frame,
