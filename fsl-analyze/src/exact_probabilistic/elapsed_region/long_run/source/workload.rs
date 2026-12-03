@@ -4,6 +4,58 @@
 use super::*;
 use filament_exact::RationalArithmetic;
 
+/// Normalize the currently enabled remaining due identities against their
+/// immutable original Ready operation counts. The supplied slice follows the
+/// caller's remaining Schedule order; `None` means currently disabled.
+///
+/// Lookup retains original native identity/weight ownership. Count admits and
+/// converts a strictly positive original count, returning the caller's typed
+/// error for zero or overflow. Every scalar operation uses that same caller.
+/// The zero fallback repeats the immutable lookup instead of staging metadata.
+pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
+    context: &mut C,
+    probabilities: &mut [Rational],
+    mut lookup: impl FnMut(&mut C, usize) -> Result<Option<(Rational, usize)>, E>,
+    mut count: impl FnMut(&mut C, usize) -> Result<Rational, E>,
+    mut arithmetic: impl FnMut(&mut C, RationalArithmetic<'_>) -> Result<Rational, E>,
+) -> Result<(), E> {
+    let mut total = zero();
+    for (index, probability) in probabilities.iter_mut().enumerate() {
+        *probability = match lookup(context, index)? {
+            Some((weight, identities)) => {
+                let denominator = count(context, identities)?;
+                let share = arithmetic(context, RationalArithmetic::Divide(&weight, &denominator))?;
+                total = arithmetic(context, RationalArithmetic::Add(&total, &share))?;
+                share
+            }
+            None => zero(),
+        };
+    }
+    if total.is_zero() {
+        for (index, probability) in probabilities.iter_mut().enumerate() {
+            *probability = match lookup(context, index)? {
+                Some((_, identities)) => {
+                    let denominator = count(context, identities)?;
+                    let share =
+                        arithmetic(context, RationalArithmetic::Divide(&one(), &denominator))?;
+                    total = arithmetic(context, RationalArithmetic::Add(&total, &share))?;
+                    share
+                }
+                None => zero(),
+            };
+        }
+    }
+    if !total.is_zero() {
+        for probability in probabilities {
+            if !probability.is_zero() {
+                *probability =
+                    arithmetic(context, RationalArithmetic::Divide(probability, &total))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
 where
     K: FnMut(
@@ -227,8 +279,8 @@ where
         let ProbScheduler::Workload(name) = &self.claim.scheduler else {
             return Ok(None);
         };
-        let workload = self
-            .system
+        let system = self.system;
+        let workload = system
             .input()
             .probabilistic
             .workload(name)
@@ -270,71 +322,79 @@ where
                 .saturating_mul(std::mem::size_of::<Rational>()),
         )?;
         let mut weights = Vec::with_capacity(remaining.len());
-        let mut total = zero();
-        for schedule in remaining {
-            self.work(1)?;
-            let Some(law) = laws.iter().find(|law| &law.schedule == schedule) else {
-                weights.push(zero());
-                continue;
-            };
-            let window = eligible
-                .iter()
-                .map(|index| &windows[*index])
-                .find(|window| window.schedule == law.schedule)
-                .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-            self.work(u64::try_from(eligible.len()).unwrap_or(u64::MAX))?;
-            let count = eligible
-                .iter()
-                .filter(|index| windows[**index].identity.operation == window.identity.operation)
-                .count();
-            if count == 0 {
-                return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
-            }
-            let mut weight = None;
-            for (operation, value) in workload.operations() {
-                self.work(1)?;
-                let text = self
-                    .system
-                    .operation_text_with_budget(
-                        operation.declaring(),
-                        operation.name(),
-                        IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                if text == Some(window.identity.operation.as_str()) {
-                    weight = Some(
-                        self.system
-                            .clone_rational_with_budget(
-                                value,
-                                IdentityLimits::default(),
-                                &mut self.admission,
-                                self.cancel,
-                            )
-                            .map_err(|error| Error::Document(self.admission.refusal(error)))?,
-                    );
-                    break;
+        weights.resize_with(remaining.len(), zero);
+        original_ready_probabilities(
+            self,
+            &mut weights,
+            |builder, index| {
+                builder.work(1)?;
+                let schedule = remaining
+                    .get(index)
+                    .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+                let Some(law) = laws.iter().find(|law| &law.schedule == schedule) else {
+                    return Ok(None);
+                };
+                let window = eligible
+                    .iter()
+                    .map(|index| &windows[*index])
+                    .find(|window| window.schedule == law.schedule)
+                    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+                builder.work(u64::try_from(eligible.len()).unwrap_or(u64::MAX))?;
+                let count = eligible
+                    .iter()
+                    .filter(|index| {
+                        windows[**index].identity.operation == window.identity.operation
+                    })
+                    .count();
+                let mut weight = None;
+                for (operation, value) in workload.operations() {
+                    builder.work(1)?;
+                    let text = builder
+                        .system
+                        .operation_text_with_budget(
+                            operation.declaring(),
+                            operation.name(),
+                            IdentityLimits::default(),
+                            &mut builder.admission,
+                            builder.cancel,
+                        )
+                        .map_err(|error| Error::Document(builder.admission.refusal(error)))?;
+                    if text == Some(window.identity.operation.as_str()) {
+                        weight = Some(
+                            builder
+                                .system
+                                .clone_rational_with_budget(
+                                    value,
+                                    IdentityLimits::default(),
+                                    &mut builder.admission,
+                                    builder.cancel,
+                                )
+                                .map_err(|error| {
+                                    Error::Document(builder.admission.refusal(error))
+                                })?,
+                        );
+                        break;
+                    }
                 }
-            }
-            let weight = weight.ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
-            let count = Integer::from(
-                u64::try_from(count).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-            );
-            fsl_eval::simulation::model::ModelKeyBudget::integer(&mut self.admission, &count)
-                .map_err(|_| Error::Document(self.admission.refusal(ModelKeyError::Denied)))?;
-            let count = Rational::from_integer(count);
-            let share = self.arithmetic(RationalArithmetic::Divide(&weight, &count))?;
-            total = self.arithmetic(RationalArithmetic::Add(&total, &share))?;
-            weights.push(share);
-        }
-        if !total.is_zero() {
-            for weight in &mut weights {
-                if !weight.is_zero() {
-                    *weight = self.arithmetic(RationalArithmetic::Divide(weight, &total))?;
+                let weight = weight.ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+                Ok(Some((weight, count)))
+            },
+            |builder, count| {
+                if count == 0 {
+                    return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
                 }
-            }
-        }
+                let count = Integer::from(
+                    u64::try_from(count).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
+                );
+                fsl_eval::simulation::model::ModelKeyBudget::integer(
+                    &mut builder.admission,
+                    &count,
+                )
+                .map_err(|_| Error::Document(builder.admission.refusal(ModelKeyError::Denied)))?;
+                Ok(Rational::from_integer(count))
+            },
+            |builder, operation| builder.arithmetic(operation),
+        )?;
         Ok(Some(weights))
     }
 }
@@ -380,6 +440,297 @@ mod tests {
             false,
             [zero(), one()],
         );
+    }
+
+    fn native_zero_world(outside_positive: bool, toggle: bool) -> crate::timed_world::World {
+        let mut operations: Vec<(&str, &[&str])> =
+            vec![("a", &["late", "retried"]), ("b", &["phase"])];
+        if outside_positive {
+            operations.push(("later", &[]));
+        }
+        if toggle {
+            operations.push(("c", &["late"]));
+        }
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&crate::timed_world::document(&["x"], &operations)).unwrap();
+        document["types"][1]["operations"][0]["params"] =
+            serde_json::json!([crate::timed_world::boolean_parameter("a", "which")]);
+        let later = if outside_positive {
+            "pre Later using v on M::Call::later { self.phase = 0 }\n\
+             post Same using v on M::Call::later { true }\n\
+             delay M::Call::later ~ discrete { 2 ms: 1 };\n"
+        } else {
+            ""
+        };
+        let later_weight = if outside_positive {
+            "weight Call::later = 7;"
+        } else {
+            ""
+        };
+        let toggle_body = if toggle {
+            "pre C using v on M::Call::c { self.phase = 0 and not self.late and not self.retried }\n\
+             post DisableB using v on M::Call::c { self.late = true }\n\
+             delay M::Call::c ~ discrete { 1 ms: 1 };\n"
+        } else {
+            ""
+        };
+        let toggle_weight = if toggle { "weight Call::c = 1;" } else { "" };
+        let a_post = if toggle {
+            "self.late = false and self.retried = true"
+        } else {
+            "self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which)"
+        };
+        let b_guard = if toggle {
+            "self.phase = 0 and not self.late"
+        } else {
+            "self.phase = 0"
+        };
+        let b_weight = if toggle { 1 } else { 0 };
+        let body = format!("{}\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post TookA using v on M::Call::a {{ {a_post} }}\n\
+            pre B using v on M::Call::b {{ {b_guard} }}\n\
+            post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
+            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+            {later}{toggle_body}\
+            workload Zero on M {{ weight Call::a = 0; weight Call::b = {b_weight}; {later_weight}{toggle_weight} }}\n\
+            workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; {later_weight}{toggle_weight} }}\n\
+            probabilistic ZeroLaw using inf on M under Zero on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n\
+            probabilistic UnitLaw using inf on M under Unit on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE);
+        crate::timed_world::world(
+            &serde_json::to_vec(&document).unwrap(),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &body,
+        )
+    }
+
+    fn native_source(world: &crate::timed_world::World, name: &str) -> Source {
+        let original = world.system();
+        let cancel = Cancel::new();
+        let work = filament_exact::WorkScope::new(original.meter_limits());
+        let system = original
+            .scoped_probability_worker(work.clone(), &cancel)
+            .unwrap();
+        let timed = TimedSystem::new(&system, "M").unwrap();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .unwrap();
+        let limits = fsl_replay::ExactProbLimits::default();
+        let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
+        let mut meter = work.meter();
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, document.storage_bytes, &cancel);
+        let grid =
+            super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission)
+                .unwrap();
+        every_free_native(
+            Subject {
+                timed: &timed,
+                claim,
+                instance: None,
+                binding: None,
+                activation: None,
+                grid: &grid,
+            },
+            document,
+            &cancel,
+            admission,
+        )
+        .unwrap()
+    }
+
+    fn fraction(numerator: u64, denominator: u64) -> Rational {
+        Rational::new(numerator.into(), denominator.into()).unwrap()
+    }
+
+    fn post_of(source: &Source, operation: ProbStateId) -> ProbStateId {
+        let posts = source.product.outgoing(operation).collect::<Vec<_>>();
+        assert_eq!(
+            posts.len(),
+            1,
+            "the actual native current draw has one post"
+        );
+        assert_eq!(posts[0].probability, one());
+        posts[0].to
+    }
+
+    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn native_zero_pm2_keeps_ready_counts_unit_parity_and_b_last_one_sixth() {
+        for outside_positive in [false, true] {
+            let world = native_zero_world(outside_positive, false);
+            let zero_source = native_source(&world, "ZeroLaw");
+            let unit_source = native_source(&world, "UnitLaw");
+            let mut distributions = Vec::new();
+            for source in [&zero_source, &unit_source] {
+                let fire = source.positions.iter().position(|position| matches!(
+                    &position.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 3
+                )).expect("the original A0,A1,B0 minimum tie exists");
+                assert_eq!(
+                    source.enabled[fire]
+                        .iter()
+                        .any(|identity| identity.operation().contains("Call/later")),
+                    outside_positive,
+                    "the positive outside-due identity is currently physically enabled",
+                );
+                let GeneralLongRunControl::Fire { given, .. } = &source.positions[fire].control
+                else {
+                    unreachable!();
+                };
+                assert_eq!(
+                    given.len(),
+                    if outside_positive { 4 } else { 3 },
+                    "the original complete Given vector retains the Ready inventory"
+                );
+                let mut first_a = 0;
+                let mut first_b = 0;
+                let mut b_last = zero();
+                let mut first_probabilities = Vec::new();
+                for edge in source.product.outgoing(ProbStateId(fire)) {
+                    let selected = source.positions[edge.to.index()].selected.as_ref().unwrap();
+                    let is_a = selected.operation().contains("Call/a");
+                    assert!(
+                        is_a || selected.operation().contains("Call/b"),
+                        "positive later is outside the minimum due set"
+                    );
+                    first_probabilities.push((is_a, edge.probability.clone()));
+                    if !is_a {
+                        first_b += 1;
+                        assert_eq!(edge.probability, fraction(1, 2));
+                        continue;
+                    }
+                    first_a += 1;
+                    assert_eq!(edge.probability, fraction(1, 4));
+                    let tied = post_of(source, edge.to);
+                    let GeneralLongRunControl::Tied { remaining, .. } =
+                        &source.positions[tied.index()].control
+                    else {
+                        panic!("A leaves two original due identities");
+                    };
+                    assert_eq!(remaining.len(), 2);
+                    let mut second_a = 0;
+                    let mut second_b = 0;
+                    for next in source.product.outgoing(tied) {
+                        let selected = source.positions[next.to.index()].selected.as_ref().unwrap();
+                        if selected.operation().contains("Call/a") {
+                            second_a += 1;
+                            assert_eq!(
+                                next.probability,
+                                fraction(1, 3),
+                                "original N_A remains two"
+                            );
+                            let last = post_of(source, next.to);
+                            let final_edges = source.product.outgoing(last).collect::<Vec<_>>();
+                            assert_eq!(final_edges.len(), 1);
+                            assert!(source.positions[final_edges[0].to.index()]
+                                .selected
+                                .as_ref()
+                                .unwrap()
+                                .operation()
+                                .contains("Call/b"));
+                            assert_eq!(final_edges[0].probability, one());
+                            b_last = b_last.add(&edge.probability.mul(&next.probability));
+                        } else {
+                            second_b += 1;
+                            assert!(selected.operation().contains("Call/b"));
+                            assert_eq!(next.probability, fraction(2, 3));
+                        }
+                    }
+                    assert_eq!((second_a, second_b), (1, 1));
+                }
+                assert_eq!((first_a, first_b), (2, 1));
+                assert_eq!(b_last, fraction(1, 6));
+                first_probabilities.sort();
+                distributions.push(first_probabilities);
+            }
+            assert_eq!(
+                distributions[0], distributions[1],
+                "all-zero and unit weights agree against the same original Ready counts"
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn native_zero_pm2_tracks_positive_exhaustion_disable_and_reenable() {
+        let world = native_zero_world(false, true);
+        let source = native_source(&world, "ZeroLaw");
+        let fire = source
+            .positions
+            .iter()
+            .position(|position| {
+                matches!(
+                    &position.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 4
+                )
+            })
+            .expect("the original A0,A1,B0,C0 minimum tie exists");
+        let mut saw_c = false;
+        for edge in source.product.outgoing(ProbStateId(fire)) {
+            let selected = source.positions[edge.to.index()].selected.as_ref().unwrap();
+            if selected.operation().contains("Call/a") {
+                assert_eq!(edge.probability, zero(), "positive due suppresses zero A");
+                continue;
+            }
+            assert_eq!(edge.probability, fraction(1, 2));
+            if selected.operation().contains("Call/b") {
+                continue;
+            }
+            assert!(selected.operation().contains("Call/c"));
+            saw_c = true;
+            let disabled_b = post_of(&source, edge.to);
+            let GeneralLongRunControl::Tied { remaining, .. } =
+                &source.positions[disabled_b.index()].control
+            else {
+                panic!("C retains the original due continuation");
+            };
+            assert_eq!(
+                remaining.len(),
+                3,
+                "disabled B remains original due after C fires"
+            );
+            let mut enabled_a = 0;
+            for next in source.product.outgoing(disabled_b) {
+                let selected = source.positions[next.to.index()].selected.as_ref().unwrap();
+                assert!(
+                    selected.operation().contains("Call/a"),
+                    "B is physically disabled"
+                );
+                assert_eq!(
+                    next.probability,
+                    fraction(1, 2),
+                    "exhausted C and disabled positive B do not suppress zero fallback"
+                );
+                enabled_a += 1;
+                let reenabled_b = post_of(&source, next.to);
+                let mut positive_b = 0;
+                for after in source.product.outgoing(reenabled_b) {
+                    let selected = source.positions[after.to.index()]
+                        .selected
+                        .as_ref()
+                        .unwrap();
+                    if selected.operation().contains("Call/a") {
+                        assert_eq!(
+                            after.probability,
+                            zero(),
+                            "re-enabled positive B suppresses A again"
+                        );
+                    } else {
+                        assert!(selected.operation().contains("Call/b"));
+                        assert_eq!(after.probability, one());
+                        positive_b += 1;
+                    }
+                }
+                assert_eq!(positive_b, 1);
+            }
+            assert_eq!(enabled_a, 2);
+        }
+        assert!(saw_c, "the actual native disabling post was visited");
     }
 
     fn check_original_shares(
