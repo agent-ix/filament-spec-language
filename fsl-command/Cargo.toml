@@ -37,7 +37,6 @@ filament-exact = { workspace = true }
 filament-walk = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-observation = { workspace = true }
-base64 = "0.22"
 # FR-862: the replay request reader converts a witness value to its owner's
 # canonical wire bytes, and reads a request tree with no nesting ceiling.
 quire-canonical = { workspace = true, features = ["serde_json"] }
@@ -60,6 +59,7 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"
 filament-observation = { workspace = true }
