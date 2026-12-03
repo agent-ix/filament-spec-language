@@ -626,6 +626,7 @@ fn the_routes_table_names_sixty_three_routes_and_the_corpus_names_only_them() {
 
 /// FR-1051-AC-16's gate: every route of the table has a corpus entry. It
 /// fails naming each route without one.
+#[trace("FR-1051-AC-16")]
 #[test]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
