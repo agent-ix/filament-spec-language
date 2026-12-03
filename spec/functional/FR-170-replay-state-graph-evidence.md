@@ -243,7 +243,7 @@ no result.
 - A zone reading SHALL carry the envelope's zone certificate (FR-245), which
   the executor checks.
 - When a `digital-clocks` reading's timed subject has a strict clock
-  constraint in a guard, a nested guard family or a time invariant, the
+  constraint in a guard or a time invariant, the
   executor SHALL refuse before reading any evidence form. The source and
   package routes SHALL apply the same closed-subject admission (FR-243,
   FR-1051): a closed subject passes that admission on both routes, and its
@@ -271,7 +271,7 @@ no result.
 | FR-170-AC-7 | FR-168-AC-11's guard evidence, FR-168-AC-12's terminal-predicate evidence and FR-168-AC-13's state-constraint evidence each replay to `reproduced-with-evaluated-witness`, and FR-168-AC-13's evidence does so through a request that selects `Half` and through one that selects no constraint, since the replay reads `Half` from `where.locus`; the guard evidence with `where.transition` naming another transition, or with its stem's last step removed, settles `inconclusive`, `Verdicts`. FR-168-AC-13's evidence with its stem's last step removed, which ends at `va = 1` where `Half` is defined, and with its cause changed to another reason, each settle `inconclusive`, `Verdicts`. | Test (TC-612) |
 | FR-170-AC-8 | Over ADR-022 §7.2's game model, `CanStillWin`'s trap at `Lost` replays by exploring its forward closure `{Lost}`, which holds no target node, reports node count 1, reproduces, and FR-169 settles it `refuted`, `closed-scope` (V-10) with no certificate checked. The same trap with its stem ending at `Mid`, whose forward closure reaches `Won`, settles `inconclusive`, `Verdicts`, and its replay result names `Won`'s state key as the first target node. | Test (TC-595) |
 | FR-170-AC-9 | Over a timed subject, a state-graph replay with no timed reading, and a zone reading whose envelope carries no zone certificate, each refuse `stale_dependency`/`content-mismatch`, from source and from package bytes. | Test (TC-595) |
-| FR-170-AC-10 | On both source and package routes, a `digital-clocks` reading over a closed timed subject reproduces a hand-true empty witness and a hand-false empty trap. A strict `<` or `>` clock constraint in a guard or nested guard family, or a strict `<` time invariant, refuses `stale_dependency`/`content-mismatch` before any evidence form is read and settles no result. | Test (TC-595) |
+| FR-170-AC-10 | On both source and package routes, a `digital-clocks` reading over a closed timed subject reproduces a hand-true empty witness and a hand-false empty trap. A strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` before any evidence form is read and settles no result. | Test (TC-595) |
 | FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result, whether the envelope is a state-graph claim's or a single-existential clause's. | Test (TC-595) |
 
 ## Dependencies

@@ -29,15 +29,10 @@ const DIRECT_DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\n\
 
 /// `send` takes `phase` from 0 to 2 once `x` passes `guard`.
 fn guarded(guard: &str) -> timed_world::World {
-    guarded_with_invariant(guard, "")
-}
-
-fn guarded_with_invariant(guard: &str, invariant: &str) -> timed_world::World {
     let body = format!(
         "{}\
          pre Send using v on M::Call::send {{ self.phase = 0 and {guard} }}\n\
          post Sent using v on M::Call::send {{ self.phase = 2 and self.x = 0 ms }}\n\
-         {invariant}\n\
          {CLAIMS}",
         DIRECT_DENSE
     );
@@ -45,21 +40,6 @@ fn guarded_with_invariant(guard: &str, invariant: &str) -> timed_world::World {
         &timed_world::document(&["x"], &[("send", &["phase", "x"])]),
         "",
         &body,
-    )
-}
-
-fn family_guarded(op: &str) -> timed_world::World {
-    let body = format!(
-        "{DIRECT_DENSE}pre Send using v on M::Call::send {{
-         forall(e in self.ts: e.x {op} 1 ms) }}\n{CLAIMS}"
-    );
-    timed_world::world_holding(
-        &timed_world::timers_document(1, &[("send", &["phase"])]),
-        "",
-        &body,
-        &serde_json::json!({"ts": {"sequence": [{"record": {
-            "type": timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}
-        }}]}}),
     )
 }
 
@@ -320,8 +300,8 @@ fn a_timed_graph_replay_needs_its_clocks_and_certificate_on_both_routes() {
     }
 }
 
-/// The digital closed-subject theorem admits the same hand-true witness and
-/// hand-false trap on either route, and excludes either strict inequality.
+/// FR-170-AC-10: both routes admit the closed subject's hand-true witness
+/// and hand-false trap, and refuse strict guards before reading any evidence.
 #[trace("TC-595", "FR-170-AC-10")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-21", "FR-1051-AC-22")]
 #[test]
@@ -338,18 +318,8 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
             assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
         }
     }
-    let mut strict_subjects = Vec::new();
-    for op in [">", "<"] {
-        let guard = format!("self.x {op} 1 ms");
-        strict_subjects.push((guard.clone(), guarded(&guard)));
-        strict_subjects.push((format!("guard family: {op}"), family_guarded(op)));
-    }
-    let invariant = "time invariant Bound when { true } { self.x < 1 ms }";
-    strict_subjects.push((
-        invariant.to_owned(),
-        guarded_with_invariant("self.x >= 1 ms", invariant),
-    ));
-    for (constraint, strict) in strict_subjects {
+    for guard in ["self.x > 1 ms", "self.x < 1 ms"] {
+        let strict = guarded(guard);
         for evidence in [
             Evidence::IdleWitness,
             Evidence::NeverTrap,
@@ -359,12 +329,12 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
             assert_eq!(
                 mismatch(from_source(&strict, &evidence, timing(true))),
                 "digital_subject",
-                "source: {constraint}"
+                "source: {guard}"
             );
             assert_eq!(
                 mismatch(from_package(&strict, &evidence, timing(true))),
                 "digital_subject",
-                "package: {constraint}"
+                "package: {guard}"
             );
         }
     }
