@@ -2732,6 +2732,37 @@ mod stack_safety {
         }
     }
 
+    /// Only the original-type writer runs on the measured stack: construction,
+    /// output inspection and both owners' destruction stay on this thread.
+    #[trace("FR-531-AC-17", "TC-1331")]
+    #[test]
+    fn original_value_type_encodes_a_100000_deep_option_on_a_two_mib_stack() {
+        const LEVELS: usize = 100_000;
+        let input = (0..LEVELS).fold(ValueType::Boolean, |inner, _| ValueType::option(inner));
+        let encoded = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("original-value-type-writer".to_owned())
+                .stack_size(2 * 1024 * 1024)
+                .spawn_scoped(scope, || OriginalValueType::of(&input))
+                .expect("the writer thread starts")
+                .join()
+                .expect("the original-type writer returns without overflowing")
+        })
+        .expect("the complete nested Exact type writes");
+
+        let mut current = &encoded.0;
+        for _ in 0..LEVELS {
+            let (tag, members) = current
+                .tagged(VALUE_TYPES)
+                .expect("the complete type grammar");
+            assert_eq!(tag, "option");
+            current = members[0];
+        }
+        let (tag, members) = current.tagged(VALUE_TYPES).expect("the leaf type grammar");
+        assert_eq!(tag, "boolean");
+        assert!(members.is_empty());
+    }
+
     /// A value type nested 100,000 levels deep through options, sequences
     /// and map values reads on a 512 KiB stack. `ValueType` belongs to
     /// `filament-exact`, whose own drop recurses, so the test leaks it.
