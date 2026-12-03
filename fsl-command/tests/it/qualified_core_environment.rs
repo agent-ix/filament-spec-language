@@ -4,22 +4,20 @@
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-use filament_eval::{FamilyOutcome, Outcome};
-use filament_exact::{Cancel, Value};
+use filament_eval::{FamilyOutcome, SessionLimits};
+use filament_exact::{Cancel, Outcome, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
-    self, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SessionLimits,
-    SuppliedBackends,
+    self, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
 };
 use fsl_eval::value::QualifiedName;
 use fsl_foundation::SourceIdentity;
-use fsl_inspect::{
-    inspect_package, render_view, InspectLimits, RenderForm, RenderLimits, RenderSources,
-};
-use fsl_replay::spine::{self, ParseRequest, SpineLimits};
+use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
+use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
 use fsl_replay::{
-    default_accounting, replay, DependencyInput, InvocationDocumentRef, ReplayLimits,
-    ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
+    replay, DependencyInput, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
+    RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
+    StateEnvironment,
 };
 use fsl_semantics::model::intake::PackageInput;
 use ix_trace_rs::trace;
@@ -150,7 +148,7 @@ fn replay_outcome() -> JsonValue {
     let emitted = spine::package(&checked, limits.package, &cancel)
         .expect("the counterexample fixture emits")
         .into_value();
-    let function = QualifiedName::unqualified("counterexample").expect("function name");
+    let function = ReplayQualifiedName::unqualified("counterexample").expect("function name");
     let site = fsl_replay::locate_in_checked(&checked, "counterexample", &function)
         .expect("the counterexample function is located");
     let invocation = InvocationDocumentRef {
