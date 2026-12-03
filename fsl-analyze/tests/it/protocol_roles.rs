@@ -2965,14 +2965,14 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         replay_counterexample, ConformanceCounterexample, ConformanceReplay,
     };
     let world = World::new(
-        &unit(ORIGIN, "", "", "sequence Main { event First by w as (firstValue: Boolean) { true }; event Work by w as (worked: Boolean) { true }; }"),
+        &unit(ORIGIN, "", "", "sequence Main { event Work by w as (worked: Boolean) { worked }; }"),
         &["c"], &[0],
     );
     let subject = world.subject();
     let recording = serde_json::json!({
         "format": "filament.protocol-recording/1",
         "protocol": "R",
-        "observations": [{"kind": "event", "node": "R::Main::Work", "role": "w", "record": {"worked": true}}],
+        "observations": [{"kind": "event", "node": "R::Main::Work", "role": "w", "record": false}],
         "local_order": {"w": [0]},
         "correlations": [],
         "closure": {"state": "open", "premises": []}
