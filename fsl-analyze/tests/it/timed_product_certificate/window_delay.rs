@@ -372,15 +372,17 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
             settle(&world, "Claim")
         } else {
             settle_witness_tampered(&world, "Claim", |witness| {
-                for (path, evidence) in witness.paths.iter().enumerate() {
-                    for (step, evidence) in evidence.steps.iter().enumerate() {
-                        eprintln!(
-                            "Delay comparison witness path{path} step{step}: elapsed={:?} key={}",
-                            evidence.elapsed,
-                            String::from_utf8_lossy(evidence.post_key.as_bytes()),
-                        );
-                    }
-                }
+                let [path] = witness.paths.as_slice() else {
+                    panic!("the deterministic source has one failing path");
+                };
+                let terminal = path.steps.last().expect("the Reply completes the window");
+                assert_eq!(terminal.elapsed, ratio(10, 1), "preserve the actual draw");
+                let key: Value = serde_json::from_slice(terminal.post_key.as_bytes())
+                    .expect("the producer's native key");
+                assert_eq!(key[4][1][5], json!(["window", "5", "5"]));
+                assert_eq!(key[5][2], "complete");
+                assert_eq!(key[6][3], json!(["3", "1"]));
+                assert_eq!(key[6][4], json!(["5", "1"]));
             })
         };
         if expected {
@@ -401,6 +403,59 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
             );
         }
     }
+}
+
+#[trace("FSpec-FR-407-AC-22", "FR-204-AC-30", "FR-204-AC-38")]
+#[test]
+fn a_compared_reward_fraction_preserves_its_legacy_crossing_clock() {
+    let original = source_body(
+        "2 ms",
+        "10 ms",
+        "5 ms",
+        "c.phase = 1",
+        "<= 0.6",
+        "on origin",
+    );
+    let body = original
+        .replace(
+            "workload All on M",
+            "reward cost on M::Call::send = 1;\n\
+             reward cost on M::Call::reply = 3;\n\
+             workload All on M",
+        )
+        .replace(
+            "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay) <= 0.6",
+            "probability >= 0.5 [fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost <= rational(1, 2)]",
+        );
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
+        PROFILES,
+        &body,
+    );
+    // Outgoing costs are1 at phase0 and3 at phase1: the hand fraction3/4
+    // exceeds1/2. Unlike a Delay sum, the legacy window clock passes H.
+    let record = settle_witness_tampered(&world, "Claim", |witness| {
+        let [path] = witness.paths.as_slice() else {
+            panic!("the deterministic source has one failing path");
+        };
+        let terminal = path.steps.last().expect("the Reply crosses the horizon");
+        assert_eq!(terminal.elapsed, ratio(10, 1));
+        let key: Value =
+            serde_json::from_slice(terminal.post_key.as_bytes()).expect("the legacy native key");
+        assert_eq!(key[4][1][5], json!(["window", "5", "6"]));
+    });
+    assert!(
+        is_refuted(&record),
+        "the hand fraction3/4 exceeds1/2: {record:#?}"
+    );
+    assert_eq!(
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("replayed legacy reward refutation")
+            .mass(),
+        Some(&ratio(1, 1))
+    );
 }
 
 #[trace("FR-204-AC-59", "FR-921-AC-38", "FSpec-FR-725-AC-25")]
