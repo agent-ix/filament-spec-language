@@ -2780,7 +2780,7 @@ fn cancelled_result(
     if let Some(index) = items.len().checked_sub(1) {
         items[index] = outcome_item(index, &request.items[index], &settlement, &[]);
     }
-    strict_result_with(items, registry, settlement.diagnostics.clone())
+    strict_result_with(items, registry, Vec::new())
 }
 
 /// Read, admit and settle a native-generate/1 request document.

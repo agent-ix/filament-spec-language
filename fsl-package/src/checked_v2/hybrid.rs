@@ -90,6 +90,8 @@ pub enum HybridReadError {
     Limit {
         /// The bound.
         limit: u64,
+        /// The original refused visit count.
+        actual: u64,
     },
 }
 
@@ -98,8 +100,8 @@ impl HybridReadError {
     /// The reader stops at its first visit beyond this bound.
     pub fn limit_exceeded(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
-            Self::Limit {limit} => Some(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2WorkUnits, *limit, u128::from(*limit) + 1)),
+            Self::Limit {limit, actual} => Some(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::I2WorkUnits, *limit, *actual)),
             Self::Fault(_) | Self::CaptureTypeNotCarried {..} => None,
         }
     }
@@ -573,7 +575,7 @@ impl Reader<'_> {
         let used = self.used.get().saturating_add(1);
         self.used.set(used);
         if used > self.limit {
-            return Err(HybridReadError::Limit { limit: self.limit });
+            return Err(HybridReadError::Limit { limit: self.limit, actual: used });
         }
         Ok(())
     }
