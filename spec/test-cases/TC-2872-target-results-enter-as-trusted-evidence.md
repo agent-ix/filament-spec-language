@@ -11,15 +11,16 @@ relationships:
 ## Description
 
 Verify proof intake, counterexample replay, binding of evidence to the
-original export, and the refusals of evidence intake. Scope: FR-1022-AC-1 to
-AC-23. Steps 4 to 9, 19 and 21 hold offline; steps 1, 2, 10 to 18 and
+original export, and the refusals of evidence intake. Scope: FR-1022-AC-1,
+AC-2 and AC-4 to AC-23; AC-3 withdraws the admission-only pending-capability
+stopgap. Steps 4 to 9, 19 and 21 hold offline; steps 1, 2, 10 to 18 and
 20 need the real tool host (Lean with `lean4checker`, TLC) named in the pull
 request.
 
 ## Test Procedure
 
-1. Submit a Lean artifact proving `Ob_Low`; have the host-configured Lean child compile it, then check the resulting olean with FSL's structural checks and replay its declarations with the host-configured `lean4checker` for the same runtime-reported Lean release. Repeat with the configured Lean toolchain or `lean4checker` absent, unprobeable, and with a checker for a different Lean release. Verify the used versions appear in the trust base, and that the child's stdout and exit status do not decide the verdict.
-2. Submit a TLC trace of a seeded violation, then an edited trace.
+1. Submit a Lean artifact proving `Ob_Low`; have the host-configured Lean child compile it, then check the resulting olean with FSL's structural checks and replay its declarations with the host-configured `lean4checker` for the same runtime-reported Lean release. Repeat with the configured Lean toolchain or `lean4checker` absent, unprobeable, and with a checker for a different Lean release. Verify the used versions appear in the trust base, that the child's stdout and exit status do not decide the verdict, and that successful binding does not return the withdrawn pending-capability refusal.
+2. Submit a TLC trace of a seeded violation, then an edited trace; verify the settled result replaces the withdrawn pending-capability refusal.
 3. Submit evidence for an `unrepresented` record and for a stale package key.
 4. Submit evidence with `trace` and `export` members, with an unknown member, and with a mistyped `trace` or `export` (AC-4).
 5. Submit a nested `export` with `output`, with `observer`, without the obligation, and with the other tool's profile (AC-5).
@@ -42,8 +43,8 @@ request.
 
 ## Expected Results
 
-- Step 1: `proved`, `trusted`, never `certified` only after FSL's olean checks and the host-configured `lean4checker` replay for the compiler's runtime-reported Lean release accept; the Lean child's output and exit status do not decide the verdict. The used runtime versions appear in the trust base. `tool-unavailable`, exit 21 when a configured Lean tool is absent or cannot be probed, or when the checker is incompatible.
-- Step 2: `refuted` after replay; nothing for the edited trace.
+- Step 1: `proved`, `trusted`, never `certified` only after FSL's olean checks and the host-configured `lean4checker` replay for the compiler's runtime-reported Lean release accept; the Lean child's output and exit status do not decide the verdict. The used runtime versions appear in the trust base. `tool-unavailable`, exit 21 when a configured Lean tool is absent or cannot be probed, or when the checker is incompatible. A successfully bound request does not receive the withdrawn pending-capability refusal.
+- Step 2: `refuted` after replay; nothing for the edited trace, and no pending-capability refusal for either bound input.
 - Step 3: `invalid-value` at each member.
 - Step 4: the two members are admitted; the unknown member and each mistyped member refuse at themselves.
 - Step 5: `invalid-value` at `/export_evidence/export/<member>`; nothing is probed or read.
