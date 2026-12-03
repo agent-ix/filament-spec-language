@@ -53,9 +53,9 @@ use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, Binding, BindingValue, BodyTerm,
     CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
     FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    MemberTerm, NodeRef, NodeTag, OperationContractReferenceResolver, OperationLaw, Operator,
+    Owner, ScheduleClaim, SchedulingPolicy, SemanticNode, SuppliesEntry, TemporalProfile,
+    TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm, Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
@@ -9639,13 +9639,14 @@ fn emit_package_nodes(
         &declared_forms,
         &interned,
     )?;
+    let operation_references = graph.operation_contract_reference_resolver();
     let OmissionPlan {
         selected_dimension_packages,
         causes: omitted_causes,
         keys: omitted_keys,
         dropped,
         mut omitted,
-    } = plan_omissions(ids, package, &candidates, decodes)?;
+    } = plan_omissions(ids, package, &candidates, decodes, &operation_references)?;
     let kept: Vec<&Candidate<'_>> = candidates
         .values()
         .enumerate()
@@ -10122,6 +10123,7 @@ fn emit_package_nodes(
     let value_validity = value_validity_requirements::append(
         ids,
         graph,
+        &operation_references,
         &mut nodes,
         &mut source_map,
         &value_validity_region,
@@ -10381,6 +10383,7 @@ fn emit_package_nodes(
     let requirement_rows = value_validity_requirements::rows(
         ids,
         graph,
+        &operation_references,
         &producer_node_ids,
         &value_validity,
         &relation_rows,
@@ -10455,6 +10458,7 @@ fn emit_package_nodes(
     // working set is allocated, so the two never coexist.
     drop((
         order,
+        operation_references,
         kept,
         emitted_keys,
         dropped,
@@ -11426,11 +11430,12 @@ struct OmissionPlan<'p> {
 
 /// Decides the omissions among `candidates` and refuses a stale protocol
 /// reference to a dropped candidate.
-fn plan_omissions<'p>(
+fn plan_omissions<'p, 'g>(
     ids: &StructuralIds,
     package: &'p CheckedPackage,
     candidates: &Candidates<'_>,
     decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
+    operation_references: &OperationContractReferenceResolver<'g>,
 ) -> Result<OmissionPlan<'p>, EmitRefusal> {
     let graph = package.graph();
     // Nodes the emitter writes beside the graph's own: each model root, and
@@ -11467,7 +11472,7 @@ fn plan_omissions<'p>(
         decodes,
         &external,
         &selected_models,
-        &|| value_validity_requirements::record_names(graph),
+        &|| value_validity_requirements::record_names(graph, operation_references),
     )?;
     let causes: HashMap<NodeKey, OmissionCause> = omitted
         .iter()
