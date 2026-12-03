@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FSpec FR-833's `native-prove/1` lifecycle, over the shared FR-520 request
+//! members and the existing analyze/provider settlement path.
+
+use std::path::Path;
+
+use filament_exact::Cancel;
+use fsl_analyze::analyze::document::Negotiate;
+use fsl_analyze::analyze::Engine;
+use fsl_analyze::provider::ProviderOptions;
+use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
+use ix_trace_rs::implements;
+
+use super::{CommandLimits, RunError, RunLimits};
+
+/// A settled `prove` request with its schema-validated FR-286 document.
+#[derive(Debug)]
+pub struct ProveResult {
+    /// FR-285's exit code for the outcome category.
+    pub exit_code: u8,
+    /// The complete `prove` result document.
+    pub outcome: OutcomeDocumentRead,
+    /// Sources admitted while producing this outcome.
+    pub sources: crate::Sources,
+}
+
+/// Read and settle a `native-prove/1` request with the linked FSL engines.
+pub fn prove(
+    path: &Path,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<ProveResult, Box<RunError>> {
+    prove_with_limits(
+        path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        negotiate,
+        cancel,
+    )
+}
+
+/// [`prove`] with caller-selected request and dependent-file byte limits.
+pub fn prove_with_limits(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<ProveResult, Box<RunError>> {
+    prove_with_providers_and_limits(
+        path,
+        limits,
+        caller,
+        negotiate,
+        Vec::new(),
+        &ProviderOptions::default(),
+        cancel,
+    )
+}
+
+/// [`prove`] with caller-started process providers and their FSpec FR-462
+/// configuration.
+pub fn prove_with_providers(
+    path: &Path,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+) -> Result<ProveResult, Box<RunError>> {
+    prove_with_providers_and_limits(
+        path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        negotiate,
+        providers,
+        options,
+        cancel,
+    )
+}
+
+/// [`prove_with_providers`] with caller-selected request and dependent-file
+/// byte limits and operation-specific setting limits.
+#[implements("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-2")]
+pub fn prove_with_providers_and_limits(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+) -> Result<ProveResult, Box<RunError>> {
+    let run = super::analyze::run_with_operation(
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        fsl_replay::Operation::Prove,
+    )?;
+    let bytes = run.value.to_bytes().map_err(|_| {
+        Box::new(RunError {
+            cause: super::RunCause::AnalyzeFault,
+            sources: run.sources.clone(),
+        })
+    })?;
+    let outcome = read_outcome_document(&bytes).map_err(|_| {
+        Box::new(RunError {
+            cause: super::RunCause::AnalyzeFault,
+            sources: run.sources.clone(),
+        })
+    })?;
+    Ok(ProveResult {
+        exit_code: run.exit_code,
+        outcome,
+        sources: run.sources,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn a_typed_shared_analyze_refusal_keeps_the_prove_operation_and_root_members() {
+        let error = RunError {
+            cause: super::super::RunCause::AnalyzeRefused(Box::new(
+                fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired,
+            )),
+            sources: crate::Sources::default(),
+        };
+        let document = error.outcome_document(fsl_replay::Operation::Prove);
+        let bytes = fsl_foundation::canonical_json::encode(&document).unwrap();
+        let read = read_outcome_document(&bytes).expect("the prove refusal matches the schema");
+        assert_eq!(read.operation(), fsl_replay::Operation::Prove);
+        assert!(read
+            .registry()
+            .expect("prove registry is present")
+            .is_empty());
+        assert_eq!(
+            read.aggregate().expect("prove aggregate is present"),
+            &serde_json::json!({"status":"incomplete", "gaps":[]})
+        );
+        assert_eq!(read.diagnostics()[0]["code"], "invalid-request");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn a_prove_disposition_has_no_invented_terminal_result() {
+        let mut document = serde_json::json!({
+            "format": "filament-outcome/1",
+            "operation": "prove",
+            "last_stage": "S4",
+            "category": "refusal",
+            "items": [{
+                "request_index": 0,
+                "category": "refusal",
+                "record": {"settled_by": "disposition"}
+            }],
+            "diagnostics": [],
+            "artifacts": [],
+            "result": null,
+            "registry": [],
+            "aggregate": {"status": "incomplete", "gaps": []}
+        });
+        let read = OutcomeDocumentRead::prove(document.clone())
+            .expect("a disposition has no terminal result member");
+        assert!(read.items()[0].get("result").is_none());
+
+        document["items"][0]["result"] = serde_json::json!("invalid-request");
+        assert!(OutcomeDocumentRead::prove(document).is_err());
+    }
+}

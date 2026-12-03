@@ -28,6 +28,8 @@ use ix_trace_rs::implements;
 pub enum LimitedOperation {
     /// `analyze`: the request's program or package and its items.
     Analyze,
+    /// `prove`: the request's program or package and its claim items.
+    Prove,
     /// `monitor`: the request's program, its trace and its clauses.
     Monitor,
     /// `replay`: the `native-replay/1` request.
@@ -40,6 +42,7 @@ impl LimitedOperation {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Analyze => "analyze",
+            Self::Prove => "prove",
             Self::Monitor => "monitor",
             Self::Replay => "replay",
         }
@@ -297,6 +300,13 @@ impl CommandLimits {
         Self::new(LimitedOperation::Analyze, Self::unused_preparation())
     }
 
+    /// The `prove` limits with every setting at the request's or the
+    /// published bound.
+    #[must_use]
+    pub fn prove() -> Self {
+        Self::new(LimitedOperation::Prove, Self::unused_preparation())
+    }
+
     /// The `replay` limits with every setting at the request's or the
     /// published bound.
     #[must_use]
@@ -349,6 +359,9 @@ impl CommandLimits {
         COMMON.contains(&setting)
             || match self.operation {
                 LimitedOperation::Analyze => {
+                    ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
+                }
+                LimitedOperation::Prove => {
                     ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
                 }
                 LimitedOperation::Monitor => {

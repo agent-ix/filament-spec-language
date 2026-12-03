@@ -18,12 +18,13 @@
   },
   "allOf": [
     {"if": {"properties": {"result": {"type": "object", "properties": {"kind": {"const": "packaged"}}, "required": ["kind"]}}, "required": ["result"]}, "then": {"properties": {"result": {"type": "object", "required": ["kind", "package"], "properties": {"kind": {"const": "packaged"}, "package": {"type": "object", "required": ["bytes", "output", "handoff"], "properties": {"bytes": {"type": "integer", "minimum": 0}, "output": {"type": ["string", "null"]}, "handoff": {"type": ["string", "null"]}}, "additionalProperties": false}}, "additionalProperties": false}}}},
-    {"if": {"properties": {"operation": {"not": {"enum": ["analyze", "execute"]}}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"required": ["result"]}}}}},
-    {"if": {"properties": {"operation": {"const": "analyze"}}, "required": ["operation"]}, "then": {"required": ["aggregate", "registry"]}},
+    {"if": {"properties": {"operation": {"not": {"enum": ["analyze", "execute", "prove"]}}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"required": ["result"]}}}}},
+    {"if": {"properties": {"operation": {"const": "prove"}}, "required": ["operation"]}, "then": {"properties": {"items": {"items": {"if": {"properties": {"record": {"properties": {"settled_by": {"const": "disposition"}}, "required": ["settled_by"]}}, "required": ["record"]}, "then": {"not": {"required": ["result"]}}, "else": {"required": ["result"]}}}}}},
+    {"if": {"properties": {"operation": {"enum": ["analyze", "prove"]}}, "required": ["operation"]}, "then": {"required": ["aggregate", "registry"]}},
     {"if": {"properties": {"operation": {"const": "execute"}}, "required": ["operation"]}, "then": {"properties": {"registry": {"type": "array"}}}},
     {"if": {"properties": {"operation": {"const": "execute"}}, "required": ["operation"], "not": {"required": ["registry"]}}, "then": {"properties": {"items": {"maxItems": 0}}}},
-    {"if": {"properties": {"operation": {"not": {"enum": ["execute", "analyze"]}}}, "required": ["operation"]}, "then": {"not": {"required": ["registry"]}}},
-    {"if": {"properties": {"operation": {"const": "analyze"}}, "required": ["operation"]}, "else": {"not": {"required": ["aggregate"]}}}
+    {"if": {"properties": {"operation": {"not": {"enum": ["execute", "analyze", "prove"]}}}, "required": ["operation"]}, "then": {"not": {"required": ["registry"]}}},
+    {"if": {"properties": {"operation": {"enum": ["analyze", "prove"]}}, "required": ["operation"]}, "else": {"not": {"required": ["aggregate"]}}}
   ],
   "unevaluatedProperties": false,
   "$defs": {

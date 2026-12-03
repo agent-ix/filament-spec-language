@@ -34,6 +34,8 @@ formats! {
     CompileRequest => "native-compile/1",
     /// FR-620: an analyze request over every behaviour of a subject.
     AnalyzeRequest => "native-analyze/1",
+    /// FSpec FR-833: a prove request over selected claims of a subject.
+    ProveRequest => "native-prove/1",
     /// FR-644: a monitor request over a stream of observation records.
     MonitorRequest => "native-monitor/1",
     /// FR-862: a replay request in FSpec FR-336's replay request mapping.
