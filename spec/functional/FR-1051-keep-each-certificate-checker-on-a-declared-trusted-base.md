@@ -239,13 +239,23 @@ remain checker-owned.
 #### Native interface data (B-12)
 
 B-12 additionally admits only these exact native type items, so query,
-bounded-measure and hybrid-certificate producers and checkers retain one
+fairness, bounded-measure and hybrid-certificate producers and checkers retain one
 interface data definition:
 
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay::hybrid_replay::certificate::wire::Body`
 - `fsl_replay::hybrid_replay::certificate::wire::WireStep`
 - `fsl_replay::hybrid_replay::certificate::wire::WireBox`
+- `fsl_eval::fairness::constraint::Constraint`
+- `fsl_eval::fairness::constraint::Obligation`
+- `fsl_eval::fairness::constraint::Strength`
+- `fsl_eval::fairness::error::FairnessError`
+- `fsl_eval::fairness::graph::Edge`
+- `fsl_eval::fairness::graph::EdgeLabel`
+- `fsl_eval::fairness::graph::Identity`
+- `fsl_eval::fairness::graph::Vertex`
+- `fsl_eval::fairness::lasso::LassoFairness`
+- `fsl_eval::fairness::lasso::LoopStep`
 - `fsl_eval::hyper::product::Property`
 - `fsl_eval::hyper::product::HyperState`
 - `fsl_eval::hyper::product::HyperReconstruction`
