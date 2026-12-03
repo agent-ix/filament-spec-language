@@ -4344,6 +4344,7 @@ fn enum_member_node_ids(
     ))
 }
 
+#[implements("FR-495-AC-24")]
 fn equality_fact_witness_rows(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -7873,6 +7874,7 @@ fn replace_term_data_node(
 
 /// Rewrite checked-term node ids by structural-key lookup, visiting the
 /// sidecar once regardless of the number of timed substitutions.
+#[implements("FSpec-FR-322-AC-120")]
 fn replace_term_data_nodes_by_key(
     data: &mut filament_contract_model::CheckedTermDataV2,
     changes: &NodeReplacements<'_>,
@@ -8015,7 +8017,7 @@ fn rekey_timed_model_nodes(
 /// it. FR-322 "Operand index segments": a node whose own path holds a renamed
 /// node as an operand is renamed with it, so every operand stays a node of the
 /// graph.
-#[implements("FR-531-AC-68")]
+#[implements("FR-531-AC-68", "FSpec-FR-322-AC-120")]
 fn apply_renames(
     keys: &mut StructuralKeys,
     mut changes: Vec<(CheckedNodeId, CheckedNodeId)>,
@@ -8221,6 +8223,7 @@ fn producer_node_ids_after_timed_rekey(
 type NodeReplacements<'a> = BTreeMap<&'a CheckedNodeId, (usize, &'a CheckedNodeId)>;
 
 /// Index an immutable replacement snapshot, retaining the last duplicate old ID.
+#[implements("FSpec-FR-322-AC-120")]
 fn keyed_node_replacements(changes: &[(CheckedNodeId, CheckedNodeId)]) -> NodeReplacements<'_> {
     changes
         .iter()
@@ -8230,6 +8233,7 @@ fn keyed_node_replacements(changes: &[(CheckedNodeId, CheckedNodeId)]) -> NodeRe
 }
 
 /// Resolve one exact node-id replacement chain by checked node id.
+#[implements("FSpec-FR-322-AC-120")]
 fn mapped_node_id(id: &CheckedNodeId, changes: &NodeReplacements<'_>) -> Option<CheckedNodeId> {
     let mut current = id;
     let mut next_index = 0;
@@ -8250,6 +8254,7 @@ fn mapped_node_id(id: &CheckedNodeId, changes: &NodeReplacements<'_>) -> Option<
 
 /// Replace each direct operand using keyed substitutions, or `None` when the
 /// id holds no changed operand.
+#[implements("FSpec-FR-322-AC-120")]
 fn with_keyed_operands(
     id: &CheckedNodeId,
     changes: &NodeReplacements<'_>,
