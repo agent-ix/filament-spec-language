@@ -144,10 +144,11 @@ fn both_routes_for_unit_with_snapshots(
     subject: Option<Value>,
 ) -> (Run, Run) {
     let ws = Workspace::new(name);
-    let extra = match subject {
+    let mut extra = match subject {
         Some(subject) => json!({"items": items, "subject": subject}),
         None => json!({"items": items}),
     };
+    extra["invocation"] = json!({"authority": "test", "identity": "analyze", "revision_namespace": "test", "revision": "1"});
     let path = request_over(
         &ws,
         &crate::litmus::unit_text(unit),

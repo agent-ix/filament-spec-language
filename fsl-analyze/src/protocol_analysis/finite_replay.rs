@@ -1370,7 +1370,25 @@ impl<'a> PackageFiniteReplay<'a> {
                     .package()
                     .node_key(node)
                     .ok_or(ReplayFault::Broken)?;
-                let occurrence = OccurrenceKey::declaration(key.clone());
+                let temporal = self
+                    .package
+                    .package()
+                    .temporal_subject(node)
+                    .map_err(|_| ReplayFault::Broken)?;
+                let row = temporal.name_row().ok_or_else(|| {
+                    ReplayFault::PackageClause(Box::new(
+                        fsl_eval::simulation::model::PendingClauseForm::Read(
+                            fsl_package::BareClauseRefusal::Pending {
+                                fact: "required-temporal-occurrence",
+                                node: key.clone(),
+                            },
+                        ),
+                    ))
+                })?;
+                let occurrence = OccurrenceKey::new(
+                    key,
+                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+                );
                 let (clause, _) = self
                     .package
                     .temporal_run_clause_with_source(
