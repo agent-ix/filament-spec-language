@@ -444,67 +444,7 @@ mod tests {
     }
 
     fn native_zero_world(outside_positive: bool, toggle: bool) -> crate::timed_world::World {
-        let mut operations: Vec<(&str, &[&str])> =
-            vec![("a", &["late", "retried"]), ("b", &["phase"])];
-        if outside_positive {
-            operations.push(("later", &[]));
-        }
-        if toggle {
-            operations.push(("c", &["late"]));
-        }
-        let mut document: serde_json::Value =
-            serde_json::from_slice(&crate::timed_world::document(&["x"], &operations)).unwrap();
-        document["types"][1]["operations"][0]["params"] =
-            serde_json::json!([crate::timed_world::boolean_parameter("a", "which")]);
-        let later = if outside_positive {
-            "pre Later using v on M::Call::later { self.phase = 0 }\n\
-             post Same using v on M::Call::later { true }\n\
-             delay M::Call::later ~ discrete { 2 ms: 1 };\n"
-        } else {
-            ""
-        };
-        let later_weight = if outside_positive {
-            "weight Call::later = 7;"
-        } else {
-            ""
-        };
-        let toggle_body = if toggle {
-            "pre C using v on M::Call::c { self.phase = 0 and not self.late and not self.retried }\n\
-             post DisableB using v on M::Call::c { self.late = true }\n\
-             delay M::Call::c ~ discrete { 1 ms: 1 };\n"
-        } else {
-            ""
-        };
-        let toggle_weight = if toggle { "weight Call::c = 1;" } else { "" };
-        let a_post = if toggle {
-            "self.late = false and self.retried = true"
-        } else {
-            "self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which)"
-        };
-        let b_guard = if toggle {
-            "self.phase = 0 and not self.late"
-        } else {
-            "self.phase = 0"
-        };
-        let b_weight = if toggle { 1 } else { 0 };
-        let body = format!("{}\
-            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-            post TookA using v on M::Call::a {{ {a_post} }}\n\
-            pre B using v on M::Call::b {{ {b_guard} }}\n\
-            post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
-            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-            {later}{toggle_body}\
-            workload Zero on M {{ weight Call::a = 0; weight Call::b = {b_weight}; {later_weight}{toggle_weight} }}\n\
-            workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; {later_weight}{toggle_weight} }}\n\
-            probabilistic ZeroLaw using inf on M under Zero on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n\
-            probabilistic UnitLaw using inf on M under Unit on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
-            crate::timed_world::DENSE);
-        crate::timed_world::world(
-            &serde_json::to_vec(&document).unwrap(),
-            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
-            &body,
-        )
+        crate::timed_world::ready_zero_share_world(outside_positive, toggle)
     }
 
     fn native_source(world: &crate::timed_world::World, name: &str) -> Source {

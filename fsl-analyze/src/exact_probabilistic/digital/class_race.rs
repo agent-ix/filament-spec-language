@@ -255,6 +255,21 @@ impl Builder<'_, '_, '_> {
         }
         // Empty given windows leave one empty draw vector, as in an all-free
         // workload race; the row still chooses finite free delays.
+        let mut original_ready = Vec::new();
+        if self.workload.is_some() {
+            original_ready = self.source_buffer(
+                given
+                    .len()
+                    .checked_add(free.len())
+                    .ok_or_else(|| fault("original-ready-inventory-fits"))?,
+            )?;
+            for (identity, _) in &given {
+                original_ready.push(self.copy_schedule(identity)?);
+            }
+            for (_, identity, _) in &free {
+                original_ready.push(self.copy_schedule(identity)?);
+            }
+        }
         let sets: Vec<_> = free.iter().map(|(_, _, set)| set.clone()).collect();
         let row_bytes = u64::try_from(free.len())
             .unwrap_or(u64::MAX)
@@ -418,43 +433,29 @@ impl Builder<'_, '_, '_> {
                         step: Some(delayed),
                         zero_delay: ticks == 0,
                     });
-                } else if let Some(workload) = self.workload {
-                    let weighted = tied
-                        .iter()
-                        .map(|identity| {
-                            Ok((
-                                identity.clone(),
-                                self.weight_of(workload, &identity.operation)?,
-                            ))
-                        })
-                        .collect::<Step<Vec<_>>>()?;
-                    each_ordering(
-                        &weighted,
-                        probability.clone(),
-                        &mut Vec::new(),
-                        &mut Vec::new(),
-                        &mut |mass, identities, factors| {
-                            self.chain_edges(
-                                at,
-                                &reached,
-                                TieOrder {
-                                    identities,
-                                    factors,
-                                },
-                                &probability,
-                                (mass, ticks == 0, ticks, &representative),
-                                Some(&choice),
-                                Edges {
-                                    planned: &mut planned,
-                                    scope: first,
-                                },
-                            )
+                } else if self.workload.is_some() {
+                    let mass = self.copy_rational(&probability)?;
+                    self.chain_edges(
+                        at,
+                        &reached,
+                        &original_ready,
+                        TieOrder {
+                            identities: &tied,
+                            factors: &[],
+                        },
+                        &probability,
+                        (mass, ticks == 0, ticks, &representative),
+                        Some(&choice),
+                        Edges {
+                            planned: &mut planned,
+                            scope: first,
                         },
                     )?;
                 } else if let [identity] = tied.as_slice() {
                     self.chain_edges(
                         at,
                         &reached,
+                        &[],
                         TieOrder {
                             identities: std::slice::from_ref(identity),
                             factors: &[one()],
