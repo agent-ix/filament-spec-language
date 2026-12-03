@@ -100,7 +100,6 @@ pub use long_run::{
 };
 pub use refutation::SubsystemBoundKind;
 mod timed;
-pub(crate) use crate::timed::clock_constraints;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
 pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
