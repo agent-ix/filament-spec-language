@@ -1207,39 +1207,32 @@ where
         model: &ModelSimState,
         geometry: &Geometry,
         phase: Option<ActivationPhase>,
-        consume: impl for<'steps> FnOnce(
+        consume: impl for<'query> FnOnce(
             &mut Self,
             &TimedState,
             Vec<
                 Law<(
-                    ModelTransition,
-                    Vec<&'steps fsl_eval::simulation::model::GuardedStep>,
+                    &'query ModelTransition,
+                    Vec<&'query fsl_eval::simulation::model::GuardedStep>,
                 )>,
             >,
         ) -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.with_law_steps(model, geometry, |builder, physical, steps, actions| {
-            builder.collect_laws_with_steps(
-                physical,
-                geometry,
-                phase,
-                LawUse::Potential,
-                steps,
-                actions,
-                |builder, draw, classes| {
-                    let transition = builder
-                        .system
-                        .clone_transition_with_budget(
-                            &draw.transition,
-                            IdentityLimits::default(),
-                            &mut builder.admission,
-                            builder.cancel,
-                        )
-                        .map_err(|error| Error::Document(builder.admission.refusal(error)))?;
-                    Ok((transition, std::mem::take(classes)))
-                },
-                |builder, laws| consume(builder, physical, laws),
-            )
+            let mut laws = Vec::new();
+            for action in &actions {
+                builder.collect_action_laws(
+                    physical,
+                    geometry,
+                    phase,
+                    LawUse::Potential,
+                    steps,
+                    action,
+                    |_, draw, classes| Ok((&draw.transition, std::mem::take(classes))),
+                    &mut laws,
+                )?;
+            }
+            consume(builder, physical, laws)
         })
     }
 
@@ -1322,167 +1315,193 @@ where
         ) -> Result<E, Error>,
         consume: impl FnOnce(&mut Self, Vec<Law<E>>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
         let mut laws = Vec::new();
         for action in actions {
-            let mut selected = BTreeSet::new();
-            for step in steps {
-                self.work(1)?;
-                if !action.draws.iter().any(|draw| {
-                    draw.probability > zero() && data_prefix(step.transition(), &draw.transition)
-                }) {
-                    continue;
-                }
-                let identity = self
-                    .system
-                    .scheduled_transition(step.transition())
-                    .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
-                self.reserve(identity.retained_bytes())?;
-                selected.insert(identity);
+            self.collect_action_laws(
+                physical,
+                geometry,
+                phase,
+                use_,
+                steps,
+                &action,
+                &mut finish_effect,
+                &mut laws,
+            )?;
+        }
+        consume(self, laws)
+    }
+
+    fn collect_action_laws<'steps, 'action, E>(
+        &mut self,
+        physical: &TimedState,
+        geometry: &Geometry,
+        phase: Option<ActivationPhase>,
+        use_: LawUse,
+        steps: &'steps [fsl_eval::simulation::model::GuardedStep],
+        action: &'action fsl_eval::simulation::model::Action,
+        mut finish_effect: impl FnMut(
+            &mut Self,
+            &'action fsl_eval::simulation::model::Draw,
+            &mut Vec<&'steps fsl_eval::simulation::model::GuardedStep>,
+        ) -> Result<E, Error>,
+        laws: &mut Vec<Law<E>>,
+    ) -> Result<(), Error> {
+        use super::super::super::super::reset_long_run::{data_prefix, selected_draw};
+        let mut selected = BTreeSet::new();
+        for step in steps {
+            self.work(1)?;
+            if !action.draws.iter().any(|draw| {
+                draw.probability > zero() && data_prefix(step.transition(), &draw.transition)
+            }) {
+                continue;
             }
-            for selected in selected {
-                let bytes = self
-                    .system
-                    .scheduled_transition_key_bytes_with_budget(
-                        &selected,
-                        IdentityLimits::default(),
-                        &mut self.admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                let schedule = Schedule::read_canonical_with_budget(
-                    &bytes,
+            let identity = self
+                .system
+                .scheduled_transition(step.transition())
+                .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+            self.reserve(identity.retained_bytes())?;
+            selected.insert(identity);
+        }
+        for selected in selected {
+            let bytes = self
+                .system
+                .scheduled_transition_key_bytes_with_budget(
+                    &selected,
                     IdentityLimits::default(),
                     &mut self.admission,
                     self.cancel,
                 )
                 .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                let mut draws = Vec::new();
-                let mut any_post = false;
-                for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
+            let schedule = Schedule::read_canonical_with_budget(
+                &bytes,
+                IdentityLimits::default(),
+                &mut self.admission,
+                self.cancel,
+            )
+            .map_err(|error| Error::Document(self.admission.refusal(error)))?;
+            let mut draws = Vec::new();
+            let mut any_post = false;
+            for draw in action.draws.iter().filter(|draw| draw.probability > zero()) {
+                self.work(1)?;
+                let full = selected_draw(self.system, &draw.transition, &selected)?;
+                let mut posts = Vec::new();
+                let mut distinct = BTreeSet::new();
+                self.reserve(steps.len().saturating_mul(std::mem::size_of::<
+                    &fsl_eval::simulation::model::GuardedStep,
+                >()))?;
+                let mut physical_classes: Vec<&fsl_eval::simulation::model::GuardedStep> =
+                    Vec::with_capacity(steps.len());
+                for step in steps.iter().filter(|step| step.transition() == &full) {
                     self.work(1)?;
-                    let full = selected_draw(self.system, &draw.transition, &selected)?;
-                    let mut posts = Vec::new();
-                    let mut distinct = BTreeSet::new();
-                    self.reserve(steps.len().saturating_mul(std::mem::size_of::<
-                        &fsl_eval::simulation::model::GuardedStep,
-                    >()))?;
-                    let mut physical_classes: Vec<&fsl_eval::simulation::model::GuardedStep> =
-                        Vec::with_capacity(steps.len());
-                    for step in steps.iter().filter(|step| step.transition() == &full) {
-                        self.work(1)?;
-                        if !step.parts().iter().any(|part| {
-                            part.iter()
-                                .all(|constraint| constraint.holds(physical.clocks()))
-                        }) {
-                            continue;
-                        }
-                        let post_geometry = if geometry.region.caps().len() > geometry.live.len() {
-                            geometry.post_committed(
-                                self.timed,
-                                step,
-                                self.caps,
-                                self.scale,
-                                &mut self.admission,
-                            )?
-                        } else {
-                            geometry.post(
-                                self.timed,
-                                step,
-                                self.caps,
-                                self.scale,
-                                &mut self.admission,
-                            )?
-                        }
-                        .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
-                        let post = self.representative_of(step.post(), &post_geometry)?;
-                        if self.timed.broken_invariant(&post)?.is_some() {
-                            continue;
-                        }
-                        if matches!(use_, LawUse::Potential) {
-                            physical_classes.push(step);
-                        } else if matches!(self.claim.scheduler, ProbScheduler::Workload(_))
-                            && self.physical_class_is_distinct(geometry, &physical_classes, step)?
-                        {
-                            physical_classes.push(step);
-                        }
-                        // This is a possible post in an original law/window,
-                        // not yet an actual position. A losing race's post
-                        // must not activate the claim or evaluate P. The
-                        // reached Operation observes it before emitting an
-                        // actual post edge.
-                        let position = Position {
-                            model: Rc::new(
-                                self.system
-                                    .clone_state_with_budget(
-                                        step.post(),
-                                        IdentityLimits::default(),
-                                        &mut self.admission,
-                                        self.cancel,
-                                    )
-                                    .map_err(|error| {
-                                        Error::Document(self.admission.refusal(error))
-                                    })?,
-                            ),
-                            geometry: post_geometry,
-                            phase,
-                            control: GeneralLongRunControl::Ready { held: false },
-                            tail: DigitalTail::Running,
-                            selected: None,
-                            pending: None,
-                        };
-                        let key = (self.key)(&position, &mut self.admission)?;
-                        self.reserve(key.as_bytes().len() + std::mem::size_of::<Position>())?;
-                        if distinct.insert(key.as_bytes().to_vec()) {
-                            posts.push(position);
-                        }
+                    if !step.parts().iter().any(|part| {
+                        part.iter()
+                            .all(|constraint| constraint.holds(physical.clocks()))
+                    }) {
+                        continue;
                     }
-                    if matches!(use_, LawUse::Current)
-                        && matches!(self.claim.scheduler, ProbScheduler::Workload(_))
-                        && physical_classes.len() > 1
+                    let post_geometry = if geometry.region.caps().len() > geometry.live.len() {
+                        geometry.post_committed(
+                            self.timed,
+                            step,
+                            self.caps,
+                            self.scale,
+                            &mut self.admission,
+                        )?
+                    } else {
+                        geometry.post(
+                            self.timed,
+                            step,
+                            self.caps,
+                            self.scale,
+                            &mut self.admission,
+                        )?
+                    }
+                    .ok_or(ProbabilityDocumentError::MalformedMember("clocks"))?;
+                    let post = self.representative_of(step.post(), &post_geometry)?;
+                    if self.timed.broken_invariant(&post)?.is_some() {
+                        continue;
+                    }
+                    if matches!(use_, LawUse::Potential) {
+                        physical_classes.push(step);
+                    } else if matches!(self.claim.scheduler, ProbScheduler::Workload(_))
+                        && self.physical_class_is_distinct(geometry, &physical_classes, step)?
                     {
-                        self.refuse_law_posts(
-                            physical,
-                            &action.identity,
-                            &draw.transition,
-                            &draw.random,
-                            Some(&physical_classes),
-                        )?;
+                        physical_classes.push(step);
                     }
-                    any_post |= !posts.is_empty();
-                    self.reserve(std::mem::size_of::<Draw<E>>())?;
-                    draws.push(Draw {
-                        transition: full,
-                        random: self.copied_values(&draw.random)?,
-                        probability: self.copied_probability(&draw.probability)?,
-                        posts,
-                        effect: finish_effect(self, draw, &mut physical_classes)?,
-                    });
-                }
-                if !any_post {
-                    continue;
-                }
-                if matches!(use_, LawUse::Current) {
-                    if let Some(blocked) = draws.iter().find(|draw| draw.posts.is_empty()) {
-                        self.refuse_law_posts(
-                            physical,
-                            &action.identity,
-                            &blocked.transition,
-                            &blocked.random,
-                            None,
-                        )?;
+                    // This is a possible post in an original law/window,
+                    // not yet an actual position. A losing race's post
+                    // must not activate the claim or evaluate P. The
+                    // reached Operation observes it before emitting an
+                    // actual post edge.
+                    let position = Position {
+                        model: Rc::new(
+                            self.system
+                                .clone_state_with_budget(
+                                    step.post(),
+                                    IdentityLimits::default(),
+                                    &mut self.admission,
+                                    self.cancel,
+                                )
+                                .map_err(|error| Error::Document(self.admission.refusal(error)))?,
+                        ),
+                        geometry: post_geometry,
+                        phase,
+                        control: GeneralLongRunControl::Ready { held: false },
+                        tail: DigitalTail::Running,
+                        selected: None,
+                        pending: None,
+                    };
+                    let key = (self.key)(&position, &mut self.admission)?;
+                    self.reserve(key.as_bytes().len() + std::mem::size_of::<Position>())?;
+                    if distinct.insert(key.as_bytes().to_vec()) {
+                        posts.push(position);
                     }
                 }
-                self.reserve(std::mem::size_of::<Law<E>>() + selected.retained_bytes())?;
-                laws.push(Law {
-                    identity: self.identity(&action.identity)?,
-                    selected,
-                    schedule,
-                    draws,
+                if matches!(use_, LawUse::Current)
+                    && matches!(self.claim.scheduler, ProbScheduler::Workload(_))
+                    && physical_classes.len() > 1
+                {
+                    self.refuse_law_posts(
+                        physical,
+                        &action.identity,
+                        &draw.transition,
+                        &draw.random,
+                        Some(&physical_classes),
+                    )?;
+                }
+                any_post |= !posts.is_empty();
+                self.reserve(std::mem::size_of::<Draw<E>>())?;
+                draws.push(Draw {
+                    transition: full,
+                    random: self.copied_values(&draw.random)?,
+                    probability: self.copied_probability(&draw.probability)?,
+                    posts,
+                    effect: finish_effect(self, draw, &mut physical_classes)?,
                 });
             }
+            if !any_post {
+                continue;
+            }
+            if matches!(use_, LawUse::Current) {
+                if let Some(blocked) = draws.iter().find(|draw| draw.posts.is_empty()) {
+                    self.refuse_law_posts(
+                        physical,
+                        &action.identity,
+                        &blocked.transition,
+                        &blocked.random,
+                        None,
+                    )?;
+                }
+            }
+            self.reserve(std::mem::size_of::<Law<E>>() + selected.retained_bytes())?;
+            laws.push(Law {
+                identity: self.identity(&action.identity)?,
+                selected,
+                schedule,
+                draws,
+            });
         }
-        consume(self, laws)
+        Ok(())
     }
 
     #[implements("FR-187-AC-3", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -1513,7 +1532,7 @@ where
         physical: &TimedState,
         geometry: &Geometry,
         law: &mut Law<(
-            ModelTransition,
+            &ModelTransition,
             Vec<&fsl_eval::simulation::model::GuardedStep>,
         )>,
     ) -> Result<(), Error> {
@@ -1535,7 +1554,7 @@ where
                     self.refuse_law_posts(
                         physical,
                         &law.identity,
-                        &draw.effect.0,
+                        draw.effect.0,
                         &draw.random,
                         Some(classes),
                     )?;
@@ -3647,9 +3666,9 @@ mod potential_law_tests {
                         let expected = if case == 1 {
                             &draw.transition
                         } else {
-                            &draw.effect.0
+                            draw.effect.0
                         };
-                        assert_ne!(draw.transition, draw.effect.0);
+                        assert_ne!(&draw.transition, draw.effect.0);
                         assert_eq!(
                             &old.drawn_transition, expected,
                             "zero/full vs multi/kernel stage identity is preserved"
