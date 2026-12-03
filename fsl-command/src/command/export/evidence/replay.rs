@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 /// temporal clause as violated. Every mapping or replay failure is a
 /// non-reproducing observation.
 #[implements("FR-1022-AC-18")]
+#[implements("FR-262-AC-14")]
 pub(super) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,

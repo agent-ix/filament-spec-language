@@ -35,6 +35,7 @@ fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCa
 
 /// Decode and natively replay a TLC trace before projecting it to a result.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
+#[implements("FR-262-AC-14")]
 fn settle_trace(
     member: &Value,
     assembled: &Assembled,
@@ -70,6 +71,7 @@ fn settle_trace(
 }
 
 /// Settle the original native replay result before rendering semantic evidence.
+#[implements("FR-1022-AC-18", "FR-1022-AC-22", "FR-262-AC-14")]
 fn settle_reproduction(
     member: &Value,
     assembled: &Assembled,
