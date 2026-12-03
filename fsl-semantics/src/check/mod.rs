@@ -7717,6 +7717,9 @@ impl PackageDeclarations {
         // Source slots retain every authored clause. Attach the positions
         // captured by the canonical sort, never a lookup by alias or key.
         for checked in &mut checked_protocols {
+            checked.terminal_node = lowered_protocol_members
+                .get(&checked.name)
+                .and_then(|members| members.terminal.clone());
             let mut ordinals = BTreeMap::new();
             for related in &mut checked.slots.related {
                 let ordinal = ordinals.entry(related.node).or_insert(0usize);

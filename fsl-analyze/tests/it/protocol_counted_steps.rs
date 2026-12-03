@@ -1213,6 +1213,7 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
     }
     let mut effect_states = vec![state.clone()];
     let mut ordinals = Vec::new();
+    let mut effect_edges = Vec::new();
     for _ in 0..2 {
         loop {
             let expansion = system.successors(&state).expect("the protocol expands");
@@ -1224,6 +1225,7 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
                 let (step, next) = successors.remove(index);
                 let occurrence = step.business_effect().expect("effect identity");
                 ordinals.push(occurrence.ordinal());
+                effect_edges.push((state.clone(), step, next.clone()));
                 state = next;
                 break;
             }
@@ -1291,6 +1293,26 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
             .expect("read cycle key"),
         read.loop_state_key(&effect_states[2])
             .expect("read cycle key")
+    );
+    let (_, first_effect, _) = &effect_edges[0];
+    let (repeated_source, _, repeated_target) = &effect_edges[1];
+    let lifted = unread
+        .concrete_cycle_step(repeated_source, first_effect, repeated_target)
+        .expect("the repeated effect edge lifts");
+    let (lifted, _) = lifted.expect("the no-channel cycle helper returns a concrete edge");
+    assert_eq!(
+        lifted
+            .business_effect()
+            .expect("the concrete business effect")
+            .ordinal(),
+        1
+    );
+    assert_eq!(
+        first_effect
+            .business_effect()
+            .expect("first effect")
+            .ordinal(),
+        0
     );
 }
 

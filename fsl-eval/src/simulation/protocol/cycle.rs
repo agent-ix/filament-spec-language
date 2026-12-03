@@ -546,9 +546,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         else {
             return Ok(None);
         };
-        if self.program.channels.iter().all(|channel| {
-            message_reads.contains(&channel.name) && delivery_reads.contains(&channel.name)
-        }) {
+        if transition.business_effect().is_none()
+            && self.program.channels.iter().all(|channel| {
+                message_reads.contains(&channel.name) && delivery_reads.contains(&channel.name)
+            })
+        {
             return Ok(None);
         }
         let canonical = self.canonical_protocol(source, message_reads, delivery_reads, identity)?;
@@ -573,7 +575,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     DeliveryIdentity::new(message, index)
                 },
             );
-            if renamed == *transition
+            if renamed.same_cycle_edge(transition)
                 && self.cycle_key_with_reads_and_identity(
                     &state,
                     message_reads,

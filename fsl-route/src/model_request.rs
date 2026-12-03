@@ -323,14 +323,17 @@ impl<S: Clone + Eq> ModelRequest<S> {
 fn derived_kinds(reading: &SubjectReading) -> Vec<Derived> {
     let deadlock = !reading.opted_out();
     let protocol = reading.protocol_node().cloned();
+    let terminal = reading.protocol_terminal().cloned();
     let kinds = match reading.protocol_models() {
         Some(models) => [
             deadlock.then(|| Derived::ProtocolDeadlock {
                 protocol: protocol.clone(),
+                terminal: terminal.clone(),
                 models: models.to_vec(),
             }),
             reading.races().then(|| Derived::Race {
                 protocol: protocol.clone(),
+                terminal: terminal.clone(),
                 models: models.to_vec(),
             }),
         ],
@@ -345,12 +348,14 @@ fn derived_kinds(reading: &SubjectReading) -> Vec<Derived> {
             derived.push(Derived::LoopInvariant {
                 repeat: *repeat,
                 protocol: protocol.clone(),
+                terminal: terminal.clone(),
                 models: models.to_vec(),
             });
             if reading.protocol_loop_termination_required(*repeat) {
                 derived.push(Derived::LoopTermination {
                     repeat: *repeat,
                     protocol: protocol.clone(),
+                    terminal: terminal.clone(),
                     models: models.to_vec(),
                 });
             }
@@ -367,24 +372,28 @@ enum Derived {
     /// A protocol subject's, over its resolved models.
     ProtocolDeadlock {
         protocol: Option<filament_exact::NodeKey>,
+        terminal: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
     TimeLock,
     /// Over the protocol subject's resolved models.
     Race {
         protocol: Option<filament_exact::NodeKey>,
+        terminal: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
     /// One protocol repeat's invariant obligation.
     LoopInvariant {
         repeat: fsl_semantics::check::ProtocolNodeId,
         protocol: Option<filament_exact::NodeKey>,
+        terminal: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
     /// One protocol repeat's termination obligation.
     LoopTermination {
         repeat: fsl_semantics::check::ProtocolNodeId,
         protocol: Option<filament_exact::NodeKey>,
+        terminal: Option<filament_exact::NodeKey>,
         models: Vec<(String, MemoryModelName)>,
     },
 }
@@ -406,27 +415,45 @@ impl Derived {
     fn obligation_kind(self) -> ObligationKind {
         match self {
             Self::Deadlock => ObligationKind::DeadlockFreedom,
-            Self::ProtocolDeadlock { protocol, models } => {
-                ObligationKind::ProtocolDeadlockFreedom { protocol, models }
-            }
+            Self::ProtocolDeadlock {
+                protocol,
+                terminal,
+                models,
+            } => ObligationKind::ProtocolDeadlockFreedom {
+                protocol,
+                terminal,
+                models,
+            },
             Self::TimeLock => ObligationKind::TimeLockFreedom,
-            Self::Race { protocol, models } => ObligationKind::RaceFreedom { protocol, models },
+            Self::Race {
+                protocol,
+                terminal,
+                models,
+            } => ObligationKind::RaceFreedom {
+                protocol,
+                terminal,
+                models,
+            },
             Self::LoopInvariant {
                 repeat,
                 protocol,
+                terminal,
                 models,
             } => ObligationKind::ProtocolLoopInvariant {
                 repeat,
                 protocol,
+                terminal,
                 models,
             },
             Self::LoopTermination {
                 repeat,
                 protocol,
+                terminal,
                 models,
             } => ObligationKind::ProtocolLoopTermination {
                 repeat,
                 protocol,
+                terminal,
                 models,
             },
         }

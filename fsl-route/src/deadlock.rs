@@ -145,6 +145,9 @@ pub enum ObligationKind {
         /// The checked protocol clause node, which includes its terminal
         /// member and other subject-defining checked clauses.
         protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member, which remains distinct when a
+        /// clause key is reused across checked package revisions.
+        terminal: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -170,6 +173,8 @@ pub enum ObligationKind {
     ProtocolDeadlockFreedom {
         /// The checked protocol clause node this derived obligation reads.
         protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -180,6 +185,8 @@ pub enum ObligationKind {
     RaceFreedom {
         /// The checked protocol clause node this derived obligation reads.
         protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -190,6 +197,8 @@ pub enum ObligationKind {
         repeat: fsl_semantics::check::ProtocolNodeId,
         /// The checked protocol clause that owns the repeat.
         protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The subject's resolved memory models.
         models: Vec<(String, MemoryModelName)>,
     },
@@ -199,6 +208,8 @@ pub enum ObligationKind {
         repeat: fsl_semantics::check::ProtocolNodeId,
         /// The checked protocol clause that owns the repeat.
         protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The subject's resolved memory models.
         models: Vec<(String, MemoryModelName)>,
     },
@@ -257,6 +268,8 @@ struct ProtocolReading {
     /// The clause's node; `None` for a clause with no node. A subject names
     /// one protocol clause, so every reading of it has the same node.
     node: Option<NodeKey>,
+    /// The terminal-member identity, separate from the clause key.
+    terminal: Option<NodeKey>,
     /// The resolved model of each outermost `parallel`, by scoped path, in
     /// ascending path order. They are part of the protocol subject (FSpec
     /// FR-425), so two readings with other models are two subjects.
@@ -356,6 +369,12 @@ impl SubjectReading {
         self.protocol.as_ref()?.node.as_ref()
     }
 
+    /// The checked terminal member of a protocol subject.
+    #[implements("FR-205-AC-1")]
+    pub fn protocol_terminal(&self) -> Option<&NodeKey> {
+        self.protocol.as_ref()?.terminal.as_ref()
+    }
+
     /// Whether a protocol subject gets the race-freedom item: a resolved
     /// model is weak and an access is non-atomic (FR-224, FSpec FR-438).
     pub fn races(&self) -> bool {
@@ -451,6 +470,7 @@ pub(crate) fn by_subject<S: Clone + Eq>(
         match subjects.iter_mut().find(|(seen, known)| {
             *seen == subject
                 && known.protocol_node() == reading.protocol_node()
+                && known.protocol_terminal() == reading.protocol_terminal()
                 && known.protocol_models() == reading.protocol_models()
         }) {
             Some((_, seen)) => seen.merge(&reading),
@@ -509,6 +529,7 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
             kind: ObligationKind::ProtocolAuthored {
                 occurrence: self.occurrence.clone(),
                 protocol: self.protocol.node(),
+                terminal: self.protocol.terminal_node(),
                 models: self.models.to_vec(),
             },
             reductions: ObligationReductions::default(),
@@ -539,6 +560,7 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
             terminals: TerminalKeys::default(),
             protocol: Some(ProtocolReading {
                 node: self.protocol.node(),
+                terminal: self.protocol.terminal_node(),
                 models: self.models.to_vec(),
                 races: weak && self.non_atomic_access,
                 loop_proofs: self
