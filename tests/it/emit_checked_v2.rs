@@ -207,7 +207,13 @@ fn parameter_name(node: &CheckedSemanticNodeV2) -> String {
 /// `post` clause body `self.on` and its byte region); no node id, digest or
 /// count is frozen. FSL reads IR only through `filament-contract-model`'s public
 /// reader, so there is no IR to FSL dependency.
-#[trace("TC-1271", "FR-105-AC-13")]
+#[trace(
+    "TC-1271",
+    "FR-105-AC-13",
+    "FR-531-AC-65",
+    "FR-531-AC-66",
+    "FSpec-FR-322-AC-559"
+)]
 #[test]
 fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() {
     let model = Path::new(SWITCH_MODEL);
@@ -217,6 +223,118 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     let mut command = strings(&["--package-name", PACKAGE_NAME, "--model"]);
     command.extend(args(&[model, program]));
     let bytes = emit(&Request::parse(&command).unwrap()).expect("the transition form emits");
+    let wire = fsl_semantics::check::wire_id::resolved_package_value(&bytes)
+        .expect("the original emitted graph's operand slots resolve");
+    let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
+    let claims: Vec<_> = wire["claim_names"]
+        .as_array()
+        .expect("the authored postcondition has a name row")
+        .iter()
+        .filter(|row| row["name"] == "Q1" && row["occurrence"]["role"] == "claim")
+        .collect();
+    let [claim] = claims.as_slice() else {
+        panic!("one authored Q1 claim row: {claims:?}");
+    };
+    let post_wire = nodes
+        .iter()
+        .find(|node| node["node_id"] == claim["declaration"])
+        .expect("Q1 names its own emitted clause node");
+    assert_eq!(post_wire["node_tag"], "state");
+    assert_eq!(post_wire["semantic_form"], "state_clause");
+    assert!(post_wire["occurrences"]
+        .as_array()
+        .unwrap()
+        .contains(&claim["occurrence"]));
+
+    // FR-341 selects argument 2; the authored self.on lowers to projection,
+    // then dereference, ending at the self parameter.
+    let condition = &post_wire["body"]["arguments"][2];
+    assert_eq!(condition["term"], "reference");
+    let projection = nodes
+        .iter()
+        .find(|node| node["node_id"] == condition["target"])
+        .expect("the actual condition reference selects its projection");
+    assert_eq!(
+        projection["body"]["operation"]["identity"],
+        "filament.op.record.project"
+    );
+    let projected = &projection["body"]["arguments"][0];
+    assert_eq!(projected["term"], "reference");
+    let dereference = nodes
+        .iter()
+        .find(|node| node["node_id"] == projected["target"])
+        .expect("the projection's actual operand selects its dereference");
+    assert_eq!(
+        dereference["body"]["operation"]["identity"],
+        "filament.op.model.deref"
+    );
+    let receiver = &dereference["body"]["arguments"][0];
+    assert_eq!(receiver["term"], "reference");
+    let self_parameter = nodes
+        .iter()
+        .find(|node| node["node_id"] == receiver["target"])
+        .expect("the dereference reads the self parameter");
+    assert_eq!(self_parameter["node_tag"], "value");
+    assert_eq!(self_parameter["semantic_form"], "parameter");
+
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("the original emission retains authored consuming-use rows");
+    let selected: Vec<_> = uses
+        .iter()
+        .filter(|row| row["root"]["declaration"] == claim["declaration"])
+        .collect();
+    assert_eq!(
+        selected.len(),
+        2,
+        "Q1's authored self.on requires projection and dereference visits: {uses:?}"
+    );
+    let spans: Vec<_> = source.match_indices("self.on").collect();
+    let [(start, body)] = spans.as_slice() else {
+        panic!("one authored self.on expression: {spans:?}");
+    };
+    let start = u64::try_from(*start).unwrap();
+    let end = start + u64::try_from(body.len()).unwrap();
+    let source_map = wire["source_map"].as_array().unwrap();
+    for (visit, (row, application)) in selected.iter().zip([projection, dereference]).enumerate() {
+        assert_eq!(row["root"]["occurrence"], claim["occurrence"]["ordinal"]);
+        assert_eq!(row["root"]["slot"], json!({"kind": "state_condition"}));
+        assert_eq!(row["visit"], u64::try_from(visit).unwrap());
+        assert_eq!(row["application"], application["node_id"]);
+        assert_eq!(row["occurrence"]["role"], "expression");
+        assert!(application["occurrences"]
+            .as_array()
+            .unwrap()
+            .contains(&row["occurrence"]));
+        let entries: Vec<_> = source_map
+            .iter()
+            .filter(|entry| {
+                entry["node_id"] == row["application"]
+                    && entry["role"] == row["occurrence"]["role"]
+                    && entry["ordinal"] == row["occurrence"]["ordinal"]
+            })
+            .collect();
+        let [entry] = entries.as_slice() else {
+            panic!("one source-map entry for the selected expression occurrence: {entries:?}");
+        };
+        assert!(entry["regions"]
+            .as_array()
+            .unwrap()
+            .contains(&row["region"]));
+        assert_eq!(row["region"]["start"], start);
+        assert_eq!(row["region"]["end"], end);
+        assert_eq!(row["region"]["source"]["authority"], "local");
+        assert_eq!(
+            row["region"]["source"]["identity"],
+            format!("source:{}", program.display())
+        );
+        assert_eq!(
+            row["region"]["source"],
+            claim["declaration_region"]["source"]
+        );
+        assert!(start >= claim["declaration_region"]["start"].as_u64().unwrap());
+        assert!(end <= claim["declaration_region"]["end"].as_u64().unwrap());
+    }
     let package = read_back(&bytes, &[&document]);
 
     // The model file's own declarations, so nothing here is a copied literal.
@@ -497,6 +615,7 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     let again = read_back(&written, &[&document]);
     assert_eq!(again.graph(), package.graph());
     assert_eq!(again.source_map(), package.source_map());
+    assert_eq!(again.checked_term_data(), package.checked_term_data());
     assert_eq!(again.requirement_items(), package.requirement_items());
     assert_eq!(again.name(), package.name());
     assert_eq!(encode(&again), written, "write/read/write is stable");
@@ -558,7 +677,7 @@ fn encode(read: &CheckedPackageV2) -> Vec<u8> {
             refinement_step_rows: read.refinement_step_rows(),
         },
         CheckedPackageSidecarsRef {
-            checked_term_data: None,
+            checked_term_data: read.checked_term_data(),
             temporal_bindings: None,
             temporal_clause_names: None,
             claim_names: read.claim_names(),
