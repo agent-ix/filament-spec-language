@@ -638,8 +638,10 @@ pub(super) fn append(
         ids,
         fsl_semantics::check::builtin_string_type_key(graph.package_name()).map_err(encoding)?,
     );
-    // The claim nodes the operation-contract records name that are written,
-    // found in one pass over the nodes.
+    // FSpec FR-825 permits the original state-clause claim or operation
+    // frame, never an expression to which timed lowering rewrote its key.
+    // CW-05's presence read therefore remains an unwritten clause claim.
+    // Find the actual permitted claim nodes in one pass.
     let mut wanted = BTreeSet::<CheckedNodeId>::new();
     for (claim, source) in graph.requirements().iter() {
         if source.requirements().kind() == Capability::OperationContract
@@ -650,7 +652,11 @@ pub(super) fn append(
     }
     let written: BTreeSet<CheckedNodeId> = nodes
         .iter()
-        .filter(|node| wanted.contains(&node.node_id))
+        .filter(|node| {
+            wanted.contains(&node.node_id)
+                && node.node_tag.as_ref() == CheckedNodeTag::State.as_wire()
+                && matches!(node.semantic_form.as_ref(), "state_clause" | "frame")
+        })
         .map(|node| node.node_id.clone())
         .collect();
     for (claim, source) in graph.requirements().iter() {

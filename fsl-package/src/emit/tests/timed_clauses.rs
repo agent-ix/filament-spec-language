@@ -2328,14 +2328,32 @@ fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
         read.emission().package().bytes(),
     )
     .expect("the actual emitted identity graph");
+    let named = read
+        .admitted()
+        .claim_names()
+        .expect("actual declaration naming rows")
+        .iter()
+        .filter(|row| row.name.as_ref() == "Stored" && row.occurrence == original_occurrence)
+        .collect::<Vec<_>>();
+    let [named] = named.as_slice() else {
+        panic!("one actual Stored claim declaration: {named:?}");
+    };
+    let claim_node = read
+        .admitted()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == named.declaration)
+        .expect("the named declaration is actually emitted");
+    assert_eq!(claim_node.node_tag.as_ref(), "state");
+    assert_eq!(claim_node.semantic_form.as_ref(), "state_clause");
     let records = read
         .admitted()
         .requirement_items()
         .iter()
+        .filter(|row| row.claim == named.declaration && row.occurrence == original_occurrence)
         .filter_map(|row| match &row.record {
-            Some(filament_contract_model::RequirementRecord::OperationContract(record))
-                if record.invariant =>
-            {
+            Some(filament_contract_model::RequirementRecord::OperationContract(record)) => {
                 Some((row, record))
             }
             _ => None,
