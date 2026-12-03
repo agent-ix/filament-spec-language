@@ -779,13 +779,13 @@ fn explore(
     Ok(quotient)
 }
 
-/// The ceilings and diagonals the checker recompiles for `automaton`.
 fn unchecked<T, O>() -> Step<T, O> {
     Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
         IncompleteCause::CertificateUnchecked,
     )))
 }
 
+/// The ceilings and diagonals the checker recompiles for `automaton`.
 fn expected_clock_metadata(
     automaton: &TaskKernel<'_, '_, '_>,
     scale: &Integer,

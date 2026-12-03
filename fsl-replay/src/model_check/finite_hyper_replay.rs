@@ -10,8 +10,8 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::DocumentRef;
-use serde_json::Value as Json;
 use ix_trace_rs::implements;
+use serde_json::Value as Json;
 
 use crate::certificate::subject::SubjectBinding;
 use crate::execute::ReplayRefusal;
@@ -284,6 +284,7 @@ fn invalid(reason: &'static str) -> ReplayRefusal {
 }
 
 fn poll(request: &FiniteHyperReplayRequest<'_, '_>) -> Result<(), ReplayRefusal> {
+    request.cancel.poll();
     match request.cancel.tripped() {
         Some(cause) => Err(ReplayRefusal::Cancelled(cause)),
         None => Ok(()),
@@ -396,7 +397,7 @@ fn project_value(
     let mut work = vec![Read::Value(value, value_type)];
     let mut values = Vec::new();
     while let Some(read) = work.pop() {
-        if cancel.tripped().is_some() {
+        if cancel.poll() {
             return None;
         }
         match read {
