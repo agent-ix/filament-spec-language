@@ -51,7 +51,7 @@ fn source(comparison: &str) -> String {
         .unwrap();
     format!(
         "{language}\n\
-         profile v = \"filament.model.complete/v1\";\n\
+         profile v = \"filament.temporal.complete/v1\";\n\
          profile ev = \"filament.temporal.timed/v1\";\n\
          model M = \"test/link\";\n\
          dimension Time;\n\
