@@ -631,6 +631,31 @@ fn request(
     assert!(text.contains(header), "{text}");
     let mut text = text.replacen(header, &format!("{header}{}", unit.profile()), 1);
     text.push_str(unit.clauses());
+    let documents: Vec<(DocumentRef, Vec<u8>)> = values
+        .iter()
+        .enumerate()
+        .map(|(position, value)| {
+            document_ref_and_bytes(&format!("counter-{position}"), |label| {
+                snapshot(label, "current", &[counter("c1", *value)])
+            })
+        })
+        .collect();
+    let labels: Vec<DocumentRef> = documents.iter().map(|(label, _)| label.clone()).collect();
+    let selection = selection(&labels);
+    if matches!(unit, Unit::DifferentialEvent | Unit::DifferentialWindow) {
+        let ClauseRunSelection::Temporal { name, .. } = &selection else {
+            panic!("a differential case selects one temporal clause");
+        };
+        text = text
+            .lines()
+            .filter(|line| {
+                let mut words = line.split_whitespace();
+                words.next() != Some("temporal") || words.next() == Some(name.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        text.push('\n');
+    }
     if text.contains("refusingCount(") {
         text.push_str("function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
     }
@@ -643,26 +668,86 @@ fn request(
     if text.contains("temporal_mod_undefined(") {
         text.push_str(TEMPORAL_MOD_UNDEFINED);
     }
-    let documents: Vec<(DocumentRef, Vec<u8>)> = values
-        .iter()
-        .enumerate()
-        .map(|(position, value)| {
-            document_ref_and_bytes(&format!("counter-{position}"), |label| {
-                snapshot(label, "current", &[counter("c1", *value)])
-            })
-        })
-        .collect();
-    let labels: Vec<DocumentRef> = documents.iter().map(|(label, _)| label.clone()).collect();
-    let mut request = config_version_request_for(
-        text,
-        packages,
-        "counter-temporal.native",
-        selection(&labels),
-    );
+    let mut request =
+        config_version_request_for(text, packages, "counter-temporal.native", selection);
     for (label, bytes) in documents {
         request.snapshots.insert(label.clone(), bytes);
     }
     request
+}
+
+#[trace("FR-255-AC-16", "FR-096-AC-10")]
+#[test]
+fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
+    use crate::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
+    use fsl_foundation::setting::Setting;
+
+    for batch in [false, true] {
+        for setting in [
+            Setting::I2WorkUnits,
+            Setting::I2ReadStorageBytes,
+            Setting::I2Nodes,
+        ] {
+            let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
+            match setting {
+                Setting::I2WorkUnits => request.limits.imports.work = 0,
+                Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
+                Setting::I2Nodes => request.limits.imports.nodes = 0,
+                _ => unreachable!("the test names only three I2 settings"),
+            }
+            let report = if batch {
+                match run_clause_batch(vec![request]).expect("the batch has one compile input") {
+                    ClauseRunBatchOutcome::CompileRefusal(report) => *report,
+                    ClauseRunBatchOutcome::Reports(_) => {
+                        panic!("the zero {setting:?} must refuse admission")
+                    }
+                }
+            } else {
+                crate::spine::run_clause(request).expect("the source is nonempty")
+            };
+            let ClauseDisposition::Compile(refusal) = report.disposition.semantic() else {
+                panic!(
+                    "the zero {setting:?} must retain its limit: {:?}",
+                    report.disposition
+                );
+            };
+            let CompileRefusal::Limit(limit) = refusal.as_ref() else {
+                panic!("the read must retain a typed I2 limit: {refusal:?}");
+            };
+            assert_eq!(limit.setting(), setting);
+            assert_eq!(limit.configured_bound(), 0);
+            assert!(limit.actual() > 0);
+            if setting == Setting::I2Nodes {
+                let Some(fsl_foundation::diagnostic::Locus::Artifact { identity, pointer }) =
+                    limit.locus()
+                else {
+                    panic!("the semantic-node limit must retain its artifact locus: {limit:?}");
+                };
+                assert_eq!(identity.authority(), "agent-ix");
+                assert_eq!(identity.identity(), "clause-run-fixture");
+                assert_eq!(pointer.as_str(), "/semantic_graph/nodes/0");
+            }
+        }
+        let request = finite(Unit::Bounded, "Bounded", &[0, 2]);
+        let report = if batch {
+            match run_clause_batch(vec![request]).expect("the batch has one compile input") {
+                ClauseRunBatchOutcome::Reports(mut reports) => reports.remove(0),
+                ClauseRunBatchOutcome::CompileRefusal(report) => {
+                    panic!("the bounded request must admit: {:?}", report.disposition)
+                }
+            }
+        } else {
+            crate::spine::run_clause(request).expect("the source is nonempty")
+        };
+        assert!(
+            matches!(
+                report.disposition.semantic(),
+                ClauseDisposition::Temporal(TemporalVerdict::Holds)
+            ),
+            "the bounded read must reach temporal evaluation: {:?}",
+            report.disposition
+        );
+    }
 }
 
 fn over(key: &str) -> OverObject {

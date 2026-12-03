@@ -32,6 +32,7 @@ use fsl_semantics::model::observation::{
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
+mod checked_admission;
 mod clause_state;
 mod correction;
 mod disposition_walk;
@@ -2153,6 +2154,8 @@ struct ClauseObservers<'capture> {
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
+#[implements("FR-255-AC-16")]
+#[implements("FR-096-AC-10")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2348,20 +2351,14 @@ fn run_compiling(
                 )));
             }
         };
-        match filament_contract_model::CheckedPackageV2::read(
+        match checked_admission::read(
             emitted.package().bytes(),
-            filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
+            request.limits.imports,
+            emitted.emission().artifact_identity(),
         ) {
-            filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => Some(package),
-            _ => {
-                return Ok(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "emitted-checked-package-strict-read-admits",
-                    ),
-                )));
-            }
+            Ok(package) => Some(package),
+            Err(disposition) => return Ok(report(*disposition)),
         }
     } else {
         None
@@ -2867,6 +2864,8 @@ fn run_compiled_value_invariants(
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-16")]
+#[implements("FR-096-AC-10")]
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,
@@ -2982,20 +2981,14 @@ fn compile_program_parts(
                 ))));
             }
         };
-        match filament_contract_model::CheckedPackageV2::read(
+        match checked_admission::read(
             emitted.package().bytes(),
-            filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
+            limits.imports,
+            emitted.emission().artifact_identity(),
         ) {
-            filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => Some(package),
-            _ => {
-                return Err(Box::new(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "emitted-checked-package-strict-read-admits",
-                    ),
-                ))));
-            }
+            Ok(package) => Some(package),
+            Err(disposition) => return Err(Box::new(report(*disposition))),
         }
     } else {
         None
