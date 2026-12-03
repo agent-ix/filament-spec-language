@@ -316,6 +316,7 @@ impl CheckMeter<'_> {
 /// [`PlanStopCause`] when `max_check_work`, the evaluation meter or a
 /// cancellation stops the check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-262-AC-14")]
 pub(crate) fn check<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -808,6 +809,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 /// Re-derive one probabilistic entry's fixed actions and complete weighted
 /// successor scenarios independently of search (FSpec FR-809).
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
 ) -> Result<bool, PlanStopCause> {

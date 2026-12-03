@@ -1987,6 +1987,7 @@ mod tests {
 }
 
 /// Preserve the original physical constructor request without a configured bound.
+#[implements("FR-262-AC-14")]
 pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> Refusal {
     match stop.allocation_requested {
         Some(requested) => Refusal::Allocation(requested),

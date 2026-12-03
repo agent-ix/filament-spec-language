@@ -542,6 +542,7 @@ fn reset_certificate(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
+#[implements("FR-204-AC-57")]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

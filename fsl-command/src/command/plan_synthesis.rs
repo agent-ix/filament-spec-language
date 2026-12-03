@@ -180,6 +180,7 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
 )]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-262-AC-14")]
 pub(super) fn run(
     plan: PlanRun<'_, '_>,
     overrides: &super::RequestOverrides<'_>,
@@ -477,6 +478,7 @@ pub(super) fn run(
 }
 
 #[implements("FR-1021-AC-3")]
+#[implements("FR-262-AC-14")]
 fn run_hybrid_plan(
     context: HybridPlanContext<'_>,
     request: &PlanRequest,
@@ -910,6 +912,7 @@ fn source_failure(
 
 /// A plan search that could not produce a result: a replay that fails is a
 /// method failure (FSpec FR-650), everything else an invariant fault.
+#[implements("FR-262-AC-14")]
 fn plan_failure(error: PlanSearchError) -> RunCause {
     if let PlanSearchError::NativeEvaluation(
         fsl_eval::simulation::model::ClauseOutcome::Allocation {

@@ -2352,6 +2352,7 @@ impl<'a> Run<'_, 'a> {
     /// variables' alone. A component that does not move in a step has no step
     /// in it, and a `marked` trace (HP-6) marks each of its steps skipped or
     /// visible.
+    #[implements("FR-262-AC-14")]
     fn traces(
         &self,
         run: &Explored<'_, '_>,

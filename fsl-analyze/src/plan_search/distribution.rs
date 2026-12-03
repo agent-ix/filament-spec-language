@@ -109,6 +109,7 @@ pub(crate) fn group_action(actions: &mut Vec<Action>, mut action: Action) {
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14")]
 pub(crate) fn actions_at(
     system: &ModelSystem<'_>,
     state: &ModelSimState,

@@ -445,6 +445,7 @@ impl<'a> SourcePlan<'a> {
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-262-AC-14")]
     fn timed_state_of_prefix(
         &self,
         prefix: &PlanView<'_>,
@@ -1631,6 +1632,7 @@ impl PlanRules for SourcePlan<'_> {
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-262-AC-14")]
     fn prepare_step(
         &mut self,
         prefix: &PlanView<'_>,

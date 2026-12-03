@@ -421,6 +421,7 @@ pub struct OutcomeHeader<'h> {
 /// # Errors
 /// Returns the original native failure before writing a plan document.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-262-AC-14")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &PlanResult,
@@ -571,6 +572,7 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 }
 
 #[implements("FR-1010-AC-4", "FR-1021-AC-3")]
+#[implements("FR-262-AC-14")]
 fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     Ok(match cause {
         PlanStopCause::NativeFailure(original) => return Err(original.clone()),

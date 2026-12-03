@@ -179,6 +179,7 @@ pub fn replay<R: PlanRules>(
 /// action sequence. Random arguments are evidence from `Actions`, never plan
 /// choices. The recorded final distribution must match this independent run.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14")]
 fn replay_probabilistic<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -426,6 +427,7 @@ pub fn substitute<R: PlanRules>(
 /// Re-derive the selected invocation through the shared ordered native path.
 /// The ordinal is checked against the actual number and order of outcomes,
 /// including the absence rule for a single outcome.
+#[implements("FR-262-AC-14")]
 fn selected_outcome(
     system: &ModelSystem<'_>,
     state: &ModelSimState,

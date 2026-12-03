@@ -1205,6 +1205,7 @@ impl From<RuleStop> for Stop {
 }
 
 /// The `incomplete` cause of a stopped rule evaluation.
+#[implements("FR-262-AC-14")]
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativeConstruction(stop) => {
@@ -1791,6 +1792,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-262-AC-14")]
     fn actions_at(&mut self, state: &ModelSimState) -> Result<Option<Vec<Action>>, Stop> {
         use fsl_eval::simulation::model::{
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
