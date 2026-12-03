@@ -1356,6 +1356,28 @@ fn a_package_route_undefined_terminal_replays_as_the_source_undefined_terminal()
 /// The deadlock-freedom item over `world`, settled and replayed on both
 /// routes, which must agree; the source replay's settlement.
 fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
+    deadlock_parity_with_terminal_variant(world, settles, None)
+}
+
+/// FSpec TC-523's typed ModelTrace oracle: preserve the full counterexample,
+/// replay it against a model whose terminal predicate names value 3, and
+/// replay a truncated prefix that stops while `inc` remains enabled.
+#[trace("FSpec-TC-523", "FR-071-AC-34", "FR-128-AC-19")]
+#[test]
+fn typed_model_subject_replays_deadlock_and_detects_enabled_inc_parity() {
+    let base = counter_with(CONTRACT);
+    let terminal = counter_with(&format!(
+        "{CONTRACT}terminal Done using v on M when {{ self.value = 3 }};\n"
+    ));
+    let result = deadlock_parity_with_terminal_variant(&base, "Refuted", Some(&terminal));
+    assert!(result.contains("Reproduced"), "{result}");
+}
+
+fn deadlock_parity_with_terminal_variant(
+    world: &crate::model_world::World,
+    settles: &str,
+    terminal_variant: Option<&crate::model_world::World>,
+) -> String {
     use filament_exact::Cancel;
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
@@ -1442,6 +1464,70 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
         source_replay.terminals.mismatch(&package_replay.terminals),
         None
     );
+    if let Some(terminal_world) = terminal_variant {
+        assert!(matches!(
+            source_replay.settlement,
+            fsl_replay::ModelTraceSettlement::Reproduced {
+                value: fsl_replay::ModelTraceValue::Truth(false),
+                ..
+            }
+        ));
+
+        let terminal_handoff = terminal_world.handoff();
+        let terminal_bare = terminal_handoff.bare();
+        let terminal_input = PackageModelInput::of(
+            &terminal_bare,
+            terminal_world.binding(&["c"]).packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the terminal variant is admissible");
+        let terminal_item = PackageDeadlockSubject::new(
+            &terminal_input,
+            &terminal_handoff.bytes,
+            terminal_handoff.supply(),
+            terminal_world.binding(&["c"]),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            derived.occurrence(),
+            &form,
+        )
+        .model_item();
+        let terminal_replay = (terminal_item.replay)(&counterexample)
+            .expect("the typed package route replays the same model trace");
+        let violated = fsl_replay::Verdict::from_category(
+            filament_semantic_value::catalog::Category::Violation,
+        );
+        let success =
+            fsl_replay::Verdict::from_category(filament_semantic_value::catalog::Category::Success);
+        assert!(matches!(
+            terminal_replay.settlement,
+            fsl_replay::ModelTraceSettlement::Inconclusive(
+                fsl_replay::DisagreementCause::Verdicts {
+                    proved,
+                    replayed,
+                }
+            ) if proved == violated && replayed == success
+        ));
+
+        let mut enabled_inc = counterexample.clone();
+        enabled_inc
+            .prefix
+            .pop()
+            .expect("the deadlock trace reaches terminal value 3 via inc");
+        for replay in [
+            (source_item().replay)(&enabled_inc).expect("the source prefix replays"),
+            (package_item().replay)(&enabled_inc).expect("the package prefix replays"),
+        ] {
+            assert!(matches!(
+                replay.settlement,
+                fsl_replay::ModelTraceSettlement::Inconclusive(
+                    fsl_replay::DisagreementCause::Verdicts {
+                        proved,
+                        replayed,
+                    }
+                ) if proved == violated && replayed == success
+            ));
+        }
+    }
     format!("{:?}", source_replay.settlement)
 }
 

@@ -23,12 +23,15 @@ use filament_exact::ScalarLimits;
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, ProfileSelection, TracePosition};
 use crate::model_check::state_graph::GraphEvidenceEnvelope;
-use crate::target::{ReplayTarget, ReplayTargetMembers, TargetMember, TargetSelectionRefusal};
+use crate::target::{
+    ModelSubjectTarget, ReplayTarget, ReplayTargetMembers, TargetMember, TargetSelectionRefusal,
+};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::BackendId;
 use fsl_package::ObligationIdentity;
+use ix_trace_rs::implements;
 
 mod value;
 mod value_text;
@@ -454,6 +457,9 @@ pub enum ReplaySource {
     /// State-graph evidence replayed by FR-170. Its claim identity is carried
     /// by the graph envelope, so it has no generic replay target.
     ModelGraph(Box<GraphEvidenceEnvelope>),
+    /// Internal FR-128 temporal replay selected by a typed `ModelSubject`
+    /// target. The counterexample itself remains in its typed witness envelope.
+    ModelTrace,
     /// A protocol analysis counterexample, re-walked against the checked
     /// graph (ADR-036 PA-20). It has no generic replay target.
     ProtocolAnalysis(Box<crate::protocol_analysis::ProtocolAnalysisEvidence>),
@@ -474,6 +480,7 @@ impl ReplaySource {
             Self::Hybrid(counterexample) => counterexample.measured_bytes(),
             Self::ModelGraph(envelope) => envelope.measured_bytes(),
             Self::ProtocolAnalysis(evidence) => evidence.measured_bytes(),
+            Self::ModelTrace => 0,
         }
     }
 }
@@ -487,6 +494,9 @@ pub enum EnvelopeSource {
     Witness(Witness),
     /// Replay derives its input from canonical assignments.
     Input(Vec<CanonicalAssignment>),
+    /// The typed FR-128 model-trace source; its counterexample is the
+    /// envelope's family payload, not an FR-323 source member.
+    ModelTrace,
 }
 
 impl EnvelopeSource {
@@ -494,6 +504,7 @@ impl EnvelopeSource {
         match self {
             Self::Witness(witness) => witness.transcript().len(),
             Self::Input(assignments) => measured_assignments(assignments),
+            Self::ModelTrace => 0,
         }
     }
 }
@@ -525,6 +536,7 @@ impl From<EnvelopeSource> for ReplaySource {
         match source {
             EnvelopeSource::Witness(witness) => Self::Witness(witness),
             EnvelopeSource::Input(assignments) => Self::Input(assignments),
+            EnvelopeSource::ModelTrace => Self::ModelTrace,
         }
     }
 }
@@ -534,6 +546,7 @@ impl fmt::Debug for EnvelopeSource {
         match self {
             Self::Witness(witness) => f.debug_tuple("Witness").field(witness).finish(),
             Self::Input(assignments) => fmt_input_source(assignments, f),
+            Self::ModelTrace => f.write_str("ModelTrace"),
         }
     }
 }
@@ -570,6 +583,7 @@ impl fmt::Debug for ReplaySource {
                 .debug_struct("ProtocolAnalysis")
                 .field("evidence", evidence)
                 .finish(),
+            Self::ModelTrace => f.write_str("ModelTrace"),
         }
     }
 }
@@ -651,10 +665,17 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     pub fn clause_node(&self) -> &NodeKey {
         &self.clause_node
     }
-    /// The replay target (FSpec FR-323): the one function, frame operation
-    /// or state clause this counterexample selects, always typed names.
+    /// The typed replay selector. Model-subject selectors are internal and
+    /// intentionally have no FR-323 wire member.
     pub fn replay_target(&self) -> &ReplayTarget {
         &self.replay_target
+    }
+    /// The typed model selector used by an internal model-derived replay.
+    pub fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
+        match &self.replay_target {
+            ReplayTarget::ModelSubject(target) => Some(target),
+            _ => None,
+        }
     }
     /// The semantic profile selections in effect for the proving run.
     pub fn profile_selections(&self) -> &[ProfileSelection] {
@@ -1057,6 +1078,7 @@ fn measured_encoded_bytes<P: FamilyPayload>(packet: &WitnessPacket<P>) -> usize 
     total += match &packet.source {
         Some(source @ EnvelopeSource::Witness(_)) => source.measured_bytes(),
         Some(source @ EnvelopeSource::Input(_)) => source.measured_bytes(),
+        Some(source @ EnvelopeSource::ModelTrace) => source.measured_bytes(),
         None => 0,
     };
     total += packet
@@ -1092,6 +1114,11 @@ pub enum WitnessRefusal {
         /// The members present.
         members: Vec<TargetMember>,
     },
+    /// A typed model target cannot be combined with an FR-323 target member.
+    #[error(
+        "invalid_runtime_input/invalid-value: a model-subject envelope carries an FR-323 target"
+    )]
+    ModelSubjectHasExternalTarget,
     /// The `backend` member is empty (`invalid_identifier`, ADR-013 O-19).
     #[error("invalid_identifier: the backend identity is empty")]
     EmptyBackendIdentity,
@@ -1128,6 +1155,26 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
         packet: WitnessPacket<P>,
         limits: ReplayLimits,
     ) -> Result<Self, WitnessRefusal> {
+        Self::reconstruct_with_model_target(packet, limits, None)
+    }
+
+    /// Reconstruct a model-derived envelope without inventing an FR-323
+    /// function, frame or state-clause target.
+    #[implements("FR-071-AC-34")]
+    pub fn reconstruct_model_subject(
+        packet: WitnessPacket<P>,
+        limits: ReplayLimits,
+        target: ModelSubjectTarget,
+    ) -> Result<Self, WitnessRefusal> {
+        Self::reconstruct_with_model_target(packet, limits, Some(target))
+    }
+
+    #[implements("FR-070-AC-3", "FR-071-AC-34")]
+    fn reconstruct_with_model_target(
+        packet: WitnessPacket<P>,
+        limits: ReplayLimits,
+        model_subject_target: Option<ModelSubjectTarget>,
+    ) -> Result<Self, WitnessRefusal> {
         BoundExceeded::check(measured_encoded_bytes(&packet), limits)?;
 
         let obligation_identity = packet
@@ -1139,18 +1186,33 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
         let clause_node = packet
             .clause_node
             .ok_or(WitnessRefusal::MissingMember("clause_node"))?;
-        let replay_target = packet
-            .replay_target
-            .select()
-            .map_err(|refusal| match refusal {
-                TargetSelectionRefusal::Missing => WitnessRefusal::MissingMember("replay_target"),
-                TargetSelectionRefusal::Conflicting { members } => {
-                    WitnessRefusal::ConflictingTarget { members }
+        let replay_target = if let Some(target) = model_subject_target {
+            match packet.replay_target.select() {
+                Err(TargetSelectionRefusal::Missing) => ReplayTarget::ModelSubject(target),
+                Err(TargetSelectionRefusal::Conflicting { members }) => {
+                    return Err(WitnessRefusal::ConflictingTarget { members });
                 }
-                TargetSelectionRefusal::OwnerWithoutFunction => {
-                    WitnessRefusal::MissingMember("function")
+                Err(TargetSelectionRefusal::OwnerWithoutFunction) => {
+                    return Err(WitnessRefusal::MissingMember("function"));
                 }
-            })?;
+                Ok(_) => return Err(WitnessRefusal::ModelSubjectHasExternalTarget),
+            }
+        } else {
+            packet
+                .replay_target
+                .select()
+                .map_err(|refusal| match refusal {
+                    TargetSelectionRefusal::Missing => {
+                        WitnessRefusal::MissingMember("replay_target")
+                    }
+                    TargetSelectionRefusal::Conflicting { members } => {
+                        WitnessRefusal::ConflictingTarget { members }
+                    }
+                    TargetSelectionRefusal::OwnerWithoutFunction => {
+                        WitnessRefusal::MissingMember("function")
+                    }
+                })?
+        };
         let profile_selections = packet
             .profile_selections
             .ok_or(WitnessRefusal::MissingMember("profile_selections"))?;
@@ -1173,6 +1235,11 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
         let source = packet
             .source
             .ok_or(WitnessRefusal::MissingMember("source"))?;
+        if matches!(&source, EnvelopeSource::ModelTrace)
+            != matches!(replay_target, ReplayTarget::ModelSubject(_))
+        {
+            return Err(WitnessRefusal::MissingMember("model_subject_source"));
+        }
         let family_payload = packet
             .family_payload
             .ok_or(WitnessRefusal::MissingMember("family_payload"))?;
@@ -1197,12 +1264,41 @@ impl<P: FamilyPayload> WitnessEnvelope<P> {
     /// -> read round trip; #231 uses this in-process shape rather than a
     /// byte-level wire format, since no FR-322/`counterexamples` wire
     /// writer exists yet on `origin/main`).
+    ///
+    /// # Panics
+    ///
+    /// Panics for a typed model-subject envelope; use
+    /// [`Self::to_model_subject_packet`] to retain its internal selector.
+    #[implements("FR-071-AC-34")]
     pub fn to_packet(&self) -> WitnessPacket<P> {
+        if matches!(&self.replay_target, ReplayTarget::ModelSubject(_)) {
+            panic!("typed model-subject envelope requires to_model_subject_packet");
+        };
+        let members = ReplayTargetMembers::try_from(self.replay_target.clone())
+            .expect("external envelope target has an FR-323 member");
+        self.packet_with_target(members)
+    }
+
+    /// Return the in-process packet and selector needed to reconstruct this
+    /// typed model-subject envelope. The selector remains outside the
+    /// FR-323 target-member set.
+    #[implements("FR-071-AC-34")]
+    pub fn to_model_subject_packet(&self) -> Option<(WitnessPacket<P>, ModelSubjectTarget)> {
+        let ReplayTarget::ModelSubject(target) = &self.replay_target else {
+            return None;
+        };
+        Some((
+            self.packet_with_target(ReplayTargetMembers::default()),
+            target.clone(),
+        ))
+    }
+
+    fn packet_with_target(&self, replay_target: ReplayTargetMembers) -> WitnessPacket<P> {
         WitnessPacket {
             obligation_identity: Some(self.obligation_identity.clone()),
             occurrence_key: Some(self.occurrence_key.clone()),
             clause_node: Some(self.clause_node.clone()),
-            replay_target: self.replay_target.clone().into(),
+            replay_target,
             profile_selections: Some(self.profile_selections.clone()),
             run_limits: Some(self.run_limits),
             declared_domains: Some(self.declared_domains.clone()),
@@ -1468,7 +1564,10 @@ mod envelope_tests {
         ];
         for target in targets {
             let mut packet = full_packet(0);
-            packet.replay_target = target.clone().into();
+            packet.replay_target = target
+                .clone()
+                .try_into()
+                .expect("the fixture target is external");
             let envelope =
                 WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default()).unwrap();
             assert_eq!(envelope.replay_target(), &target);

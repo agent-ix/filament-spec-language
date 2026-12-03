@@ -30,10 +30,11 @@ use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_trace_with_temporal_selections, replay_protocol_trace_from_package,
-    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelTraceReplayResult,
-    ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage,
-    ReplayRefusal, ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire,
-    StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
+    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
+    ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
+    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
+    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
+    WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
@@ -771,6 +772,81 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
     };
     let envelope = replay_envelope(&shape, payload, limits, backend)?;
     Ok((wire, envelope))
+}
+
+/// FR-071-AC-34: construct the in-process request and envelope for a
+/// model-derived item, preserving its model-owned obligation identity and
+/// occurrence without creating an FR-323 target or invocation.
+#[implements("FR-071-AC-34", "FR-128-AC-19")]
+pub(super) fn request_and_envelope_model_subject<
+    T: Clone + fsl_eval::simulation::SubjectTransition,
+>(
+    parts: WireParts<'_, '_>,
+    occurrence: &OccurrenceKey,
+    payload: &TemporalCounterexample<T>,
+) -> Result<
+    (
+        ReplayRequestWire,
+        ModelSubjectTarget,
+        WitnessEnvelope<TemporalCounterexample<T>>,
+    ),
+    ReplayRefusal,
+> {
+    let WireParts {
+        package,
+        dependencies,
+        binding,
+        limits,
+        byte_provision,
+        backend,
+        invocation: _,
+    } = parts;
+    let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
+    let target = ModelSubjectTarget::from_occurrence(occurrence)
+        .ok_or_else(|| fault("model-subject-occurrence"))?;
+    let model = fsl_package::ModelIdentity::new(occurrence.node().package().to_owned());
+    let ordinal = u32::try_from(occurrence.origin().ordinal())
+        .map_err(|_| fault("model-subject-obligation-ordinal"))?;
+    let identity = ObligationIdentity::new(occurrence.node().clone(), Some(model), ordinal);
+    let wire = ReplayRequestWire {
+        certificate: None,
+        package,
+        profile_selections: Vec::new(),
+        dependencies,
+        replay_target: RequestTargetWire::default(),
+        source: ReplaySource::ModelTrace,
+        invocation: None,
+        source_invocation: None,
+        obligation_identity: identity.clone(),
+        backend: backend.to_owned(),
+        state_environment: StateEnvironment::new(Vec::new()),
+        accounting_limits: limits.accounting,
+        stage_limits: limits.replay_stage_limits(),
+        supplied_limits: None,
+        object_environment: None,
+        declared_domains: Vec::new(),
+        byte_provision,
+        documents: super::replay_documents(binding)?,
+    };
+    let envelope = WitnessEnvelope::reconstruct_model_subject(
+        WitnessPacket {
+            obligation_identity: Some(identity),
+            occurrence_key: Some(occurrence.clone()),
+            clause_node: Some(occurrence.node().clone()),
+            replay_target: ReplayTargetMembers::default(),
+            profile_selections: Some(Vec::new()),
+            run_limits: Some(limits.accounting),
+            declared_domains: Some(Vec::new()),
+            backend: Some(backend.to_owned()),
+            trace_position: Some(None),
+            source: Some(EnvelopeSource::ModelTrace),
+            family_payload: Some(payload.clone()),
+        },
+        limits.replay,
+        target.clone(),
+    )
+    .map_err(|error| envelope_refusal(error, fault("model-subject-envelope")))?;
+    Ok((wire, target, envelope))
 }
 
 /// The same bounded envelope for byte-request and retained source replay.

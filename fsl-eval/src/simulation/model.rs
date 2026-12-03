@@ -104,6 +104,7 @@ use std::sync::Arc;
 
 use crate::semantic_incomplete::SemanticIncomplete;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     ClockPlaceReference, EffectiveId, Incomplete, Integer, IntegerDecimalBudget, IntegerInterval,
@@ -382,6 +383,75 @@ pub struct PopulationUniverse {
     pub population: DeclarationKey,
     /// The object keys the population may hold.
     pub keys: Vec<String>,
+}
+
+/// Select the model identities a subject reads through its population
+/// universes, with the simulator's fallback to all selections when no
+/// identity or every identity is covered.
+#[implements("FR-124-AC-12")]
+pub fn selected_model_identities(
+    model_selections: &[DomainPackageRef],
+    universes: &[PopulationUniverse],
+) -> Vec<DomainPackageRef> {
+    let covered: BTreeSet<&str> = universes
+        .iter()
+        .map(|universe| universe.population.package.as_str())
+        .collect();
+    let read: Vec<_> = model_selections
+        .iter()
+        .filter(|selection| covered.contains(selection.identity.as_str()))
+        .cloned()
+        .collect();
+    if read.is_empty() || read.len() == model_selections.len() {
+        model_selections.to_vec()
+    } else {
+        read
+    }
+}
+
+#[cfg(test)]
+mod selected_model_identities_tests {
+    use super::{selected_model_identities, PopulationUniverse};
+    use filament_checked::{key::DeclarationKey, model::domain_package::DomainPackageRef};
+    use ix_trace_rs::trace;
+
+    fn selection(identity: &str) -> DomainPackageRef {
+        DomainPackageRef {
+            identity: identity.to_owned(),
+        }
+    }
+
+    fn universe(identity: &str) -> PopulationUniverse {
+        PopulationUniverse {
+            population: DeclarationKey {
+                package: identity.to_owned(),
+                node: format!("ix://{identity}/population"),
+            },
+            keys: Vec::new(),
+        }
+    }
+
+    #[trace("FR-124-AC-12")]
+    #[test]
+    fn selection_falls_back_for_empty_and_all_universes_but_narrows_partial() {
+        let selections = [selection("model-a"), selection("model-b")];
+
+        assert_eq!(
+            selected_model_identities(&selections, &[]),
+            selections,
+            "empty universe selection falls back to all models"
+        );
+        assert_eq!(
+            selected_model_identities(&selections, &[universe("model-a"), universe("model-b")]),
+            selections,
+            "covering every model also falls back to all models"
+        );
+        assert_eq!(
+            selected_model_identities(&selections, &[universe("model-b")]),
+            [selection("model-b")],
+            "a partial universe selects only the model it reads"
+        );
+    }
 }
 
 /// The work one expansion may do (FR-120 "Post-states").
@@ -1914,24 +1984,14 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`Self::new`].
+    #[implements("FR-124-AC-12")]
     pub fn new_over_read_identities(
         request: ModelSimulationRequest<'a>,
     ) -> Result<Self, AdmissionFailure> {
         use fsl_semantics::model::observation::ModelSelections;
 
-        let covered: BTreeSet<&str> = request
-            .universes
-            .iter()
-            .map(|universe| universe.population.package.as_str())
-            .collect();
-        let read: Vec<_> = request
-            .input
-            .model_selections
-            .iter()
-            .filter(|selection| covered.contains(selection.identity.as_str()))
-            .cloned()
-            .collect();
-        if read.is_empty() || read.len() == request.input.model_selections.len() {
+        let read = selected_model_identities(request.input.model_selections, &request.universes);
+        if read.len() == request.input.model_selections.len() {
             return Self::new(request);
         }
         let sources = request.input.source_packages;

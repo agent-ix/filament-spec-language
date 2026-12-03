@@ -200,7 +200,10 @@ pub(super) fn reproduces(
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
             clause_node: Some(node.identity()),
-            replay_target: target.clone().into(),
+            replay_target: target
+                .clone()
+                .try_into()
+                .map_err(|_| "the selected replay target is internal")?,
             profile_selections: Some(Vec::new()),
             run_limits: Some(run_limits),
             declared_domains: Some(Vec::<DeclaredDomain>::new()),

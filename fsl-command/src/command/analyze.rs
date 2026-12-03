@@ -1808,6 +1808,7 @@ pub(super) fn settle_items<'u>(
     reason = "The existing source-settlement arguments plus a scoped visitor retain the original native owners."
 )]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-17")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1856,6 +1857,16 @@ fn with_settled_items<'u, R>(
         &binding,
         &routed.limits,
     );
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     if resolved.iter().any(|resolved| match resolved {
         ResolvedItem::Claim(claim) => {
             fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
@@ -1870,16 +1881,6 @@ fn with_settled_items<'u, R>(
             "a selected function-target replay requires the caller-selected invocation DocumentRef",
         ));
     }
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,

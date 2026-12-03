@@ -1609,9 +1609,14 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     if matches!(request.source(), ReplaySource::ModelGraph(_)) {
         return Err(ReplayRefusal::WrongModelGraphEntry);
     }
+    if matches!(request.source(), ReplaySource::ModelTrace) {
+        return Err(ReplayRefusal::WrongModelGraphEntry);
+    }
     let function = match request.source() {
         ReplaySource::ObservedTemporal(_) => None,
-        ReplaySource::ModelGraph(_) | ReplaySource::ProtocolAnalysis(_) => None,
+        ReplaySource::ModelGraph(_)
+        | ReplaySource::ProtocolAnalysis(_)
+        | ReplaySource::ModelTrace => None,
         ReplaySource::Witness(_) | ReplaySource::Input(_) | ReplaySource::ClaimFree => {
             Some(declared_function_target(&request, ReplayEntry::Replay)?)
         }
@@ -2105,6 +2110,9 @@ fn settle(
         }
         ReplaySource::ProtocolAnalysis(_) => {
             unreachable!("protocol analysis requests dispatch before function replay settlement")
+        }
+        ReplaySource::ModelTrace => {
+            unreachable!("model-trace requests dispatch through the typed model entry")
         }
         ReplaySource::Hybrid(_) => {
             unreachable!("hybrid requests dispatch before function replay settlement")
@@ -3510,6 +3518,7 @@ fn arguments(
                 "protocol-analysis-source-dispatched-by-protocol-replay",
             )));
         }
+        ReplaySource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
         ReplaySource::Hybrid(_) => {
             return Err(ReplayRefusal::Fault(InternalFault::new(
                 "replay",
