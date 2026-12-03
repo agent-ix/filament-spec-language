@@ -310,9 +310,11 @@ pub struct DecidingReading {
     /// The FSpec FR-243 basis of the deciding reading.
     pub basis: fsl_replay::SettlementBasis,
     /// The seen horizon of the deciding reading.
-    pub horizon: u64,
+    pub horizon: crate::monitor_session::MonitorStamp,
     /// The position at which the reading reports its verdict, if it names one.
     pub position: Option<u64>,
+    /// The timed completeness boundary that decided this reading, if any.
+    pub through: Option<fsl_package::number::ExactRational>,
 }
 
 /// How a settled clause settled (FR-643 "Settlement"): the report stays

@@ -197,6 +197,9 @@ fn settlement_value(settlement: &Settlement) -> Value {
     if let (SettleTrigger::Decided, Some(reading)) = (settlement.trigger, &settlement.reading) {
         members.insert("basis".to_owned(), json!(reading.basis.as_str()));
         members.insert("horizon".to_owned(), json!(reading.horizon.to_string()));
+        if let Some(through) = reading.through {
+            members.insert("through".to_owned(), json!(MonitorStamp::Exact(through).to_string()));
+        }
         members.insert(
             "position".to_owned(),
             json!(reading.position.map(|position| position.to_string())),
@@ -344,13 +347,14 @@ fn severity_exit(codes: impl Iterator<Item = u8>) -> u8 {
 enum Record {
     Observation(Box<Observed>),
     Progress(fsl_replay::spine::ProgressAssertion),
+    Through(fsl_package::number::ExactRational),
     Checkpoint(String),
     End,
 }
 
 struct Observed {
     position: Position,
-    stamp: Option<u64>,
+    stamp: Option<MonitorStamp>,
     order_key: Option<TimestampedOrderKey>,
     missing: Vec<TimestampedMissingValuation>,
 }
@@ -361,6 +365,7 @@ enum Position {
 }
 
 /// The record in `line`, or the member and reason it is refused for.
+#[implements("FR-644-AC-6", "FR-643-AC-10")]
 fn read_record(
     line: &[u8],
     snapshots: &BTreeMap<String, Vec<u8>>,
@@ -469,11 +474,14 @@ fn read_record(
         };
         let stamp = match members.get("stamp") {
             None => None,
-            Some(stamp) => Some(
+            Some(stamp) if kind == MonitorTraceKind::Timed => Some(MonitorStamp::timed(
+                stamp.as_str().ok_or_else(|| refuse("stamp", "is a canonical exact rational string"))?
+            ).map_err(|error| refuse("stamp", &error.to_string()))?),
+            Some(stamp) => Some(MonitorStamp::Tick(
                 stamp
                     .as_u64()
                     .ok_or_else(|| refuse("stamp", "is a non-negative integer tick"))?,
-            ),
+            )),
         };
         let order_key = match members.get("order_key") {
             None => None,
@@ -527,11 +535,16 @@ fn read_record(
         }
         return Ok(Record::Checkpoint(path.to_owned()));
     }
-    if members.contains_key("through") {
-        return Err(refuse(
-            "through",
-            "is for the timed kind, which is not built yet",
-        ));
+    if let Some(through) = members.get("through") {
+        if kind != MonitorTraceKind::Timed {
+            return Err(refuse("through", "is only allowed on the timed kind"));
+        }
+        let stamp = MonitorStamp::timed(through.as_str()
+            .ok_or_else(|| refuse("through", "is a canonical exact rational string"))?)
+            .map_err(|error| refuse("through", &error.to_string()))?;
+        if let MonitorStamp::Exact(through) = stamp {
+            return Ok(Record::Through(through));
+        }
     }
     match members.get("end") {
         Some(Value::Bool(true)) => Ok(Record::End),
@@ -668,12 +681,7 @@ fn read_inputs(
         wire::MonitorKindWire::Finite => MonitorTraceKind::Finite,
         wire::MonitorKindWire::Progressed => MonitorTraceKind::Progressed,
         wire::MonitorKindWire::Timestamped => MonitorTraceKind::Timestamped,
-        wire::MonitorKindWire::Timed => {
-            return Err(invalid(
-                "trace.kind",
-                "a timed trace is read but not yet run: the timed clock kind is not built",
-            ));
-        }
+        wire::MonitorKindWire::Timed => MonitorTraceKind::Timed,
     };
     let lower_boundary = request.trace.lower_boundary.map_or(
         ProgressLowerBoundary::AuthoritativeOrigin,
@@ -978,6 +986,7 @@ fn stream(
                 continue;
             }
             Record::Progress(progress) => session.assert_progress(progress, cancel),
+            Record::Through(through) => session.assert_through(through, cancel),
             Record::Observation(item) => {
                 let position = match &item.position {
                     Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
@@ -986,7 +995,7 @@ fn stream(
                 let step = session.step(
                     MonitorObservation {
                         position,
-                        stamp: item.stamp.map(MonitorStamp::Tick),
+                        stamp: item.stamp.clone(),
                         order_key: item.order_key.clone(),
                         missing: &item.missing,
                     },

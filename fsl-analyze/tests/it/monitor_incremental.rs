@@ -27,6 +27,8 @@ use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
 
+mod timed;
+
 const PATH: &str = "monitor-incremental.native";
 const STAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
 const EVENTS: &str = "filament.temporal.event-position.false-extension/v1";
@@ -96,6 +98,7 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
                     },
                     unit: "sample".into(),
                 },
+                "filament.temporal.timed/v1" => ClockConfiguration::Timed { unit: "ms".into() },
                 _ => return None,
             };
             Some(TemporalClockSelection::new(
@@ -1034,8 +1037,9 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
                         trigger: fsl_analyze::monitor::SettleTrigger::Decided,
                         reading: Some(fsl_analyze::monitor::DecidingReading {
                             basis,
-                            horizon: 2,
+                            horizon: MonitorStamp::Tick(2),
                             position: Some(position),
+                            through: None,
                         }),
                     })
                 );

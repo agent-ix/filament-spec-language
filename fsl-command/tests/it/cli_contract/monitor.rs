@@ -13,6 +13,8 @@ use std::io::BufRead;
 
 use super::{monitor, monitor_under, monitor_under_limits, Case, INVALID_UTF8};
 
+mod timed;
+
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile t = \"filament.temporal.infinite-trace/v1\";\n\
     profile v = \"filament.value.complete/v1\";\n\

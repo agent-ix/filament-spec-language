@@ -37,6 +37,7 @@ use fsl_semantics::model::observation::{
     admit_record_sample, document_reference, AdmissionFailure,
 };
 use serde_json::{json, Value as Json};
+use ix_trace_rs::implements;
 
 use crate::monitor::{
     record_of, refused, request_failure, DecidingReading, Failure, MonitorClause, MonitorLimits,
@@ -55,7 +56,7 @@ pub enum MonitorTraceKind {
     Progressed,
     /// A timestamped-event trace with progress.
     Timestamped,
-    /// A timed trace (FR-642); its batch run is not built.
+    /// A pointwise timed trace (FR-642).
     Timed,
 }
 
@@ -77,7 +78,8 @@ impl MonitorTraceKind {
         match self {
             Self::Progressed => ClauseTraceKind::Progressed,
             Self::Timestamped => ClauseTraceKind::Timestamped,
-            Self::Finite | Self::Timed => ClauseTraceKind::Finite,
+            Self::Finite => ClauseTraceKind::Finite,
+            Self::Timed => ClauseTraceKind::Timed,
         }
     }
 }
@@ -114,12 +116,44 @@ pub enum MonitorPosition<'a> {
 }
 
 /// An observation's stamp.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MonitorStamp {
     /// A tick.
     Tick(u64),
     /// An exact rational, for a timed trace.
     Exact(ExactRational),
+}
+
+impl MonitorStamp {
+    /// Read FR-642's canonical non-negative exact stamp.
+    ///
+    /// # Errors
+    /// A noncanonical, unreduced or out-of-domain protocol number.
+    pub fn timed(text: &str) -> Result<Self, fsl_package::number::NumberError> {
+        let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
+        let value = ExactRational::from_decimals(numerator, denominator)?;
+        if value.numerator() < 0 {
+            return Err(fsl_package::number::NumberError::NonCanonicalDecimal {
+                component: fsl_package::number::NumberComponent::Numerator,
+            });
+        }
+        Ok(Self::Exact(value))
+    }
+}
+
+impl std::fmt::Display for MonitorStamp {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tick(tick) => write!(formatter, "{tick}"),
+            Self::Exact(value) if value.denominator() == 1 => write!(formatter, "{}", value.numerator()),
+            Self::Exact(value) => write!(formatter, "{}/{}", value.numerator(), value.denominator()),
+        }
+    }
+}
+
+fn exact_cmp(left: ExactRational, right: ExactRational) -> std::cmp::Ordering {
+    (i128::from(left.numerator()) * i128::from(right.denominator()))
+        .cmp(&(i128::from(right.numerator()) * i128::from(left.denominator())))
 }
 
 /// One observation (FR-643 Inputs).
@@ -239,6 +273,8 @@ pub struct MonitorSession<'a> {
     seen: u64,
     /// The newest accepted stamp.
     newest: Option<u64>,
+    timed_newest: Option<ExactRational>,
+    through: Option<ExactRational>,
     assertion: Option<ProgressAssertion>,
     slots: Vec<Slot<'a>>,
     /// The accepted `step` and `assert_*` calls so far; a refused or cancelled
@@ -307,28 +343,47 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
     };
     DecidingReading {
         basis,
-        horizon,
+        horizon: MonitorStamp::Tick(horizon),
         position,
+        through: None,
     }
 }
 
 fn reading_json(reading: &DecidingReading) -> Json {
-    json!({
+    let horizon = match &reading.horizon {
+        MonitorStamp::Tick(tick) => json!(tick),
+        MonitorStamp::Exact(_) => json!(reading.horizon.to_string()),
+    };
+    let mut value = json!({
         "basis": reading.basis.as_str(),
-        "horizon": reading.horizon,
+        "horizon": horizon,
         "position": reading.position,
-    })
+    });
+    if let Some(through) = reading.through {
+        value["through"] = json!(MonitorStamp::Exact(through).to_string());
+    }
+    value
 }
 
 fn reading_from(value: &Json) -> Result<DecidingReading, Failure> {
     let basis = serde_json::from_value(value["basis"].clone()).map_err(|_| state_mismatch())?;
     Ok(DecidingReading {
         basis,
-        horizon: value["horizon"].as_u64().ok_or_else(state_mismatch)?,
+        horizon: match &value["horizon"] {
+            Json::String(text) => MonitorStamp::timed(text).map_err(|_| state_mismatch())?,
+            value => MonitorStamp::Tick(value.as_u64().ok_or_else(state_mismatch)?),
+        },
         position: match &value["position"] {
             Json::Null => None,
             position => Some(position.as_u64().ok_or_else(state_mismatch)?),
         },
+        through: value.get("through").map(|value| {
+            match MonitorStamp::timed(value.as_str().ok_or_else(state_mismatch)?)
+                .map_err(|_| state_mismatch())? {
+                MonitorStamp::Exact(value) => Ok(value),
+                MonitorStamp::Tick(_) => Err(state_mismatch()),
+            }
+        }).transpose()?,
     })
 }
 
@@ -386,6 +441,7 @@ impl<'a> MonitorSession<'a> {
     /// the others, a kind its profile does not read (FR-645
     /// `trace-kind-mismatch`), a missing binding or selection, or a kind
     /// that cannot run yet.
+    #[implements("FR-643-AC-10")]
     pub fn open(
         package: &'a CheckedPackage,
         request: MonitorOpen<'a>,
@@ -394,9 +450,6 @@ impl<'a> MonitorSession<'a> {
     ) -> Result<Self, Failure> {
         if request.clauses.is_empty() {
             return Err(observation("clauses", "invalid-value"));
-        }
-        if request.kind == MonitorTraceKind::Timed {
-            return Err(observation("kind", "invalid-value"));
         }
         if request.kind.carries_progress() && request.binding.is_none() {
             return Err(observation("binding", "missing-member"));
@@ -435,7 +488,7 @@ impl<'a> MonitorSession<'a> {
         let first = request.clauses[0].name.clone();
         // A `Finite` trace needs no binding or emission (FR-820, FR-283-AC-17):
         // only a progress-carrying kind authenticates, as the batch run does.
-        let authentication = if request.kind.carries_progress() {
+        let authentication = if request.kind.carries_progress() || request.kind == MonitorTraceKind::Timed {
             Some(Arc::new(
                 authenticate_emission(
                     package,
@@ -458,6 +511,8 @@ impl<'a> MonitorSession<'a> {
             authentication,
             seen: 0,
             newest: None,
+            timed_newest: None,
+            through: None,
             assertion: None,
             slots: Vec::new(),
             calls: 0,
@@ -477,6 +532,44 @@ impl<'a> MonitorSession<'a> {
 
     fn node(&self, name: &str) -> Result<&'a TemporalClauseNode, Failure> {
         Self::node_in(self.package, name).ok_or_else(|| state_fault("session-clause-is-declared"))
+    }
+
+    #[implements("FR-643-AC-10")]
+    fn timed_refusal(&self, reason: &'static str, message: String, position: Option<u64>) -> Failure {
+        let mut fields = BTreeMap::from([
+            ("reason", reason.to_owned()),
+            ("profile", TemporalProfile::Timed.identity().to_owned()),
+            ("message", message),
+            ("stage", "admit".to_owned()),
+        ]);
+        if let Some(position) = position {
+            fields.insert("position", position.to_string());
+        }
+        StageFailure::Refused(MonitorRefusal::ClauseRefused {
+            clause: self.request.clauses[0].name.clone(),
+            failure: Box::new(refused(Code::InvalidRuntimeInput, "invalid-value", fields)),
+        })
+    }
+
+    #[implements("FR-643-AC-10")]
+    fn timed_stamp(&self, stamp: Option<&MonitorStamp>) -> Result<Option<ExactRational>, Failure> {
+        if self.request.kind != MonitorTraceKind::Timed {
+            return Ok(None);
+        }
+        let stamp = match stamp {
+            Some(MonitorStamp::Exact(stamp)) if stamp.numerator() >= 0 => *stamp,
+            None => return Err(observation("stamp", "missing-member")),
+            Some(_) => return Err(observation("stamp", "invalid-value")),
+        };
+        let previous = self.through.filter(|through| exact_cmp(stamp, *through).is_le())
+            .or_else(|| self.timed_newest.filter(|last| exact_cmp(stamp, *last).is_lt()));
+        if let Some(previous) = previous {
+            return Err(self.timed_refusal("timed-stamps-decrease", format!(
+                "stamp {} at position {} is below the stamp {} before it",
+                MonitorStamp::Exact(stamp), self.seen, MonitorStamp::Exact(previous)
+            ), Some(self.seen)));
+        }
+        Ok(Some(stamp))
     }
 
     /// FR-645: refuse a clause whose profile does not read the kind, before
@@ -509,6 +602,9 @@ impl<'a> MonitorSession<'a> {
             execution: ProgressClosure::Open,
         };
         match (self.request.kind, self.request.binding.clone()) {
+            (MonitorTraceKind::Timed, binding) => TraceInput::Timed {
+                prefix: Vec::new(), repeat: Vec::new(), period: None, through: None, binding,
+            },
             (MonitorTraceKind::Progressed, Some(binding)) => TraceInput::Progressed {
                 trace: Vec::new(),
                 progress,
@@ -609,6 +705,7 @@ impl<'a> MonitorSession<'a> {
             }
         }
         let stamp = match (&observation_in.stamp, kind) {
+            (Some(MonitorStamp::Exact(_)), MonitorTraceKind::Timed) => self.seen,
             (Some(MonitorStamp::Tick(tick)), MonitorTraceKind::Timestamped) => *tick,
             (None, MonitorTraceKind::Timestamped) => {
                 return Err(observation("stamp", "missing-member"))
@@ -708,43 +805,83 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// A refusal of the observation (order, form, admission) or of a clause.
+    #[implements("FR-643-AC-10", "FR-643-AC-4")]
     pub fn step(
         &mut self,
         observation: MonitorObservation<'_>,
         cancel: &Cancel,
     ) -> Result<MonitorStep, Failure> {
         cancelled(cancel)?;
+        let timed_stamp = self.timed_stamp(observation.stamp.as_ref())?;
         let position = self.admit_observation(&observation)?;
         let stamp = position.stamp;
         let seen = self.seen.saturating_add(1);
-        let (priors, ledger) = self.advance(
+        let previous = self.timed_newest;
+        if timed_stamp.is_some() {
+            self.timed_newest = timed_stamp;
+        }
+        let advanced = self.advance(
             seen,
             self.assertion,
             false,
             Some(&position),
             cancel,
-            |state, cancel| state.advance(position.clone(), cancel),
-        )?;
+            |state, cancel| match timed_stamp {
+                Some(stamp) => state.advance_timed(position.clone(), stamp, cancel),
+                None => state.advance(position.clone(), cancel),
+            },
+        );
+        let (priors, ledger) = match advanced {
+            Ok(advanced) => advanced,
+            Err(failure) => {
+                self.timed_newest = previous;
+                return Err(failure);
+            }
+        };
         self.seen = seen;
         self.newest = Some(self.newest.map_or(stamp, |newest| newest.max(stamp)));
         Ok(self.commit(priors, ledger))
     }
 
-    /// FR-643: take a `Timed` trace's completeness stamp. Only the `Timed` kind
-    /// takes one, and a `Timed` session cannot be opened until FR-642's timed
-    /// batch run exists, so every session refuses it `invalid-request` naming
-    /// `through`.
+    /// Take a timed completeness boundary without adding an observation.
     ///
     /// # Errors
     ///
-    /// The refusal above, or a cancelled call.
+    /// A non-timed kind, a regressing boundary, or a cancelled call.
+    #[implements("FR-643-AC-10", "FR-643-AC-4")]
     pub fn assert_through(
         &mut self,
-        _through: ExactRational,
+        through: ExactRational,
         cancel: &Cancel,
     ) -> Result<MonitorStep, Failure> {
         cancelled(cancel)?;
-        Err(observation("through", "invalid-request"))
+        if self.request.kind != MonitorTraceKind::Timed {
+            return Err(observation("through", "invalid-request"));
+        }
+        if through.numerator() < 0 {
+            return Err(observation("through", "invalid-value"));
+        }
+        if let Some(last) = self.timed_newest.filter(|last| exact_cmp(through, *last).is_lt()) {
+            return Err(self.timed_refusal("timed-through-before-last-stamp", format!(
+                "through {} is below the last stamp {}", MonitorStamp::Exact(through), MonitorStamp::Exact(last)
+            ), None));
+        }
+        if let Some(previous) = self.through.filter(|previous| exact_cmp(through, *previous).is_lt()) {
+            return Err(self.timed_refusal("timed-stamps-decrease", format!(
+                "stamp {} at position {} is below the stamp {} before it",
+                MonitorStamp::Exact(through), self.seen, MonitorStamp::Exact(previous)
+            ), Some(self.seen)));
+        }
+        let previous = self.through;
+        self.through = Some(through);
+        match self.advance(self.seen, None, false, None, cancel,
+            |state, cancel| state.assert_through(through, cancel)) {
+            Ok((priors, ledger)) => Ok(self.commit(priors, ledger)),
+            Err(failure) => {
+                self.through = previous;
+                Err(failure)
+            }
+        }
     }
 
     /// FR-643: take a progress assertion.
@@ -957,7 +1094,15 @@ impl<'a> MonitorSession<'a> {
             };
             let settled = if let Some(decided) = &advanced.decided {
                 slot.decided_state = Some(state.to_bytes().map_err(clause_failure)?);
-                Some((SettleTrigger::Decided, Some(reading_of(decided, horizon))))
+                let mut reading = reading_of(decided, horizon);
+                if self.request.kind == MonitorTraceKind::Timed {
+                    let through = self.through.filter(|_| position.is_none());
+                    if let Some(horizon) = through.or(self.timed_newest) {
+                        reading.horizon = MonitorStamp::Exact(horizon);
+                        reading.through = through;
+                    }
+                }
+                Some((SettleTrigger::Decided, Some(reading)))
             } else if let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_)) =
                 &advanced.report.disposition
             {
@@ -1318,6 +1463,7 @@ impl<'a> MonitorSession<'a> {
     ///
     /// An internal fault when the ledger, the binding or a state cannot be
     /// written; no state is returned that lacks any of them.
+    #[implements("FR-643-AC-4")]
     pub fn checkpoint(&self) -> Result<MonitorState, Failure> {
         let ledger = match &self.ledger {
             Some(ledger) => {
@@ -1357,7 +1503,7 @@ impl<'a> MonitorSession<'a> {
                 }))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
-        let document = json!({
+        let mut document = json!({
             "format": STATE_FORMAT,
             "package": self.package_identity()?,
             "selections": self.selections(),
@@ -1371,6 +1517,9 @@ impl<'a> MonitorSession<'a> {
             "ledger": ledger,
             "clauses": clauses,
         });
+        if self.request.kind == MonitorTraceKind::Timed {
+            document["timed"] = json!({"newest": self.timed_newest, "through": self.through});
+        }
         serde_json::to_vec(&document)
             .map(MonitorState)
             .map_err(|_| state_fault("state-serializes"))
@@ -1384,6 +1533,7 @@ impl<'a> MonitorSession<'a> {
     /// `filament.monitor-state/1`, or whose package, clause selections, kind
     /// or binding differ from `package` and `request`.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-643-AC-4")]
     pub fn resume(
         package: &'a CheckedPackage,
         state: &MonitorState,
@@ -1408,8 +1558,10 @@ impl<'a> MonitorSession<'a> {
             "ledger",
             "clauses",
         ];
-        if object.len() != MEMBERS.len()
+        let timed = session.request.kind == MonitorTraceKind::Timed;
+        if object.len() != MEMBERS.len() + usize::from(timed)
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
+            || timed != object.contains_key("timed")
             || object["format"] != STATE_FORMAT
         {
             return Err(state_mismatch());
@@ -1423,6 +1575,20 @@ impl<'a> MonitorSession<'a> {
             return Err(state_mismatch());
         }
         session.seen = object["seen"].as_u64().ok_or_else(state_mismatch)?;
+        if timed {
+            let timing = object["timed"].as_object().ok_or_else(state_mismatch)?;
+            if timing.len() != 2 || !timing.contains_key("newest") || !timing.contains_key("through") {
+                return Err(state_mismatch());
+            }
+            session.timed_newest = serde_json::from_value(timing["newest"].clone()).map_err(|_| state_mismatch())?;
+            session.through = serde_json::from_value(timing["through"].clone()).map_err(|_| state_mismatch())?;
+            if (session.seen == 0) != session.timed_newest.is_none()
+                || session.timed_newest.is_some_and(|stamp| stamp.numerator() < 0)
+                || session.through.is_some_and(|through| through.numerator() < 0
+                    || session.timed_newest.is_some_and(|stamp| exact_cmp(through, stamp).is_lt())) {
+                return Err(state_mismatch());
+            }
+        }
         session.newest = match &object["newest"] {
             Json::Null => None,
             newest => Some(newest.as_u64().ok_or_else(state_mismatch)?),
