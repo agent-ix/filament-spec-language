@@ -1709,8 +1709,11 @@ impl<'a> MonitorSession<'a> {
                 None => {
                     let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
                     let state = restore(bytes)?;
-                    if timed && (state.cited() != session.seen
-                        || state.timed_bounds() != Some((session.timed_newest, session.through))) {
+                    if timed
+                        && (state.cited() != session.seen
+                            || state.timed_bounds()
+                                != Some((session.timed_newest, session.through)))
+                    {
                         return Err(state_mismatch());
                     }
                     slot.record = record_of(
@@ -1774,8 +1777,17 @@ impl<'a> MonitorSession<'a> {
                         if decided.cited() > session.seen
                             || reading.horizon != MonitorStamp::Exact(horizon)
                             || reading.through.is_some_and(|value| through != Some(value))
-                            || last.is_some_and(|last| session.timed_newest.is_none_or(|newest| exact_cmp(last, newest).is_gt()))
-                            || through.is_some_and(|through| session.through.is_none_or(|latest| exact_cmp(through, latest).is_gt())) {
+                            || last.is_some_and(|last| {
+                                session
+                                    .timed_newest
+                                    .is_none_or(|newest| exact_cmp(last, newest).is_gt())
+                            })
+                            || through.is_some_and(|through| {
+                                session
+                                    .through
+                                    .is_none_or(|latest| exact_cmp(through, latest).is_gt())
+                            })
+                        {
                             return Err(state_mismatch());
                         }
                     }

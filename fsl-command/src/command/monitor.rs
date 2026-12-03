@@ -477,7 +477,9 @@ fn read_record(
             _ => return Err(refuse("observation", "is a key, a snapshot or a sample")),
         };
         let stamp = match members.get("stamp") {
-            None if kind == MonitorTraceKind::Timed => return Err(refuse("stamp", "is required on a timed observation")),
+            None if kind == MonitorTraceKind::Timed => {
+                return Err(refuse("stamp", "is required on a timed observation"))
+            }
             None => None,
             Some(stamp) if kind == MonitorTraceKind::Timed => Some(
                 MonitorStamp::timed(

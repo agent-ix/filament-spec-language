@@ -335,7 +335,8 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
         },
         {
             let mut v = original.clone();
-            v["timed"]["newest"] = serde_json::json!({"kind": "rational", "numerator": "2", "denominator": "2"});
+            v["timed"]["newest"] =
+                serde_json::json!({"kind": "rational", "numerator": "2", "denominator": "2"});
             v
         },
     ] {
