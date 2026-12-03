@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned retained values, conversions, comparison and composite operations.
 
+use filament_eval::FamilyResult;
 use ix_trace_rs::implements;
 
 use super::collections::{charge_element, retain_scalar};
@@ -531,7 +532,7 @@ impl Values<'_, '_> {
                     return Err(invariant("flatten-collection-result-expected"));
                 }
                 let outer = self.pop_collection()?;
-                collections::flatten(node.value_type(), &outer, self.meter).map_err(lift)?
+                collections::flatten(node.value_type(), &outer, self.meter).map_err(Halt::from)?
             }
             NodeKind::Size(_) => {
                 let operand = self.pop()?;
@@ -625,9 +626,7 @@ impl Values<'_, '_> {
     }
 
     fn record(&mut self, node: CheckedNode<'_>, loss: ValueLoss) -> Result<(), Halt> {
-        let location = node
-            .location()
-            .ok_or_else(|| invariant("value-loss-site-is-located"))?;
+        let location = node.location();
         self.losses.push(LocatedLoss {
             location: location.clone(),
             loss,

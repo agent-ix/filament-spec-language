@@ -456,9 +456,7 @@ impl Scalar<'_, '_> {
     }
 
     fn record(&mut self, node: CheckedNode<'_>, loss: ValueLoss) -> Result<(), Halt> {
-        let location = node
-            .location()
-            .ok_or_else(|| invariant("value-loss-site-is-located"))?;
+        let location = node.location();
         self.losses.push(LocatedLoss {
             location: location.clone(),
             loss,

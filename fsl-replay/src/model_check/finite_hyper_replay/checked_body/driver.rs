@@ -168,7 +168,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                     Halt::Fault(fault) => return Err(fault),
                     Halt::Family(result) => (
                         FamilyOutcome::FamilyEvaluated(result),
-                        site.location().cloned(),
+                        Some(site.location().clone()),
                     ),
                     Halt::Stop(Stop::Refused(filament_exact::Refusal::CheckedInvariant {
                         cause,
@@ -181,7 +181,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                     }
                     Halt::Stop(stop) => (
                         FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
-                        site.location().cloned(),
+                        Some(site.location().clone()),
                     ),
                     Halt::Located {
                         stop: Stop::Refused(filament_exact::Refusal::CheckedInvariant { cause }),
@@ -197,8 +197,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                         let location = self
                             .imported
                             .first()
-                            .and_then(|call| call.location())
-                            .cloned()
+                            .map(|call| call.location().clone())
                             .or(location);
                         (
                             FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
@@ -726,7 +725,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                 return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                     fsl_eval::value::OnlyNotOneCause {
                         population: only_source_name(node.at(*source))?.to_owned(),
-                        location: node.location().cloned(),
+                        location: Some(node.location().clone()),
                         enclosing_row: None,
                     },
                 ))));
@@ -829,9 +828,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         Ok(())
     }
     fn record(&mut self, node: CheckedNode<'a>, loss: ValueLoss) -> Result<(), Halt> {
-        let location = node
-            .location()
-            .ok_or_else(|| fault("value-loss-site-is-located"))?;
+        let location = node.location();
         self.losses.push(LocatedLoss {
             location: location.clone(),
             loss,
@@ -938,7 +935,7 @@ impl<'a, 'run> Driver<'a, 'run> {
             let (value, loss) = stepped.map_err(|halt| match halt {
                 CollectionHalt::SumSeedOutOfDomain => Halt::Located {
                     stop: Stop::Undefined(Undefined::SumOutOfDomain),
-                    location: body.location().cloned(),
+                    location: Some(body.location().clone()),
                 },
                 other => other.into(),
             })?;
@@ -951,7 +948,7 @@ impl<'a, 'run> Driver<'a, 'run> {
             if !sum_admits(value_type, &summand) {
                 return Err(Halt::Located {
                     stop: Stop::Undefined(Undefined::SumOutOfDomain),
-                    location: body.location().cloned(),
+                    location: Some(body.location().clone()),
                 });
             }
             return Ok(summand);
