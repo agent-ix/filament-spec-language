@@ -166,7 +166,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     },
                     obligation: obligation.clone(),
                     limits: ZoneCheckLimits::default(),
-                    reductions: &ObligationReductions::default(),
+                    reductions: &fsl_route::reductions::Reductions::default(),
                 },
                 &cancel,
             )
