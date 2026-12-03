@@ -1846,6 +1846,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Retain the operation canonical identity allowance during reconstruction.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn reconstruction_with_identity(
         &self,
         state: &ProtocolState<M>,
@@ -1874,6 +1875,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Retain the operation canonical identity allowance during reconstruction.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn restore_reconstruction_with_identity(
         &self,
         reconstruction: &ProtocolStateReconstruction<M::Component>,

@@ -116,6 +116,7 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
         self.reconstruction_with_identity(state, IdentityLimits::default())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reconstruction_with_identity(
         &self,
         state: &ModelSimState,
@@ -135,6 +136,7 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
         self.restore_with_identity(reconstruction, IdentityLimits::default())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn restore_with_identity(
         &self,
         reconstruction: &Self::Reconstruction,
@@ -183,6 +185,7 @@ where
         self.restore_reconstruction(reconstruction)
             .map_err(StateRebuildError::Restore)
     }
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reconstruction_with_identity(
         &self,
         state: &Self::State,
@@ -191,6 +194,7 @@ where
         ProtocolSystem::reconstruction_with_identity(self, state, identity)
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn restore_with_identity(
         &self,
         reconstruction: &Self::Reconstruction,
@@ -419,6 +423,7 @@ pub enum StateRebuildError {
     MissingTransition,
 }
 
+#[implements("FR-259-AC-7")]
 pub(super) fn model_restore_error(
     error: fsl_eval::simulation::model::ModelRestoreError,
 ) -> StateRebuildError {

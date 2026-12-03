@@ -646,6 +646,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
     /// Heap storage owned by a successor state beyond its canonical key.
+    #[implements("FR-259-AC-7")]
     fn successor_state_retained_bytes(
         &self,
         state: &Self::State,
@@ -658,6 +659,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error>;
 
+    #[implements("FR-259-AC-7")]
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
@@ -686,6 +688,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     /// The heap storage an expansion would retain in the product's exact
     /// model-state cache, including provider-owned payload measurements.
     #[implements("FR-255-AC-42")]
+    #[implements("FR-259-AC-7")]
     fn expansion_retained_bytes(
         &self,
         expansion: &Bounded<Tr<Self>, Self::State>,
@@ -778,6 +781,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
 
     #[implements("FR-255-AC-42")]
+    #[implements("FR-259-AC-7")]
     fn successor_state_retained_bytes(
         &self,
         state: &Self::State,
@@ -800,6 +804,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     }
 
     #[implements("FR-126-AC-32", "FR-101-AC-21")]
+    #[implements("FR-259-AC-7")]
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
@@ -857,6 +862,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     }
 
     #[implements("FR-255-AC-42")]
+    #[implements("FR-259-AC-7")]
     fn expansion_retained_bytes(
         &self,
         (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
@@ -956,6 +962,7 @@ where
     type Reconstruction = Self::State;
 
     #[implements("FR-255-AC-42")]
+    #[implements("FR-259-AC-7")]
     fn successor_state_retained_bytes(
         &self,
         state: &Self::State,
@@ -981,6 +988,7 @@ where
         Ok(state.clone())
     }
 
+    #[implements("FR-259-AC-7")]
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
@@ -1024,6 +1032,7 @@ where
     }
 
     #[implements("FR-255-AC-42")]
+    #[implements("FR-259-AC-7")]
     fn expansion_retained_bytes(
         &self,
         (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
@@ -2004,6 +2013,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// Expand in the model-only finding pass without retaining opaque states.
     #[implements("FR-126-AC-3")]
+    #[implements("FR-259-AC-7")]
     fn expand_model_only(
         &self,
         state: &S::State,
@@ -2121,6 +2131,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         state.model_key.clone()
     }
 
+    #[implements("FR-259-AC-7")]
     fn state_key_of(&self, state: &S::State) -> Result<StateKey, ExpansionStop> {
         self.system
             .encoded_state_key(state, self.identity)

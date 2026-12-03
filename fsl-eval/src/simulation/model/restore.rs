@@ -63,6 +63,7 @@ pub enum ModelRestoreError {
     #[error("model restoration scalar admission stopped: {0:?}")]
     Accounting(Box<filament_exact::Incomplete>),
 }
+#[implements("FR-259-AC-7")]
 fn read_error(error: quire_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),

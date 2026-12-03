@@ -1079,6 +1079,7 @@ impl<S: SubjectSystem> Check<'_, S> {
             .map_err(|_| fault("the-partitioned-product-holds-a-state"))
     }
 
+    #[implements("FR-259-AC-7")]
     fn run(&mut self, instances: &mut [Instance]) -> Step<()> {
         self.poll()?;
         let mut initial = Vec::new();
@@ -2136,6 +2137,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The successors of an expansion in FR-101's canonical order, each
     /// with its state key.
+    #[implements("FR-259-AC-7")]
     fn ordered(&self, successors: Vec<(S::TransitionId, S::State)>) -> Step<Vec<Keyed<S>>> {
         let mut keyed = Vec::with_capacity(successors.len());
         for (transition, state) in successors {

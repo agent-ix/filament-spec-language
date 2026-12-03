@@ -3304,6 +3304,7 @@ where
     /// first-parent path. The cached copy is used only while the node is on
     /// the BFS frontier.
     #[implements("FR-126-AC-27", "FR-126-AC-33")]
+    #[implements("FR-259-AC-7")]
     fn state_at(&self, index: usize) -> Step<S::State> {
         let Some(node) = self.nodes.get(index) else {
             return Err(fault("a-parent-path-names-a-node").into());
@@ -4880,6 +4881,7 @@ where
     /// bytes"): the fixed overhead of an EN-1 state, then the buffers the
     /// stored node and its coalescing entry own.
     #[implements("FR-255-AC-40")]
+    #[implements("FR-259-AC-7")]
     fn retain(
         &self,
         (_, monitor, _, canonical_key): &ProductKey,
