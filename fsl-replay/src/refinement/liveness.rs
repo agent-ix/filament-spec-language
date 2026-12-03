@@ -16,6 +16,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, EdgeLabel, FairnessError, Identity, Vertex};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
+use ix_trace_rs::implements;
 
 use crate::certificate::scc::{has_fair_cycle, ProductGraph};
 use crate::refinement::failure::Taken;
@@ -156,6 +157,15 @@ pub fn candidate_lasso_has_fair_run_with_recurring_edge(
     candidate_lasso_has_fair_run_inner(positions, steps, Some(recurring), constraints, cancel)
 }
 
+#[implements(
+    "FR-899-AC-2",
+    "FR-899-AC-6",
+    "FR-899-AC-7",
+    "FR-899-AC-8",
+    "FR-899-AC-9",
+    "FSpec-FR-740-AC-5",
+    "FR-145-AC-9"
+)]
 fn candidate_lasso_has_fair_run_inner(
     positions: &[Vec<CandidateFairState>],
     steps: &[Vec<CandidateFairStep>],

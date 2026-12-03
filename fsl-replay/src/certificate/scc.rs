@@ -96,6 +96,7 @@ pub(crate) fn component_assignment<E>(
     component_assignment_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
 }
 
+#[implements("FR-921-AC-23")]
 fn component_assignment_entered<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],
@@ -178,6 +179,7 @@ pub(crate) fn ordered_components<E>(
     ordered_components_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
 }
 
+#[implements("FR-245-AC-5", "FR-249-AC-1")]
 fn ordered_components_entered<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],
@@ -753,6 +755,14 @@ impl<K: Clone + Ord> ProductGraph<K> {
 /// Whether the selected subgraph contains a fair accepting cycle. Every
 /// refinement is completed even after a fair component is found, so a later
 /// cancellation still denies the query rather than admitting partial evidence.
+#[implements(
+    "FR-130-AC-1",
+    "FR-130-AC-2",
+    "FR-130-AC-3",
+    "FR-130-AC-5",
+    "FR-130-AC-6",
+    "FR-228-AC-3"
+)]
 pub(crate) fn has_fair_cycle<K: Clone + Ord>(
     graph: &ProductGraph<K>,
     within: &BTreeSet<Vertex>,

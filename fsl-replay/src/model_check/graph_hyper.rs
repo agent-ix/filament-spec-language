@@ -500,6 +500,7 @@ struct ProductNode {
 
 #[implements("FR-181-AC-13")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-128-AC-19")]
 fn replay_product_trap(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
@@ -758,6 +759,7 @@ fn state_has_open_finding(findings: &[HyperFinding]) -> bool {
         .any(|finding| !matches!(finding, HyperFinding::Enabled { .. }))
 }
 
+#[implements("FR-181-AC-13")]
 fn fairness_graph(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
@@ -852,6 +854,7 @@ fn fairness_graph(
     Ok((graph, constraints, vertices))
 }
 
+#[implements("FR-131-AC-1", "FR-131-AC-2")]
 fn fairness_constraints(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,

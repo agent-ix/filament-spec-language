@@ -939,6 +939,7 @@ pub fn replay_free_delay_refinement_trace(
     "FR-145-AC-6",
     "FR-145-AC-8"
 )]
+#[implements("FR-145-AC-9")]
 fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1359,6 +1360,7 @@ fn replay_abstract_timed_failure(
     "FR-145-AC-6",
     "FR-145-AC-8"
 )]
+#[implements("FR-145-AC-9")]
 fn settle_positions(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1745,6 +1747,7 @@ struct Walk<'p> {
 /// The settlement of a lasso whose prefix and loop `check_step` has run along:
 /// `found` is what the checks found, `walk` what they recomputed.
 #[implements("FR-145-AC-2")]
+#[implements("FR-145-AC-9")]
 fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
