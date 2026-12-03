@@ -1672,7 +1672,7 @@ impl<'a> ClauseState<'a> {
     /// window never reads a position the state dropped. A clause whose run
     /// stopped on a condition keeps its samples: each report reads the stop
     /// again.
-    #[implements("FR-820-AC-2")]
+    #[implements("FR-820-AC-2", "FR-194-AC-3")]
     fn drop_unread_window_samples(&mut self, assertion: Option<ProgressAssertion>) {
         use filament_exact::{Integer, Rational};
         if self.position_windows() {
@@ -1789,7 +1789,7 @@ impl<'a> ClauseState<'a> {
 
     /// Freeze the letters of position windows after a successful evaluation.
     /// Later positions cannot change these atoms, even when the input is open.
-    #[implements("FR-194-AC-2", "FR-820-AC-2")]
+    #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-2")]
     fn summarize_position_windows(&mut self) {
         if !matches!(self.report.disposition, ClauseDisposition::Temporal(_))
             || self.report.refused_at.is_some()

@@ -1423,6 +1423,7 @@ pub struct PackageTemporalRequest<'a> {
 /// A progressed or timestamped trace without `authentication` is read
 /// unauthenticated: its binding is not checked and its report carries no
 /// authenticated selection.
+#[implements("FR-194-AC-3")]
 pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
     run_package_temporal_bounded(
         request,
