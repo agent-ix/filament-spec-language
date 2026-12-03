@@ -673,7 +673,11 @@ impl SemanticReadIndex {
     #[implements("NFR-141-AC-5")]
     fn from_bundle(bundle: &Json) -> Option<Self> {
         let document = agent_ix_semantic_ir::rules::Document::read(bundle)?;
-        let package_identity = bundle.get("package")?.get("identity")?.as_str()?;
+        let package_identity = bundle
+            .get("ir")?
+            .get("package")?
+            .get("identity")?
+            .as_str()?;
         let mut index = Self::default();
         for definition in document.types {
             let Some(identity) = definition.get("identity").and_then(Json::as_str) else {
@@ -4582,7 +4586,7 @@ pub(super) fn read_persistence_interface(
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
         let clause_ctx = NodeCtx::new(clause, format!("{}.clauses[{position}]", ctx.at));
-        if clause_ctx.str_field("language")? == "quire" {
+        if clause_ctx.str_field("language")? == "filament" {
             return Err(unsupported_at(
                 clause,
                 &clause_ctx.at,
@@ -5411,7 +5415,7 @@ pub(super) fn read_namespace(
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
         let member = NodeCtx::new(clause, format!("{}.clauses[{position}]", ctx.at));
-        if member.str_field("language")? == "quire" {
+        if member.str_field("language")? == "filament" {
             return Err(unsupported_at(
                 clause,
                 &member.at,

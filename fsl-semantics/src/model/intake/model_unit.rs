@@ -3290,7 +3290,7 @@ fn read_clause_declaration(
         index += 1;
     }
     let mut clause = json!({
-        "language": "quire",
+        "language": "filament",
         "text": text,
         "origin": source_origin(parsed, Span { start, end }),
         "sourceSpan": source_span(parsed, Span { start, end }),
