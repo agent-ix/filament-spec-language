@@ -780,6 +780,7 @@ pub(super) struct AnalyzeRequest {
 /// generation-specific item members are closed here.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "serde reads this request-shape probe; generate retains the admitted document")]
 pub(super) struct GenerateRequestWire {
     #[serde(default)]
     pub program: Option<serde_json::Value>,
@@ -820,6 +821,7 @@ pub(super) struct GenerateRequestWire {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "serde reads these fields only for the request-shape probe")]
 pub(super) struct GenerateItemWire {
     pub claim: String,
     pub kind: String,

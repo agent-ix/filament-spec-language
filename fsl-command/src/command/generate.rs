@@ -27,7 +27,6 @@ const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
 static NEXT_OUTPUT_STAGE: AtomicU64 = AtomicU64::new(0);
 
-pub use fsl_analyze::analyze::{BackendTool as GenerateTool};
 pub use fsl_analyze::analyze::document::RegistryEntry as GenerateRegistryEntry;
 pub use fsl_replay::outcome::{
     GenerateArtifactData as GenerateArtifact, GenerateItemResult, GenerateSourceMapEntry,
@@ -3164,7 +3163,7 @@ mod tests {
                     .collect(),
                 vec![GenerateRegistryEntry {
                     backend: fsl_foundation::BackendId::new("en-1"),
-                    tool: GenerateTool::new("test-driver", "1").expect("tool metadata is valid"),
+                    tool: fsl_analyze::analyze::BackendTool::new("test-driver", "1").expect("tool metadata is valid"),
                 }],
             ))
         }
@@ -3396,6 +3395,8 @@ mod tests {
             &cancel,
         )
         .expect("artifacts publish after strict outcome readback");
+        assert_eq!(result.outcome.registry().unwrap()[0]["tool"], json!({"name":"test-driver", "version":"1"}));
+        GenerateRegistryEntry::read(&result.outcome.registry().unwrap()[0]).expect("the registry owner's strict reader accepts its writer");
         assert_eq!(result.exit_code, 0);
         assert_eq!(executor.calls, 2);
         assert_eq!(result.outcome.items().len(), 2);
@@ -3776,6 +3777,65 @@ mod tests {
         assert!(shared["request"]["refinement_internals"].is_array());
         let duplicate = PACKAGE_REQUEST.replace("\"models\":[]", "\"refinement_internals\":{\"x\":1,\"x\":2}");
         assert!(GenerateRequest::read(duplicate.as_bytes()).is_err());
+    }
+
+    struct InspectingExecutor(FakeExecutor<'static>);
+    impl GenerateExecutor for InspectingExecutor {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
+            -> GeneratePreparation<Self::Prepared> {
+            let GenerateAdmittedInputs::Package(package) = inputs else {panic!("strict package fixture")};
+            let kind = fsl_semantics::check::Capability::TemporalSatisfaction;
+            let row = package.requirement_rows().row_index_for_claim("Unused", kind).unwrap();
+            let original = package.requirement_rows().claim_context("Unused").unwrap();
+            let subject = package.subject().clone();
+            for index in [7, 3] {
+                let (requirements, evidence, parts) = package.route_context(row, index, &subject, 1048576).unwrap();
+                assert_eq!(requirements.kind(), kind);
+                assert_eq!(evidence, None);
+                assert_eq!(parts.index, fsl_foundation::RequestIndex::new(index));
+                assert_eq!(parts.kind, kind);
+                assert_eq!(&parts.occurrence, original.occurrence());
+                assert!(parts.model_subject);
+                assert!(parts.path_condition.is_empty());
+            }
+            self.0.prepare(inputs, items, cancel)
+        }
+        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem,
+            backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
+            self.0.generate_item(prepared, index, item, backend, claim)
+        }
+    }
+
+    #[test]
+    #[trace("FR-280-AC-12")]
+    fn admitted_package_route_projection_retains_checked_occurrences_and_caller_indices() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let mut executor = InspectingExecutor(FakeExecutor {cancel_in_callback:None, calls:0});
+        let result = generate_from_path(&request, None, &mut executor,
+            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(executor.0.calls, 2);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-10", "FSpec-FR-834-AC-13")]
+    fn exact_output_byte_budget_commits_and_one_byte_less_retains_only_completed_items() {
+        let directory = tempfile::tempdir().unwrap();
+        let stopped_output = directory.path().join("stopped");
+        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
+        let complete = run_fake(&mut executor, GenerateLimits {work_units:2, output_bytes:30}, None, &Cancel::new()).unwrap();
+        assert_eq!(complete.exit_code, 0);
+        let stopped = run_fake(&mut executor, GenerateLimits {work_units:2, output_bytes:29}, Some(&stopped_output), &Cancel::new()).unwrap();
+        assert_eq!(stopped.exit_code, 22);
+        assert_eq!(stopped.outcome.items()[0]["artifacts"], complete.outcome.items()[0]["artifacts"]);
+        assert!(stopped.outcome.items()[1]["artifacts"].as_array().unwrap().is_empty());
+        let details = &stopped.outcome.items()[1]["diagnostics"][0]["details"];
+        assert_eq!(details["bound"], 29);
+        assert_eq!(details["value"], 30);
+        assert_eq!(details["setting"], "generate.output_bytes");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
 }

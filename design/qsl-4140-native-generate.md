@@ -85,7 +85,10 @@ output destination is an explicit argument from the CLI, resolved against the
 request file's parent; `request.output` is not a `native-generate/1` member.
 Artifact records carry the
 FR-331 kind, identity, exact bytes and source-map entries; FSL supplies the
-`request_index` and writes the `filament-outcome/1` wire shape. The driver
+`request_index` and writes the `filament-outcome/1` wire shape. The registry uses the existing analyzer `RegistryEntry` and `BackendTool`
+types: their owner writes the registry wire records at the existing outcome
+boundary. Artifact bytes and source-map records have one replay-owned payload
+type reused by the callback. The driver
 returns artifacts only to the callback; it does not write the outcome document
 or target directory itself. Any byte-slice entry point requires an explicit
 base directory and uses the same path resolution and admission path.
@@ -116,8 +119,8 @@ strict internal-failure outcome, exit 30 and an `output-failure` diagnostic.
 It removes staging on refusal, incomplete, cancellation or write failure; a
 partial target directory is never exposed. The CLI only passes `--output` as
 the explicit output path argument and prints the outcome. Per STD-767 / FSpec
-FR-520, request limits are `request.limits.generate.work_units` and
-`request.limits.generate.output_bytes`; each is a positive JSON safe integer
+FR-520, request limits are `request.limits["generate.work_units"]` and
+`request.limits["generate.output_bytes"]`; each is a positive JSON safe integer
 in `1..=9007199254740991`, and an absent value uses the FR-255 default
 `16777216`. Unknown, malformed or nested entries refuse before source/package
 admission. A setting supplied both in the request and through CLI `--limit`
@@ -130,4 +133,4 @@ FSL adapter as the reusable lifecycle boundary. Its new AC-12 checks the
 FSL-owned trait/type boundary, ordered pre-dispatch selection, one charged
 unit per item-target call, pre/post cancellation polling, exact output-byte
 accounting before publication, no artifacts for the stopped item, and the
-absence of a Codegen/driver dependency in the FSL crate graph.
+absence of a production Codegen/driver dependency introduced by this lifecycle.
