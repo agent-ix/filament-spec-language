@@ -44,6 +44,7 @@ impl<'a> AnalyzeSelection<'a> {
     }
 
     /// Selected providers paired with their original request indices, in item order.
+    #[implements("FR-620-AC-19")]
     pub fn indexed_providers(&self) -> impl Iterator<Item = (RequestIndex, &BackendDescriptor)> {
         self.selected.iter().filter_map(|(index, id)| {
             self.registry
