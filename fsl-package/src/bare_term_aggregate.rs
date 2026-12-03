@@ -27,7 +27,10 @@ fn member<'a, W: FormWork>(
     };
     for member in members {
         work.visit()?;
-        if let CheckedTerm::Binding { name: found, value } = member {
+        if let CheckedTerm::Binding {
+            name: found, value, ..
+        } = member
+        {
             if found.as_ref() == name {
                 return Ok(value);
             }
@@ -44,7 +47,20 @@ fn literal<'a, W: FormWork>(
     let CheckedTerm::Literal { value, .. } = term else {
         return Err(malformed().into());
     };
-    work.text(value)?;
+    match value.node().node() {
+        quire_canonical::Node::String(text) => work.text(text)?,
+        quire_canonical::Node::Object(fields) => {
+            for (name, value) in fields {
+                work.visit()?;
+                work.text(name)?;
+                let quire_canonical::Node::String(text) = value.node() else {
+                    return Err(malformed().into());
+                };
+                work.text(text)?;
+            }
+        }
+        _ => return Err(malformed().into()),
+    }
     term.literal_read()
         .map(|read| read.value)
         .ok_or_else(|| malformed().into())
@@ -106,7 +122,7 @@ fn read<W: FormWork>(
     let lower = integer(member(term, "lower", work)?, work)?;
     let upper = integer(member(term, "upper", work)?, work)?;
     let min_count = integer(member(term, "min_count", work)?, work)?;
-    use fsl_forms::AggregateComparison as Comparison;
+    use fsl_semantics::check::AggregateComparison as Comparison;
     let comparison = match text(member(term, "comparison", work)?, work)? {
         "<" => Comparison::Less,
         "<=" => Comparison::LessEqual,
