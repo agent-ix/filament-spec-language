@@ -731,6 +731,7 @@ fn admit_value_keys(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     plan: &Plan<'_>,
+    graph: &Graph,
     document: &MeasureProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -741,6 +742,9 @@ fn admit_value_keys(
     let binding = binding.as_ref().map(|binding| &binding.reference);
     for row in &document.values {
         poll(cancel)?;
+        if graph.states.contains_key(&row.state) {
+            continue;
+        }
         restore_named(
             system, plan, binding, &row.state, limits, cancel, meter, storage,
         )?;
@@ -2352,6 +2356,7 @@ pub(super) fn check(
                 system,
                 claim,
                 &part_plan,
+                graph,
                 part,
                 limits,
                 cancel,
@@ -2506,6 +2511,7 @@ pub(super) fn check(
         system,
         claim,
         &plan,
+        &graph,
         &document,
         limits,
         cancel,
