@@ -313,6 +313,7 @@ enum Ended {
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
+    Encoding(crate::simulation::EncodingRefusal),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
@@ -517,6 +518,7 @@ impl ClauseStream {
                     Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(cause),
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
+                    Stop::Encoding(error) => Ended::Encoding(error),
                     Stop::Fault(internal) => Ended::Fault(internal),
                     Stop::Incomplete(_) | Stop::ConditionRefused(_) => {
                         Ended::Fault(fault("stream-read-stops-at-a-reading"))
@@ -906,6 +908,9 @@ impl ClauseStream {
                 return Ok(Ok(TemporalOutcome::WindowLimitReached(*limit)))
             }
             Some(Ended::Window(window)) => return Ok(Err(TemporalRefusal::Window(*window))),
+            Some(Ended::Encoding(error)) => {
+                return Ok(Err(TemporalRefusal::Encoding(error.clone())))
+            }
             Some(Ended::Fault(internal)) => {
                 return Ok(Err(TemporalRefusal::Fault(internal.clone())))
             }
@@ -1256,6 +1261,7 @@ fn refusal(stop: Stop) -> TemporalRefusal {
     match stop {
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },
         Stop::Window(refusal) => TemporalRefusal::Window(refusal),
+        Stop::Encoding(error) => TemporalRefusal::Encoding(error),
         Stop::Fault(internal) => TemporalRefusal::Fault(internal),
         Stop::Incomplete(_) | Stop::FamilyIncomplete(_) | Stop::WindowLimit(_) => {
             TemporalRefusal::Fault(fault("stream-stop-is-a-refusal"))
