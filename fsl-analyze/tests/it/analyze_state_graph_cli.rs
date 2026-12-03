@@ -186,6 +186,13 @@ fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     let stopped = run.item(1);
     assert_eq!(label(&stopped), "incomplete", "{stopped}");
     assert_eq!(stopped["record"]["cause"]["kind"], "limit-reached");
+    assert_eq!(stopped["accounting"]["request_index"], 1);
+    assert_eq!(stopped["accounting"]["settled_by"], "result");
+    assert_eq!(stopped["accounting"]["limits"]["max_states"], 2);
+    assert!(stopped["accounting"]["reached"]
+        .as_array()
+        .expect("actual stop")
+        .contains(&json!("max_states")));
     // A sampled witness found before the budget stops the run does not decide
     // the claim: its well-definedness is unchecked (FR-166, FR-169).
     assert_eq!(label(&run.item(2)), "inconclusive", "{}", run.item(2));
@@ -268,4 +275,8 @@ fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
         "unsupported-requested-capability"
     );
     assert_eq!(run.exit, 21);
+    assert_eq!(
+        item["accounting"],
+        json!({"request_index":0,"settled_by":"disposition"})
+    );
 }

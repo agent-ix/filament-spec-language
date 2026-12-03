@@ -1264,7 +1264,7 @@ pub struct FairnessRead {
 
 impl FairnessRead {
     /// The typed constraint this record restores.
-    fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint {
+    pub(crate) fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint {
         use filament_semantic_value::fairness::{
             FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
         };

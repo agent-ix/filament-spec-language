@@ -100,6 +100,71 @@ fn explicit_state_items_prove_and_refute() {
     assert_eq!(label(&run.item(1)), "refuted");
     assert_eq!(run.item(1)["replay"]["reproduced"], true);
     assert_eq!(run.exit, 10);
+    for index in 0..2 {
+        let item = run.item(index);
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(accounting["method"], "exploration");
+        assert_eq!(accounting["limits"]["max_states"], 10_000_000);
+        assert_eq!(accounting["limits"]["max_transitions"], 100_000_000);
+        assert_eq!(accounting["limits"]["max_automaton_states"], 1_048_576);
+        assert_eq!(accounting["tool"]["name"], "fsl-analyze");
+        assert_eq!(accounting["tool"]["version"], env!("CARGO_PKG_VERSION"));
+        for absent in [
+            "seed",
+            "witness_samples",
+            "reached",
+            "load_buffering_diagnostics",
+            "work_units",
+        ] {
+            assert!(accounting.get(absent).is_none(), "{absent}: {item}");
+        }
+    }
+    let document = run.document();
+    let read =
+        fsl_replay::read_outcome_document(&serde_json::to_vec(&document).expect("wire bytes"))
+            .expect("schema and typed accounting read");
+    assert_eq!(
+        read.accounting(1)
+            .expect("second accounting")
+            .request_index(),
+        1
+    );
+    for bad in [
+        json!({"request_index":1,"settled_by":"result"}),
+        json!({"request_index":0,"settled_by":"disposition","method":"exploration"}),
+        json!({"request_index":0,"settled_by":"result","unknown":1}),
+        json!({"request_index":0,"settled_by":"result","limits":{}}),
+        json!({"request_index":0,"settled_by":"result","max_depth":null}),
+        json!({"request_index":0,"settled_by":"result","seed":"18446744073709551616"}),
+        json!({"request_index":0,"settled_by":"result","seed":7}),
+        json!({"request_index":0,"settled_by":"result","load_buffering_diagnostics":null}),
+    ] {
+        let mut invalid = document.clone();
+        invalid["items"][0]["accounting"] = bad;
+        assert!(
+            fsl_replay::read_outcome_document(
+                &serde_json::to_vec(&invalid).expect("malformed wire")
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
+    for removed in ["accounting", "record"] {
+        let mut invalid = document.clone();
+        invalid["items"][0]
+            .as_object_mut()
+            .expect("item")
+            .remove(removed);
+        assert!(
+            fsl_replay::read_outcome_document(
+                &serde_json::to_vec(&invalid).expect("malformed wire")
+            )
+            .is_err(),
+            "{removed}: {invalid}"
+        );
+    }
 }
 
 /// FR-625-AC-4: an invariant state clause is an explicit-state item.

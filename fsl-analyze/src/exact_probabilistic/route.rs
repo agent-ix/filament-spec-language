@@ -57,8 +57,21 @@ pub(crate) fn timed_route(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
+    timed_route_with_limits(system, timed, claim, limits, cancel, &mut |_, _, _| {})
+}
+
+/// Preserve the actual optional time-lock search configuration and typed stop.
+#[implements("FR-286-AC-31")]
+pub(crate) fn timed_route_with_limits(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+) -> Option<TimedRoute> {
     let conditions = conditions(system, timed, claim, cancel)?;
-    let lock = || match time_lock(timed, limits, cancel) {
+    let lock = || match time_lock(timed, limits, cancel, observe) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
         TimeLockFact::Stopped(stop) => Err(stop),
@@ -88,11 +101,24 @@ pub(crate) fn region_product(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProductStop> {
+    region_product_with_limits(system, timed, claim, limits, cancel, &mut |_, _, _| {})
+}
+
+/// Preserve the actual optional time-lock search configuration and typed stop.
+#[implements("FR-286-AC-31")]
+pub(crate) fn region_product_with_limits(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+) -> Result<bool, ProductStop> {
     let strict = digital::region_route(timed, claim);
     let Some(conditions) = conditions(system, timed, claim, cancel) else {
         return Ok(strict);
     };
-    let lock = || match time_lock(timed, limits, cancel) {
+    let lock = || match time_lock(timed, limits, cancel, observe) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
         TimeLockFact::Stopped(stop) => Err(stop),
@@ -509,6 +535,7 @@ fn time_lock(
     timed: &TimedSystem<'_, '_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> TimeLockFact {
     if cancel.poll() {
         if let Some(cause) = cancel.tripped() {
@@ -528,6 +555,12 @@ fn time_lock(
     }
     let max_states = u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.model.limits.max_transitions).unwrap_or(u64::MAX);
+    let search_limits = ZoneCheckLimits {
+        max_symbolic_states: max_states,
+        max_symbolic_transitions: max_transitions,
+        ..ZoneCheckLimits::default()
+    };
+    observe(&search_limits, timed.max_clocks().get(), None);
     let outcome = check_timed_model(
         ZoneCheckRequest {
             subject: timed,
@@ -537,15 +570,14 @@ fn time_lock(
                 kind: ObligationKind::TimeLockFreedom,
                 reductions: ObligationReductions::default(),
             },
-            limits: ZoneCheckLimits {
-                max_symbolic_states: max_states,
-                max_symbolic_transitions: max_transitions,
-                ..ZoneCheckLimits::default()
-            },
+            limits: search_limits,
             reductions: &Reductions::default(),
         },
         cancel,
     );
+    if let Ok(ZoneCheckOutcome::Stopped { cause, .. }) = &outcome {
+        observe(&search_limits, timed.max_clocks().get(), Some(*cause));
+    }
     let stopped = |limit, value| TimeLockFact::Stopped(ProductStop::Limit { limit, value });
     match outcome {
         Ok(

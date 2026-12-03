@@ -311,6 +311,7 @@ pub use refinement::{
     RefinementClass, RefusalCause, RunClassification,
 };
 mod native_result;
+pub(crate) use native_result::fairness_wire;
 mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;
@@ -4309,7 +4310,7 @@ mod tests {
     /// now resolves an attempt's own operation at assembly (E3),
     /// mirroring a `pre`/`post` clause's own resolution, so this undeclared
     /// model now refuses there rather than only at the check stage's own
- /// anchor pass -- an earlier, stronger catch of the same defect,
+    /// anchor pass -- an earlier, stronger catch of the same defect,
     /// not a weaker one.
     #[test]
     fn a_protocol_naming_an_undeclared_model_does_not_compile_silently() {
