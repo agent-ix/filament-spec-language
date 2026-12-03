@@ -113,10 +113,32 @@ impl EmitProbe for NoopEmitProbe {
 #[allow(missing_docs)]
 pub enum S4Phase {
     PreLockGraphTemporal,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockSelection,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockWireNodes,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockTimedAssembly,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockTimedRekey,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockModelRows,
+    #[cfg(any(test, feature = "test-support"))]
+    PreLockClaimsProfiles,
     Lock,
     Inspection,
     Index,
     ProducerTemporalClaimTerm,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerIdentityMap,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerTemporalRows,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerClaimNames,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerEqualityRows,
+    #[cfg(any(test, feature = "test-support"))]
+    ProducerCheckedTermData,
     SourceRequirementOperand,
     FinalEncode,
     RetainedPostEncode,
@@ -9555,6 +9577,8 @@ fn emit_package_nodes(
         &mut local_budget
     };
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockSelection));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
     let denied = || {
@@ -9623,6 +9647,10 @@ fn emit_package_nodes(
         return Err(EmitRefusal::NothingToEmit { omitted });
     }
     let order = graph_order(&kept);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockSelection));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockWireNodes));
     let emitted_keys: HashSet<NodeKey> =
         kept.iter().map(|candidate| candidate.key.clone()).collect();
     let selected_row_drafts = SelectedRowDrafts::of(ids, graph, &emitted_keys);
@@ -9657,6 +9685,10 @@ fn emit_package_nodes(
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockWireNodes));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockTimedAssembly));
     let EmittedRefinements {
         refinements: emitted_refinements,
         ids: emitted_refinement_ids,
@@ -9983,6 +10015,8 @@ fn emit_package_nodes(
             }
         }
         drop(known_nominals);
+        #[cfg(any(test, feature = "test-support"))]
+        probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockTimedRekey));
         timed_substitutions.extend(emit_time_source_models(
             ids,
             graph,
@@ -9991,6 +10025,8 @@ fn emit_package_nodes(
             &mut source_map,
             &mut use_budget,
         )?);
+        #[cfg(any(test, feature = "test-support"))]
+        probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockTimedRekey));
         #[cfg(test)]
         probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     }
@@ -10022,6 +10058,10 @@ fn emit_package_nodes(
         }
     }
     drop(duration_nominals);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockTimedAssembly));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockModelRows));
     append_model_roots(
         ids,
         graph
@@ -10049,6 +10089,10 @@ fn emit_package_nodes(
         &mut nodes,
         &mut source_map,
     )?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockModelRows));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockClaimsProfiles));
     let mut schedulability_claim_rows = append_schedulability_claims(
         ids,
         graph,
@@ -10087,6 +10131,10 @@ fn emit_package_nodes(
     let (edition, definition_selections) =
         catalog_selections(graph.header_layers(), &laws, graph.extension_selections());
     let root = DefinitionRole::Root.identity();
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::PreLockClaimsProfiles,
+    ));
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
     let lock = CheckedPackageLockV2 {
@@ -10164,8 +10212,14 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::ProducerTemporalClaimTerm,
     ));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerIdentityMap));
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerIdentityMap));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerTemporalRows));
     let temporal_rows = temporal_binding_rows(
         graph,
         &emitted_node_ids,
@@ -10186,6 +10240,10 @@ fn emit_package_nodes(
     } = temporal_rows?;
     meter.charge(&temporal_bindings)?;
     meter.charge(&temporal_clause_names)?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerTemporalRows));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerClaimNames));
     let claim_names = claim_name_rows(
         graph,
         ids,
@@ -10195,6 +10253,10 @@ fn emit_package_nodes(
         &source_map,
     )?;
     meter.charge(&claim_names)?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerClaimNames));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerEqualityRows));
     let mut equality_producer_identity_rows = equality_producer_emission_rows_excluding(
         graph,
         &producer_node_ids,
@@ -10208,6 +10270,12 @@ fn emit_package_nodes(
         &nodes,
         &equality_producer_identity_rows,
     )?;
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerEqualityRows));
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(
+        S4Phase::ProducerCheckedTermData,
+    ));
     let omitted_use_keys = if has_consuming_roots && !dropped.is_empty() {
         original_omitted_use_keys(&candidates, &dropped, &mut use_budget)?
     } else {
@@ -10253,6 +10321,10 @@ fn emit_package_nodes(
     }
     let (use_work, use_storage) = use_budget.consumed();
     probe.use_location_spend(use_work, use_storage);
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::ProducerCheckedTermData,
+    ));
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::ProducerTemporalClaimTerm,
     ));
@@ -10431,6 +10503,8 @@ fn emit_package_nodes(
     // or for the identity-row selection when the acquisition selected
     // exact rows; otherwise they are dropped here, before the package is
     // returned and remembered.
+    #[cfg(any(test, feature = "test-support"))]
+    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedDisposition));
     let document = match document_node_graph {
         Some(graph) => document_nodes(graph, probe)?,
         None => Vec::new(),

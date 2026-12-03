@@ -1052,6 +1052,34 @@ mod emission_attribution {
         }
     }
 
+    fn phase_parent(phase: S4Phase) -> Option<S4Phase> {
+        match phase {
+            S4Phase::PreLockSelection
+            | S4Phase::PreLockWireNodes
+            | S4Phase::PreLockTimedAssembly
+            | S4Phase::PreLockModelRows
+            | S4Phase::PreLockClaimsProfiles => Some(S4Phase::PreLockGraphTemporal),
+            S4Phase::PreLockTimedRekey => Some(S4Phase::PreLockTimedAssembly),
+            S4Phase::ProducerIdentityMap
+            | S4Phase::ProducerTemporalRows
+            | S4Phase::ProducerClaimNames
+            | S4Phase::ProducerEqualityRows
+            | S4Phase::ProducerCheckedTermData => Some(S4Phase::ProducerTemporalClaimTerm),
+            S4Phase::RetainedSummary
+            | S4Phase::RetainedDisposition
+            | S4Phase::RetainedEmissionAssembly
+            | S4Phase::RetainedIdentitySelection => Some(S4Phase::RetainedPostEncode),
+            S4Phase::PreLockGraphTemporal
+            | S4Phase::Lock
+            | S4Phase::Inspection
+            | S4Phase::Index
+            | S4Phase::ProducerTemporalClaimTerm
+            | S4Phase::SourceRequirementOperand
+            | S4Phase::FinalEncode
+            | S4Phase::RetainedPostEncode => None,
+        }
+    }
+
     /// Observe the existing shared emitter route, keeping its extra wrapper
     /// and observer overhead separate from ordinary performance samples.
     #[implements("NFR-141-AC-1")]
@@ -1107,7 +1135,8 @@ mod emission_attribution {
             "axis=package/emit-phases M={count} measurement_basis=instrumented-attribution-only api_return_us={api_return_us} result_drop_us={result_drop_us} bytes_match=true no_protocols=true"
         );
         for (phase, elapsed_us) in &observations.completed {
-            println!("emission_phase M={count} phase={phase:?} elapsed_us={elapsed_us}");
+            let parent = phase_parent(*phase);
+            println!("emission_phase M={count} phase={phase:?} elapsed_us={elapsed_us} timing=inclusive parent={parent:?}");
         }
         for phase in &observations.unmatched_finishes {
             println!("emission_phase M={count} phase={phase:?} unmatched_finish=true");
@@ -1127,7 +1156,7 @@ mod emission_attribution {
 
     #[cfg(test)]
     mod tests {
-        use super::{EmitProbe, EmitProbeEvent, Observations, S4Phase};
+        use super::{phase_parent, EmitProbe, EmitProbeEvent, Observations, S4Phase};
         use ix_trace_rs::trace;
 
         #[trace("NFR-141-AC-1")]
@@ -1137,13 +1166,29 @@ mod emission_attribution {
             assert!(!observer.repeated_operand_rewrite());
             assert!(!observer.repeated_read_index_rewrite());
             assert!(!observer.repeated_compile_index_rewrites());
-            observer.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
-            observer.event(EmitProbeEvent::PhaseFinished(S4Phase::Lock));
+            observer.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
+            observer.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockSelection));
+            observer.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockSelection));
+            observer.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
             observer.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedDisposition));
             observer.use_location_spend(3, 5);
             assert!(observer.active.is_empty());
-            assert_eq!(observer.completed.len(), 1);
-            assert_eq!(observer.completed[0].0, S4Phase::Lock);
+            assert_eq!(observer.completed.len(), 2);
+            assert_eq!(observer.completed[0].0, S4Phase::PreLockSelection);
+            assert_eq!(observer.completed[1].0, S4Phase::PreLockGraphTemporal);
+            assert_eq!(
+                phase_parent(S4Phase::PreLockSelection),
+                Some(S4Phase::PreLockGraphTemporal)
+            );
+            assert_eq!(
+                phase_parent(S4Phase::PreLockTimedRekey),
+                Some(S4Phase::PreLockTimedAssembly)
+            );
+            assert_eq!(
+                phase_parent(S4Phase::RetainedDisposition),
+                Some(S4Phase::RetainedPostEncode)
+            );
+            assert_eq!(phase_parent(S4Phase::PreLockGraphTemporal), None);
             assert_eq!(observer.unmatched_finishes, [S4Phase::RetainedDisposition]);
             assert_eq!(observer.use_spend, [(3, 5)]);
         }

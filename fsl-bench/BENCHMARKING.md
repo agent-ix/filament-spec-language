@@ -130,7 +130,8 @@ The optional `emission-probe` feature adds
 `package emit-phases <M> <expected-package>` for separate phase attribution.
 It compares returned bytes with the saved baseline file before reporting
 phase observations, API-return time and result-drop time. These instrumented
-times include observer and protocol-wrapper overhead; phase rows can nest.
+times include observer and protocol-wrapper overhead. Phase rows name their
+parent and report inclusive intervals; do not sum nested rows as exclusive cost.
 Unpaired events are reported without an invented duration. Keep these rows
 separate from ordinary performance measurements.
 
