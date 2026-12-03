@@ -2,8 +2,8 @@
 //! Original finite Given laws before free completion or any physical wait.
 
 use super::{
-    enabled_physical_identities, physical_choices, physical_templates, unavailable, Budget, Error,
-    Frame,
+    enabled_physical_identities, physical_choices, physical_template_identities, unavailable,
+    Budget, Error, Frame,
 };
 use crate::{ClockPlace, Schedule};
 use filament_exact::{Integer, Rational};
@@ -110,9 +110,9 @@ pub(super) fn conditioned_racers(
     if timed.system().input().probabilistic.delays().is_empty() {
         return Ok(Vec::new());
     }
-    let templates = physical_templates(ready, timed, budget)?;
+    let templates = physical_template_identities(ready, timed, budget)?;
     let mut racers = Vec::new();
-    for template in templates {
+    for (schedule, operation_name) in templates {
         budget.work(1)?;
         let Some(declaration) =
             timed
@@ -126,7 +126,7 @@ pub(super) fn conditioned_racers(
                     timed
                         .system()
                         .operation_text(operation.declaring().clone(), operation.name())
-                        == Some(template.identity.operation.as_str())
+                        == Some(operation_name.as_str())
                 })
         else {
             continue;
@@ -158,7 +158,7 @@ pub(super) fn conditioned_racers(
             };
             if !enabled_physical_identities(&frame, timed, scale, budget)?
                 .iter()
-                .any(|(schedule, _)| schedule == &template.schedule)
+                .any(|(candidate, _)| candidate == &schedule)
             {
                 continue;
             }
@@ -200,11 +200,9 @@ pub(super) fn conditioned_racers(
             budget.retain(std::mem::size_of::<(u64, Rational)>())?;
             normalized.push((ticks, probability));
         }
-        budget.retain(
-            std::mem::size_of::<Racer>().saturating_add(template.schedule.as_bytes().len()),
-        )?;
+        budget.retain(std::mem::size_of::<Racer>().saturating_add(schedule.as_bytes().len()))?;
         racers.push(Racer {
-            schedule: template.schedule,
+            schedule,
             support: normalized,
         });
     }

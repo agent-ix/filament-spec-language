@@ -23,7 +23,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Integer, ObjectReference, Rational};
 use fsl_eval::simulation::model::{
-    ClockValuation, GuardedStep, ModelSimState, ScheduledIdentity, TimedState, TimedSystem,
+    ClockValuation, GuardedStep, GuardedSteps, ModelSimState, ScheduledIdentity, TimedState,
+    TimedSystem,
 };
 use fsl_semantics::check::{
     CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler, Weighting,
@@ -566,10 +567,10 @@ impl Frame {
 }
 
 #[derive(Clone)]
-struct PhysicalDraw {
+struct PhysicalDraw<Post = GuardedStep> {
     probability: Rational,
     pending: Vec<u8>,
-    posts: Vec<GuardedStep>,
+    posts: Vec<Post>,
 }
 
 impl PhysicalDraw {
@@ -585,10 +586,10 @@ impl PhysicalDraw {
 }
 
 #[derive(Clone)]
-struct PhysicalChoice {
+struct PhysicalChoice<Post = GuardedStep> {
     schedule: Schedule,
     identity: ScheduledIdentity,
-    draws: Vec<PhysicalDraw>,
+    draws: Vec<PhysicalDraw<Post>>,
 }
 
 impl PhysicalChoice {
@@ -678,23 +679,7 @@ impl Payload {
     ) -> Result<Vec<GuardedStep>, Error> {
         let mut copied = budget.vector(posts.len())?;
         for post in posts {
-            budget.work(1)?;
-            let mut admission = ProbabilityKeyAdmission::new(
-                budget.meter,
-                budget.storage,
-                budget.limits.storage_bytes,
-                budget.cancel,
-            );
-            copied.push(
-                timed
-                    .clone_guarded_step_with_budget(
-                        post,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut admission,
-                        budget.cancel,
-                    )
-                    .map_err(|error| admission.refusal(error))?,
-            );
+            copied.push(budget.step_copy(timed, post)?);
         }
         Ok(copied)
     }
@@ -2263,7 +2248,9 @@ fn enabled_physical_identities(
     scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<(Schedule, String)>, Error> {
-    let templates = physical_templates(frame, timed, budget)?;
+    let expansion = physical_expansion(frame, timed, budget)?;
+    let templates =
+        physical_templates_with(frame, &expansion.steps, timed, budget, |step, _| Ok(step))?;
     let point = frame.physical(timed, scale, budget)?;
     let mut result = budget.vector(templates.len())?;
     for template in templates {
@@ -2282,15 +2269,16 @@ fn enabled_physical_identities(
 /// Qualify a complete original draw at the actual clock point. The visitor
 /// retains enabled posts only for consumers that need their physical image.
 #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
-fn qualify_physical_draw(
+fn qualify_physical_draw<Post: std::borrow::Borrow<GuardedStep>>(
     point: &TimedState,
-    draw: &PhysicalDraw,
+    draw: &PhysicalDraw<Post>,
     timed: &TimedSystem<'_, '_>,
     budget: &mut Budget<'_>,
     mut retain: impl FnMut(&GuardedStep, &mut Budget<'_>) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     let mut enabled_post = false;
-    for step in &draw.posts {
+    for post in &draw.posts {
+        let step: &GuardedStep = std::borrow::Borrow::borrow(post);
         let enabled = {
             let mut admission = ProbabilityKeyAdmission::new(
                 budget.meter,
@@ -2338,8 +2326,8 @@ fn physical_choices_from_templates(
             complete &= qualify_physical_draw(&point, draw, timed, budget, |step, budget| {
                 // Keep every original qualified physical effect, including
                 // reset/carry alternatives with the same post data key.
-                budget.retain(step.transition().retained_bytes().saturating_add(384))?;
-                posts.push(step.clone());
+                budget.reserve_vector(&mut posts, 1)?;
+                posts.push(budget.step_copy(timed, step)?);
                 Ok(())
             })?;
             draws.push(PhysicalDraw {
@@ -2393,15 +2381,58 @@ fn physical_templates(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
-    let expansion = timed
+    let expansion = physical_expansion(frame, timed, budget)?;
+    physical_templates_with(frame, &expansion.steps, timed, budget, |step, budget| {
+        budget.step_copy(timed, step)
+    })
+}
+
+/// Original Ready inventory before physical waiting: a currently disabled
+/// racer may become enabled at one of its original Given support points.
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn physical_template_identities(
+    frame: &Frame,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(Schedule, String)>, Error> {
+    let expansion = physical_expansion(frame, timed, budget)?;
+    let templates =
+        physical_templates_with(frame, &expansion.steps, timed, budget, |step, _| Ok(step))?;
+    let mut result = budget.vector(templates.len())?;
+    for template in templates {
+        result.push((template.schedule, template.identity.operation));
+    }
+    Ok(result)
+}
+
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn physical_expansion(
+    frame: &Frame,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<GuardedSteps, Error> {
+    let mut expansion = timed
         .guarded_expansion(&frame.state)
         .map_err(reset_long_run::timed_stop)?;
-    if let Some(finding) = expansion.undefined {
+    if let Some(finding) = expansion.undefined.take() {
         return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
     }
-    if let Some(finding) = expansion.refused {
+    if let Some(finding) = expansion.refused.take() {
         return Err(reset_long_run::refused_finding(&finding, budget.cancel));
     }
+    Ok(expansion)
+}
+
+/// One original kernel/key/post-matching collector. Availability queries
+/// borrow guarded posts; retained histories copy them through their owner.
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn physical_templates_with<'steps, Post>(
+    frame: &Frame,
+    steps: &'steps [GuardedStep],
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+    mut copy_post: impl FnMut(&'steps GuardedStep, &mut Budget<'_>) -> Result<Post, Error>,
+) -> Result<Vec<PhysicalChoice<Post>>, Error> {
     let actions = {
         let mut admission = ProbabilityKeyAdmission::new(
             budget.meter,
@@ -2419,9 +2450,9 @@ fn physical_templates(
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|_| Error::Build(Box::new(crate::ExactProbBuildIssue::UndecidedSuccessor)))?
     };
-    budget.retain(expansion.steps.len().saturating_mul(384))?;
-    let mut keyed_steps = Vec::with_capacity(expansion.steps.len());
-    for step in &expansion.steps {
+    budget.retain(steps.len().saturating_mul(384))?;
+    let mut keyed_steps = Vec::with_capacity(steps.len());
+    for step in steps {
         keyed_steps.push((step, discrete_key(timed, step.post(), budget)?));
     }
     let mut result = Vec::new();
@@ -2429,7 +2460,7 @@ fn physical_templates(
         let scheduled = reset_long_run::scheduled_identities_with_budget(
             timed.system(),
             &action,
-            &expansion.steps,
+            steps,
             budget.limits,
             budget.cancel,
             budget.meter,
@@ -2507,9 +2538,8 @@ fn physical_templates(
                                 action.identity.arguments.len(),
                             )
                         {
-                            budget
-                                .retain(step.transition().retained_bytes().saturating_add(384))?;
-                            posts.push((**step).clone());
+                            budget.reserve_vector(&mut posts, 1)?;
+                            posts.push(copy_post(*step, budget)?);
                         }
                     }
                 }
@@ -2519,6 +2549,7 @@ fn physical_templates(
                     budget.cancel,
                 )?;
                 crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
+                budget.reserve_vector(&mut draws, 1)?;
                 draws.push(PhysicalDraw {
                     probability: draw.probability.clone(),
                     pending,
@@ -2528,6 +2559,7 @@ fn physical_templates(
             if mass != Rational::from_integer(Integer::from(1_u64)) {
                 return Err(unavailable());
             }
+            budget.reserve_vector(&mut result, 1)?;
             result.push(PhysicalChoice {
                 schedule,
                 identity: action.identity.clone(),
@@ -2696,6 +2728,59 @@ mod tests {
         let initial = budget.initial_states(&timed).unwrap().remove(0);
         let mut frame = Frame::initial(&timed, &initial, &[2], &mut budget).unwrap();
         let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        let expansion = physical_expansion(&frame, &timed, &mut budget).unwrap();
+        let before = *budget.storage;
+        let borrowed =
+            physical_templates_with(&frame, &expansion.steps, &timed, &mut budget, |step, _| {
+                Ok(step)
+            })
+            .unwrap();
+        let borrowed_bytes = *budget.storage - before;
+        let before = *budget.storage;
+        let owned = physical_templates_with(
+            &frame,
+            &expansion.steps,
+            &timed,
+            &mut budget,
+            |step, budget| budget.step_copy(&timed, step),
+        )
+        .unwrap();
+        assert!(
+            *budget.storage - before > borrowed_bytes,
+            "borrowing original posts avoids their owned copy requests"
+        );
+        assert_eq!(borrowed.len(), owned.len());
+        for (view, copy) in borrowed.iter().zip(&owned) {
+            assert_eq!(view.schedule, copy.schedule);
+            assert_eq!(view.identity, copy.identity);
+            assert_eq!(view.draws.len(), copy.draws.len());
+            for (view, copy) in view.draws.iter().zip(&copy.draws) {
+                assert_eq!(view.probability, copy.probability);
+                assert_eq!(view.pending, copy.pending);
+                assert_eq!(view.posts.len(), copy.posts.len());
+                for (view, copy) in view.posts.iter().zip(&copy.posts) {
+                    assert!(expansion
+                        .steps
+                        .iter()
+                        .any(|original| std::ptr::eq(*view, original)));
+                    assert_forked_posts(
+                        std::slice::from_ref(*view),
+                        std::slice::from_ref(copy),
+                        &timed,
+                        &mut budget,
+                    );
+                }
+            }
+        }
+        let inventory = physical_template_identities(&frame, &timed, &mut budget).unwrap();
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(inventory[0].0, templates[0].schedule);
+        assert!(
+            enabled_physical_identities(&frame, &timed, 1, &mut budget)
+                .unwrap()
+                .is_empty(),
+            "Ready inventory retains a racer enabled only after waiting"
+        );
         assert_eq!(
             templates.len(),
             1,
@@ -2859,6 +2944,53 @@ mod tests {
             &SourceContext::new(&timed, &grid.caps, grid.scale),
             &mut budget,
         );
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_template_buffer_growth_preserves_spent_prefix_and_full_requested_capacity() {
+        let cancel = crate::Cancel::new();
+        original_node_copy_source(&cancel, |_, _, budget| {
+            let mut values = budget.vector(2).unwrap();
+            values.extend([11_u64, 17]);
+            let original = values.as_ptr();
+            let prefix = *budget.storage;
+            let additional = values.capacity() - values.len() + 1;
+            let target = values
+                .capacity()
+                .checked_mul(2)
+                .unwrap()
+                .max(values.len() + additional);
+            let requested = u64::try_from(target * std::mem::size_of::<u64>()).unwrap();
+            budget.limits.storage_bytes = prefix + requested - 1;
+            let error = budget.reserve_vector(&mut values, additional).unwrap_err();
+            assert!(matches!(error, Error::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                ..
+            } if bound == prefix + requested - 1));
+            assert_eq!(values, [11, 17]);
+            assert_eq!(values.as_ptr(), original);
+            assert_eq!(*budget.storage, prefix);
+            budget.limits.storage_bytes = prefix + requested;
+            budget.reserve_vector(&mut values, additional).unwrap();
+            values.push(23);
+            assert_eq!(values, [11, 17, 23]);
+            assert_eq!(
+                *budget.storage,
+                prefix + requested,
+                "the full requested replacement is paid without refunding the old buffer"
+            );
+            cancel.cancel(crate::CancelCause::Deadline);
+            budget.limits.storage_bytes = *budget.storage;
+            let error = budget.reserve_vector(&mut values, 0).unwrap_err();
+            assert!(matches!(
+                error,
+                Error::Cancelled(crate::CancelCause::Deadline)
+            ));
+            assert_eq!(values, [11, 17, 23]);
+            assert_eq!(*budget.storage, prefix + requested);
+        });
     }
 
     #[trace("FR-204-AC-45", "FR-921-AC-33")]

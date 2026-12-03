@@ -123,6 +123,29 @@ impl Budget<'_> {
     }
 
     #[implements("FR-204-AC-45")]
+    pub(super) fn step_copy(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+    ) -> Result<GuardedStep, Error> {
+        self.work(1)?;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            self.meter,
+            self.storage,
+            self.limits.storage_bytes,
+            self.cancel,
+        );
+        timed
+            .clone_guarded_step_with_budget(
+                step,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                self.cancel,
+            )
+            .map_err(|error| admission.refusal(error))
+    }
+
+    #[implements("FR-204-AC-45")]
     pub(super) fn region_copy(&mut self, region: &CheckerRegion) -> Result<CheckerRegion, Error> {
         let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,
@@ -239,6 +262,34 @@ impl Budget<'_> {
         let result = scope.vector(capacity);
         drop(scope);
         result.map_err(|error| admission.refusal(error))
+    }
+
+    /// Grow through the same requested-capacity owner before retaining a new
+    /// record. Prior buffers remain charged to this original caller.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn reserve_vector<T>(
+        &mut self,
+        values: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), Error> {
+        self.work(0)?;
+        let needed = values
+            .len()
+            .checked_add(additional)
+            .ok_or(Error::KeySizeOverflow)?;
+        if needed <= values.capacity() {
+            return Ok(());
+        }
+        let target = values
+            .capacity()
+            .checked_mul(2)
+            .unwrap_or(needed)
+            .max(needed);
+        self.work(values.len())?;
+        let mut enlarged = self.vector(target)?;
+        enlarged.append(values);
+        *values = enlarged;
+        Ok(())
     }
 
     #[implements("FR-204-AC-45")]
