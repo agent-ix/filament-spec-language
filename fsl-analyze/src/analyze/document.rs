@@ -5001,17 +5001,10 @@ fn with_settlement<'a, R>(
     // operation's normalization owners and native-join allowance.
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = invocation.clone();
-    analysis
-        .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
-        })?;
     analysis.model = analysis.model.with_reference_budget(
         std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
         super::reference_output::identity_limits(&limits),
     );
-    let source_input = analysis.model.clone();
     let negotiated = &negotiated;
     let binding = &binding;
     let provision = &provision;
@@ -5027,7 +5020,7 @@ fn with_settlement<'a, R>(
             cancel,
             certification,
         },
-        |emission, analyze| {
+        |emission, source_input, analyze| {
             let execute = Box::new(move || {
                 let mut outcome = analyze().map_err(analysis_failure)?.into_value();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
