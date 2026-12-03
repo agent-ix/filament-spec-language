@@ -68,10 +68,11 @@ impl fmt::Debug for QuantifiedFamily {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, SlotRef};
+    use super::super::{
+        CheckedTimedPredicate, ClockConstraint, ClockId, ClockOp, ElementBinding, SlotRef,
+    };
     use super::*;
     use core::fmt::Write;
-    use filament_checked::model::task::ClockOp;
     use filament_exact::{Integer, Rational};
     use fsl_foundation::Span;
     use ix_trace_rs::trace;
