@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 
 use filament_exact::NodeKey;
 use fsl_semantics::check::{EdgeKind, Port};
+use ix_trace_rs::implements;
 
 use super::recording::RecordingRoleInstance;
 
@@ -92,6 +93,7 @@ impl PublicationKey {
         }
     }
 
+    #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
     pub fn compare(
         &self,
         instance: Option<&str>,

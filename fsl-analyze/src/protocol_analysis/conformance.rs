@@ -1852,6 +1852,7 @@ fn replay_pending_finish<M: fsl_eval::simulation::protocol::MemoryModel>(
             .any(|(transition, _)| transition.kind() == StepKind::Finish)
 }
 
+#[implements("FR-990-AC-12", "FR-990-AC-14")]
 fn behavior_obligations(
     protocol: &super::recording_input::Protocol<'_>,
     verdict: &str,
@@ -2025,6 +2026,7 @@ pub(crate) fn recording_output(
 
 /// The wire results of a recording's obligations.
 #[implements("FR-990-AC-7")]
+#[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 fn obligation_outputs(
     mut obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {

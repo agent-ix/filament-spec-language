@@ -14,6 +14,7 @@ use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNod
 use fsl_semantics::CheckedBody;
 
 use super::obligation_order::{Member, NodeSubject};
+use ix_trace_rs::implements;
 use super::recording::RecordingRefusal;
 
 pub(super) enum Body<'a> {
@@ -125,6 +126,7 @@ impl ProtocolOrderKeys {
             .ok_or_else(missing_key)
     }
 
+    #[implements("FR-990-AC-12", "FR-990-AC-14")]
     fn source(
         source: &check::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
@@ -366,6 +368,7 @@ impl<'a> Protocol<'a> {
     /// The initial package recording slice: origin-activated static roles,
     /// unordered bounded channels, sequence, choice, message and check.
     /// Other forms remain explicitly pending before an assessment starts.
+    #[implements("FR-990-AC-12", "FR-990-AC-14")]
     pub fn package(
         input: &ModelCheckInput<'a>,
         name: &str,
