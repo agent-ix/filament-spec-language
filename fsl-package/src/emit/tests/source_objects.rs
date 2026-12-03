@@ -97,7 +97,14 @@ fn fixtures_s_s_r_and_s_p_emit_source_objects() {
                 .iter()
                 .find(|clause| clause.name() == "V4")
                 .expect("the original V4 clause");
-            let original = serde_json::to_value(node_id(clause.identity())).unwrap();
+            let original_key = clause.identity();
+            let graph = WireGraph::of_package_bytes(emission.package().bytes()).unwrap();
+            let position = graph.index_of(&original_key).unwrap_or_else(|| {
+                let id = node_id(&original_key);
+                let omission = emission.omitted().iter().find(|entry| entry.node == id);
+                panic!("the original V4 key must be published; actual omission: {omission:?}")
+            });
+            let original = nodes(&wire)[usize::try_from(position).unwrap()]["node_id"].clone();
             assert!(
                 nodes(&wire).iter().any(|node| node["node_id"] == original),
                 "V4 is Written"

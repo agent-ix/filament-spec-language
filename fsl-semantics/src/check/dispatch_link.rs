@@ -29,6 +29,7 @@ use filament_semantic_value::location::{
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{BinaryOperator, DeclaredClauseKind, ExprNode, Expression};
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -232,6 +233,7 @@ impl PackageDeclarations {
     /// (FR-576-AC-10). One function per operation key, whichever aliases
     /// select its document. A body that cannot be built refuses as a broken
     /// invariant (FR-302), never silently.
+    #[implements("FR-096-AC-1", "FR-569-AC-6", "FR-302-AC-8")]
     fn build_uncalled_bodies(&mut self) -> Vec<SemanticCheckRefusal> {
         let mut built: BTreeSet<DeclarationKey> = self
             .model_clauses
@@ -299,6 +301,13 @@ impl PackageDeclarations {
             }
         }
         for (key, function, signature) in functions {
+            let source = match self.body_source(&key) {
+                Ok(source) => source,
+                Err(cause) => {
+                    refusals.push(dispatch_link(cause));
+                    continue;
+                }
+            };
             let index = self.functions.len();
             let Some(signature) = signature else {
                 refusals.push(SemanticCheckRefusal::ill_typed(
@@ -308,6 +317,7 @@ impl PackageDeclarations {
                     }),
                     IllTypedCause::TypeMismatch,
                 ));
+                self.function_sources.insert(index, source);
                 self.functions.push(function);
                 continue;
             };
@@ -317,10 +327,18 @@ impl PackageDeclarations {
                 kind: DeclaredClauseKind::Body,
                 source_declaration: source_declarations.get(&key).cloned(),
             };
-            if let Some(span) = self.clause_declaration_span(&clause) {
-                self.clause_declaration_spans.insert(index, span);
+            match self.clause_declaration_span(&clause) {
+                Ok(Some(span)) => {
+                    self.clause_declaration_spans.insert(index, span);
+                }
+                Ok(None) => {}
+                Err(cause) => {
+                    refusals.push(dispatch_link(cause));
+                    continue;
+                }
             }
             self.model_clauses.insert(index, clause);
+            self.function_sources.insert(index, source);
             self.functions.push(function);
         }
         refusals
@@ -511,6 +529,7 @@ impl PackageDeclarations {
     /// (FR-096). A call through any object type that conforms to the root's
     /// declaring type, abstract or not, names the family's table, not only a
     /// type whose own member is the root.
+    #[implements("FR-096-AC-1", "FR-569-AC-6")]
     fn merge_linked(
         &mut self,
         alias: &str,
@@ -546,20 +565,36 @@ impl PackageDeclarations {
                     .map_err(|_| Box::new(invariant(clause.declaration.clone())))?,
                 None => function,
             };
-            // A precondition function the bridge synthesized from the unit's
-            // `pre` clauses (one clause, their conjunction, or the
-            // disjunction with a redefined operation's) has no tree of spans
-            // to match its shape: it is located at the first of those
-            // clauses.
-            if let Some(span) = clause
+            let source = match clause {
+                Some(clause) if clause.kind == DeclaredClauseKind::Body => {
+                    self.body_source(&clause.declaration).map_err(Box::new)?
+                }
+                Some(clause) => self
+                    .precondition_site(&clause.declaration)
+                    .map_err(Box::new)?
+                    .and_then(|(_, source)| source),
+                None => None,
+            };
+            // Expression spans and their source come from the same first
+            // authored precondition; a candidate's declaration site is separate.
+            if let Some((span, _)) = clause
                 .filter(|clause| clause.kind == DeclaredClauseKind::Precondition)
-                .and_then(|clause| self.precondition_span(&clause.declaration))
+                .map(|clause| self.precondition_site(&clause.declaration))
+                .transpose()
+                .map_err(Box::new)?
+                .flatten()
             {
                 self.synthesized_spans.insert(index, span);
             }
-            if let Some(span) = clause.and_then(|clause| self.clause_declaration_span(clause)) {
+            if let Some(span) = clause
+                .map(|clause| self.clause_declaration_span(clause))
+                .transpose()
+                .map_err(Box::new)?
+                .flatten()
+            {
                 self.clause_declaration_spans.insert(index, span);
             }
+            self.function_sources.insert(index, source);
             self.functions.push(function);
         }
         for (offset, clause) in model_clauses {
@@ -649,38 +684,80 @@ impl PackageDeclarations {
             .collect()
     }
 
-    /// The span of the first unit `pre` clause that resolved to `key`.
-    fn precondition_span(&self, key: &DeclarationKey) -> Option<Span> {
-        self.unit_clauses_for(key)
-            .into_iter()
-            .find(|clause| clause.kind == StateClauseKind::Precondition)
-            .map(|clause| clause.spans.declaration)
+    /// Original authoring source of this exact resolved body, independent
+    /// of labels shared by different source units.
+    #[implements("FR-096-AC-1", "FR-302-AC-7")]
+    fn body_source(&self, key: &DeclarationKey) -> Result<Option<RawSourceRef>, DispatchLinkCause> {
+        if let Some(source) = self.operation_body_sources.get(key) {
+            return Ok(Some(source.clone()));
+        }
+        if self.operation_body(key).is_some() && self.sources.len() > 1 {
+            return Err(invariant(key.clone()));
+        }
+        // Legacy hand-built single-unit bodies have this genuine sole owner.
+        Ok((self.operation_body(key).is_some()).then(|| self.source.clone()))
     }
 
-    /// FR-569: where the one `declaration` occurrence of a source operation's
-    /// clause function is: a body at its `body` declaration, an effective
-    /// precondition at the candidate's `operation` member. `None` for a model
-    /// operation's clause function, whose `generated` occurrence is at its
-    /// body, and for an authored precondition, which `synthesized_spans`
-    /// already places at its `pre` declaration.
-    #[implements("FR-569-AC-6")]
+    /// The first original `pre` declaration selected by the existing span
+    /// rule, carrying its own retained unit rather than the operation's owner.
+    #[implements("FR-096-AC-1")]
+    fn precondition_site(
+        &self,
+        key: &DeclarationKey,
+    ) -> Result<Option<(Span, Option<RawSourceRef>)>, DispatchLinkCause> {
+        let Some(clause) = self
+            .unit_clauses_for(key)
+            .into_iter()
+            .find(|clause| clause.kind == StateClauseKind::Precondition)
+        else {
+            return Ok(None);
+        };
+        let source = match &clause.source_owner {
+            Some(source) => Some(source.clone()),
+            None if self.sources.len() <= 1 => Some(self.source.clone()),
+            None => return Err(invariant(key.clone())),
+        };
+        Ok(Some((clause.spans.declaration, source)))
+    }
+
+    /// The declaration occurrence keeps its own original span/source pair;
+    /// an effective precondition's member is independent of its expression.
+    #[implements("FR-569-AC-6", "FR-096-AC-1")]
     #[ix_trace_rs::string_edge]
-    fn clause_declaration_span(&self, clause: &ModelClause) -> Option<Span> {
-        let path = clause.source_declaration.as_ref()?;
+    fn clause_declaration_span(
+        &self,
+        clause: &ModelClause,
+    ) -> Result<Option<(Span, Option<RawSourceRef>)>, DispatchLinkCause> {
+        let Some(path) = clause.source_declaration.as_ref() else {
+            return Ok(None);
+        };
         match clause.kind {
             DeclaredClauseKind::Body => self
                 .operation_body(&clause.declaration)
-                .map(|body| body.spans.declaration),
+                .map(|body| {
+                    Ok((
+                        body.spans.declaration,
+                        self.body_source(&clause.declaration)?,
+                    ))
+                })
+                .transpose(),
             DeclaredClauseKind::Precondition
                 if path
                     .get(2)
                     .is_some_and(|kind| kind == EFFECTIVE_PRECONDITION) =>
             {
-                self.source_operation_spans
+                let site = self
+                    .source_operation_spans
                     .get(&clause.declaration)
-                    .copied()
+                    .cloned();
+                if site.as_ref().is_some_and(|(_, source)| source.is_none())
+                    && self.sources.len() > 1
+                {
+                    return Err(invariant(clause.declaration.clone()));
+                }
+                Ok(site)
             }
-            _ => None,
+            _ => Ok(None),
         }
     }
 

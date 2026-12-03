@@ -1019,7 +1019,7 @@ pub struct FslCheckedGraph {
     sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     /// Per-declaration source references for a multi-unit checked package.
     source_owners: BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
-    function_sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
+    function_sources: BTreeMap<usize, Option<fsl_foundation::source::provenance::RawSourceRef>>,
     /// The package manifest's top-level name, the `package` of every
     /// structural node id the graph's nodes carry.
     package_name: String,
@@ -1117,7 +1117,13 @@ pub struct FslCheckedGraph {
     synthesized_spans: BTreeMap<usize, fsl_foundation::Span>,
     /// FR-569: the span each source clause function's `declaration`
     /// occurrence is at, by function index.
-    clause_declaration_spans: BTreeMap<usize, fsl_foundation::Span>,
+    clause_declaration_spans: BTreeMap<
+        usize,
+        (
+            fsl_foundation::Span,
+            Option<fsl_foundation::source::provenance::RawSourceRef>,
+        ),
+    >,
     /// FR-096-AC-1: the embedding map the spans resolve through, if any.
     embedding: Option<std::sync::Arc<fsl_foundation::source_map::SourceMap>>,
     /// ADR-011 §2.4 `model_selections`: each admitted domain package's
@@ -2690,7 +2696,8 @@ impl PackageDeclarations {
         "FR-503-AC-6",
         "FR-531-AC-65",
         "FR-1048-AC-1",
-        "FR-1048-AC-8"
+        "FR-1048-AC-8",
+        "FR-096-AC-1"
     )]
     fn check_retaining_protocols(
         mut self,
@@ -4058,7 +4065,11 @@ impl PackageDeclarations {
                     .copied()
                     .unwrap_or(false)
                     .then(|| {
-                        check::NamedScope::of(&models, &scope, self.function_sources.get(index))
+                        check::NamedScope::of(
+                            &models,
+                            &scope,
+                            self.function_sources.get(&index).and_then(Option::as_ref),
+                        )
                     }),
                 // A model operation in the body selects the model family's
                 // typing for that body, whether the function's declared
@@ -4067,7 +4078,7 @@ impl PackageDeclarations {
                 location: &location,
                 measure_location: &measure_location,
                 nodes_used,
-                source_owner: self.function_sources.get(index).cloned(),
+                source_owner: self.function_sources.get(&index).cloned().flatten(),
                 regions: Some(&regions),
                 cancel: Some(cancel),
             };

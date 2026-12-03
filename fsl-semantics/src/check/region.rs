@@ -40,7 +40,7 @@ struct Document<'a> {
     source: &'a RawSourceRef,
     embedding: Option<&'a SourceMap>,
     source_owners: &'a BTreeMap<String, RawSourceRef>,
-    function_sources: &'a [RawSourceRef],
+    function_sources: &'a BTreeMap<usize, Option<RawSourceRef>>,
 }
 
 /// The spans of declarations that are not function or state clause forms: a
@@ -72,6 +72,20 @@ fn nominal_declaration_name(origin: &str) -> Option<&str> {
         .strip_prefix("dimension ")
         .or_else(|| origin.strip_prefix("unit "))
         .or_else(|| probabilistic_declaration_name(origin))
+}
+
+/// A recorded absent origin stays unavailable; older manually built packages
+/// without a source entry retain their original single-source behavior.
+#[implements("FR-096-AC-1")]
+fn function_source<'a>(
+    sources: &'a BTreeMap<usize, Option<RawSourceRef>>,
+    primary: &'a RawSourceRef,
+    index: usize,
+) -> Option<&'a RawSourceRef> {
+    match sources.get(&index) {
+        Some(source) => source.as_ref(),
+        None => Some(primary),
+    }
 }
 
 /// The span of the node `location` reaches in `spans`, or the `binder`th binder
@@ -133,7 +147,7 @@ fn resolve<'s, 'd>(
     };
     let source = match &location.origin {
         Origin::Body { index, .. } | Origin::Measure { index, .. } => {
-            function_sources.get(*index).unwrap_or(document.source)
+            function_source(function_sources, document.source, *index)?
         }
         Origin::StateClause { index, .. } => {
             state_clause_source(source_owners, *index).unwrap_or(document.source)
@@ -259,7 +273,7 @@ impl PackageDeclarations {
 pub struct DeclarationRegions {
     source: RawSourceRef,
     source_owners: BTreeMap<String, RawSourceRef>,
-    function_sources: Vec<RawSourceRef>,
+    function_sources: BTreeMap<usize, Option<RawSourceRef>>,
     embedding: Option<Arc<SourceMap>>,
     spans: Vec<Option<DeclarationSpans>>,
     /// Each state clause's form spans, by its index in source order.
@@ -626,7 +640,12 @@ impl FslCheckedGraph {
         if self.function_identity_at(index).as_ref() != Some(node) {
             return None;
         }
-        self.function_region_ref(index, *self.clause_declaration_spans.get(&index)?)
+        let (span, source) = self.clause_declaration_spans.get(&index)?;
+        let source = source.as_ref()?;
+        let embedding = (source == &self.source)
+            .then_some(self.embedding.as_deref())
+            .flatten();
+        region_ref(source, embedding, *span)
     }
 
     /// `span` as a region of the source function `index` was read from.
@@ -637,7 +656,7 @@ impl FslCheckedGraph {
 
     #[implements("FR-107-AC-23", "FR-096-AC-1")]
     fn function_region_ref(&self, index: usize, span: Span) -> Option<SourceRegionRef<'_>> {
-        let source = self.function_sources.get(index).unwrap_or(&self.source);
+        let source = function_source(&self.function_sources, &self.source, index)?;
         let embedding = (source == &self.source)
             .then_some(self.embedding.as_deref())
             .flatten();
@@ -681,11 +700,15 @@ impl FslCheckedGraph {
         span_at: &mut impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
         if let Some(span) = self.parameter_span(node.clone(), origin) {
-            let function_index = (0..self.function_sources.len())
+            let function_index = self
+                .function_sources
+                .keys()
+                .copied()
                 .find(|index| self.function_identity_at(*index).as_ref() == Some(node));
-            let source = function_index
-                .and_then(|index| self.function_sources.get(index))
-                .unwrap_or(&self.source);
+            let source = match function_index {
+                Some(index) => function_source(&self.function_sources, &self.source, index)?,
+                None => &self.source,
+            };
             let embedding = (source == &self.source)
                 .then_some(self.embedding.as_deref())
                 .flatten();
@@ -1055,8 +1078,9 @@ mod tests {
                         source.len(),
                     )
                     .unwrap();
-                    declarations.function_sources =
-                        vec![owner.reference().clone(); declarations.functions.len()];
+                    declarations.function_sources = (0..declarations.functions.len())
+                        .map(|index| (index, Some(owner.reference().clone())))
+                        .collect();
                     declarations
                         .source_owners
                         .insert("state_clause:0".to_owned(), owner.reference().clone());
