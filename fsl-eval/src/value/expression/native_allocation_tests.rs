@@ -5,18 +5,20 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use crate::simulation::model::PackageModelInput;
 use filament_checked::node::NodeKind;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Cancel, Meter, Outcome, Reservation, ReservationDenied};
 use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::native_allocation::NoQuotaReservation;
 use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, AnchorKind, ClauseFacts, ClauseSelection,
-    ClauseSelectionInput, DocumentProvision, ObservationLimits, Provisions, SelectedAnchor,
-    SelectedObject,
+    ClauseSelectionInput, DocumentProvision, ModelSelections, ObservationLimits, Provisions,
+    SelectedAnchor, SelectedObject,
 };
 use ix_trace_rs::trace;
 
@@ -41,10 +43,28 @@ fn observations(
         operations: package.graph().scope().operations().clone(),
         named_populations: declaration.named_reads(),
     };
-    let observations = admit_observations(
+    observations_from(
+        clause_name,
         package.graph().model_inputs(),
         types,
         &facts,
+        packages,
+        snapshots,
+    )
+}
+
+fn observations_from(
+    clause_name: &str,
+    models: ModelSelections<'_>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    facts: &ClauseFacts,
+    packages: &PackageInput,
+    snapshots: &DocumentProvision,
+) -> AdmittedObservations {
+    let observations = admit_observations(
+        models,
+        types,
+        facts,
         packages,
         ModelNormalizationLimits::default(),
         &Provisions {
@@ -370,31 +390,42 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         )
         .expect("the strict package's actual native supply")
         .with_call_model(&checked.packages, ModelNormalizationLimits::default());
-    let world = bare
-        .world()
-        .expect("this actual Bare model's ordinary world");
-    let observations = observations(
-        "Stored",
-        &package,
-        world.types(),
+    let prepared = PackageModelInput::of(
+        &bare,
         &checked.packages,
-        &snapshots,
-    );
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the original package model prepares its checked data attributes");
+    let input = prepared.input();
+    let declaration = prepared
+        .state_clauses()
+        .iter()
+        .find(|declaration| declaration.name == "Stored")
+        .expect("the admitted Stored declaration");
+    assert!(declaration.invariant);
+    assert!(declaration.operation.is_none());
     let name = QualifiedName::unqualified("Stored").expect("declared clause name");
     let clause = bare
-        .project_state_clause(&observations.clause, "Stored")
+        .project_state_clause(&declaration.identity, "Stored")
         .expect("actual admitted clause projection");
     let projection = clause.projection();
     let mut pending = vec![projection.root()];
-    let expected_point = loop {
-        let index = pending
-            .pop()
-            .expect("the actual reader body reaches ref(self.x)");
-        if matches!(
-            projection.kind(index),
-            Some(NodeKind::PlaceReference { .. })
-        ) {
-            break projection.location(index).cloned();
+    let mut expected_point = None;
+    while let Some(index) = pending.pop() {
+        assert!(
+            !matches!(
+                projection.kind(index),
+                Some(NodeKind::NamedPopulation { .. })
+            ),
+            "this actual clause reads only its admitted self object"
+        );
+        if expected_point.is_none()
+            && matches!(
+                projection.kind(index),
+                Some(NodeKind::PlaceReference { .. })
+            )
+        {
+            expected_point = projection.location(index).cloned();
         }
         let mut children = projection
             .children(index)
@@ -402,7 +433,24 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
             .to_vec();
         children.reverse();
         pending.extend(children);
+    }
+    let expected_point = Some(expected_point.expect("the actual reader body reaches ref(self.x)"));
+    let facts = ClauseFacts {
+        identity: declaration.identity.clone(),
+        kind: StateClauseKind::Invariant,
+        context: declaration.context.clone(),
+        operation: None,
+        operations: input.operations.clone(),
+        named_populations: Vec::new(),
     };
+    let observations = observations_from(
+        "Stored",
+        input.model_inputs(),
+        input.types,
+        &facts,
+        &checked.packages,
+        &snapshots,
+    );
     assert_route(
         |meter| bare.evaluate_clause(&name, &observations, meter),
         |meter, allocation| {
@@ -410,7 +458,7 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
                 &bare,
                 &name,
                 &observations,
-                world.types(),
+                input.types,
                 meter,
                 None,
                 allocation,
