@@ -430,6 +430,7 @@ pub(super) fn check(
     Ok(checked)
 }
 
+#[implements("FR-196-AC-9")]
 pub(super) fn formula_monitor_identity(
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
