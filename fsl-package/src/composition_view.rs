@@ -641,6 +641,7 @@ fn composition_view_with_work<'p>(
         liveness_dependencies,
         supplies,
         environment,
+        ..
     } = package
         .term(&node.node_id)
         .ok_or(CompositionViewRefusal::NotComposition)?
