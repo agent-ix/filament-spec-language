@@ -16,7 +16,7 @@ use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 
 /// How one clause evaluation decided.
-pub(crate) enum Verdict {
+pub enum Verdict {
     True,
     False,
     Undecided(ClauseOutcome),
@@ -26,7 +26,7 @@ pub(crate) enum Verdict {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only variant
 /// (FR-063), so the two real arms are tested in turn.
-pub(crate) fn verdict(outcome: &FamilyOutcome<Value>) -> Verdict {
+pub fn verdict(outcome: &FamilyOutcome<Value>) -> Verdict {
     if let FamilyOutcome::Evaluated(kernel) = outcome {
         return match kernel {
             Outcome::Completed(Value::Boolean(true)) => Verdict::True,

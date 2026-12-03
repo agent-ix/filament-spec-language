@@ -267,7 +267,7 @@ impl Values<'_, '_> {
 
                 Value::Boolean(result)
             }
-            NodeKind::Equality(operator, checked, left_node, right_node) => {
+            NodeKind::Equality(_, checked, _, _) => {
                 let right = self.pop()?;
                 let left = self.pop()?;
                 let result = outcome_into_stop(checked.evaluate(

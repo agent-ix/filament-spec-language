@@ -218,8 +218,9 @@ pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
     OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
-pub(crate) use contracts::{verdict, Verdict};
+pub use contracts::{verdict, Verdict};
 use encode::declaration_text;
+pub use encode::parse_reference;
 pub use encode::{
     canonical_json, declaration_identity_text, encode_reference, package_value_json,
     reference_canonical_text, run_declaration_name, run_value_bytes, typed_value_json,
@@ -230,8 +231,10 @@ pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
     operation_identity_text, AbstractApplication, Judged, Judgement, Rejection, ResolvedStep,
 };
-pub(crate) use reference_bindings::ReferenceBinding;
+pub use letters::Observed;
+pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
+pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal};
@@ -4152,7 +4155,7 @@ impl<'a> ModelSystem<'a> {
     /// Whether `population` overlaps the object type `parameter` (FR-125
     /// Instancing): one of its member types conforms to `parameter` or
     /// `parameter` conforms to one of them.
-    fn overlaps(
+    pub fn overlaps(
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
         parameter: EffectiveId,
@@ -5835,7 +5838,7 @@ fn handler_anchor(operation: &str) -> SelectedAnchor {
 /// A synthesized state's observation document reference. The state key is
 /// retained by the enclosing finding, so the source label is stable and
 /// carries no duplicate content identity.
-fn state_document() -> DocumentRef {
+pub fn state_document() -> DocumentRef {
     DocumentRef {
         authority: "filament".to_owned(),
         identity: "filament.simulation.state".to_owned(),

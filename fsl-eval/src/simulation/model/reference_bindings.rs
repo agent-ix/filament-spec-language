@@ -27,7 +27,7 @@ pub(crate) struct ReferenceLiteralKey {
 
 /// The subject's resolution of one reference literal.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ReferenceBinding {
+pub enum ReferenceBinding {
     /// The key exists in an initial state; preserve its model reference even
     /// when evaluating another state.
     Fixed(ObjectReference),
@@ -102,11 +102,7 @@ impl ReferenceBindings {
             .collect()
     }
 
-    pub(crate) fn get(
-        &self,
-        object_type: &EffectiveId,
-        identity: &[u8],
-    ) -> Option<&ReferenceBinding> {
+    pub fn get(&self, object_type: &EffectiveId, identity: &[u8]) -> Option<&ReferenceBinding> {
         self.additional
             .iter()
             .rev()
