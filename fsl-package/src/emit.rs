@@ -13168,13 +13168,13 @@ impl ForeignNodes {
         if package.graph().compositions().is_empty() {
             return Ok(foreign);
         }
-        for (identity, dependency) in package.dependencies() {
-            let emission = match emit_linked_dependency(package, identity, limits) {
-                Some(linked) => linked?,
-                None => emit_checked(dependency, limits)?,
-            };
+        for identity in package.dependencies().keys() {
+            // Every direct dependency has a selection and emitted snapshot
+            // before link_with constructs the importing package.
+            let emission = emit_linked_dependency(package, identity, limits)
+                .ok_or(EmitRefusal::SourceMapInvariant)??;
             // Read the dependency's wire order from its own bytes, held by the
-            // link-time emission (or fallback) to `limits.output_bytes`.
+            // link-time emission to `limits.output_bytes`.
             // Retain only the positions needed by composition operands.
             let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
                 emission.package().bytes(),
@@ -13234,14 +13234,11 @@ impl ForeignNodes {
         key: &NodeKey,
     ) -> Result<CheckedNodeId, EmitRefusal> {
         if !self.graphs.contains_key(identity) {
-            let dependency = package
-                .dependencies()
-                .get(identity)
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
-            let emission = match emit_linked_dependency(package, identity, limits) {
-                Some(linked) => linked?,
-                None => emit_checked(dependency, limits)?,
-            };
+            if !package.dependencies().contains_key(identity) {
+                return Err(EmitRefusal::SourceMapInvariant);
+            }
+            let emission = emit_linked_dependency(package, identity, limits)
+                .ok_or(EmitRefusal::SourceMapInvariant)??;
             let graph_bytes = emission.package().bytes();
             let graph_source_bytes =
                 u64::try_from(graph_bytes.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?;
@@ -13263,12 +13260,22 @@ impl ForeignNodes {
 
 #[implements("FSpec-FR-322-AC-137")]
 fn add_key_operands(key: &NodeKey, package: &str, operands: &mut BTreeMap<NodeKey, Box<str>>) {
-    for segment in key.path() {
+    // A preseeded operand can still have unseen descendants. Track expansion
+    // separately from the output map, and retain path order on the heap.
+    let mut expanded = HashSet::new();
+    let mut pending = vec![key.path().into_iter()];
+    while let Some(segments) = pending.last_mut() {
+        let Some(segment) = segments.next() else {
+            pending.pop();
+            continue;
+        };
         if let PathSegment::Node(operand) = segment {
             operands
                 .entry(operand.clone())
                 .or_insert_with(|| package.into());
-            add_key_operands(&operand, package, operands);
+            if expanded.insert(operand.clone()) {
+                pending.push(operand.path().into_iter());
+            }
         }
     }
 }
