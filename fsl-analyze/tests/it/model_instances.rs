@@ -2103,6 +2103,26 @@ fn letters_refuse_a_non_reference_over() {
         system.clause_letters(node).err(),
         Some(LettersRefusal::OverNotReference)
     );
+    let mut meter = system.evaluation_meter();
+    for _ in 0..2 {
+        assert!(matches!(
+            system.clause_letters_with_meter(node, &mut meter),
+            Err(
+                fsl_eval::simulation::model::LettersPreparationError::Admission(
+                    LettersRefusal::OverNotReference
+                )
+            )
+        ));
+        assert!(matches!(
+            system.prepare_clause_letters_with_meter(node, &mut meter),
+            Err(
+                fsl_eval::simulation::model::LettersPreparationError::Admission(
+                    LettersRefusal::OverNotReference
+                )
+            )
+        ));
+    }
+    assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 4);
 }
 
 // ---------------------------------------------------------------------------
