@@ -944,6 +944,16 @@ substitutes for the selected unit. Amounts use the checked claim's
 normalized comparison unit for accumulate, and the checked weight's
 unit for weighted fraction; conversion is the existing exact unit graph.
 No new unit domain is minted by this representation.
+For a finite elapsed-window fraction `weighted by delay`, and only for that
+measure family, `weight` is instead the literal `"delay"`. Its `unit` is the
+original timed objective's authenticated time UnitId, and the two sums are
+exact durations in that unit. Scaled construction ticks are divided by the
+original scale before encoding; they are not physical-duration sums. The
+native accumulator owner admits this alternative once, and all consumers
+use that owner. A reward named `delay` still uses the declared-reward array
+and never aliases the literal. The monitor and duration rules are
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md)'s; there is
+no new virtual reward declaration or count-of-positions interpretation.
 An explicitly dimensionless compound-unit quantity still retains its
 actual compound UnitId; it is not a plain numeric reward with null unit.
 
@@ -1496,6 +1506,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-29 | The General planner first rejects an empty strict whole-law DBM cell, then takes closure using the existing matrix owner and retains the original immutable Fire label. The impossible simultaneous guard from 0<x<y<1 never becomes feasible by relaxing first. A free proposal strictly below Given1 may close at 1 while retaining the original free-only tie law. Cell reconstruction charges the caller's existing work/storage/scalar budget and cancellation before allocation or numerical admission. | Test |
 | FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
 | FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
+| FR-196-AC-32 | A finite delay-weighted window preserves the predicate of the last actual position across private delay moves and adds each legal duration clipped to the remaining horizon to its exact total and, when that predicate holds, true sum. Send at 2 ms followed by reply at 12 ms has sums 3 and 5 ms for the phase-1 window `[0,5 ms]`; splitting the waiting intervals adds no observation or weight twice. A post at the endpoint adds zero duration. Scale-2 sums 3 and 5 ticks encode physical durations 3/2 and 5/2 in the authenticated time unit. Existing reward-array accumulators retain their bytes. | Test |
 
 ## Dependencies
 

@@ -379,6 +379,21 @@ pub struct DigitalProductKeyInput {
 pub fn digital_probability_product_key(
     input: DigitalProductKeyInput,
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
+    let product = digital_product_members(input, None).map_err(|error| match error {
+        DigitalProductMembersError::Shape(error) => error,
+        DigitalProductMembersError::Admission(_) => ExactProbabilityGraphError::ExpansionRefused,
+    })?;
+    let key = canonical_json(&product).map(ProbabilityProductKey);
+    quire_canonical::drop_value(product);
+    key
+}
+
+/// The unchanged legacy member construction, shared by native codec entries.
+#[implements("FR-920-AC-15")]
+pub(crate) fn digital_product_members(
+    input: DigitalProductKeyInput,
+    scope: Option<&document::ModelKeyScope<'_>>,
+) -> Result<Value, DigitalProductMembersError> {
     let DigitalProductKeyInput {
         binding,
         discrete,
@@ -397,40 +412,93 @@ pub fn digital_probability_product_key(
         + usize::from(elapsed.is_some())
         + usize::from(window.is_some());
     if scale == 0 || claim_clocks > 1 {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+        return Err(DigitalProductMembersError::Shape(
+            ExactProbabilityGraphError::InvalidDigitalKey,
+        ));
     }
 
-    let mut keyed_clocks = clocks
-        .into_iter()
-        .map(|clock| {
-            if clock
-                .identity
-                .as_array()
-                .is_none_or(|parts| parts.len() != 3)
-                || clock.value > clock.cap
-            {
-                return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-            }
-            let identity_bytes = canonical_json(&clock.identity)?;
-            Ok((identity_bytes, clock.identity, clock.value, clock.cap))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    keyed_clocks.sort_by(|left, right| left.0.cmp(&right.0));
-    if keyed_clocks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+    let mut keyed_clocks = digital_members_vector(scope, clocks.len())?;
+    for clock in clocks {
+        if clock
+            .identity
+            .as_array()
+            .is_none_or(|parts| parts.len() != 3)
+            || clock.value > clock.cap
+        {
+            return Err(DigitalProductMembersError::Shape(
+                ExactProbabilityGraphError::InvalidDigitalKey,
+            ));
+        }
+        let identity_bytes = match scope {
+            Some(scope) => scope
+                .encode(&clock.identity)
+                .map_err(DigitalProductMembersError::Admission)?,
+            None => canonical_json(&clock.identity).map_err(DigitalProductMembersError::Shape)?,
+        };
+        keyed_clocks.push((identity_bytes, clock.identity, clock.value, clock.cap));
     }
-    let clocks = keyed_clocks
-        .into_iter()
-        .map(|(_, identity, value, cap)| json!([identity, value.to_string(), cap.to_string()]))
-        .collect::<Vec<_>>();
+    if let Some(scope) = scope {
+        for right in 1..keyed_clocks.len() {
+            let mut at = right;
+            while at > 0 {
+                if !scope
+                    .compare(&keyed_clocks[at - 1].0, &keyed_clocks[at].0)
+                    .map_err(DigitalProductMembersError::Admission)?
+                    .is_gt()
+                {
+                    break;
+                }
+                keyed_clocks.swap(at - 1, at);
+                at -= 1;
+            }
+        }
+    } else {
+        keyed_clocks.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+    for pair in keyed_clocks.windows(2) {
+        let duplicate = match scope {
+            Some(scope) => scope
+                .compare(&pair[0].0, &pair[1].0)
+                .map_err(DigitalProductMembersError::Admission)?
+                .is_eq(),
+            None => pair[0].0 == pair[1].0,
+        };
+        if duplicate {
+            return Err(DigitalProductMembersError::Shape(
+                ExactProbabilityGraphError::InvalidDigitalKey,
+            ));
+        }
+    }
+    let mut clocks = digital_members_vector(scope, keyed_clocks.len())?;
+    for (_, identity, value, cap) in keyed_clocks {
+        clocks.push(digital_members_array(
+            scope,
+            [
+                identity,
+                digital_members_count(scope, value)?,
+                digital_members_count(scope, cap)?,
+            ],
+        )?);
+    }
 
     let deadline = match deadline {
         Some(DigitalDeadlineKey { limit, elapsed })
             if limit.checked_add(1).is_some_and(|cap| elapsed <= cap) =>
         {
-            json!(["deadline", limit.to_string(), elapsed.to_string()])
+            digital_members_array(
+                scope,
+                [
+                    digital_members_text(scope, "deadline")?,
+                    digital_members_count(scope, limit)?,
+                    digital_members_count(scope, elapsed)?,
+                ],
+            )?
         }
-        Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+        Some(_) => {
+            return Err(DigitalProductMembersError::Shape(
+                ExactProbabilityGraphError::InvalidDigitalKey,
+            ))
+        }
         None => match elapsed {
             // FR-920: the measure's elapsed clock, `null` before activation
             // and capped at the window plus one.
@@ -438,50 +506,165 @@ pub fn digital_probability_product_key(
                 if value
                     .is_none_or(|value| limit.checked_add(1).is_some_and(|cap| value <= cap)) =>
             {
-                json!([
-                    "elapsed",
-                    limit.to_string(),
-                    value.map(|value| value.to_string())
-                ])
+                digital_members_array(
+                    scope,
+                    [
+                        digital_members_text(scope, "elapsed")?,
+                        digital_members_count(scope, limit)?,
+                        value
+                            .map(|value| digital_members_count(scope, value))
+                            .transpose()?
+                            .unwrap_or(Value::Null),
+                    ],
+                )?
             }
-            Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+            Some(_) => {
+                return Err(DigitalProductMembersError::Shape(
+                    ExactProbabilityGraphError::InvalidDigitalKey,
+                ))
+            }
             None => match window {
                 // FR-920: the window clock, capped at the horizon plus one.
                 Some((horizon, clock))
                     if horizon.checked_add(1).is_some_and(|cap| clock <= cap) =>
                 {
-                    json!(["window", horizon.to_string(), clock.to_string()])
+                    digital_members_array(
+                        scope,
+                        [
+                            digital_members_text(scope, "window")?,
+                            digital_members_count(scope, horizon)?,
+                            digital_members_count(scope, clock)?,
+                        ],
+                    )?
                 }
-                Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+                Some(_) => {
+                    return Err(DigitalProductMembersError::Shape(
+                        ExactProbabilityGraphError::InvalidDigitalKey,
+                    ))
+                }
                 None => Value::Null,
             },
         },
     };
-    let model = json!([
-        "filament.simulation.state-key/v1",
+    let model = digital_members_array(
+        scope,
         [
-            "digital",
-            discrete,
-            unit,
-            scale.to_string(),
-            clocks,
-            deadline,
-            tail.tag()
-        ]
-    ]);
-    let product = Value::Array(vec![
-        json!("filament.probability-product-key/v1"),
-        binding.unwrap_or(Value::Null),
-        Value::Null,
-        Value::Null,
-        model,
-        monitor.map_or(Value::Null, MonitorMember::into_value),
-        accumulator.unwrap_or(Value::Null),
-        pending.unwrap_or(Value::Null),
-    ]);
-    let key = canonical_json(&product).map(ProbabilityProductKey);
-    quire_canonical::drop_value(product);
-    key
+            digital_members_text(scope, "filament.simulation.state-key/v1")?,
+            digital_members_array(
+                scope,
+                [
+                    digital_members_text(scope, "digital")?,
+                    discrete,
+                    unit,
+                    digital_members_count(scope, scale)?,
+                    Value::Array(clocks),
+                    deadline,
+                    digital_members_text(scope, tail.tag())?,
+                ],
+            )?,
+        ],
+    )?;
+    let product = digital_members_array(
+        scope,
+        [
+            digital_members_text(scope, "filament.probability-product-key/v1")?,
+            binding.unwrap_or(Value::Null),
+            Value::Null,
+            Value::Null,
+            model,
+            monitor.map_or(Value::Null, MonitorMember::into_value),
+            accumulator.unwrap_or(Value::Null),
+            pending.unwrap_or(Value::Null),
+        ],
+    )?;
+    Ok(product)
+}
+
+pub(crate) enum DigitalProductMembersError {
+    Shape(ExactProbabilityGraphError),
+    Admission(fsl_eval::simulation::model::ModelKeyError),
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_vector<T>(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    count: usize,
+) -> Result<Vec<T>, DigitalProductMembersError> {
+    match scope {
+        Some(scope) => {
+            scope
+                .work(count.saturating_add(1))
+                .map_err(DigitalProductMembersError::Admission)?;
+            scope
+                .vector(count)
+                .map_err(DigitalProductMembersError::Admission)
+        }
+        None => Ok(Vec::with_capacity(count)),
+    }
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_array<const N: usize>(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    members: [Value; N],
+) -> Result<Value, DigitalProductMembersError> {
+    let mut result = digital_members_vector(scope, N)?;
+    result.extend(members);
+    Ok(Value::Array(result))
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_text(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    text: &str,
+) -> Result<Value, DigitalProductMembersError> {
+    if let Some(scope) = scope {
+        scope
+            .work(text.len().saturating_add(1))
+            .map_err(DigitalProductMembersError::Admission)?;
+        scope
+            .reserve(text.len())
+            .map_err(DigitalProductMembersError::Admission)?;
+    }
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.len()).map_err(|_| {
+        DigitalProductMembersError::Admission(fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: text.len(),
+            },
+        ))
+    })?;
+    owned.push_str(text);
+    Ok(Value::String(owned))
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_count(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    count: u64,
+) -> Result<Value, DigitalProductMembersError> {
+    if let Some(scope) = scope {
+        scope
+            .work(20)
+            .map_err(DigitalProductMembersError::Admission)?;
+    }
+    // A u64 decimal fits in twenty stack bytes; only its admitted final text
+    // is retained in the legacy member tree.
+    let mut digits = [0_u8; 20];
+    let mut at = digits.len();
+    let mut rest = count;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let text = std::str::from_utf8(&digits[at..]).map_err(|_| {
+        DigitalProductMembersError::Shape(ExactProbabilityGraphError::InvalidDigitalKey)
+    })?;
+    digital_members_text(scope, text)
 }
 
 impl DigitalProductKeyInput {

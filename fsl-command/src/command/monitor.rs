@@ -873,6 +873,7 @@ fn drive(
                             selections,
                             routed,
                             &settle,
+                            fsl_replay::Operation::Analyze,
                         )
                     })
                 })

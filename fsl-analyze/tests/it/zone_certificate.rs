@@ -133,7 +133,7 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
 /// `Rpc` with `T = 4 ms`, is accepted, and so is the deadlock-freedom
 /// item's over the same subject. FR-244-AC-2's and AC-3's are accepted in
 /// `crate::zone_live_certificate`.
-#[trace("TC-700")]
+#[trace("TC-700", "FR-244-AC-1")]
 #[test]
 fn the_search_certificates_are_accepted() {
     let (world, certificate) = no_late_reply();

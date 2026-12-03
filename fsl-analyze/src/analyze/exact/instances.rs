@@ -34,6 +34,7 @@ use super::{
     "FR-875-AC-10"
 )]
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
+#[implements("FR-204-AC-59")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -55,13 +56,35 @@ pub(super) fn run(
         Err(error) => return graph_failure(error, &limits, subject),
     };
     let checker = check_subject(&simulation, cancel);
-    let admitted = ModelSystem::new_with_cancel(simulation, cancel);
+    let delay_window = match &claim.form {
+        fsl_semantics::check::ProbForm::MeanOfFraction { fraction, .. }
+        | fsl_semantics::check::ProbForm::Probability {
+            event:
+                fsl_semantics::check::Event::Compare {
+                    measure: fsl_semantics::check::BoundedMeasure::Fraction(fraction),
+                    ..
+                },
+            ..
+        } => {
+            fraction.timed_window.is_some()
+                && matches!(
+                    fraction.weight,
+                    Some(fsl_semantics::check::Weighting::Delay)
+                )
+        }
+        _ => false,
+    };
+    let admitted = if delay_window {
+        crate::exact_probabilistic::admit_in_scope(simulation, work.clone(), cancel)
+    } else {
+        ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
+    };
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        Err(refusal) => return build_refusal(refusal, subject),
     };
     if matches!(
         &claim.form,
@@ -99,6 +122,14 @@ pub(super) fn run(
     };
     let claims = source_probabilistic.claims();
     if crate::exact_probabilistic::is_window_claim(claim) {
+        let window_failure = |error| {
+            if delay_window && matches!(&error, fsl_replay::ProbabilityDocumentError::Limit { .. })
+            {
+                build_refusal(ProductRefusal::Document(Box::new(error)), subject)
+            } else {
+                failure(error, &limits, subject)
+            }
+        };
         let generated = match on_each_window_document(
             &system,
             claim,
@@ -112,7 +143,7 @@ pub(super) fn run(
                 return build_refusal(refusal, subject);
             }
             Err(WindowDocumentFailure::Document(error)) => {
-                return failure(error, &limits, subject);
+                return window_failure(error);
             }
         };
         let checked = checker.check_document_as_with_work_scope(
@@ -124,6 +155,12 @@ pub(super) fn run(
             cancel,
             &work,
         );
+        let checked = match checked {
+            Err(error @ fsl_replay::ProbabilityDocumentError::Limit { .. }) if delay_window => {
+                return window_failure(error);
+            }
+            other => other,
+        };
         let certificate = match &checked {
             Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted)) => {
                 accepted.certificate().clone()
@@ -142,7 +179,7 @@ pub(super) fn run(
                     cancel,
                 ) {
                     Ok(subsystem) => subsystem,
-                    Err(error) => return failure(error, &limits, subject),
+                    Err(error) => return window_failure(error),
                 };
                 for root in generated
                     .roots
@@ -186,7 +223,7 @@ pub(super) fn run(
                         Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
                             return super::not_yet();
                         }
-                        Err(error) => return failure(error, &limits, subject),
+                        Err(error) => return window_failure(error),
                     }
                 }
             }

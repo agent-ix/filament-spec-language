@@ -6,6 +6,11 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
+mod delay;
+pub use delay::digital_probability_product_key_with_delay;
+
+const WINDOW_DELAY_WEIGHT: &str = "delay";
+
 /// Encode the reset owner’s root component without widening source-key admission.
 struct ResetRoot<'a> {
     key: NodeRef<'a>,
@@ -1299,6 +1304,7 @@ fn step_measure_key(monitor: NodeRef<'_>, window: bool) -> bool {
 /// `["steps",activated,amount]`, `["reward",activated,reward,unit,amount]`
 /// or `["weighted-fraction",reward,unit,true_sum,total_sum]`. The values
 /// themselves are the rebuild's to compare.
+#[implements("FR-920-AC-15")]
 fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
     let parts = accumulator.collect::<Vec<_>>();
     let above = |part: NodeRef<'_>| {
@@ -1312,6 +1318,17 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
     let reward =
         |part: NodeRef<'_>| matches!(part.node(), Node::Array(reward) if reward.len() == 2);
     let unit = |part: NodeRef<'_>| matches!(part.node(), Node::Null | Node::Array(_));
+    let delay_unit = |part: NodeRef<'_>| {
+        let Node::Array(unit) = part.node() else {
+            return false;
+        };
+        unit.len() == 2
+            && matches!(
+                unit.clone().next().map(|tag| tag.node()),
+                Some(Node::String("declared"))
+            )
+            && unit.clone().nth(1).is_some_and(node_key_form)
+    };
     match parts.first().map(|tag| tag.node()) {
         Some(Node::String("steps")) => {
             parts.len() == 3
@@ -1326,9 +1343,16 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
                 && (rational(parts[4]) || above(parts[4]))
         }
         Some(Node::String("weighted-fraction")) => {
+            let delay = parts
+                .get(1)
+                .is_some_and(|weight| matches!(weight.node(), Node::String(WINDOW_DELAY_WEIGHT)));
             parts.len() == 5
-                && reward(parts[1])
-                && unit(parts[2])
+                && (reward(parts[1]) || delay)
+                && (if delay {
+                    delay_unit(parts[2])
+                } else {
+                    unit(parts[2])
+                })
                 && rational(parts[3])
                 && rational(parts[4])
         }
@@ -1593,7 +1617,10 @@ mod tests {
             let encoded = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
                 binding: None,
                 discrete: discrete.clone(),
-                unit: json!(["declared", ["package", "model", "unit", 0]]),
+                unit: json!([
+                    "declared",
+                    fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+                ]),
                 scale: 1,
                 clocks: Vec::new(),
                 deadline: (!window).then_some(crate::DigitalDeadlineKey {
@@ -1649,5 +1676,57 @@ mod tests {
             key(true, measure("pending"), fraction),
             Err(ProbabilityDocumentError::Malformed)
         );
+    }
+
+    #[trace("FR-920-AC-15", "FSpec-FR-725-AC-25")]
+    #[test]
+    fn delay_window_native_shape_rejects_wrong_literal_unit_and_arity() {
+        let unit = json!([
+            "declared",
+            fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+        ]);
+        let discrete: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
+        let admit = |accumulator: Value| {
+            let key = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
+                binding: None,
+                discrete: discrete.clone(),
+                unit: unit.clone(),
+                scale: 1,
+                clocks: Vec::new(),
+                deadline: None,
+                tail: crate::DigitalTail::Running,
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
+                accumulator: Some(accumulator),
+                pending: None,
+                elapsed: None,
+                window: Some((5, 2)),
+            })
+            .unwrap();
+            let document = quire_canonical::read_bounded(key.as_bytes(), 1 << 20, 1 << 20).unwrap();
+            let Node::Array(parts) = document.root().node() else {
+                panic!("a product array");
+            };
+            admit_parts(&parts.collect::<Vec<_>>(), false)
+        };
+        let honest = json!(["weighted-fraction", "delay", unit, ["3", "1"], ["5", "1"]]);
+        assert_eq!(admit(honest.clone()), Ok(()));
+        for (member, value) in [
+            (1, json!("elapsed")),
+            (1, json!(7)),
+            (2, Value::Null),
+            (2, json!([])),
+            (2, json!(["derived", unit[1]])),
+            (2, json!(["declared", 7])),
+        ] {
+            let mut changed = honest.clone();
+            changed[member] = value;
+            assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+        }
+        let mut changed = honest.clone();
+        changed.as_array_mut().unwrap().pop();
+        assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+        let mut changed = honest;
+        changed.as_array_mut().unwrap().push(Value::Null);
+        assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
     }
 }

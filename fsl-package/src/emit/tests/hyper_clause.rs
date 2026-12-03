@@ -1463,11 +1463,39 @@ fn package_hyper_spans_use_only_the_claim_declaration_region() {
         .iter_mut()
         .find(|source| source["node_id"] == holds && source["role"] == "expression")
         .expect("holds expression region");
+    let ordinal = source["ordinal"].clone();
     let region = &mut source["regions"][0];
+    let old_region = region.clone();
     let old_start = region["start"].as_u64().expect("start");
     let end = region["end"].as_u64().expect("end");
     assert!(old_start + 1 < end);
     region["start"] = json!(old_start + 1);
+    let new_region = region.clone();
+    let names = changed["claim_names"].as_array().expect("claim names");
+    let [claim] = names.as_slice() else {
+        panic!("one owning hyper claim: {names:?}");
+    };
+    assert_eq!(claim["name"], "Equal");
+    let declaration = claim["declaration"].clone();
+    let occurrence = claim["occurrence"]["ordinal"].clone();
+    let uses = changed["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("the emitted hyper clause retains consuming uses");
+    let selected = uses
+        .iter_mut()
+        .filter(|row| {
+            row["application"] == holds
+                && row["occurrence"]["role"] == "expression"
+                && row["occurrence"]["ordinal"] == ordinal
+                && row["region"] == old_region
+        })
+        .collect::<Vec<_>>();
+    let [selected] = selected.try_into().expect("one original holds use");
+    assert_eq!(selected["root"]["declaration"], declaration);
+    assert_eq!(selected["root"]["occurrence"], occurrence);
+    assert_eq!(selected["root"]["slot"]["kind"], "formula");
+    assert_eq!(selected["visit"], 1);
+    selected["region"] = new_region;
     assert_eq!(strict_verdict(&built, &changed), None);
     let mut evidence = read_evidence(&built.emission);
     for document in &built.documents {

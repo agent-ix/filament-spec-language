@@ -118,6 +118,7 @@ fn rewrite(depth: usize, repeated: bool) -> (u64, Vec<u8>) {
                 foreign: &foreign,
             },
             &mut probe,
+            None,
         )
         .expect("every operand is listed");
         assert_eq!(originals, keys);

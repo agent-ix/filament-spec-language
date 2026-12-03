@@ -667,6 +667,29 @@ fn renumbered(
         }
         rows.sort_by_key(|row| row["occurrence"].as_u64());
     }
+    // Only the owning claim ordinals change; expression occurrences and
+    // captured source facts retain their original associations.
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("the emitted twins retain consuming-use rows");
+    assert!(
+        uses.iter().all(|row| row["root"]["declaration"] == id),
+        "the twins share the only owning clause"
+    );
+    assert_eq!(
+        uses.iter()
+            .map(|row| row["root"]["occurrence"].as_u64().expect("claim ordinal"))
+            .collect::<std::collections::BTreeSet<_>>(),
+        map.iter()
+            .map(|(old, _)| *old)
+            .collect::<std::collections::BTreeSet<_>>(),
+        "both original owning claim occurrences have genuine use rows"
+    );
+    for row in uses.iter_mut() {
+        row["root"]["occurrence"] = renumber(&row["root"]["occurrence"]);
+    }
+    // Stable sorting moves whole claim groups, preserving each slot's visits.
+    uses.sort_by_key(|row| row["root"]["occurrence"].as_u64());
     // FSpec FR-825: a requirement row's claim is one of its node's
     // occurrences, and the rows of one claim node, contiguous in package
     // order, are ordered by occurrence role, then ordinal, then kind.

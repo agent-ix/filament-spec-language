@@ -973,6 +973,8 @@ fn digital_state_key(
         &caps,
         subject.grid,
         subject.bound,
+        // Concrete run matching derives only non-window phases.
+        None,
     )?;
     let key = match subject.activation_binding {
         Some(instance) => super::window::activation_key(&key, instance)
@@ -1130,7 +1132,13 @@ fn region_state_key(
 
 /// Whether `reached` lies where `post` says: the same discrete state, and
 /// every clock at the key's digital value or in its clock region.
-#[implements("FR-204-AC-30", "FR-204-AC-38")]
+#[implements(
+    "FR-204-AC-30",
+    "FR-204-AC-38",
+    "FR-196-AC-32",
+    "FR-921-AC-38",
+    "FSpec-FR-725-AC-24"
+)]
 fn holds(
     subject: &RunSubject<'_, '_, '_>,
     post: &Keyed,
@@ -1138,6 +1146,8 @@ fn holds(
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
 ) -> Result<bool, ProbabilityDocumentError> {
+    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm, Weighting};
+
     charge_work(meter, cancel, 1)?;
     // The claim clock's kind and whether it runs are all the key writer takes
     // from a phase for these members.
@@ -1176,8 +1186,30 @@ fn holds(
         else {
             return Ok(false);
         };
-        let Some(cap) = horizon.checked_add(1) else {
-            return Ok(false);
+        let fraction = match &subject.claim.form {
+            ProbForm::Probability {
+                event:
+                    Event::Compare {
+                        measure: BoundedMeasure::Fraction(fraction),
+                        ..
+                    },
+                ..
+            }
+            | ProbForm::MeanOfFraction { fraction, .. } => Some(fraction),
+            _ => None,
+        };
+        // Delay weights finish at H even when the actual operation lands
+        // later. Keep that physical delay and its model clocks intact;
+        // only the independently derived window counter is clipped.
+        let cap = if fraction.is_some_and(|fraction| {
+            fraction.timed_window.is_some() && matches!(fraction.weight, Some(Weighting::Delay))
+        }) {
+            horizon
+        } else {
+            let Some(cap) = horizon.checked_add(1) else {
+                return Ok(false);
+            };
+            cap
         };
         let window = json!(["window", horizon.to_string(), elapsed.min(cap).to_string()]);
         return Ok(reached_key.members[..5] == post.members[..5]

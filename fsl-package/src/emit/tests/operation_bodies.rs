@@ -869,3 +869,101 @@ fn a_changed_reward_expression_changes_the_reward_and_keeps_the_function_id() {
     assert_eq!(function_one, function_two);
     assert_ne!(reward_one, reward_two);
 }
+
+/// Original sources belong to resolved bodies even when local labels repeat;
+/// called and uncalled model-body functions keep distinct authored sites.
+#[trace("FR-096-AC-1", "FR-302-AC-7", "FR-576-AC-1", "FR-576-AC-2")]
+#[test]
+fn repeated_local_body_labels_keep_their_original_units_across_both_append_routes() {
+    let document = package(base_operations(), &[]);
+    let first = unit(
+        &format!("body Shared using v on Config::ConfigVersion::size() {{ 41 }}\n{CALLED}"),
+        &["Config"],
+    );
+    let second = unit(
+        "// café 🦀\nbody Shared using v on Config::ConfigVersion::empty() { 42 }\n",
+        &["Config"],
+    );
+    let inputs = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let mut first_bytes = None;
+    for reverse in [false, true] {
+        let mut sources = [
+            ("a-called", first.as_str()),
+            ("z-uncalled", second.as_str()),
+        ];
+        if reverse {
+            sources.reverse();
+        }
+        let mut declarations = assemble_units_with_models(&sources, "clauses.native", &inputs);
+        let pending = declarations
+            .link_dispatch(Default::default())
+            .expect("both exact operations link");
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
+        let emission = emit_checked(&CheckedPackage::link(graph)).expect("both real bodies emit");
+        let wire = wire(&emission);
+        let bodies = rows(&emission);
+        let mut ids = Vec::new();
+        for (operation, identity, source, literal) in [
+            ("size", "a-called", first.as_str(), "41"),
+            ("empty", "z-uncalled", second.as_str(), "42"),
+        ] {
+            let id = function(body_of(&bodies, "ConfigVersion", operation));
+            let node = node_of(&wire, &id);
+            assert_eq!(node["owner"]["kind"], "model");
+            assert_eq!(
+                node["owner"]["node"],
+                owner(&format!("ConfigVersion/{operation}"))
+            );
+            let entries = wire["source_map"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["node_id"] == json!(id) && row["role"] == "generated")
+                .collect::<Vec<_>>();
+            let [entry] = entries.as_slice() else {
+                panic!("one original occurrence: {entries:?}");
+            };
+            let [region] = entry["regions"].as_array().unwrap().as_slice() else {
+                panic!("one original region: {entry}");
+            };
+            assert_eq!(region["source"]["identity"], identity);
+            let start = usize::try_from(region["start"].as_u64().unwrap()).unwrap();
+            let end = usize::try_from(region["end"].as_u64().unwrap()).unwrap();
+            assert_eq!(&source[start..end], literal);
+            assert!(serde_json::to_string(&node["body"])
+                .unwrap()
+                .contains(literal));
+            ids.push(id);
+        }
+        assert_ne!(
+            ids[0], ids[1],
+            "the same local label never merges operation keys"
+        );
+        let mut evidence = emission.evidence().clone();
+        evidence
+            .insert_domain_package_document(PACKAGE, document.clone())
+            .unwrap();
+        let read = filament_contract_model::CheckedPackageV2::read(
+            emission.package().bytes(),
+            filament_contract_model::CheckedPackageReadLimits::bounded(),
+            &evidence,
+        );
+        assert!(
+            matches!(
+                &read,
+                filament_contract_model::CheckedPackageV2ReadResult::Admitted(_)
+            ),
+            "the original generated-source rows strictly admit: {read:?}"
+        );
+        match &first_bytes {
+            None => first_bytes = Some(emission.package().bytes().to_vec()),
+            Some(bytes) => assert_eq!(emission.package().bytes(), bytes),
+        }
+    }
+}

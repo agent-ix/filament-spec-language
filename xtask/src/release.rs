@@ -240,11 +240,80 @@ mod tests {
     }
 
     fn tag(repository: &Path, name: &str) -> String {
+        tag_at(repository, name, "HEAD")
+    }
+
+    fn tag_at(repository: &Path, name: &str, revision: &str) -> String {
         git_ok(
             repository,
-            &["tag", "--annotate", "--message", "fixture", name, "HEAD"],
+            &["tag", "--annotate", "--message", "fixture", name, revision],
         );
         resolve_tag(repository, name).expect("tag commit")
+    }
+
+    fn workspace_repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives under the workspace root")
+            .to_path_buf()
+    }
+
+    fn workspace_main_revision(repository: &Path) -> String {
+        let output = git_ok(
+            repository,
+            &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn current_release_repository(root: &Path) -> (PathBuf, String) {
+        let source = workspace_repository();
+        let main_revision = workspace_main_revision(&source);
+        let tags = git_ok(&source, &["tag", "--list", "v*", "--sort=-version:refname"]);
+        if let Some(tag) = String::from_utf8_lossy(&tags.stdout)
+            .lines()
+            .map(str::trim)
+            .find(|tag| !matches!(*tag, "v0.1.0" | "v0.2.0"))
+        {
+            return (source, tag.to_owned());
+        }
+
+        // Before the first non-retired release tag exists, NFR-018 defines the
+        // current-release check at the scratch tag created by AC-3. Keep that
+        // tag in a temporary clone, never in the working repository.
+        let repository = root.join("current-release");
+        let output = Command::new("git")
+            .args([
+                "clone",
+                "--no-local",
+                "--",
+                source.to_str().unwrap(),
+                repository.to_str().unwrap(),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .expect("clone current workspace for the scratch release tag");
+        assert!(
+            output.status.success(),
+            "scratch release clone failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        git_ok(
+            &repository,
+            &["fetch", "--no-tags", "origin", &main_revision],
+        );
+        git_ok(&repository, &["config", "user.name", "QSL test"]);
+        git_ok(
+            &repository,
+            &["config", "user.email", "qsl-test@example.invalid"],
+        );
+        let tag_name = "v2097.0.0";
+        let commit = tag_at(&repository, tag_name, &main_revision);
+        assert!(
+            !commit.is_empty(),
+            "scratch release tag resolves to a commit"
+        );
+        (repository, tag_name.to_owned())
     }
 
     fn assert_no_tag(repository: &Path, name: &str) {
@@ -333,6 +402,32 @@ mod tests {
             &output,
             "release::tests::release_check_runs_with_a_clean_home_child",
         );
+    }
+
+    #[test]
+    #[ignore = "scheduled release measurement; runs a fresh locked build of the current release"]
+    #[trace("TC-1399", "NFR-018-M-1")]
+    fn current_release_tag_has_no_failed_release_check_steps() {
+        let root = clean_clone::test_tempdir();
+        let (repository, tag) = current_release_repository(root.path());
+
+        let outcome = release_check(&repository, &tag);
+
+        assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+        for evidence in [
+            "step 1 (clone and reject ambient Cargo configuration): passed",
+            "step 2 (create empty Cargo home and target): passed",
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (documented examples): skipped for release check",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                outcome.stdout.contains(evidence),
+                "missing {evidence}: {}",
+                outcome.stdout
+            );
+        }
     }
 
     #[test]
