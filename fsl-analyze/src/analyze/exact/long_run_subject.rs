@@ -14,10 +14,12 @@ use fsl_replay::{
 use fsl_semantics::check::{
     CheckedProbabilisticClaim, ProbForm, TemporalProfile, Weighting, Workload,
 };
+use ix_trace_rs::implements;
 
 /// The admitted subject of a long-run claim.
 pub struct LongRunSubject<'a> {
-    /// The claim's `over` binding, `None` for a claim with no `over`.
+    /// The legacy single-binding test projection. Production uses all bindings.
+    #[cfg(feature = "test-support")]
     pub binding: Option<ClaimBinding>,
     /// All admitted bindings for the exact unconditional product profile.
     pub bindings: Vec<ClaimBinding>,
@@ -39,6 +41,7 @@ pub struct LongRunSubject<'a> {
 /// subject, delay weighting, or a fair weighted claim under every
 /// scheduler); the binding's or workload's refusal; the fairness records'
 /// or reward unit's refusal; or the cancellation cause.
+#[implements("FR-201-AC-48")]
 pub fn long_run_subject<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
@@ -61,6 +64,7 @@ pub fn long_run_subject<'a>(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let bindings = super::claim_subject::claim_bindings(system, claim)?;
+    #[cfg(feature = "test-support")]
     let binding = match bindings.as_slice() {
         [binding] => Some(binding.clone()),
         _ => None,
@@ -91,6 +95,7 @@ pub fn long_run_subject<'a>(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     Ok(LongRunSubject {
+        #[cfg(feature = "test-support")]
         binding,
         bindings,
         workload,

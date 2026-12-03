@@ -1313,6 +1313,7 @@ fn entries(
 }
 
 /// Whether `scope`'s witness scheduler names `action`'s choice.
+#[implements("FR-196-AC-16", "FR-202-AC-3")]
 fn resolves(scope: WitnessScope, action: &ProductAction) -> bool {
     match scope {
         WitnessScope::EveryScheduler => true,

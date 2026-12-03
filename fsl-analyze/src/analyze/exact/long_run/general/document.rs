@@ -17,6 +17,7 @@ pub(super) struct Subject<'a> {
     pub(super) claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     pub(super) unit: filament_exact::NodeKey,
     pub(super) scale: u64,
+    pub(super) residual_choice: bool,
 }
 
 fn key(
@@ -30,7 +31,7 @@ fn key(
         .ok_or(ProbabilityDocumentError::Malformed)
 }
 
-fn value_row(
+pub(super) fn value_row(
     product: &ProbProduct,
     state: ProbStateId,
     value: &Rational,
@@ -56,7 +57,7 @@ fn value_row(
 
 /// Source and numerical owners supply candidate data only. The independent
 /// original-subject checker must still authenticate every row and recipe.
-#[implements("FR-920-AC-11", "FR-204-AC-45", "FR-924-AC-10")]
+#[implements("FR-920-AC-11", "FR-204-AC-45", "FR-924-AC-10", "FSpec-FR-725-AC-20")]
 pub(super) fn document(
     subject: Subject<'_>,
     parts: &[(&ProbProduct, &LongRunResult)],
@@ -74,6 +75,7 @@ pub(super) fn document(
         claim,
         unit,
         scale,
+        residual_choice,
     } = subject;
     let ProbForm::LongRunFraction { bound, .. } = &claim.form else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -241,11 +243,7 @@ pub(super) fn document(
             optimization: match (&claim.scheduler, bound) {
                 (ProbScheduler::Every, Bound::AtLeast(_)) => LongRunOptimization::Minimum,
                 (ProbScheduler::Every, Bound::AtMost(_)) => LongRunOptimization::Maximum,
-                (ProbScheduler::Workload(_), _)
-                    if parts.iter().all(|(product, _)| {
-                        product.kind == crate::exact_probabilistic::ProductKind::Dtmc
-                    }) =>
-                {
+                (ProbScheduler::Workload(_), _) if !residual_choice => {
                     LongRunOptimization::Workload
                 }
                 (ProbScheduler::Workload(_), Bound::AtLeast(_)) => {

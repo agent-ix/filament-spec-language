@@ -394,20 +394,14 @@ pub(super) fn outside_stage(
     let limits = request.limits;
     // This lane reads actual timed positions and the full constructor grid.
     // The legacy undefined-only product is not its admission prerequisite.
-    let native_free_origin = matches!(claim.activation, ClaimActivation::Origin)
-        && matches!(claim.scheduler, ProbScheduler::Every)
+    let native_origin = matches!(claim.activation, ClaimActivation::Origin)
         && simulation.input.time_sources.iter().any(|source| {
             claim
                 .subject
                 .owns(&source.model, source.model_node.package())
                 && matches!(source.source, fsl_semantics::source::TimeSourceKind::Dense)
-        })
-        && !simulation.input.probabilistic.delays().iter().any(|delay| {
-            claim
-                .subject
-                .owns_operation(delay.operation().model(), delay.operation().key())
         });
-    if native_free_origin {
+    if native_origin {
         return super::long_run::run_delay_general_in_scope(
             request,
             cancel,

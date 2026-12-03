@@ -7,12 +7,14 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::probabilistic::DelayDistribution;
-use filament_exact::{Cancel, CancelCause, ValueType};
+use filament_exact::{Cancel, CancelCause, IntegerDecimalBudget, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
     RegionCause, RouteChoice, RouteConditions, TimedSystem,
 };
-use fsl_replay::ModelCheckLimit;
+use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use fsl_semantics::check::{
@@ -187,8 +189,38 @@ pub(super) fn delay_class(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Option<DelayClass> {
+    delay_class_in(system, claim, None).expect("the unbudgeted classifier has no admission refusal")
+}
+
+/// The existing route classification on the original constructor prefix.
+/// No new delay law, operation set or source eligibility is inferred here.
+#[implements("FR-204-AC-45")]
+pub(super) fn delay_class_with_admission(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    admission: &mut ProbabilityKeyAdmission<'_>,
+) -> Result<Option<DelayClass>, super::ProductRefusal> {
+    delay_class_in(system, claim, Some(admission))
+}
+
+#[implements("FR-204-AC-45")]
+fn delay_class_in(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+) -> Result<Option<DelayClass>, super::ProductRefusal> {
+    if let Some(admission) = admission.as_deref_mut() {
+        admission.work(1).map_err(|_| {
+            super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
+        })?;
+    }
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
+        if let Some(admission) = admission.as_deref_mut() {
+            admission.work(1).map_err(|_| {
+                super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
+            })?;
+        }
         let operation = delay.operation();
         if !claim
             .subject
@@ -197,26 +229,91 @@ pub(super) fn delay_class(
             continue;
         }
         if !matches!(delay.distribution(), DelayDistribution::Discrete(_)) {
-            return None;
+            return Ok(None);
         }
-        if let Some(text) = system.operation_text(operation.declaring().clone(), operation.name()) {
+        let text = match admission.as_deref_mut() {
+            Some(admission) => {
+                let cancel = admission.cancel();
+                system
+                    .operation_text_with_budget(
+                        operation.declaring(),
+                        operation.name(),
+                        IdentityLimits::default(),
+                        admission,
+                        cancel,
+                    )
+                    .map_err(|error| {
+                        super::digital::source_admission_refusal(admission.refusal(error))
+                    })?
+            }
+            None => system.operation_text(operation.declaring().clone(), operation.name()),
+        };
+        if let Some(text) = text {
+            if let Some(admission) = admission.as_deref_mut() {
+                let work = u64::try_from(given.len().saturating_add(1))
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(
+                        u64::try_from(text.len())
+                            .unwrap_or(u64::MAX)
+                            .saturating_add(17),
+                    )
+                    .saturating_mul(2);
+                admission.work(work).map_err(|_| {
+                    super::digital::source_admission_refusal(
+                        admission.refusal(ModelKeyError::Denied),
+                    )
+                })?;
+                if given.contains(text) {
+                    continue;
+                }
+                // This set only grows. One complete branching node per new
+                // name bounds every allocation prefix, including splits.
+                let node = std::mem::size_of::<&str>()
+                    .saturating_mul(16)
+                    .saturating_add(256);
+                admission
+                    .reserve_storage(u64::try_from(node).unwrap_or(u64::MAX))
+                    .map_err(|_| {
+                        super::digital::source_admission_refusal(
+                            admission.refusal(ModelKeyError::Denied),
+                        )
+                    })?;
+            }
             given.insert(text);
         }
     }
     if given.is_empty() {
-        return Some(DelayClass::Free);
+        return Ok(Some(DelayClass::Free));
     }
-    Some(
-        if system
-            .operations()
-            .iter()
-            .all(|(_, _, text)| given.contains(text))
-        {
-            DelayClass::Given
-        } else {
-            DelayClass::Mixed
-        },
-    )
+    let operations = match admission.as_deref_mut() {
+        Some(admission) => {
+            let cancel = admission.cancel();
+            system
+                .operations_with_budget(IdentityLimits::default(), admission, cancel)
+                .map_err(|error| {
+                    super::digital::source_admission_refusal(admission.refusal(error))
+                })?
+        }
+        None => system.operations(),
+    };
+    for (_, _, text) in operations {
+        if let Some(admission) = admission.as_deref_mut() {
+            let work = u64::try_from(given.len().saturating_add(1))
+                .unwrap_or(u64::MAX)
+                .saturating_mul(
+                    u64::try_from(text.len())
+                        .unwrap_or(u64::MAX)
+                        .saturating_add(1),
+                );
+            admission.work(work).map_err(|_| {
+                super::digital::source_admission_refusal(admission.refusal(ModelKeyError::Denied))
+            })?;
+        }
+        if !given.contains(text) {
+            return Ok(Some(DelayClass::Mixed));
+        }
+    }
+    Ok(Some(DelayClass::Given))
 }
 
 /// The form of `claim` and whether its value is the maximum of a reach,
@@ -587,3 +684,6 @@ fn time_lock(
         _ => TimeLockFact::ReachableOrUnknown,
     }
 }
+
+#[cfg(test)]
+mod paid_delay_class_tests;

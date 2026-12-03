@@ -2540,7 +2540,7 @@ impl Run<'_, '_, '_> {
     /// The observation of `candidate` as a post-state, with
     /// the presence of each guarded clock place it holds, which a
     /// postcondition's `present(self.v)` reads (FSpec FR-322 `CW-05`).
-    #[implements("FR-120-AC-29")]
+    #[implements("FR-120-AC-29", "FR-204-AC-45")]
     fn post_observation(
         &self,
         candidate: &ModelState,
@@ -2607,9 +2607,8 @@ impl Run<'_, '_, '_> {
                 .map_err(|_| stop(BROKEN))?
         };
         if let Some(presence) = self.walk.post_presence {
-            observation
-                .environment
-                .set_place_presence(presence(candidate));
+            let presence = presence(candidate)?;
+            observation.environment.set_place_presence(presence);
         }
         Ok(observation)
     }

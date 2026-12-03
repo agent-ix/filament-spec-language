@@ -16,12 +16,16 @@ mod envelope;
 pub(in crate::probability_certificate) use super::timed::{
     check_general_long_run as check, replay_general_long_run as replay,
 };
+pub(super) use envelope::read_reset_with_budget;
 #[cfg(test)]
 use envelope::read_with_budget;
 pub(super) use envelope::{identity_with_budget, read_with_metadata};
 pub use envelope::{
-    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
-    GeneralLongRunDocument, ProbabilityLimitReading,
+    read_general_long_run_probability_certificate,
+    read_general_long_run_reset_probability_certificate,
+    write_general_long_run_probability_certificate,
+    write_general_long_run_reset_probability_certificate, GeneralLongRunDocument,
+    ProbabilityLimitReading,
 };
 
 /// The seven closed General monitor stages. References retain complete native
@@ -133,6 +137,106 @@ impl Stage {
 }
 
 impl GeneralLongRunControl {
+    /// Copy every owned control member through the original caller's key
+    /// admission and the existing canonical Schedule constructor.
+    ///
+    /// # Errors
+    /// Original work, storage, capacity, encoding and cancellation refusals.
+    /// As in ordinary Clone, the admitted operation's Box allocation remains
+    /// subject to the host allocator's behavior.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelKeyError> {
+        let scope = ModelKeyScope::new(identity, budget, cancel);
+        scope.work(1)?;
+        let key = |key: &ProbabilityProductKey| -> Result<ProbabilityProductKey, ModelKeyError> {
+            scope.work(key.as_bytes().len())?;
+            let mut bytes = scope.vector(key.as_bytes().len())?;
+            bytes.extend_from_slice(key.as_bytes());
+            Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+        };
+        let schedule = |schedule: &Schedule| -> Result<Schedule, ModelKeyError> {
+            let document = scope.read(schedule.as_bytes())?;
+            Schedule::from_node_with_scope(document.root(), &scope)
+        };
+        let given = |rows: &[(Schedule, u64)]| -> Result<Vec<(Schedule, u64)>, ModelKeyError> {
+            let mut copied = scope.vector(rows.len())?;
+            for (identity, delay) in rows {
+                scope.work(1)?;
+                copied.push((schedule(identity)?, *delay));
+            }
+            Ok(copied)
+        };
+        let due = |identities: &[Schedule]| -> Result<Vec<Schedule>, ModelKeyError> {
+            let mut copied = scope.vector(identities.len())?;
+            for identity in identities {
+                scope.work(1)?;
+                copied.push(schedule(identity)?);
+            }
+            Ok(copied)
+        };
+        let copied = match self {
+            Self::Ready { held } => Self::Ready { held: *held },
+            Self::Free { held, ready } => Self::Free {
+                held: *held,
+                ready: key(ready)?,
+            },
+            Self::Given {
+                held,
+                ready,
+                given: rows,
+            } => Self::Given {
+                held: *held,
+                ready: key(ready)?,
+                given: given(rows)?,
+            },
+            Self::Fire {
+                held,
+                ready,
+                given: rows,
+                tie,
+            } => Self::Fire {
+                held: *held,
+                ready: key(ready)?,
+                given: given(rows)?,
+                tie: due(tie)?,
+            },
+            Self::Wait { held, fire } => Self::Wait {
+                held: *held,
+                fire: key(fire)?,
+            },
+            Self::Tied {
+                held,
+                fire,
+                remaining,
+            } => Self::Tied {
+                held: *held,
+                fire: key(fire)?,
+                remaining: due(remaining)?,
+            },
+            Self::Operation {
+                held,
+                physical_pre,
+                identity,
+            } => {
+                let physical_pre = key(physical_pre)?;
+                let identity = schedule(identity)?;
+                scope.reserve(std::mem::size_of::<Schedule>())?;
+                Self::Operation {
+                    held: *held,
+                    physical_pre,
+                    identity: Box::new(identity),
+                }
+            }
+        };
+        scope.poll()?;
+        Ok(copied)
+    }
+
     /// The held predicate; an inactive instance uses the false sentinel.
     #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
     pub fn held(&self) -> bool {
@@ -720,6 +824,130 @@ mod tests {
         }
     }
 
+    #[trace(
+        "FR-196-AC-15",
+        "FR-920-AC-11",
+        "FSpec-FR-725-AC-14",
+        "FSpec-FR-725-AC-15"
+    )]
+    #[test]
+    fn native_each_reference_actions_and_general_roles_round_trip() {
+        use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
+        let cancel = Cancel::new();
+        let origin = key(&GeneralLongRunControl::Ready { held: false });
+        let mut phases = Vec::new();
+        for phase in [ActivationPhase::Waiting, ActivationPhase::Active] {
+            let activated = origin
+                .with_activation(
+                    &reference(),
+                    phase,
+                    crate::ProbabilityDocumentIoLimits::default(),
+                    &cancel,
+                )
+                .unwrap();
+            let native: Value = serde_json::from_slice(activated.as_bytes()).unwrap();
+            assert!(
+                native[2].is_object(),
+                "the actual native instance is a tagged reference object"
+            );
+            assert_eq!(native[2], reference_json());
+            let action = ProductAction::PostState(activated.clone());
+            let bytes = action.to_bytes().unwrap();
+            assert_eq!(ProductAction::parse(&bytes).unwrap(), action);
+            assert_eq!(
+                ProductAction::parse(&bytes).unwrap().to_bytes().unwrap(),
+                bytes
+            );
+            let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
+            let body = choice.to_bytes(limits(), &cancel).unwrap();
+            let mut meter = limits().accounting_meter(&cancel);
+            assert_eq!(
+                crate::ProbabilisticSchedulerChoice::from_bytes(
+                    &body,
+                    limits(),
+                    &cancel,
+                    (&mut meter, &mut 0)
+                )
+                .unwrap(),
+                choice
+            );
+            let mut document = envelope_document(
+                LongRunOptimization::Minimum,
+                ProbabilityLimitReading::Liminf,
+            );
+            document.certificate.components.clear();
+            document.certificate.predicate_states.clear();
+            document.certificate.values[0].state = activated.clone();
+            document.ranking = vec![(activated.clone(), 1)];
+            document.policy = vec![LongRunPolicyRow {
+                state: activated.clone(),
+                choice: LongRunPolicyChoice::Deterministic(action),
+            }];
+            let bytes =
+                write_general_long_run_probability_certificate(&document, limits(), &cancel)
+                    .unwrap();
+            assert_eq!(
+                read_general_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                document
+            );
+            phases.push(activated);
+        }
+        let state = reset_root(&phases[0], 0, 2);
+        let mut reset = envelope_document(
+            LongRunOptimization::Minimum,
+            ProbabilityLimitReading::Liminf,
+        );
+        reset.certificate.components.clear();
+        reset.certificate.predicate_states.clear();
+        reset.certificate.values[0].state = state.clone();
+        reset.ranking = vec![(state.clone(), 1)];
+        reset.policy = vec![LongRunPolicyRow {
+            state,
+            choice: LongRunPolicyChoice::Deterministic(ProductAction::PostState(phases[1].clone())),
+        }];
+        let bytes =
+            write_general_long_run_reset_probability_certificate(&reset, 2, limits(), &cancel)
+                .unwrap();
+        assert_eq!(
+            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &cancel)
+                .unwrap(),
+            reset
+        );
+    }
+
+    #[trace("FR-196-AC-15", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn native_each_action_refuses_malformed_reference_identities() {
+        let activated = key(&GeneralLongRunControl::Ready { held: false })
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &Cancel::new(),
+            )
+            .unwrap();
+        for malformed in [
+            changed(&activated, |value| value[2]["extra"] = json!(true)),
+            changed(&activated, |value| {
+                value[2].as_object_mut().unwrap().remove("identity");
+            }),
+            changed(&activated, |value| value[2]["identity"] = json!("")),
+            changed(&activated, |value| value[2]["type"] = json!("other")),
+            changed(&activated, |value| value[2]["universe"] = json!(7)),
+            changed(&activated, |value| value[2]["object_type"] = json!(null)),
+            changed(&activated, |value| {
+                value[2]["object_type"]["extra"] = json!(true)
+            }),
+            changed(&activated, |value| value[3] = json!(null)),
+        ] {
+            let bytes = ProductAction::PostState(malformed).to_bytes().unwrap();
+            assert!(matches!(
+                ProductAction::parse(&bytes),
+                Err(crate::ProductActionRefusal::Shape)
+            ));
+        }
+    }
+
     #[trace("FR-921-AC-32", "FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn all_seven_general_stages_round_trip_through_shared_keys_and_raw_post_states() {
@@ -1097,6 +1325,131 @@ mod tests {
         }
     }
 
+    fn reset_root(key: &ProbabilityProductKey, root: u32, roots: usize) -> ProbabilityProductKey {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut admission = crate::ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            limits.storage_bytes,
+            &cancel,
+        );
+        key.with_reset_root_with_budget(
+            root,
+            roots,
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: limits.bytes,
+            },
+            &mut admission,
+            &cancel,
+        )
+        .unwrap()
+    }
+
+    #[trace(
+        "FR-196-AC-18",
+        "FSpec-FR-412-AC-35",
+        "FSpec-FR-412-AC-40",
+        "FSpec-FR-412-AC-41",
+        "FSpec-FR-725-AC-15"
+    )]
+    #[test]
+    fn general_reset_role_keeps_root_identity_and_refuses_source_role_confusion() {
+        use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
+        let cancel = Cancel::new();
+        let original = key(&GeneralLongRunControl::Ready { held: false })
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        assert_eq!(reset_root(&original, 0, 1), original);
+        let first = reset_root(&original, 0, 2);
+        let second = reset_root(&original, 1, 2);
+        assert_ne!(first, second);
+        let first_wire: Value = serde_json::from_slice(first.as_bytes()).unwrap();
+        assert_eq!(first_wire[8], json!(0));
+        assert!(GeneralLongRunControl::from_key(&first, limits()).is_err());
+        let post = format!(
+            "[\"post-state\",{}]",
+            std::str::from_utf8(first.as_bytes()).unwrap()
+        );
+        assert!(ProductAction::parse(post.as_bytes()).is_err());
+        assert!(ProductAction::parse(br#"{"type":"reset"}"#).is_err());
+        let mut document = envelope_document(
+            LongRunOptimization::Minimum,
+            ProbabilityLimitReading::Liminf,
+        );
+        document.certificate.components.clear();
+        document.certificate.predicate_states.clear();
+        document.certificate.values[0].state = first.clone();
+        document.ranking = vec![(first.clone(), 1)];
+        document.policy = vec![LongRunPolicyRow {
+            state: first,
+            choice: LongRunPolicyChoice::Deterministic(ProductAction::Reset),
+        }];
+        let bytes =
+            write_general_long_run_reset_probability_certificate(&document, 2, limits(), &cancel)
+                .unwrap();
+        assert_eq!(
+            read_general_long_run_reset_probability_certificate(&bytes, 2, limits(), &cancel)
+                .unwrap(),
+            document
+        );
+        let wire: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(wire["kind"], "exact");
+        assert_eq!(wire["policy"][0]["choice"], json!({"type":"reset"}));
+        for member in ["components", "realization", "conditional"] {
+            assert!(wire.get(member).is_none());
+        }
+        assert!(read_general_long_run_probability_certificate(&bytes, limits(), &cancel).is_err());
+        for kind in ["long-run", "conditional"] {
+            let mut wrong_role = wire.clone();
+            wrong_role["kind"] = json!(kind);
+            let wrong_role = super::super::canonical(&wrong_role, limits().bytes).unwrap();
+            assert!(matches!(
+                read_general_long_run_reset_probability_certificate(
+                    &wrong_role,
+                    2,
+                    limits(),
+                    &cancel
+                ),
+                Err(ProbabilityDocumentError::MalformedMember("kind"))
+            ));
+        }
+        assert!(
+            write_general_long_run_probability_certificate(&document, limits(), &cancel).is_err()
+        );
+        assert!(matches!(
+            read_general_long_run_reset_probability_certificate(&bytes, 1, limits(), &cancel),
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
+        for member in ["values", "policy", "ranking"] {
+            let mut malformed = wire.clone();
+            malformed[member][0]["state"] = json!(URL_SAFE_NO_PAD.encode(original.as_bytes()));
+            let malformed = super::super::canonical(&malformed, limits().bytes).unwrap();
+            assert!(
+                matches!(read_general_long_run_reset_probability_certificate(&malformed, 2, limits(), &cancel),
+                Err(ProbabilityDocumentError::MalformedMember(at)) if at == member)
+            );
+        }
+        let mut extra = wire.clone();
+        extra["components"] = json!([]);
+        assert!(matches!(
+            read_general_long_run_reset_probability_certificate(
+                &super::super::canonical(&extra, limits().bytes).unwrap(),
+                2,
+                limits(),
+                &cancel
+            ),
+            Err(ProbabilityDocumentError::MalformedMember("components"))
+        ));
+    }
+
     #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13")]
     #[test]
     fn general_envelope_round_trips_all_five_optimizations_and_directional_readings() {
@@ -1365,5 +1718,175 @@ mod tests {
         let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
         let mut meter = limits().accounting_meter(&cancel);
         assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
+    }
+    #[trace("FR-196-AC-15", "FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+    #[test]
+    fn general_activation_exact_role_uses_native_keys_and_preserves_ordinary_codec_boundary() {
+        use super::super::{
+            ExactProbabilityValue, ProbabilityCertificateDocument, ProbabilityObjective,
+            TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+        };
+        let cancel = Cancel::new();
+        let origin = key(&GeneralLongRunControl::Ready { held: false });
+        let waiting = origin
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        let active = origin
+            .with_activation(
+                &reference(),
+                ActivationPhase::Active,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
+        let mut keys = vec![waiting, active.clone()];
+        keys.sort();
+        let mut expected: ProbabilityCertificateDocument = super::super::tests::document();
+        expected.cyclic_dtmc = true;
+        expected.optimization = ProbabilityObjective::Workload;
+        expected.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Region,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::Reach,
+            chain: None,
+        });
+        expected.targets = vec![active];
+        expected.values = keys
+            .iter()
+            .map(|state| ExactProbabilityValue {
+                state: state.clone(),
+                value: filament_exact::Rational::from_integer(1_u64.into()),
+            })
+            .collect();
+        expected.ranking = keys.iter().map(|state| (state.clone(), 0)).collect();
+        let bytes = super::super::write_general_activation_probability_certificate(
+            &expected,
+            limits(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            super::super::read_general_activation_probability_certificate(
+                &bytes,
+                limits(),
+                &cancel
+            )
+            .unwrap(),
+            expected
+        );
+        for infinity in [true, false] {
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            if infinity {
+                wire["values"][0]["value"] = json!({"positive_infinity": true});
+            } else {
+                wire["values"].as_array_mut().unwrap().reverse();
+            }
+            let changed = super::super::canonical(&wire, limits().bytes).unwrap();
+            assert!(
+                matches!(
+                    super::super::read_general_activation_probability_certificate(
+                        &changed,
+                        limits(),
+                        &cancel
+                    ),
+                    Err(ProbabilityDocumentError::MalformedMember("values"))
+                ),
+                "activation probabilities remain finite and canonically ordered"
+            );
+        }
+        let mut meter = limits().accounting_meter(&cancel);
+        let mut storage = limits().storage_bytes;
+        assert!(
+            matches!(
+                super::super::read_general_activation_with_budget(
+                    &bytes,
+                    limits(),
+                    &cancel,
+                    &mut meter,
+                    &mut storage
+                ),
+                Err(ProbabilityDocumentError::Limit {
+                    limit: super::super::ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ),
+            "the activation role retains the original spent storage prefix"
+        );
+        assert_eq!(storage, limits().storage_bytes);
+        assert!(
+            super::super::read_probability_certificate(&bytes, limits(), &cancel).is_err(),
+            "ordinary exact admission remains closed to General/Each keys"
+        );
+        for member in ["policy", "reward", "event"] {
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            if member == "policy" {
+                wire[member] = json!([]);
+            } else {
+                wire["objective"][member] = json!(if member == "event" {
+                    "always"
+                } else {
+                    "forged"
+                });
+            }
+            let changed = super::super::canonical(&wire, limits().bytes).unwrap();
+            assert!(
+                super::super::read_general_activation_probability_certificate(
+                    &changed,
+                    limits(),
+                    &cancel
+                )
+                .is_err(),
+                "unexpected {member} widens activation role"
+            );
+        }
+        let mut forged = expected.clone();
+        forged.optimization = ProbabilityObjective::WorkloadMinimum;
+        assert!(
+            super::super::write_general_activation_probability_certificate(
+                &forged,
+                limits(),
+                &cancel
+            )
+            .is_err()
+        );
+        let mut forged = expected.clone();
+        forged.cyclic_dtmc = false;
+        assert!(
+            super::super::write_general_activation_probability_certificate(
+                &forged,
+                limits(),
+                &cancel
+            )
+            .is_err()
+        );
+        let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+        wire["kind"] = json!("upper");
+        assert!(
+            super::super::read_general_activation_probability_certificate(
+                &super::super::canonical(&wire, limits().bytes).unwrap(),
+                limits(),
+                &cancel
+            )
+            .is_err()
+        );
+        let mut forged = expected;
+        forged.values[0].state = changed(&forged.values[0].state, |key| {
+            key.as_array_mut().unwrap().push(json!(0))
+        });
+        assert!(
+            super::super::write_general_activation_probability_certificate(
+                &forged,
+                limits(),
+                &cancel
+            )
+            .is_err(),
+            "ninth slots belong only to reset roots"
+        );
     }
 }

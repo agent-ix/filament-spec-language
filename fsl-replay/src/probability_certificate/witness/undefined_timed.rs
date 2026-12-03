@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_semantic_value::bound::TimedInterval;
-use fsl_eval::simulation::model::TimedState;
+use fsl_eval::simulation::model::{TimedState, TimedSystem};
 use fsl_semantics::check::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
@@ -57,7 +57,12 @@ pub(super) fn replay(
     }
     let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
-    let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(system.meter_limits()),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
     let mut storage = 0;
     let workload = claim_workload(system, claim)?;
     let binding = claim_binding(system, claim)?;
@@ -118,17 +123,69 @@ pub(super) fn replay(
         claim,
         &evidence.initial_key,
         current,
+        crate::DigitalTail::Running,
         elapsed_measure_monitor(elapsed_phase.as_deref()).or_else(|| monitor.clone()),
         rational(0),
         measure_started_at.as_ref(),
     )? {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
+    if path.steps.iter().any(|step| step.action.is_none()) {
+        // The concrete time law alone does not prove a complete original
+        // race: another original proposal can have a mandatory earlier window.
+        // This first-race bridge uses the independent full Plan law and never
+        // selects a completion from a future random draw or physical post.
+        let unknown = || {
+            ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::RegionNotBuilt(
+                fsl_eval::simulation::model::RegionCause::DelayWeightedFraction,
+            )))
+        };
+        let mut fire_elapsed = rational(0);
+        let mut selected = None;
+        for (position, step) in path.steps.iter().enumerate() {
+            bounded::visit(&mut meter, cancel)?;
+            fire_elapsed = bounded::arithmetic(
+                filament_exact::RationalArithmetic::Add(&fire_elapsed, &step.elapsed),
+                &mut meter,
+                cancel,
+            )?;
+            check_bits(&fire_elapsed, limits.max_rational_bits)?;
+            if let Some(action) = step.action.as_ref() {
+                if selected.is_some() || position + 1 != path.steps.len() {
+                    return Err(unknown());
+                }
+                selected = Some(action);
+            } else if !matches!(
+                step.choice,
+                ProductAction::UnitDelay | ProductAction::PostState(_)
+            ) {
+                return Err(unknown());
+            }
+        }
+        let selected = selected.ok_or_else(unknown)?;
+        if !super::super::document::first_free_undefined_race(
+            &timed,
+            claim,
+            current,
+            binding.as_ref().map(|binding| &binding.reference),
+            &fire_elapsed,
+            selected,
+            ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
+            cancel,
+            &mut meter,
+            &mut storage,
+        )
+        .map_err(ProbabilityWitnessError::from)?
+        {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+    }
     let mut current = current.clone();
     let monitor_phase = String::from("pending");
     let mut mass = rational(1);
-    let mut edges = 0;
+    let mut edges: usize = 0;
     let mut elapsed_total = rational(0);
+    let mut current_tail = crate::DigitalTail::Running;
     let mut seen_product = BTreeSet::new();
     let mut used = BTreeSet::new();
     bounded::admit_state(
@@ -151,25 +208,36 @@ pub(super) fn replay(
         if matches!(claim.scheduler, ProbScheduler::Every) && !used.insert(source_key.clone()) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
-        if !source_claim_undecided(
-            system,
-            claim,
-            current.discrete(),
-            witness,
-            binding.as_ref().map(|binding| &binding.reference),
-            &Elapsed {
-                total: &elapsed_total,
-                measure_phase: elapsed_phase.as_deref(),
-            },
-            cancel,
-        )? {
+        let actual_source = position == 0
+            || path.steps.get(position - 1).is_some_and(|previous| {
+                previous.action.is_some() || matches!(previous.choice, ProductAction::IdleObserve)
+            });
+        if actual_source
+            && !source_claim_undecided(
+                &timed,
+                claim,
+                &current,
+                witness,
+                binding.as_ref().map(|binding| &binding.reference),
+                &Elapsed {
+                    total: &elapsed_total,
+                    measure_phase: elapsed_phase.as_deref(),
+                },
+                cancel,
+            )?
+        {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         let delayed = timed
             .delay(&current, &supplied.elapsed)
             .map_err(|_| ProbabilityWitnessError::Refused)?
             .ok_or(ProbabilityWitnessError::Refused)?;
-        elapsed_total = elapsed_total.add(&supplied.elapsed);
+        elapsed_total = bounded::arithmetic(
+            filament_exact::RationalArithmetic::Add(&elapsed_total, &supplied.elapsed),
+            &mut meter,
+            cancel,
+        )?;
+        check_bits(&elapsed_total, limits.max_rational_bits)?;
         if let (Some(phase), Some((_, _, window))) = (elapsed_phase.as_mut(), elapsed_quantile) {
             if phase == "active"
                 && measure_started_at
@@ -179,43 +247,66 @@ pub(super) fn replay(
                 *phase = String::from("censored");
             }
         }
-        let mut untimed_step = supplied.clone();
-        untimed_step.elapsed = rational(0);
-        let (probability, post, ()) = step::replay(
+        let without_operation = super::super::document::timed_prefix_without_operation(
             system,
-            delayed.discrete(),
-            workload,
-            &untimed_step,
-            limits,
-            &mut meter,
-            &mut storage,
-            &mut edges,
-            cancel,
-            step::ActionRefusal::UnsupportedDraw,
-            |_, _, _, _| Ok(Some(())),
-        )?;
-        if probability <= rational(0) || !same_model_state(system, &post, &supplied.post)? {
-            return Err(ProbabilityWitnessError::Refused);
-        }
-        let transition = supplied
-            .transition
-            .as_ref()
-            .ok_or(ProbabilityWitnessError::Refused)?;
-        let candidates = timed
-            .steps(&delayed)
-            .map_err(|_| ProbabilityWitnessError::Refused)?;
-        let mut reached = None;
-        for (guarded, next) in candidates {
-            if guarded.transition() == transition
-                && same_model_state(system, guarded.post(), &post)?
-            {
-                if reached.is_some() {
-                    return Err(ProbabilityWitnessError::Refused);
-                }
-                reached = Some(next);
+            claim,
+            current_tail,
+            supplied,
+        );
+        let probability = if let Some(tail) = without_operation {
+            if !same_model_state(system, delayed.discrete(), &supplied.post)? {
+                return Err(ProbabilityWitnessError::Refused);
             }
-        }
-        current = reached.ok_or(ProbabilityWitnessError::Refused)?;
+            edges = edges
+                .checked_add(1)
+                .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
+            if edges > limits.model.limits.max_transitions {
+                return Err(ExactProbabilityGraphError::EdgeLimitReached.into());
+            }
+            current = delayed;
+            current_tail = tail;
+            rational(1)
+        } else {
+            let mut untimed_step = supplied.clone();
+            untimed_step.elapsed = rational(0);
+            let (probability, post, ()) = step::replay(
+                system,
+                delayed.discrete(),
+                workload,
+                &untimed_step,
+                limits,
+                &mut meter,
+                &mut storage,
+                &mut edges,
+                cancel,
+                step::ActionRefusal::UnsupportedDraw,
+                |_, _, _, _| Ok(Some(())),
+            )?;
+            if probability <= rational(0) || !same_model_state(system, &post, &supplied.post)? {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            let transition = supplied
+                .transition
+                .as_ref()
+                .ok_or(ProbabilityWitnessError::Refused)?;
+            let candidates = timed
+                .steps(&delayed)
+                .map_err(|_| ProbabilityWitnessError::Refused)?;
+            let mut reached = None;
+            for (guarded, next) in candidates {
+                if guarded.transition() == transition
+                    && same_model_state(system, guarded.post(), &post)?
+                {
+                    if reached.is_some() {
+                        return Err(ProbabilityWitnessError::Refused);
+                    }
+                    reached = Some(next);
+                }
+            }
+            current = reached.ok_or(ProbabilityWitnessError::Refused)?;
+            current_tail = crate::DigitalTail::Running;
+            probability
+        };
         bounded::admit_state(&supplied.post_key, &mut seen_product, &mut storage, limits)?;
         if matches!(claim.scheduler, ProbScheduler::Every) && used.contains(&supplied.post_key) {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -245,6 +336,7 @@ pub(super) fn replay(
             claim,
             &supplied.post_key,
             &current,
+            current_tail,
             elapsed_measure_monitor(elapsed_phase.as_deref())
                 .or_else(|| monitor.clone())
                 .map(|mut value| {
@@ -295,6 +387,7 @@ pub(super) fn replay(
             claim,
             &witness.product_state,
             &current,
+            current_tail,
             elapsed_measure_monitor(elapsed_phase.as_deref())
                 .or_else(|| monitor.clone())
                 .map(|mut value| {
@@ -309,7 +402,7 @@ pub(super) fn replay(
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )?
-        || !undefined_read_matches(system, claim, current.discrete(), witness, cancel)?
+        || !undefined_read_matches(&timed, claim, &current, witness, cancel)?
         || !final_control_undecided(claim, witness, &elapsed_total, elapsed_phase.as_deref())?
         || witness
             .evaluation
@@ -415,10 +508,11 @@ struct Elapsed<'a> {
     measure_phase: Option<&'a str>,
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
 fn source_claim_undecided(
-    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    state: &ModelSimState,
+    state: &TimedState,
     witness: &ProbabilityUndefinedWitness,
     binding: Option<&filament_exact::ObjectReference>,
     elapsed: &Elapsed<'_>,
@@ -443,7 +537,7 @@ fn source_claim_undecided(
         return match operator {
             TimedOperator::Unary(operator) => {
                 let holds = read_bool(
-                    system,
+                    timed,
                     state,
                     first.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
@@ -457,14 +551,14 @@ fn source_claim_undecided(
             }
             TimedOperator::Until => {
                 let from = read_bool(
-                    system,
+                    timed,
                     state,
                     first.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
                     cancel,
                 )?;
                 let until = read_bool(
-                    system,
+                    timed,
                     state,
                     second.ok_or(ProbabilityWitnessError::Refused)?,
                     binding,
@@ -478,46 +572,65 @@ fn source_claim_undecided(
         ProbForm::Reach {
             target: ReachTarget::Eventually(predicate),
             ..
-        } => !read_bool(system, state, predicate, binding, cancel)?,
+        } => !read_bool(timed, state, predicate, binding, cancel)?,
         ProbForm::Reach {
             target: ReachTarget::Always(predicate),
             ..
-        } => read_bool(system, state, predicate, binding, cancel)?,
+        } => read_bool(timed, state, predicate, binding, cancel)?,
         ProbForm::Reach {
             target: ReachTarget::Until(from, until),
             ..
         } => {
-            let holds_from = read_bool(system, state, from, binding, cancel)?;
-            let holds_until = read_bool(system, state, until, binding, cancel)?;
+            let holds_from = read_bool(timed, state, from, binding, cancel)?;
+            let holds_until = read_bool(timed, state, until, binding, cancel)?;
             holds_from && !holds_until
         }
         ProbForm::ExpectedReward { until, .. } | ProbForm::MeanTime { until, .. } => {
-            !read_bool(system, state, until, binding, cancel)?
+            !read_bool(timed, state, until, binding, cancel)?
         }
         ProbForm::LongRunFraction { predicate, .. } => {
-            let _ = read_bool(system, state, predicate, binding, cancel)?;
+            let _ = read_bool(timed, state, predicate, binding, cancel)?;
             true
         }
         _ => false,
     })
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
 fn read_bool(
-    system: &ModelSystem<'_>,
-    state: &ModelSimState,
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
     predicate: &fsl_semantics::check::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
-    let readings = system
-        .state_predicates_with_cancel(state, &[(predicate, binding)], cancel)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    match readings.as_slice() {
-        [PredicateReading::True] => Ok(true),
-        [PredicateReading::False] => Ok(false),
-        [PredicateReading::Undefined { .. }] => Err(ProbabilityWitnessError::Refused),
-        _ => Err(ProbabilityWitnessError::Refused),
+    match read_predicate(timed, state, predicate, binding, cancel)? {
+        PredicateReading::True => Ok(true),
+        PredicateReading::False => Ok(false),
+        PredicateReading::Undefined { .. } => Err(ProbabilityWitnessError::Refused),
+        PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
+            crate::ExactProbBuildIssue::Predicate(outcome),
+        ))),
     }
+}
+
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
+fn read_predicate(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    predicate: &fsl_semantics::check::CheckedPredicate,
+    binding: Option<&filament_exact::ObjectReference>,
+    cancel: &Cancel,
+) -> Result<PredicateReading, ProbabilityWitnessError> {
+    let mut readings = timed
+        .claim_readings_bound_with_cancel(state, &[(predicate, binding, Vec::new())], cancel)
+        .map_err(|stop| {
+            ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+        })?;
+    readings
+        .pop()
+        .map(|reading| reading.at(state.clocks()))
+        .ok_or(ProbabilityWitnessError::Refused)
 }
 
 fn initial_monitor(
@@ -783,12 +896,14 @@ fn same_model_state(
             .0)
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26")]
 #[ix_trace_rs::string_edge]
 fn key_matches_timed_state(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &ProbabilityProductKey,
     state: &TimedState,
+    tail: crate::DigitalTail,
     monitor: Option<serde_json::Value>,
     elapsed: Rational,
     measure_started_at: Option<&Rational>,
@@ -845,7 +960,7 @@ fn key_matches_timed_state(
             .and_then(|model| model.get(1))
             .and_then(|timed| timed.get(6))
             .and_then(serde_json::Value::as_str)
-            != Some("running")
+            != Some(tail.tag())
     {
         return Ok(false);
     }
@@ -1095,10 +1210,11 @@ fn scaled_parts(value: &Rational, scale: u64) -> Result<(u64, Rational), Probabi
     Ok((whole, fraction))
 }
 
+#[implements("FR-202-AC-24", "FR-202-AC-26", "FR-196-AC-30")]
 fn undefined_read_matches(
-    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
-    state: &ModelSimState,
+    state: &TimedState,
     witness: &ProbabilityUndefinedWitness,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
@@ -1161,19 +1277,18 @@ fn undefined_read_matches(
         _ => None,
     }
     .ok_or(ProbabilityWitnessError::Refused)?;
-    let readings = system
-        .state_predicates_with_cancel(
-            state,
-            &[(
-                predicate,
-                claim_binding(system, claim)?
-                    .as_ref()
-                    .map(|binding| &binding.reference),
-            )],
-            cancel,
-        )
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    Ok(
-        matches!(readings.as_slice(), [PredicateReading::Undefined { cause, .. }] if cause == &witness.evaluation.cause),
-    )
+    let binding = claim_binding(timed.system(), claim)?;
+    match read_predicate(
+        timed,
+        state,
+        predicate,
+        binding.as_ref().map(|binding| &binding.reference),
+        cancel,
+    )? {
+        PredicateReading::Undefined { cause, .. } => Ok(cause == witness.evaluation.cause),
+        PredicateReading::True | PredicateReading::False => Ok(false),
+        PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
+            crate::ExactProbBuildIssue::Predicate(outcome),
+        ))),
+    }
 }

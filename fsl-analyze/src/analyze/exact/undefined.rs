@@ -170,6 +170,22 @@ type SpelledScheduler = Vec<(
     fsl_eval::simulation::model::ScheduledIdentity,
 )>;
 
+#[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
+fn retain_scheduler_choice(
+    scheduler: &mut std::collections::BTreeMap<ProbabilityProductKey, fsl_replay::ProductAction>,
+    source: ProbabilityProductKey,
+    choice: fsl_replay::ProductAction,
+) -> Result<(), ProbabilityWitnessError> {
+    if let Some(previous) = scheduler.get(&source) {
+        if previous != &choice {
+            return Err(ProbabilityWitnessError::Refused);
+        }
+        return Ok(());
+    }
+    scheduler.insert(source, choice);
+    Ok(())
+}
+
 #[implements("FR-203-AC-33")]
 #[implements("FR-196-AC-12")]
 fn materialize(
@@ -185,7 +201,8 @@ fn materialize(
         .map_err(ProducerFailure::from)
 }
 
-#[implements("FR-203-AC-33", "FR-196-AC-12")]
+#[implements("FR-203-AC-33", "FR-196-AC-12", "FR-196-AC-13")]
+#[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -199,8 +216,43 @@ fn materialize_inner(
     charge_undefined_materialization(&mut item_meter, cancel)?;
     let item =
         claim_subject::claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
-    let binding = claim_binding(system, claim)?;
+    if path.initial_key.binding != path.binding
+        || path.key.binding != path.binding
+        || path.initial_key.activation_binding != path.key.activation_binding
+    {
+        return Err(ProbabilityWitnessError::Refused);
+    }
+    let binding = match (&claim.over, &path.binding) {
+        (None, None) => None,
+        (Some(_), Some(selected)) => Some(
+            claim_subject::claim_bindings(system, claim)?
+                .into_iter()
+                .find(|binding| &binding.instance == selected)
+                .ok_or(ProbabilityWitnessError::Refused)?,
+        ),
+        _ => return Err(ProbabilityWitnessError::Refused),
+    };
     let reference = binding.as_ref().map(|binding| &binding.reference);
+    let instance = match (&claim.activation, &path.key.activation_binding) {
+        (fsl_semantics::check::ClaimActivation::Origin, None) => None,
+        (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
+            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
+                return Err(ProbabilityWitnessError::Refused);
+            };
+            let instances = system
+                .claim_instances(value_type)
+                .map_err(|_| ProbabilityWitnessError::Refused)?;
+            if !instances.as_slice().contains(selected) {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            Some(
+                system
+                    .written_reference(object.clone(), selected)
+                    .map_err(|_| ProbabilityWitnessError::Refused)?,
+            )
+        }
+        _ => return Err(ProbabilityWitnessError::Refused),
+    };
     let timed = path.key.certificate_state.is_some();
     let measured = claim.bounded_measure() && !timed;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
@@ -280,9 +332,14 @@ fn materialize_inner(
         }
     };
     let initials = system.try_initial()?;
-    let [initial] = initials.as_slice() else {
+    let initial_index =
+        usize::try_from(path.initial).map_err(|_| ProbabilityWitnessError::Refused)?;
+    let initial = initials
+        .get(initial_index)
+        .ok_or(ProbabilityWitnessError::Refused)?;
+    if !target_matches_model(system, &path.initial_key, initial)? {
         return Err(ProbabilityWitnessError::Refused);
-    };
+    }
     let mut measure_source = None;
     let initial_key = if let Some(initial_key) = path.initial_key.certificate_state.clone() {
         initial_key
@@ -431,7 +488,7 @@ fn materialize_inner(
             )
             .ok()?
             .0;
-        initials.into_iter().find(|candidate| {
+        initials.into_iter().nth(initial_index).filter(|candidate| {
             system
                 .state_key(
                     candidate.discrete(),
@@ -453,6 +510,35 @@ fn materialize_inner(
             )
         });
     let mut steps = Vec::new();
+    let step_bytes = path
+        .steps
+        .len()
+        .checked_mul(std::mem::size_of::<ProbabilityWitnessStep>())
+        .ok_or(ProbabilityWitnessError::from(
+            ProbabilityDocumentError::KeySizeOverflow,
+        ))?;
+    {
+        let mut scope = measure_scope.borrow_mut();
+        let (meter, storage) = &mut *scope;
+        let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+            meter,
+            storage,
+            document_limits.storage_bytes,
+            cancel,
+        );
+        filament_exact::Reservation::reserve(&mut admission, step_bytes).map_err(|_| {
+            ProbabilityWitnessError::from(
+                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
+            )
+        })?;
+    }
+    steps.try_reserve_exact(path.steps.len()).map_err(|_| {
+        ProbabilityWitnessError::from(ProbabilityDocumentError::KeyEncoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: step_bytes,
+            },
+        ))
+    })?;
     let mut scheduler = std::collections::BTreeMap::new();
     let mut spelled = Vec::new();
     let mut source_key = initial_key.clone();
@@ -463,19 +549,97 @@ fn materialize_inner(
                 ExactProbabilityGraphError::Cancelled(cause),
             ));
         }
+        if step.action.is_none() {
+            let (Some(timed), Some(current), Some(choice)) = (
+                timed_system.as_ref(),
+                timed_state.as_ref(),
+                step.choice.as_ref(),
+            ) else {
+                return Err(ProbabilityWitnessError::Refused);
+            };
+            let choice = super::canonical_action_with_keys(system, choice, &|target| {
+                target
+                    .certificate_state
+                    .clone()
+                    .ok_or(ProbabilityDocumentError::Malformed)
+            })
+            .map_err(ProbabilityWitnessError::from)?;
+            let delayed = timed
+                .delay(current, &step.elapsed)
+                .map_err(|_| ProbabilityWitnessError::Refused)?
+                .ok_or(ProbabilityWitnessError::Refused)?;
+            if !target_matches_model(system, &step.target, delayed.discrete())?
+                || step.draw.is_some()
+                || step.resolved.is_some()
+            {
+                return Err(ProbabilityWitnessError::Refused);
+            }
+            let post_key = key(&step.target)?;
+            let (post, elapsed) = {
+                let mut scope = measure_scope.borrow_mut();
+                let (meter, storage) = &mut *scope;
+                let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+                    meter,
+                    storage,
+                    document_limits.storage_bytes,
+                    cancel,
+                );
+                let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+                let post = system
+                    .clone_state_with_budget(delayed.discrete(), identity, &mut admission, cancel)
+                    .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
+                let elapsed = system
+                    .clone_rational_with_budget(&step.elapsed, identity, &mut admission, cancel)
+                    .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
+                (post, elapsed)
+            };
+            if let Some(choice_source) = step.choice_source.as_deref() {
+                retain_scheduler_choice(&mut scheduler, key(choice_source)?, choice.clone())?;
+            }
+            steps.push(ProbabilityWitnessStep {
+                choice,
+                action: None,
+                transition: None,
+                draw: None,
+                post,
+                post_key: post_key.clone(),
+                resolved: None,
+                elapsed,
+            });
+            source_key = post_key;
+            timed_state = Some(delayed);
+            continue;
+        }
         let Some(action) = step.action.as_ref() else {
             return Err(ProbabilityWitnessError::Refused);
         };
-        let choice = fsl_replay::ProductAction::Identity(
-            fsl_replay::Schedule::of(system, action)
-                .map_err(|_| ProbabilityWitnessError::Refused)?,
-        );
-        if matches!(claim.scheduler, ProbScheduler::Every) {
-            scheduler.insert(source_key.clone(), choice.clone());
+        let choice = match step.choice.as_ref() {
+            Some(choice) => super::canonical_action_with_keys(system, choice, &|target| {
+                target
+                    .certificate_state
+                    .clone()
+                    .ok_or(ProbabilityDocumentError::Malformed)
+            })
+            .map_err(ProbabilityWitnessError::from)?,
+            None if !timed => fsl_replay::ProductAction::Identity(
+                fsl_replay::Schedule::of(system, action)
+                    .map_err(|_| ProbabilityWitnessError::Refused)?,
+            ),
+            None => return Err(ProbabilityWitnessError::Refused),
+        };
+        let scheduler_source = match step.choice_source.as_deref() {
+            Some(source) => Some(key(source)?),
+            None if !timed && matches!(claim.scheduler, ProbScheduler::Every) => {
+                Some(source_key.clone())
+            }
+            None => None,
+        };
+        if let Some(scheduler_source) = scheduler_source {
+            retain_scheduler_choice(&mut scheduler, scheduler_source.clone(), choice.clone())?;
             spelled.push((
                 if measured || timed_system.is_some() {
                     fsl_eval::simulation::StateKey::from_canonical_bytes(
-                        source_key.as_bytes().to_vec(),
+                        scheduler_source.as_bytes().to_vec(),
                     )
                 } else {
                     system
@@ -638,6 +802,9 @@ fn materialize_inner(
     let (locus, guarded) = match &path.read {
         UndefinedRead::FractionValue => (fsl_replay::UndefinedLocus::FractionValue, None),
         UndefinedRead::Atom(atom) => (fsl_replay::UndefinedLocus::Atom(*atom), None),
+        UndefinedRead::Predicate(PredicateRole::Activation) => {
+            (fsl_replay::UndefinedLocus::Activation, None)
+        }
         UndefinedRead::Predicate(role) => (
             fsl_replay::UndefinedLocus::ClaimPredicate(match role {
                 PredicateRole::Activation => return Err(ProbabilityWitnessError::Refused),
@@ -662,7 +829,7 @@ fn materialize_inner(
             path: ProbabilisticCounterexample {
                 item,
                 binding: reference.cloned(),
-                instance: None,
+                instance,
                 initial: initial.clone(),
                 initial_key,
                 scheduler: scheduler
@@ -769,5 +936,188 @@ impl From<ProbabilityWitnessError> for ProducerFailure {
             ) => Self::Invariant,
             error => Self::Stopped(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use crate::exact_probabilistic::{ProbBuild, ProductRequest};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-196-AC-8", "FR-196-AC-13", "FR-202-AC-24", "FR-203-AC-33")]
+    #[trace("FR-202-AC-25")]
+    #[test]
+    fn materialization_preserves_first_tied_read_and_emits_no_automatic_scheduler_entry() {
+        let world = crate::timed_world::world_with_mode(
+            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            &format!("{}\n\
+                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
+                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+                pre B using v on M::Call::b {{ self.phase = 0 }}\n\
+                delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+                delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+                workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+                probabilistic Q using inf on M over (c: M::Call) under W on origin {{ \
+                long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}\n\
+                probabilistic EveryQ using inf on M over (c: M::Call) under every scheduler on origin {{ \
+                long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let cancel = Cancel::new();
+        let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let ProbBuild::Undefined(path) = crate::exact_probabilistic::build_product(
+            ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: limits.clone(),
+            },
+            &cancel,
+        )
+        .expect("actual producer build") else {
+            panic!("first actual undefined post");
+        };
+        let system = world.system();
+        let work = filament_exact::WorkScope::new(system.meter_limits());
+        let (witness, spelled) =
+            materialize_inner(&system, claim, &path, None, &limits, &cancel, &work)
+                .expect("original materialization");
+        assert_eq!(witness.evaluation.site.position, path.position);
+        assert_eq!(witness.evaluation.cause, path.cause);
+        assert_eq!(
+            witness.product_state,
+            *path.key.certificate_state.as_ref().unwrap()
+        );
+        assert!(witness.path.scheduler.is_empty() && spelled.is_empty());
+        let step = &witness.path.paths[0].steps[0];
+        assert!(step.draw.as_ref().is_some_and(Vec::is_empty));
+        let key: serde_json::Value =
+            serde_json::from_slice(witness.product_state.as_bytes()).unwrap();
+        assert_eq!(key[7][0], "tied");
+        assert_eq!(key[7][1].as_array().unwrap().len(), 1);
+        let mut changed = path.clone();
+        changed.initial = u32::MAX;
+        assert!(matches!(
+            materialize_inner(&system, claim, &changed, None, &limits, &cancel, &work),
+            Err(ProbabilityWitnessError::Refused)
+        ));
+        let mut missing_choice = path.clone();
+        missing_choice.steps[0].choice = None;
+        assert!(
+            matches!(
+                materialize_inner(
+                    &system,
+                    claim,
+                    &missing_choice,
+                    None,
+                    &limits,
+                    &cancel,
+                    &work
+                ),
+                Err(ProbabilityWitnessError::Refused)
+            ),
+            "a timed receipt cannot fall back to Identity(selected)"
+        );
+
+        let every_claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("EveryQ")
+            .unwrap();
+        let ProbBuild::Undefined(every_path) = crate::exact_probabilistic::build_product(
+            ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim: every_claim,
+                limits: limits.clone(),
+            },
+            &cancel,
+        )
+        .expect("original Every producer") else {
+            panic!("Every A reaches the same actual undefined read");
+        };
+        let (every_witness, _) = materialize_inner(
+            &system,
+            every_claim,
+            &every_path,
+            None,
+            &limits,
+            &cancel,
+            &work,
+        )
+        .expect("native tied decision materialization");
+        let decision = every_path
+            .steps
+            .iter()
+            .find_map(|step| step.choice_source.as_deref())
+            .expect("the original Every tied graph has a real choice");
+        assert_eq!(
+            every_witness.path.scheduler.len(),
+            1,
+            "automatic Given and forced physical continuation do not create scheduler rows"
+        );
+        assert_eq!(
+            every_witness.path.scheduler[0].0,
+            *decision.certificate_state.as_ref().unwrap()
+        );
+        assert_ne!(every_witness.path.scheduler[0].0, every_witness.path.initial_key, "the row belongs to the genuine tied pre-choice key, not the earlier automatic race root");
+    }
+
+    #[trace("FR-202-AC-25")]
+    #[test]
+    fn original_scheduler_key_cannot_be_overwritten_by_a_later_hop_receipt() {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("a", &[]), ("b", &[])]),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &format!("{}\nprobabilistic Q using inf on M under every scheduler on origin {{ long_run_fraction holds(true) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
+        );
+        let system = world.system();
+        let initial = system
+            .try_initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
+        let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let cancel = Cancel::new();
+        let (raw, _) = system
+            .state_key(
+                &initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap();
+        let key = keys::model_state_key(None, &raw, limits.document, &cancel).unwrap();
+        let actions = system
+            .actions_with_cancel(&initial, &cancel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(actions.len(), 2);
+        let first = fsl_replay::ProductAction::Identity(
+            fsl_replay::Schedule::of(&system, &actions[0].identity).unwrap(),
+        );
+        let second = fsl_replay::ProductAction::Identity(
+            fsl_replay::Schedule::of(&system, &actions[1].identity).unwrap(),
+        );
+        let mut scheduler = std::collections::BTreeMap::new();
+        retain_scheduler_choice(&mut scheduler, key.clone(), first.clone()).unwrap();
+        retain_scheduler_choice(&mut scheduler, key.clone(), first.clone()).unwrap();
+        assert!(matches!(
+            retain_scheduler_choice(&mut scheduler, key.clone(), second),
+            Err(ProbabilityWitnessError::Refused)
+        ));
+        assert_eq!(scheduler.get(&key), Some(&first));
     }
 }

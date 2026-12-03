@@ -57,11 +57,12 @@ pub struct LongRunPolicyRow {
     /// The complete product key of the state.
     pub state: ProbabilityProductKey,
     /// The action the state takes: its scheduled identity, or a terminal
-    /// stutter at a state with no action.
+    /// stutter at a state with no action, or the original-root reset in a reset role.
     pub choice: LongRunPolicyChoice,
 }
 
-/// A deterministic or randomized stationary choice recorded for a component.
+/// A deterministic or randomized stationary choice for a component or reset role.
+/// `ProductAction::Reset` is admitted only by the contextual reset-role codec.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LongRunPolicyChoice {
     /// One product action with probability one.
@@ -1338,9 +1339,12 @@ fn induced_graph(
                 LongRunPolicyChoice::Deterministic(action) => vec![(action.clone(), rational(1))],
                 LongRunPolicyChoice::Randomized(distribution) => distribution.clone(),
             };
-            (key.clone(), distribution)
+            Some((key.clone(), distribution))
         })
-        .collect::<Vec<_>>();
+        .collect::<Option<Vec<_>>>();
+    let Some(distributions) = distributions else {
+        return Ok(None);
+    };
     let Some(chosen) = super::refutation::randomized_scheduled_choices(
         system,
         super::refutation::ScheduleEvidence {

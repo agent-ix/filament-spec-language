@@ -237,6 +237,84 @@ pub(crate) fn timers_document(max: u64, operations: &[(&str, &[&str])]) -> Vec<u
 pub(crate) const DENSE: &str = "dimension Time;\nunit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\ntime M dense unit ms;\n";
 
+/// Original immutable PM-2 shares, with an independent current activation draw.
+pub(crate) fn general_original_share_world(each: bool, lower: &str, upper: &str) -> World {
+    general_share_world(
+        each,
+        "self.x = 1 ms",
+        "delay M::Call::a ~ discrete { 1 ms: 1 };\ndelay M::Call::b ~ discrete { 1 ms: 1 };\n",
+        lower,
+        upper,
+    )
+}
+
+/// Two original identities distinguish forced ties from free proposal order.
+pub(crate) fn general_free_share_world(open: bool, lower: &str, upper: &str) -> World {
+    let package = document(
+        &["x"],
+        &[("a", &["late"]), ("b", &["phase", "inflight", "x"])],
+    );
+    let guard = if open {
+        "self.x > 0 ms"
+    } else {
+        "self.x = 1 ms"
+    };
+    world(&package, "profile inf = \"filament.temporal.infinite-trace/v1\";\n", &format!("{}\
+        pre A using v on M::Call::a {{ self.phase = 0 and {guard} }}\n\
+        post TookA using v on M::Call::a {{ self.late = true }}\n\
+        pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
+        post TookB using v on M::Call::b {{ self.phase = 1 and self.inflight = self.late and self.x = 2 ms }}\n\
+        workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+        time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+        probabilistic Lower using inf on M over (c: M::Call) under Shares on origin {{ \
+        long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {lower} }}\n\
+        probabilistic Upper using inf on M over (c: M::Call) under Shares on origin {{ \
+        long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {upper} }}\n", DENSE))
+}
+
+fn general_share_world(each: bool, guard: &str, delays: &str, lower: &str, upper: &str) -> World {
+    let mut package: Json = serde_json::from_slice(&document(
+        &["x"],
+        &[
+            ("a", &["late", "retried"]),
+            ("b", &["phase", "inflight", "x"]),
+        ],
+    ))
+    .expect("the native fixture package");
+    package["types"][1]["operations"][0]["params"] = json!([boolean_parameter("a", "which")]);
+    package["types"][1]["operations"][1]["params"] = json!([boolean_parameter("b", "hit")]);
+    let activation = if each {
+        "on each (q: M::Call) when (q.phase = 1)"
+    } else {
+        "on origin"
+    };
+    let body = format!(
+        "{}\
+         pre A using v on M::Call::a {{ {guard} }}\n\
+         post TookA using v on M::Call::a {{ \
+         self.late = (pre(self.late) or not which) and \
+         self.retried = (pre(self.retried) or which) }}\n\
+         pre B using v on M::Call::b {{ self.phase = 0 and {guard} }}\n\
+         post TookB using v on M::Call::b {{ \
+         (if hit then self.phase = 1 else self.phase = 2) and \
+         self.inflight = (self.late and self.retried) and self.x = 2 ms }}\n\
+         random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
+         {delays}\
+         workload Shares on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+         time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         probabilistic Lower using inf on M over (c: M::Call) under Shares {activation} {{ \
+         long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {lower} }}\n\
+         probabilistic Upper using inf on M over (c: M::Call) under Shares {activation} {{ \
+         long_run_fraction holds(c.inflight and c.x >= 1 ms) weighted by delay {upper} }}\n",
+        DENSE,
+    );
+    world(
+        &serde_json::to_vec(&package).unwrap(),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+    )
+}
+
 /// The residual of `always[0, b] eventually[c, c] p` after position 0 has
 /// been read: the outer `always` (occurrence 0) and the inner `eventually`
 /// it started (occurrence 1), both at elapsed 0, in FR-196's normal form.
@@ -1106,5 +1184,267 @@ pub(crate) fn family_world(
         profiles,
         &format!("{DENSE}{body}"),
         &Json::Object(holding),
+    )
+}
+/// One stochastic root, with an active idle branch and a waiting global lock.
+/// Ending the latter before activation excludes that attempt, not its lawful
+/// continuing activation. This is the Every conditional optimum, not a chain.
+pub(crate) fn general_waiting_lock_world(lower: &str, upper: &str) -> World {
+    waiting_lock_world(false, 0, true, None, 0, lower, upper)
+}
+
+/// TC374 DG19, including its original initial-position and physical-lock controls.
+pub(crate) fn general_workload_waiting_lock_world(
+    initial_phase: u8,
+    waiting_bound: bool,
+    lower: &str,
+    upper: &str,
+) -> World {
+    waiting_lock_world(true, initial_phase, waiting_bound, None, 0, lower, upper)
+}
+
+/// The same Given source under Every, keeping physical end independent of zero-time payoff.
+pub(crate) fn general_given_waiting_lock_world(
+    waiting_bound: bool,
+    lower: &str,
+    upper: &str,
+) -> World {
+    waiting_lock_world(
+        true,
+        0,
+        waiting_bound,
+        Some("every scheduler"),
+        0,
+        lower,
+        upper,
+    )
+}
+
+/// The same waiting source with an explicit branch delay for selected-law refusals.
+pub(crate) fn general_workload_waiting_lock_with_branch_delay_world(
+    branch_delay: u64,
+    lower: &str,
+    upper: &str,
+) -> World {
+    waiting_lock_world(true, 0, true, None, branch_delay, lower, upper)
+}
+
+fn waiting_lock_world(
+    workload: bool,
+    initial_phase: u8,
+    waiting_bound: bool,
+    scheduler_override: Option<&str>,
+    branch_delay: u64,
+    lower: &str,
+    upper: &str,
+) -> World {
+    let mut package: Json = serde_json::from_slice(&document(
+        &["x"],
+        &[
+            ("branch", &["phase", "inflight", "x"]),
+            ("activate", &["phase"]),
+        ],
+    ))
+    .expect("native package");
+    package["types"][1]["operations"][0]["params"] = json!([boolean_parameter("branch", "hit")]);
+    let (scheduler, branch_guard, branch_post, activate_guard, invariants, delays) = if workload {
+        (
+            "W",
+            "self.phase = 0",
+            "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit",
+            "self.phase = 2",
+            format!(
+                "time invariant LockedTime when {{ {} }} {{ self.x <= 0 ms }}",
+                if waiting_bound {
+                    "self.phase >= 2"
+                } else {
+                    "self.phase = 3"
+                }
+            ),
+            format!(
+                "delay M::Call::branch ~ discrete {{ {branch_delay} ms: 1 }};\n\
+             delay M::Call::activate ~ discrete {{ 0 ms: 1 }};\n\
+             workload W on M {{ weight Call::branch = 1; weight Call::activate = 1; }}"
+            ),
+        )
+    } else {
+        (
+            "every scheduler",
+            "self.phase = 0 and self.x = 1 ms",
+            "(if hit then self.phase = 1 else self.phase = 2) and self.inflight = hit and self.x = 0 ms",
+            "self.phase = 2 and self.x < 1 ms",
+            "time invariant BranchTime when { self.phase = 0 } { self.x <= 1 ms }\n\
+             time invariant LockedTime when { self.phase >= 2 } { self.x < 1 ms }".to_owned(),
+            String::new(),
+        )
+    };
+    let scheduler = scheduler_override.unwrap_or(scheduler);
+    let body = format!(
+        "{DENSE}\n\
+         pre BranchReady using v on M::Call::branch {{ {branch_guard} }}\n\
+         post Branched using v on M::Call::branch {{ {branch_post} }}\n\
+         pre ActivateReady using v on M::Call::activate {{ {activate_guard} }}\n\
+         post Activated using v on M::Call::activate {{ self.phase = 3 }}\n\
+         random M::Call::branch(hit) ~ {{ true: 1, false: 1 }};\n\
+         {invariants}\n{delays}\n\
+         probabilistic Lower using inf on M over (c: M::Call) under {scheduler} \
+         on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
+         long_run_fraction holds(q.inflight) weighted by delay {lower} }}\n\
+         probabilistic Upper using inf on M over (c: M::Call) under {scheduler} \
+         on each (q: M::Call) when (q.phase = 1 or q.phase = 3) {{ \
+         long_run_fraction holds(q.inflight) weighted by delay {upper} }}\n",
+    );
+    world_holding(
+        &serde_json::to_vec(&package).unwrap(),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
+        &json!({"phase":{"integer":initial_phase.to_string()}}),
+    )
+}
+
+/// The existing Boolean parameter schema shared by timed stochastic fixtures.
+pub(crate) fn boolean_parameter(operation: &str, name: &str) -> Json {
+    let identity = ident(&format!("Call/{operation}/{name}"));
+    json!({
+        "identity": identity, "name": name,
+        "typeRef": "ix://filament/native/Boolean", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower":1,"upper":1,"ordered":false,"unique":true},
+        "origin": {"source": {"sourceIdentity":ident("spec"),
+            "path":"spec.fspec","startLine":1,"startColumn":1}}
+    })
+}
+
+pub(crate) fn mixed_elapsed_race_world(profiles: &str, claims: &str, b_from: u32) -> World {
+    world(
+        &document(
+            &["x"],
+            &[
+                ("start", &["phase", "inflight", "x"]),
+                ("a", &["phase", "late"]),
+                ("b", &["phase", "late"]),
+            ],
+        ),
+        profiles,
+        &format!("{}{}{}", DENSE, "pre Start using v on M::Call::start { self.phase = 0 }\n\
+         post Started using v on M::Call::start { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
+         delay M::Call::start ~ discrete { 0 ms: 1 };\n\
+         pre A using v on M::Call::a { self.phase = 1 }\n\
+         post AFinished using v on M::Call::a { self.phase = 2 and self.late = true }\n\
+         delay M::Call::a ~ discrete { 1 ms: 1, 3 ms: 1 };\n\
+         pre B using v on M::Call::b { self.phase = 1 and self.x >= 1 ms }\n\
+         post BFinished using v on M::Call::b { self.phase = 2 and self.late = true }\n\
+         time invariant Racing when { self.phase = 1 } { self.x <= 3 ms }\n\
+         workload All on M { weight Call::start = 1; weight Call::a = 1; weight Call::b = 1; }\n"
+             .replace("self.x >= 1 ms", &format!("self.x >= {b_from} ms")),
+        claims),
+    )
+}
+
+pub(crate) fn mixed_due_draw_world(profiles: &str, reset: bool) -> World {
+    mixed_due_draw_world_with(
+        profiles,
+        reset,
+        1,
+        "delay M::Call::a ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::b ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::c ~ discrete { 1 ms: 1 };\n",
+    )
+}
+
+pub(crate) fn mixed_due_draw_world_with(
+    profiles: &str,
+    reset: bool,
+    legal_until: u64,
+    delays: &str,
+) -> World {
+    let b_modifies: &[&str] = if reset { &["phase", "x"] } else { &["phase"] };
+    let mut document: serde_json::Value = serde_json::from_slice(&document(
+        &["x"],
+        &[("a", &["phase"]), ("b", b_modifies), ("c", &["late"])],
+    ))
+    .unwrap();
+    document["types"][1]["operations"][1]["params"] =
+        serde_json::json!([boolean_parameter("b", "hit")]);
+    let clock_post = if reset { " and self.x = 0 ms" } else { "" };
+    let body = format!("{}\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+            pre B using v on M::Call::b {{ true }}\n\
+            post BPost using v on M::Call::b {{ (if pre(self.late) then self.phase = 3 else (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3)){clock_post} }}\n\
+            pre C using v on M::Call::c {{ true }}\n\
+            post CSame using v on M::Call::c {{ self.late = true }}\n\
+            time invariant Good when {{ self.phase = 2 }} {{ self.x <= {legal_until} ms }}\n\
+            time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
+            {delays}\
+            random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
+            workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
+            workload Quiet on M {{ weight Call::a = 1; weight Call::b = 0; weight Call::c = 1; }}\n\
+            probabilistic Law using inf on M under W on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            DENSE);
+    world(&serde_json::to_vec(&document).unwrap(), profiles, &body)
+}
+
+pub fn ready_zero_share_world(outside_positive: bool, toggle: bool) -> crate::timed_world::World {
+    let mut operations: Vec<(&str, &[&str])> = vec![("a", &["late", "retried"]), ("b", &["phase"])];
+    if outside_positive {
+        operations.push(("later", &[]));
+    }
+    if toggle {
+        operations.push(("c", &["late"]));
+    }
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&crate::timed_world::document(&["x"], &operations)).unwrap();
+    document["types"][1]["operations"][0]["params"] =
+        serde_json::json!([crate::timed_world::boolean_parameter("a", "which")]);
+    let later = if outside_positive {
+        "pre Later using v on M::Call::later { self.phase = 0 }\n\
+         post Same using v on M::Call::later { true }\n\
+         delay M::Call::later ~ discrete { 2 ms: 1 };\n"
+    } else {
+        ""
+    };
+    let later_weight = if outside_positive {
+        "weight Call::later = 7;"
+    } else {
+        ""
+    };
+    let toggle_body = if toggle {
+        "pre C using v on M::Call::c { self.phase = 0 and not self.late and not self.retried }\n\
+         post DisableB using v on M::Call::c { self.late = true }\n\
+         delay M::Call::c ~ discrete { 1 ms: 1 };\n"
+    } else {
+        ""
+    };
+    let toggle_weight = if toggle { "weight Call::c = 1;" } else { "" };
+    let a_post = if toggle {
+        "self.late = false and self.retried = true"
+    } else {
+        "self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which)"
+    };
+    let b_guard = if toggle {
+        "self.phase = 0 and not self.late"
+    } else {
+        "self.phase = 0"
+    };
+    let b_weight = if toggle { 1 } else { 0 };
+    let body = format!("{}\
+        pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+        post TookA using v on M::Call::a {{ {a_post} }}\n\
+        pre B using v on M::Call::b {{ {b_guard} }}\n\
+        post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
+        delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+        delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+        {later}{toggle_body}\
+        workload Zero on M {{ weight Call::a = 0; weight Call::b = {b_weight}; {later_weight}{toggle_weight} }}\n\
+        workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; {later_weight}{toggle_weight} }}\n\
+        probabilistic ZeroLaw using inf on M under Zero on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n\
+        probabilistic UnitLaw using inf on M under Unit on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+        crate::timed_world::DENSE);
+    crate::timed_world::world(
+        &serde_json::to_vec(&document).unwrap(),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        &body,
     )
 }

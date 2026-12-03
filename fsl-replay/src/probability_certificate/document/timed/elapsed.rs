@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 
 mod elapsed_region;
 pub(in crate::probability_certificate) use elapsed_region::long_run::{
-    check as check_general_long_run, replay as replay_general_long_run,
+    check as check_general_long_run, first_free_undefined_race, replay as replay_general_long_run,
 };
 
 pub(super) use elapsed_region::eligible as symbolic_eligible;

@@ -29,6 +29,7 @@
 //! is about. An object the state does not hold has no clocks to constrain:
 //! a predicate about it does not apply.
 
+use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_checked::model::task::ClockOp;
@@ -58,6 +59,9 @@ use crate::temporal::UndefinedCause;
 use crate::value::Provenance;
 
 mod guarded_memo;
+mod local_admission;
+use super::key_budget::{reserve, KeyPolicy};
+use local_admission::{map_entry, text_copy, visit};
 mod over_time;
 pub use over_time::{DelayInterval, ScheduledWindow, TimeLock, TimedTerminalClass};
 pub mod admission;
@@ -108,14 +112,28 @@ impl ClockPlace {
         &self,
         state: &'s ModelState,
     ) -> Option<&'s fsl_semantics::model::state::StateObject> {
+        self.stored_in_policy(state, None)
+            .expect("unqualified place lookup has no admission refusal")
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn stored_in_policy<'s>(
+        &self,
+        state: &'s ModelState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Option<&'s fsl_semantics::model::state::StateObject>, ExpansionStop> {
         let key = self.object.object().as_str();
-        self.populations.iter().find_map(|population| {
-            state
+        for population in self.populations.iter() {
+            visit(policy, 1)?;
+            if let Some(stored) = state
                 .populations
-                .get(population)?
-                .get(key)
-                .map(std::sync::Arc::as_ref)
-        })
+                .get(population)
+                .and_then(|objects| objects.get(key))
+            {
+                return Ok(Some(stored.as_ref()));
+            }
+        }
+        Ok(None)
     }
 
     /// The slot of each collection on the clock's path, outermost first.
@@ -313,6 +331,12 @@ impl TimedState {
     /// The model state.
     pub fn discrete(&self) -> &ModelSimState {
         &self.discrete
+    }
+
+    /// Move the already-owned model state and clock valuation out of this state.
+    #[implements("FR-204-AC-45")]
+    pub fn into_parts(self) -> (ModelSimState, ClockValuation) {
+        (self.discrete, self.clocks)
     }
 
     /// The clock valuation.
@@ -782,6 +806,72 @@ pub struct TimedSystem<'s, 'a> {
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
+    /// Copy a complete guarded step under the caller's original admission.
+    /// Immutable native state and identity Arcs remain shared as in Clone.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation
+    /// refusals. This uses the existing policy-before-Clone native adapters;
+    /// it neither makes Clone's host allocations fallible nor changes the
+    /// transitive state-copy collection contract.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_guarded_step_with_budget(
+        &self,
+        step: &GuardedStep,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<GuardedStep, super::ModelKeyError> {
+        use super::key_budget::{
+            admit_declaration_clone, admit_rational_clone, admit_reference_clone,
+            admit_state_clone, admit_text_clone, admit_transition_clone, KeyPolicy,
+        };
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let policy = Some(&scope as &dyn KeyPolicy);
+            visit(policy, 1)?;
+            admit_transition_clone(&step.transition, policy)?;
+            admit_reference_clone(&step.receiver, policy)?;
+            admit_text_clone(&step.operation, policy)?;
+            admit_state_clone(&step.post, policy)?;
+            scope.admit(std::mem::size_of_val(step.parts.as_slice()))?;
+            for part in &step.parts {
+                visit(policy, 1)?;
+                scope.admit(std::mem::size_of_val(part.as_slice()))?;
+                for constraint in part {
+                    visit(policy, 1)?;
+                    admit_rational_clone(&constraint.bound, policy)?;
+                }
+            }
+            scope.admit(std::mem::size_of_val(step.resets.as_slice()))?;
+            for (_, value) in &step.resets {
+                visit(policy, 1)?;
+                admit_rational_clone(value, policy)?;
+            }
+            scope.admit(std::mem::size_of_val(step.carries.as_slice()))?;
+            visit(policy, step.carries.len())?;
+            scope.admit(std::mem::size_of_val(step.guards.as_slice()))?;
+            for guard in &step.guards {
+                visit(policy, 1)?;
+                admit_text_clone(guard, policy)?;
+            }
+            scope.admit(std::mem::size_of_val(step.task_releases.as_slice()))?;
+            for release in &step.task_releases {
+                visit(policy, 1)?;
+                admit_text_clone(&release.taskset, policy)?;
+                admit_text_clone(&release.task, policy)?;
+                admit_declaration_clone(&release.operation, policy)?;
+            }
+            Ok(step.clone())
+        })();
+        scope.finish_key(result)
+    }
+
     /// The timed subject of `system` under the timed model of `model`.
     /// Two units may bind one alias to two packages (FR-480 "Selections and
     /// imports"): the alias then names no timed model, and
@@ -1401,10 +1491,44 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// what `present(r.f)` of another object reads (FR-230 "Presence is
     /// derived").
     fn place_presences(&self, state: &ModelState) -> PlacePresences {
-        // FR-415-AC-20: each `Sequence<Option<Clock>>`'s element bits, which
-        // `forall(e in r.q: present(e))` reads.
+        self.place_presences_in(state, None)
+            .expect("unqualified presence construction has no admission refusal")
+    }
+
+    /// Derive ordinary clock presence using the original caller's local
+    /// work and storage prefix. The model must use that caller's work scope.
+    ///
+    /// This does not construct or admit a state observation.
+    ///
+    /// # Errors
+    /// Original admission, cancellation, overflow or allocation refusal.
+    #[implements("FR-204-AC-45")]
+    pub fn place_presences_with_budget(
+        &self,
+        state: &ModelState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<PlacePresences, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        scope.finish_key(self.place_presences_in(state, Some(&scope)))
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn place_presences_in(
+        &self,
+        state: &ModelState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<PlacePresences, ExpansionStop> {
+        visit(policy, 1)?;
         let mut slots = std::collections::BTreeMap::new();
         for holder in &self.holders {
+            visit(policy, 1)?;
             let Some(field) = self
                 .model()
                 .clock(holder.clock)
@@ -1416,40 +1540,50 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 continue;
             };
             let Some(filament_exact::Value::Collection(bits)) = holder
-                .stored_in(state)
+                .stored_in_policy(state, policy)?
                 .and_then(|stored| stored.fields.get(field.field()))
             else {
                 continue;
             };
-            slots.insert(
-                (holder.object.clone(), name.clone()),
-                bits.elements()
-                    .iter()
-                    .map(|bit| matches!(bit, filament_exact::Value::Boolean(true)))
-                    .collect(),
+            let mut present = Vec::new();
+            reserve(policy, &mut present, bits.elements().len())?;
+            for bit in bits.elements() {
+                visit(policy, 1)?;
+                present.push(matches!(bit, filament_exact::Value::Boolean(true)));
+            }
+            super::key_budget::admit_reference_clone(&holder.object, policy)?;
+            let name = text_copy(name, policy)?;
+            map_entry::<(ObjectReference, String), Vec<bool>>(policy, slots.len())?;
+            slots.insert((holder.object.clone(), name), present);
+        }
+        let mut places = std::collections::BTreeMap::new();
+        for place in &self.places {
+            visit(policy, 1)?;
+            if !place.slots.is_empty() {
+                continue;
+            }
+            let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
+                continue;
+            };
+            let key = if field.presence_bit() {
+                match field.path() {
+                    [PlaceStep::Field(name)] => Some((text_copy(name, policy)?, None)),
+                    _ => None,
+                }
+            } else {
+                place_presence_key(field.path(), policy)?
+            };
+            let Some((name, case)) = key else {
+                continue;
+            };
+            super::key_budget::admit_reference_clone(&place.object, policy)?;
+            map_entry::<(ObjectReference, String, Option<String>), bool>(policy, places.len())?;
+            places.insert(
+                (place.object.clone(), name, case),
+                self.live_in_policy(place, state, policy)?,
             );
         }
-        let places = self
-            .places
-            .iter()
-            .filter(|place| place.slots.is_empty())
-            .filter_map(|place| {
-                let field = self.model?.clock(place.clock)?;
-                let (name, case) = if field.presence_bit() {
-                    match field.path() {
-                        [PlaceStep::Field(name)] => (name.clone(), None),
-                        _ => return None,
-                    }
-                } else {
-                    place_presence_key(field.path())?
-                };
-                Some((
-                    (place.object.clone(), name.clone(), case),
-                    self.live_in(place, state),
-                ))
-            })
-            .collect();
-        PlacePresences { places, slots }
+        Ok(PlacePresences { places, slots })
     }
 
     /// Whether the presence bit of every element of a
@@ -1509,13 +1643,32 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         presences: impl IntoIterator<Item = (ClockId, bool)>,
     ) -> bool {
-        presences.into_iter().all(|(clock, present)| {
-            let live = self
-                .place(object, clock)
-                .and_then(|place| self.places.get(place))
-                .is_some_and(|place| self.live(place, state));
-            live == present
-        })
+        self.presences_hold_in(state, object, presences, None)
+            .expect("unqualified presence checks have no admission refusal")
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn presences_hold_in(
+        &self,
+        state: &ModelSimState,
+        object: &ObjectReference,
+        presences: impl IntoIterator<Item = (ClockId, bool)>,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<bool, ExpansionStop> {
+        for (clock, present) in presences {
+            visit(policy, 1)?;
+            let live = match self
+                .place_in(object, clock, policy)?
+                .and_then(|at| self.places.get(at))
+            {
+                Some(place) => self.live_in_policy(place, state.state(), policy)?,
+                None => false,
+            };
+            if live != present {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether each element place of `presences` is live at its binding's
@@ -1541,9 +1694,24 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The place of `clock` on `object`, `None` for a clock in a collection,
     /// which has one place for each slot.
     pub fn place(&self, object: &ObjectReference, clock: ClockId) -> Option<usize> {
-        self.places
-            .iter()
-            .position(|place| place.clock == clock && place.slots.is_empty() && place.holds(object))
+        self.place_in(object, clock, None)
+            .expect("unqualified place lookup has no admission refusal")
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn place_in(
+        &self,
+        object: &ObjectReference,
+        clock: ClockId,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Option<usize>, ExpansionStop> {
+        for (at, place) in self.places.iter().enumerate() {
+            visit(policy, 1)?;
+            if place.clock == clock && place.slots.is_empty() && place.holds(object) {
+                return Ok(Some(at));
+            }
+        }
+        Ok(None)
     }
 
     /// The place of `clock` on `object` at the slots `slots`, one for each
@@ -1568,56 +1736,104 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         self.live_in(place, state.state())
     }
 
+    /// Read the existing live-place relation under the caller's original
+    /// local work and integer admission. The worker must share the caller's
+    /// work scope; declaration/conformance leaves have their own owner.
+    ///
+    /// # Errors
+    /// Original admission, cancellation, allocation or size refusal.
+    #[implements("FR-204-AC-45")]
+    pub fn live_with_budget(
+        &self,
+        place: &ClockPlace,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<bool, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        scope.finish_key(self.live_in_policy(place, state.state(), Some(&scope)))
+    }
+
     /// [`Self::live`] in the model state `state`.
     fn live_in(&self, place: &ClockPlace, state: &ModelState) -> bool {
+        self.live_in_policy(place, state, None)
+            .expect("unqualified live-place read has no admission refusal")
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn live_in_policy(
+        &self,
+        place: &ClockPlace,
+        state: &ModelState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<bool, ExpansionStop> {
+        visit(policy, 1)?;
         let Some(stored) = place
-            .stored_in(state)
+            .stored_in_policy(state, policy)?
             .filter(|stored| self.owner_type_matches(&place.object, stored))
         else {
-            return false;
+            return Ok(false);
         };
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
-            return false;
+            return Ok(false);
         };
         // An `Option<Clock>` place is live while its presence bit is set
         // (FR-230 "Presence bit").
         if field.presence_bit() && place.slots.is_empty() {
-            return matches!(
+            return Ok(matches!(
                 stored.fields.get(field.field()),
                 Some(filament_exact::Value::Boolean(true))
-            );
+            ));
         }
-        let guarded = field
-            .path()
-            .iter()
-            .any(|step| matches!(step, PlaceStep::Union(_)));
+        let mut guarded = false;
+        for step in field.path() {
+            visit(policy, 1)?;
+            if matches!(step, PlaceStep::Union(_)) {
+                guarded = true;
+                break;
+            }
+        }
         if place.slots.is_empty() && !guarded {
-            return true;
+            return Ok(true);
         }
         let typing = self.system.typing();
         let mut slots = place.slots.iter();
         // The steps through the innermost collection: the clock below it is
         // no data component to read.
-        let through = field
-            .path()
-            .iter()
-            .rposition(|step| matches!(step, PlaceStep::Slot(_) | PlaceStep::Union(_)))
-            .map_or(0, |last| last + 1);
+        let mut through = 0;
+        for (at, step) in field.path().iter().enumerate().rev() {
+            visit(policy, 1)?;
+            if matches!(step, PlaceStep::Slot(_) | PlaceStep::Union(_)) {
+                through = at + 1;
+                break;
+            }
+        }
         let mut steps = field.path()[..through].iter();
         let Some(PlaceStep::Field(first)) = steps.next() else {
-            return false;
+            return Ok(false);
         };
         let Some(fields) = self.system.fields.get(&stored.type_identity) else {
-            return false;
+            return Ok(false);
         };
-        let Some(mut value) = fields
-            .iter()
-            .find(|declared| declared.name == *first)
-            .and_then(|declared| stored.fields.get(&declared.key))
-        else {
-            return false;
+        let mut selected = None;
+        for declared in fields {
+            visit(policy, 1)?;
+            if declared.name == *first {
+                selected = stored.fields.get(&declared.key);
+                break;
+            }
+        }
+        let Some(mut value) = selected else {
+            return Ok(false);
         };
         for step in steps {
+            visit(policy, 1)?;
             let next = match step {
                 PlaceStep::Field(name) => typing.component(value, name),
                 // FR-230: a union case's place is live while the value is
@@ -1630,190 +1846,333 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     // A collection of bare clocks: its count member
                     // (FR-120-AC-26) holds the slots below it.
                     (filament_exact::Value::Integer(count), Some(slot)) => {
-                        return filament_exact::Integer::from(*slot as u64) < *count;
+                        let slot = u64::try_from(*slot).map_err(|_| match policy {
+                            Some(policy) => policy.fail(super::ModelKeyError::SizeOverflow),
+                            None => stop(BROKEN),
+                        })?;
+                        let slot = Integer::from(slot);
+                        if let Some(policy) = policy {
+                            policy.integer(count)?;
+                            policy.integer(&slot)?;
+                        }
+                        return Ok(slot < *count);
                     }
                     _ => None,
                 },
             };
             match next {
                 Some(next) => value = next,
-                None => return false,
+                None => return Ok(false),
             }
         }
         // An element of a `Sequence<Option<Clock>>` is live while the
         // collection holds it and its bit is set (FR-230-AC-41).
-        !field.presence_bit() || matches!(value, filament_exact::Value::Boolean(true))
+        Ok(!field.presence_bit() || matches!(value, filament_exact::Value::Boolean(true)))
     }
 
     /// The initial timed states: each initial model state with every clock 0.
+    #[implements("FR-230-AC-48")]
     pub fn initial(&self) -> Result<Vec<TimedState>, ExpansionStop> {
-        let initial = self.system.initial_states()?;
-        if self.free_delay {
-            return Ok(initial
-                .iter()
-                .cloned()
-                .map(|discrete| TimedState::new(discrete, ClockValuation::new(Vec::new())))
-                .collect());
-        }
-        // A slot the initial state does not hold is not live; its value is
-        // reset when the slot becomes live.
-        let zero = ClockValuation(vec![zero(); self.places.len()]);
-        let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
-        for state in initial {
-            discrete.extend(self.unbounded_counts(state));
-        }
-        // Ascending count (FR-230 "Initial element count"), each base
-        // state's own order kept among equal counts.
-        discrete.sort_by_key(|(added, _)| *added);
-        Ok(discrete
-            .into_iter()
-            .map(|(_, discrete)| TimedState {
-                discrete,
-                clocks: zero.clone(),
-            })
-            .collect())
+        self.initial_in_scope(None)
     }
 
-    /// `state` with each element count of a pure-clock collection with no
-    /// declared maximum ranging up from its `min` (FR-230 "Initial element
-    /// count"), each with the elements it adds: every distribution of `k`
-    /// added elements over the counts, for `k` = 0, 1, … while the live
-    /// clocks stay within `max_clocks`, then one state past the bound, at
-    /// which the analysis stops `limit-reached`. Every element adds one live
-    /// clock, so every distribution of one `k` is within the bound or none
-    /// is.
-    fn unbounded_counts(&self, state: &ModelSimState) -> Vec<(u64, ModelSimState)> {
-        if self.free_delay {
-            return vec![(0, state.clone())];
-        }
-        let holders: Vec<(DeclarationKey, String, DeclarationKey, u64)> = self
-            .system
-            .clock_counts
-            .iter()
-            .filter(|(_, _, _, max)| max.is_none())
-            .flat_map(|(type_key, field, min, _)| {
-                state
-                    .state()
-                    .populations
-                    .iter()
-                    .flat_map(move |(population, objects)| {
-                        objects
-                            .iter()
-                            .filter(move |(_, object)| object.type_identity == *type_key)
-                            .map(move |(key, _)| {
-                                (population.clone(), key.to_string(), field.key.clone(), *min)
-                            })
-                    })
-            })
-            .collect();
-        if holders.is_empty() {
-            return vec![(0, state.clone())];
-        }
-        let grown = |added: &[u64]| {
-            let mut next = state.clone();
-            for ((population, key, field, min), extra) in holders.iter().zip(added) {
-                let Some(object) = next.state_mut().object_mut(population, key) else {
-                    continue;
-                };
-                object.fields.insert(
-                    field.clone(),
-                    filament_exact::Value::Integer(Integer::from(min.saturating_add(*extra))),
-                );
-            }
-            next
+    /// Original timed initial construction with cumulative caller admission.
+    ///
+    /// # Errors
+    /// Original work, storage, integer representation, cancellation, allocation
+    /// and capacity refusals remain separate from later source-shape checks.
+    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    pub fn initial_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<TimedState>, super::ModelKeyExpansionError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
         };
+        scope.finish(self.initial_in_scope(Some(&scope)))
+    }
+
+    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    fn initial_in_scope(
+        &self,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Vec<TimedState>, ExpansionStop> {
+        let initial = self.system.initial_states()?;
+        let mut result = Vec::new();
+        if self.free_delay {
+            for state in initial {
+                if let Some(policy) = policy {
+                    policy.work(1)?;
+                }
+                super::key_budget::admit_state_clone(state, policy)?;
+                super::key_budget::reserve(policy, &mut result, 1)?;
+                result.push(TimedState::new(
+                    state.clone(),
+                    ClockValuation::new(Vec::new()),
+                ));
+            }
+            return Ok(result);
+        }
+        if let Some(policy) = policy {
+            policy.work(
+                u64::try_from(self.places.len())
+                    .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?
+                    .saturating_add(1),
+            )?;
+            policy.integer(&Integer::zero())?;
+            policy.integer(&Integer::one())?;
+        }
+        let mut clocks = Vec::new();
+        super::key_budget::reserve(policy, &mut clocks, self.places.len())?;
+        clocks.resize(self.places.len(), zero());
+        let zero = ClockValuation(clocks);
+        let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
+        for state in initial {
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
+            let states = self.unbounded_counts_in_scope(state, policy)?;
+            super::key_budget::reserve(policy, &mut discrete, states.len())?;
+            discrete.extend(states);
+        }
+        if let Some(policy) = policy {
+            super::key_budget::sort(policy, &mut discrete, |left, right| {
+                policy.work(1)?;
+                Ok(left.0.cmp(&right.0))
+            })?;
+        } else {
+            discrete.sort_by_key(|(added, _)| *added);
+        }
+        for (_, discrete) in discrete {
+            if let Some(policy) = policy {
+                policy.work(
+                    u64::try_from(zero.values().len())
+                        .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?
+                        .saturating_add(1),
+                )?;
+            }
+            let mut clocks = Vec::new();
+            super::key_budget::reserve(policy, &mut clocks, zero.values().len())?;
+            clocks.extend_from_slice(zero.values()); // Original all-zero inline scalars.
+            super::key_budget::reserve(policy, &mut result, 1)?;
+            result.push(TimedState::new(discrete, ClockValuation::new(clocks)));
+        }
+        Ok(result)
+    }
+
+    /// Every initial pure-clock count and the original one-past-max sentinel.
+    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    fn unbounded_counts_in_scope(
+        &self,
+        state: &ModelSimState,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Vec<(u64, ModelSimState)>, ExpansionStop> {
+        let mut holders = Vec::<(&DeclarationKey, &str, &DeclarationKey, u64)>::new();
+        if !self.free_delay {
+            for (type_key, field, min, max) in &self.system.clock_counts {
+                if let Some(policy) = policy {
+                    policy.work(1)?;
+                }
+                if max.is_some() {
+                    continue;
+                }
+                for (population, objects) in &state.state().populations {
+                    if let Some(policy) = policy {
+                        policy.work(1)?;
+                    }
+                    for (key, object) in objects.iter() {
+                        if let Some(policy) = policy {
+                            let bytes = type_key
+                                .package
+                                .len()
+                                .saturating_add(type_key.node.len())
+                                .saturating_add(object.type_identity.package.len())
+                                .saturating_add(object.type_identity.node.len())
+                                .saturating_add(1);
+                            policy
+                                .work(u64::try_from(bytes).map_err(|_| {
+                                    policy.fail(super::ModelKeyError::SizeOverflow)
+                                })?)?;
+                        }
+                        if object.type_identity != *type_key {
+                            continue;
+                        }
+                        super::key_budget::reserve(policy, &mut holders, 1)?;
+                        holders.push((population, key.as_ref(), &field.key, *min));
+                    }
+                }
+            }
+        }
         let mut states = Vec::new();
+        if holders.is_empty() {
+            super::key_budget::admit_state_clone(state, policy)?;
+            super::key_budget::reserve(policy, &mut states, 1)?;
+            states.push((0, state.clone()));
+            return Ok(states);
+        }
         for total in 0_u64.. {
-            let level: Vec<ModelSimState> = distributions(total, holders.len())
-                .iter()
-                .map(|added| grown(added))
-                .collect();
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
+            let distributions = distributions_in_scope(total, holders.len(), policy)?;
+            let mut level = Vec::new();
+            for added in &distributions {
+                super::key_budget::admit_state_clone(state, policy)?;
+                let mut next = state.clone();
+                for ((population, key, field, min), extra) in holders.iter().zip(added) {
+                    if let Some(policy) = policy {
+                        policy.work(1)?;
+                    }
+                    let count = Integer::from(min.saturating_add(*extra));
+                    if let Some(policy) = policy {
+                        policy.integer(&count)?;
+                    }
+                    super::key_budget::admit_object_mut(&next, population, key, field, policy)?;
+                    if let Some(policy) = policy {
+                        let bytes = field.package.len().saturating_add(field.node.len());
+                        policy.work(
+                            u64::try_from(bytes)
+                                .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+                        )?;
+                        policy.admit(bytes)?;
+                    }
+                    let Some(object) = next.state_mut().object_mut(population, key) else {
+                        continue;
+                    };
+                    object
+                        .fields
+                        .insert((*field).clone(), filament_exact::Value::Integer(count));
+                }
+                super::key_budget::reserve(policy, &mut level, 1)?;
+                level.push(next);
+            }
             let Some(first) = level.first() else {
                 break;
             };
+            if let Some(policy) = policy {
+                policy.work(
+                    u64::try_from(self.places.len())
+                        .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?
+                        .saturating_add(1),
+                )?;
+            }
             if self.live_clocks(first) > self.max_clocks.get() {
-                states.push((total, first.clone()));
+                // The legacy result contains only the first one-past-bound state.
+                let first = level
+                    .into_iter()
+                    .next()
+                    .expect("the first level member exists");
+                super::key_budget::reserve(policy, &mut states, 1)?;
+                states.push((total, first));
                 break;
             }
+            super::key_budget::reserve(policy, &mut states, level.len())?;
             states.extend(level.into_iter().map(|state| (total, state)));
         }
-        states
+        Ok(states)
     }
 
     /// The truth of `reading` for `object`, or the stop an undecided one is.
+    #[implements("FR-204-AC-45")]
     fn truth(
         reading: PredicateReading,
         object: Option<&ObjectReference>,
-        site: &dyn Fn() -> TimedSite,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<bool, TimedStop> {
         match reading {
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
             PredicateReading::Undefined { cause, .. } if absent(&cause) => Ok(false),
-            PredicateReading::Undefined { cause, location } => Err(TimedStop::undecided_at(
-                site(),
-                object.cloned(),
-                cause,
-                location,
-            )),
+            PredicateReading::Undefined { cause, location } => {
+                if let Some(object) = object {
+                    super::key_budget::admit_reference_clone(object, policy)?;
+                }
+                local_admission::admit(policy, size_of::<UndecidedReading>())?;
+                Err(TimedStop::undecided_at(
+                    site()?,
+                    object.cloned(),
+                    cause,
+                    location,
+                ))
+            }
             PredicateReading::Refused(_) => {
-                Err(TimedStop::undecided(site(), object.cloned(), None))
+                if let Some(object) = object {
+                    super::key_budget::admit_reference_clone(object, policy)?;
+                }
+                local_admission::admit(policy, size_of::<UndecidedReading>())?;
+                Err(TimedStop::undecided(site()?, object.cloned(), None))
             }
         }
     }
 
-    /// The predicate at `state` about each held object of `context`, in
-    /// universe order.
+    /// The predicate at `state` about each held object of `context`, in universe order.
+    #[implements("FR-204-AC-45")]
     fn about(
         &self,
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
-        context: EffectiveId,
-        site: &dyn Fn() -> TimedSite,
+        context: &EffectiveId,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<Vec<(ObjectReference, bool)>, TimedStop> {
-        let present: Vec<_> = self
-            .objects
-            .get(&context)
-            .into_iter()
-            .flatten()
-            .filter(|object| {
-                self.stored(state, object)
-                    .is_some_and(|stored| self.owner_type_matches(object, stored))
-            })
-            .collect();
-        let bound: Vec<_> = present
-            .iter()
-            .map(|&object| (predicate, Some(object), Vec::new()))
-            .collect();
-        let readings = self.system.state_predicates_with(
+        let mut present = Vec::new();
+        for object in self.objects.get(context).into_iter().flatten() {
+            visit(policy, 1)?;
+            if self
+                .stored(state, object)
+                .is_some_and(|stored| self.owner_type_matches(object, stored))
+            {
+                reserve(policy, &mut present, 1)?;
+                present.push(object);
+            }
+        }
+        let mut bound = Vec::new();
+        reserve(policy, &mut bound, present.len())?;
+        for &object in &present {
+            visit(policy, 1)?;
+            bound.push((predicate, Some(object), Vec::new()));
+        }
+        let readings = self.system.state_predicates_with_in(
             state,
             &bound,
-            self.place_presences(state.state()),
+            self.place_presences_in(state.state(), policy)?,
+            policy,
         )?;
-        present
-            .into_iter()
-            .zip(readings)
-            .map(|(object, reading)| {
-                Ok((object.clone(), Self::truth(reading, Some(object), site)?))
-            })
-            .collect()
+        let mut result = Vec::new();
+        reserve(policy, &mut result, present.len())?;
+        for (object, reading) in present.into_iter().zip(readings) {
+            visit(policy, 1)?;
+            // Preserve predicate refusal precedence over the retained result copy.
+            let holds = Self::truth(reading, Some(object), site, policy)?;
+            super::key_budget::admit_reference_clone(object, policy)?;
+            result.push((object.clone(), holds));
+        }
+        Ok(result)
     }
 
-    /// The predicate, which reads no `self`, once at `state` (FR-230 "Time
-    /// invariants and urgency").
+    /// The predicate, which reads no `self`, once at `state`.
+    #[implements("FR-204-AC-45")]
     fn at_state(
         &self,
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
-        site: &dyn Fn() -> TimedSite,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<bool, TimedStop> {
-        let readings = self.system.state_predicates_with(
+        let readings = self.system.state_predicates_with_in(
             state,
             &[(predicate, None, Vec::new())],
-            self.place_presences(state.state()),
+            self.place_presences_in(state.state(), policy)?,
+            policy,
         )?;
         let [reading] = <[PredicateReading; 1]>::try_from(readings).map_err(|_| stop(BROKEN))?;
-        Self::truth(reading, None, site)
+        Self::truth(reading, None, site, policy)
     }
 
     /// The upper bounds of every time invariant that applies at `state`,
@@ -1824,22 +2183,73 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`TimedStop`] when the state cannot be observed or a predicate has no
     /// truth value.
+    #[implements("FR-204-AC-45")]
     pub fn invariants(&self, state: &ModelSimState) -> Result<Vec<PlaceConstraint>, TimedStop> {
+        self.invariants_in(state, None)
+    }
+
+    /// Read the existing invariant relation under the caller's original
+    /// local work, storage and scalar prefix. `self` must have been created
+    /// with that caller's work scope. Observation funding is a separate owner.
+    ///
+    /// # Errors
+    /// Original admission/cancellation or the unchanged timed predicate stop.
+    #[implements("FR-204-AC-45")]
+    pub fn invariants_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<PlaceConstraint>, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self.invariants_in(state, Some(&scope));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(result)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn invariants_in(
+        &self,
+        state: &ModelSimState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Vec<PlaceConstraint>, TimedStop> {
+        visit(policy, 1)?;
         if self.free_delay {
             return Ok(Vec::new());
         }
         let mut bounds = Vec::new();
         for invariant in self.model.into_iter().flat_map(|model| model.invariants()) {
+            visit(policy, 1)?;
             let holding = self.applying(
                 state,
                 invariant.alternatives(),
-                invariant.context(),
-                &|| TimedSite::Invariant {
-                    name: invariant.name().to_owned(),
+                invariant.context_ref(),
+                &|| {
+                    Ok(TimedSite::Invariant {
+                        name: text_copy(invariant.name(), policy)?,
+                    })
                 },
+                policy,
             )?;
             for object in holding {
-                bounds.extend(self.over(&object, invariant.bounds(), state));
+                visit(policy, 1)?;
+                self.over(&object, invariant.bounds(), state, policy, |bound| {
+                    reserve(policy, &mut bounds, 1)?;
+                    bounds.push(bound);
+                    Ok(true)
+                })?;
             }
         }
         Ok(bounds)
@@ -1861,16 +2271,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let holding = self.applying(
                 &state.discrete,
                 invariant.alternatives(),
-                invariant.context(),
-                &|| TimedSite::Invariant {
-                    name: invariant.name().to_owned(),
+                invariant.context_ref(),
+                &|| {
+                    Ok(TimedSite::Invariant {
+                        name: invariant.name().to_owned(),
+                    })
                 },
+                None,
             )?;
             for object in holding {
-                if !self
-                    .over(&object, invariant.bounds(), &state.discrete)
-                    .all(|bound| bound.holds(&state.clocks))
-                {
+                if !self.over(
+                    &object,
+                    invariant.bounds(),
+                    &state.discrete,
+                    None,
+                    |bound| Ok(bound.holds(&state.clocks)),
+                )? {
                     return Ok(Some(invariant.name().to_owned()));
                 }
             }
@@ -1881,51 +2297,92 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The objects of type `context` a time invariant with `alternatives`
     /// applies to at `state`: those of which one alternative holds, and every
     /// object when an alternative that reads no `self` holds at the state.
+    #[implements("FR-204-AC-45")]
     fn applying(
         &self,
         state: &ModelSimState,
         alternatives: &[fsl_semantics::source::StateAlternative],
-        context: EffectiveId,
-        site: &dyn Fn() -> TimedSite,
+        context: &EffectiveId,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<Vec<ObjectReference>, TimedStop> {
-        let holding = self.holding(state, alternatives, context.clone(), site)?;
+        let holding = self.holding(state, alternatives, context, site, policy)?;
         if holding.at_state {
-            return Ok(self.objects.get(&context).cloned().unwrap_or_default());
+            let objects = self.objects.get(context).map_or(&[][..], Vec::as_slice);
+            let mut result = Vec::new();
+            reserve(policy, &mut result, objects.len())?;
+            for object in objects {
+                visit(policy, 1)?;
+                super::key_budget::admit_reference_clone(object, policy)?;
+                result.push(object.clone());
+            }
+            return Ok(result);
         }
         Ok(holding.objects)
     }
 
-    /// What `alternatives` hold of at `state`: the objects of type `context`
-    /// of which one holds (its data predicate holds of the object and the
-    /// object's `Option<Clock>` places have the presences it requires, FR-230
-    /// "Presence bit"), in object order, and whether an alternative that
-    /// reads no `self` holds once at the state.
+    /// Objects of `context` selected by the existing alternatives, in original order.
+    #[implements("FR-204-AC-45")]
     fn holding(
         &self,
         state: &ModelSimState,
         alternatives: &[fsl_semantics::source::StateAlternative],
-        context: EffectiveId,
-        site: &dyn Fn() -> TimedSite,
+        context: &EffectiveId,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        policy: Option<&dyn KeyPolicy>,
     ) -> Result<Holding, TimedStop> {
-        let mut holding: Vec<ObjectReference> = Vec::new();
+        let mut holding = Vec::new();
         let mut at_state = false;
         for alternative in alternatives {
+            visit(policy, 1)?;
             let predicate = alternative.predicate();
             if alternative.presences().is_empty() && !predicate.reads_self() {
-                at_state = at_state || self.at_state(state, predicate, site)?;
+                at_state = at_state || self.at_state(state, predicate, site, policy)?;
                 continue;
             }
-            for (object, holds) in self.about(state, predicate, context.clone(), site)? {
+            for (object, holds) in self.about(state, predicate, context, site, policy)? {
+                visit(policy, 1)?;
+                let mut present = false;
+                if holds {
+                    for held in &holding {
+                        visit(policy, 1)?;
+                        if held == &object {
+                            present = true;
+                            break;
+                        }
+                    }
+                }
                 if holds
-                    && !holding.contains(&object)
-                    && self.presences_hold(state, &object, alternative.presences().iter().copied())
+                    && !present
+                    && self.presences_hold_in(
+                        state,
+                        &object,
+                        alternative.presences().iter().copied(),
+                        policy,
+                    )?
                 {
+                    reserve(policy, &mut holding, 1)?;
                     holding.push(object);
                 }
             }
         }
-        let objects = self.objects.get(&context).map_or(&[][..], Vec::as_slice);
-        holding.sort_by_key(|object| objects.iter().position(|held| held == object));
+        let objects = self.objects.get(context).map_or(&[][..], Vec::as_slice);
+        if let Some(policy) = policy {
+            let position = |object: &ObjectReference| -> Result<Option<usize>, ExpansionStop> {
+                for (at, held) in objects.iter().enumerate() {
+                    policy.work(1)?;
+                    if held == object {
+                        return Ok(Some(at));
+                    }
+                }
+                Ok(None)
+            };
+            super::key_budget::sort(policy, &mut holding, |left, right| {
+                Ok(position(left)?.cmp(&position(right)?))
+            })?;
+        } else {
+            holding.sort_by_key(|object| objects.iter().position(|held| held == object));
+        }
         Ok(Holding {
             objects: holding,
             at_state,
@@ -1937,37 +2394,48 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// [`SlotRef::Family`] every live slot place of its clock
     /// (FR-230 "Clock constraints on a type"). A place that is not live has
     /// no value to bound.
-    fn over<'c>(
-        &'c self,
-        object: &'c ObjectReference,
-        constraints: &'c [ClockConstraint],
-        state: &'c ModelSimState,
-    ) -> impl Iterator<Item = PlaceConstraint> + 'c {
-        constraints.iter().flat_map(move |constraint| {
-            let every_slot = !constraint.slots().is_empty()
-                && constraint
-                    .slots()
-                    .iter()
-                    .all(|slot| *slot == SlotRef::Family);
-            self.places
-                .iter()
-                .enumerate()
-                .filter(move |(_, place)| {
-                    place.clock == constraint.clock()
-                        && place.holds(object)
-                        && if every_slot {
-                            place.slots.len() == constraint.slots().len()
-                        } else {
-                            place.slots.is_empty()
-                        }
-                        && self.live(place, state)
-                })
-                .map(move |(place, _)| PlaceConstraint {
-                    place,
-                    op: evaluator_clock_op(constraint.op()),
-                    bound: constraint.bound().clone(),
-                })
-        })
+    #[implements("FR-204-AC-45")]
+    fn over(
+        &self,
+        object: &ObjectReference,
+        constraints: &[ClockConstraint],
+        state: &ModelSimState,
+        policy: Option<&dyn KeyPolicy>,
+        mut receive: impl FnMut(PlaceConstraint) -> Result<bool, ExpansionStop>,
+    ) -> Result<bool, ExpansionStop> {
+        for constraint in constraints {
+            visit(policy, 1)?;
+            let mut every_slot = !constraint.slots().is_empty();
+            for slot in constraint.slots() {
+                visit(policy, 1)?;
+                if *slot != SlotRef::Family {
+                    every_slot = false;
+                    break;
+                }
+            }
+            for (place, held) in self.places.iter().enumerate() {
+                visit(policy, 1)?;
+                if held.clock == constraint.clock()
+                    && held.holds(object)
+                    && if every_slot {
+                        held.slots.len() == constraint.slots().len()
+                    } else {
+                        held.slots.is_empty()
+                    }
+                    && self.live_in_policy(held, state.state(), policy)?
+                {
+                    super::key_budget::admit_rational_clone(constraint.bound(), policy)?;
+                    if !receive(PlaceConstraint {
+                        place,
+                        op: evaluator_clock_op(constraint.op()),
+                        bound: constraint.bound().clone(),
+                    })? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Whether `state` is urgent: an `urgent when` predicate holds of some
@@ -1979,10 +2447,96 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// truth value, or a refused guard leaves urgency undecided.
     #[implements("FR-231-AC-2")]
     pub fn is_urgent(&self, state: &ModelSimState) -> Result<bool, TimedStop> {
+        self.is_urgent_in(state, None, None)
+    }
+
+    /// Read urgency using the complete guarded steps already reconstructed
+    /// for this source state. No second unadmitted expansion is performed.
+    ///
+    /// # Errors
+    /// The original predicate-evaluation stop.
+    #[implements("FR-204-AC-45")]
+    pub fn is_urgent_with_steps(
+        &self,
+        state: &ModelSimState,
+        steps: &[GuardedStep],
+    ) -> Result<bool, TimedStop> {
+        self.is_urgent_in(state, Some(steps), None)
+    }
+
+    /// Read urgency from already reconstructed complete steps, preserving
+    /// the original caller's local work/storage prefix. `self` must share
+    /// that caller's work scope; observation funding is a separate owner.
+    ///
+    /// # Errors
+    /// Original admission/cancellation and the unchanged timed predicate stop.
+    #[implements("FR-204-AC-45", "FR-231-AC-2")]
+    pub fn is_urgent_with_steps_and_budget(
+        &self,
+        state: &ModelSimState,
+        steps: &[GuardedStep],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        self.is_urgent_with_budget_in(state, Some(steps), identity, budget, cancel)
+    }
+
+    /// Read urgency with original caller admission and the existing complete
+    /// guarded expansion. The worker must share the caller's work scope.
+    ///
+    /// # Errors
+    /// Original admission/cancellation and the unchanged timed predicate stop.
+    #[implements("FR-204-AC-45", "FR-231-AC-2")]
+    pub fn is_urgent_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        self.is_urgent_with_budget_in(state, None, identity, budget, cancel)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn is_urgent_with_budget_in(
+        &self,
+        state: &ModelSimState,
+        steps: Option<&[GuardedStep]>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self.is_urgent_in(state, steps, Some(&scope));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(result)
+    }
+
+    #[implements("FR-204-AC-45", "FR-231-AC-2")]
+    fn is_urgent_in(
+        &self,
+        state: &ModelSimState,
+        steps: Option<&[GuardedStep]>,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<bool, TimedStop> {
+        visit(policy, 1)?;
         if self.free_delay {
             return Ok(false);
         }
         for urgency in self.model.into_iter().flat_map(|model| model.urgency()) {
+            visit(policy, 1)?;
             if let Urgency::When {
                 name,
                 context,
@@ -1990,9 +2544,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 ..
             } = urgency
             {
-                let holding = self.holding(state, alternatives, context.clone(), &|| {
-                    TimedSite::Urgency { name: name.clone() }
-                })?;
+                let holding = self.holding(
+                    state,
+                    alternatives,
+                    context,
+                    &|| {
+                        Ok(TimedSite::Urgency {
+                            name: text_copy(name, policy)?,
+                        })
+                    },
+                    policy,
+                )?;
                 if holding.at_state || !holding.objects.is_empty() {
                     return Ok(true);
                 }
@@ -2001,19 +2563,37 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.urgent_operations.is_empty() {
             return Ok(false);
         }
-        // Undefined guards may be read as disabled by routes that refute
-        // them; refused guards leave the successor relation unknown (V-6).
-        let expanded = self.guarded_expansion(state)?;
-        if let Some(finding) = expanded.refused {
-            return Err(self.refused_stop(finding));
+        // Undefined guards may be disabled by routes that refute them;
+        // refused guards leave the successor relation unknown (ADR-018 V-6).
+        let expansion;
+        let steps = match steps {
+            Some(steps) => steps,
+            None => {
+                expansion = match policy {
+                    Some(policy) => {
+                        self.within_max_clocks(state)?;
+                        self.compute_guarded_expansion(state, None, Some(policy))?
+                    }
+                    None => self.guarded_expansion(state)?,
+                };
+                if let Some(finding) = expansion.refused {
+                    return Err(self.refused_stop(finding));
+                }
+                &expansion.steps
+            }
+        };
+        for step in steps {
+            visit(policy, 1)?;
+            if !step.parts.is_empty() {
+                for urgent in &self.urgent_operations {
+                    visit(policy, 1)?;
+                    if urgent == &step.operation {
+                        return Ok(true);
+                    }
+                }
+            }
         }
-        Ok(expanded.steps.iter().any(|step| {
-            !step.parts.is_empty()
-                && self
-                    .urgent_operations
-                    .iter()
-                    .any(|urgent| urgent == &step.operation)
-        }))
+        Ok(false)
     }
 
     /// Whether `state` is quiescent (FR-231 "Quiescent states"): no time
@@ -2022,8 +2602,50 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     ///
     /// As [`Self::invariants`] and [`Self::is_urgent`].
+    #[implements("FR-204-AC-45")]
     pub fn is_quiescent(&self, state: &ModelSimState) -> Result<bool, TimedStop> {
-        Ok(self.invariants(state)?.is_empty() && !self.is_urgent(state)?)
+        self.is_quiescent_in(state, None)
+    }
+
+    /// Read quiescence through the existing invariant and urgency owners
+    /// under one original caller scope, retaining the invariant short circuit.
+    /// The worker must share that scope. Observation funding is separate.
+    ///
+    /// # Errors
+    /// Original admission/cancellation or the unchanged timed predicate stop.
+    #[implements("FR-204-AC-45")]
+    pub fn is_quiescent_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self.is_quiescent_in(state, Some(&scope));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(result)
+    }
+
+    #[implements("FR-204-AC-45")]
+    fn is_quiescent_in(
+        &self,
+        state: &ModelSimState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<bool, TimedStop> {
+        Ok(self.invariants_in(state, policy)?.is_empty()
+            && !self.is_urgent_in(state, None, policy)?)
     }
 
     /// Every step enabled at `state` by its data precondition, in canonical
@@ -2036,11 +2658,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// has no truth value, or a guard evaluation was refused.
     #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
+        self.decided_guarded_steps(self.guarded_expansion(state)?)
+    }
+
+    fn decided_guarded_steps(
+        &self,
+        expansion: GuardedSteps,
+    ) -> Result<Vec<GuardedStep>, TimedStop> {
         let GuardedSteps {
             steps,
             undefined,
             refused,
-        } = self.guarded_expansion(state)?;
+        } = expansion;
         match undefined {
             Some(finding) => Err(self.undefined_stop(finding)),
             None => match refused {
@@ -2048,6 +2677,56 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 None => Ok(steps),
             },
         }
+    }
+
+    /// Reconstruct the same complete guarded source steps with original
+    /// caller admission for the expansion's raw identities and frontier.
+    ///
+    /// # Errors
+    /// Identity admission remains separate from the existing timed stop.
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    pub fn guarded_steps_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<GuardedStep>, TimedStop>, super::ModelKeyError> {
+        Ok(self
+            .guarded_expansion_with_budget(state, identity, budget, cancel)?
+            .and_then(|steps| self.decided_guarded_steps(steps)))
+    }
+
+    /// Complete guarded expansion with original caller admission, retaining
+    /// both undefined and refused findings for source-completeness checks.
+    ///
+    /// # Errors
+    /// Identity admission, cancellation and the original timed expansion stop.
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    pub fn guarded_expansion_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<GuardedSteps, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let expansion = self
+            .within_max_clocks(state)
+            .and_then(|()| self.compute_guarded_expansion(state, None, Some(&scope)));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(expansion)
     }
 
     /// Derive the timed move for one invocation already admitted by a native
@@ -2069,7 +2748,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             arguments,
             post,
         )?;
-        self.steps_over(guarded, state)
+        self.steps_over(guarded, state, None)
     }
 
     /// Apply an already derived candidate's guard and reset data at `state`.
@@ -2079,7 +2758,45 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         candidates: Vec<GuardedStep>,
         state: &TimedState,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
-        self.steps_over(candidates, state)
+        self.steps_over(candidates, state, None)
+    }
+
+    /// Qualify one original guarded step at an actual clock valuation without
+    /// expanding the discrete model relation or copying a reached model state.
+    /// The caller supplies a step derived from this same discrete source state;
+    /// completeness of that original inventory remains the caller's obligation.
+    /// `self` must share the caller's original evaluation work scope.
+    ///
+    /// # Errors
+    /// Original local storage, work, integer and cancellation admission remains
+    /// distinct from the existing timed invariant stop. Observation and scalar
+    /// comparison funding retain their separate owners.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub fn guarded_step_enabled_with_budget(
+        &self,
+        state: &TimedState,
+        step: &GuardedStep,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self
+            .clock_post(step, state, Some(&scope))
+            .map(|clocks| clocks.is_some());
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(result)
     }
 
     /// The stop an undefined finding of an expansion is. A contract
@@ -2130,7 +2847,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
         ExpansionStop,
     > {
-        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        let post_presence = |candidate: &ModelState| Ok(self.place_presences(candidate));
         self.system.actions_with_timed_context(
             state,
             &post_presence,
@@ -2161,8 +2878,46 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             cancel,
             refused: std::cell::RefCell::new(None),
         };
-        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
+        let post_presence =
+            |candidate: &ModelState| self.place_presences_in(candidate, Some(&scope));
         scope.finish(self.system.actions_with_timed_context(
+            state,
+            &post_presence,
+            &self.clock_selectors,
+            cancel,
+            Some(&scope),
+        ))
+    }
+
+    /// Actions with their original expansion findings under the same caller
+    /// admission. Source-inclusion checks retain incomplete evaluations even
+    /// when ordinary action conversion cannot decide a successor.
+    ///
+    /// # Errors
+    /// Original raw identity/admission/cancellation and expansion refusals.
+    #[implements("FR-187-AC-8", "FR-204-AC-45")]
+    pub fn actions_with_budget_and_findings(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            Option<Vec<super::probabilistic::Action>>,
+            Vec<super::ModelFinding>,
+        ),
+        super::ModelKeyExpansionError,
+    > {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let post_presence =
+            |candidate: &ModelState| self.place_presences_in(candidate, Some(&scope));
+        scope.finish(self.system.actions_with_timed_context_and_findings(
             state,
             &post_presence,
             &self.clock_selectors,
@@ -2189,11 +2944,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 && self.system.probability_work.is_none()
                 && self.system.probability_admission().is_none()
         }) else {
-            return self.compute_guarded_expansion(state, None);
+            return self.compute_guarded_expansion(state, None, None);
         };
         self.poll_source_cancel()?;
         let Some((key, _)) = self.system.optional_source_key(state) else {
-            return self.compute_guarded_expansion(state, None);
+            return self.compute_guarded_expansion(state, None, None);
         };
         if let Some(found) = memo.find(key, state.anchor()) {
             let mut budget = self.system.budget();
@@ -2204,7 +2959,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(found.steps.clone());
         }
         let candidates = std::cell::Cell::new(0);
-        let steps = self.compute_guarded_expansion(state, Some(&candidates))?;
+        let steps = self.compute_guarded_expansion(state, Some(&candidates), None)?;
         if steps.undefined.is_none() && steps.refused.is_none() {
             memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
         }
@@ -2502,6 +3257,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         candidates: Option<&std::cell::Cell<u64>>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<GuardedSteps, TimedStop> {
         #[cfg(feature = "test-support")]
         if let Some(memo) = &self.task_guarded {
@@ -2509,17 +3265,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if self.free_delay {
-            return self.free_delay_steps(state, candidates);
+            return self.free_delay_steps(state, candidates, key_policy);
         }
         // A postcondition's `present(self.v)` reads the candidate's presence
         // bits (FSpec FR-322 `CW-05`).
-        let post_presence = |candidate: &ModelState| self.place_presences(candidate);
-        let (expansion, enabled) = super::walk::expand_enabled_counted(
+        let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, key_policy);
+        let (expansion, enabled) = super::walk::expand_enabled_with_context(
             self.system,
             state,
             Some(&post_presence),
             Some(&self.clock_selectors),
             candidates,
+            None,
+            key_policy,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
@@ -2583,13 +3341,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         candidates: Option<&std::cell::Cell<u64>>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<GuardedSteps, TimedStop> {
-        let (expansion, enabled) = super::walk::expand_enabled_counted(
+        let (expansion, enabled) = super::walk::expand_enabled_with_context(
             self.system,
             state,
             None,
             Some(&self.clock_selectors),
             candidates,
+            None,
+            key_policy,
         )?;
         let undefined = first_undefined(&expansion.findings);
         let refused = first_refused(&expansion.findings);
@@ -2811,6 +3572,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             budget,
             cancel,
         )
+    }
+
+    /// The ordinary region clock identity from its original declaring field
+    /// and receiver, through the caller's existing canonical admission.
+    ///
+    /// # Errors
+    /// Missing original places and the caller's identity, storage, work and
+    /// cancellation refusals remain typed.
+    #[implements("FR-196-AC-6", "FR-204-AC-45")]
+    pub fn ordinary_clock_place_identity_bytes_with_budget(
+        &self,
+        index: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        super::encode::bounded::ordinary_clock_place_bytes(self, index, identity, budget, cancel)
     }
 
     /// Write the source clock identity through the caller's admitted canonical
@@ -3518,7 +4296,58 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// As [`Self::guarded_steps`] and [`Self::invariants`].
     pub fn steps(&self, state: &TimedState) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let guarded = self.guarded_steps(&state.discrete)?;
-        self.steps_over(guarded, state)
+        self.steps_over(guarded, state, None)
+    }
+
+    /// Concrete moves with original caller admission and the expansion's
+    /// original refused finding. Source consumers inspect that finding before
+    /// accepting the moves as complete, preserving actual incomplete work.
+    ///
+    /// # Errors
+    /// Raw identity/storage/cancellation refusal remains separate from the
+    /// existing timed expansion or invariant stop.
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    pub fn steps_with_budget_and_findings(
+        &self,
+        state: &TimedState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            Result<Option<Vec<(GuardedStep, TimedState)>>, TimedStop>,
+            Option<super::ModelFinding>,
+        ),
+        super::ModelKeyError,
+    > {
+        let mut expansion =
+            match self.guarded_expansion_with_budget(&state.discrete, identity, budget, cancel)? {
+                Ok(expansion) => expansion,
+                Err(stop) => return Ok((Err(stop), None)),
+            };
+        let refused = expansion.refused.take();
+        if refused.is_some() {
+            return Ok((Ok(None), refused));
+        }
+        let guarded = match self.decided_guarded_steps(expansion) {
+            Ok(steps) => steps,
+            Err(stop) => return Ok((Err(stop), refused)),
+        };
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = self.steps_over(guarded, state, Some(&scope));
+        if let Some(error) = scope.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok((result.map(Some), refused))
     }
 
     /// [`Self::steps`] reading an undefined guard as a disabled step: for a
@@ -3538,39 +4367,82 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if let Some(finding) = expanded.refused {
             return Err(self.refused_stop(finding));
         }
-        let guarded = expanded.steps;
-        self.steps_over(guarded, state)
+        self.steps_over(expanded.steps, state, None)
     }
 
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn steps_over(
         &self,
         guarded: Vec<GuardedStep>,
         state: &TimedState,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
         let mut found = Vec::new();
         for step in guarded {
-            if !step
-                .parts
-                .iter()
-                .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
-            {
+            let Some(clocks) = self.clock_post(&step, state, policy)? else {
                 continue;
-            }
-            let clocks = step.reset(&state.clocks);
-            if !self
-                .invariants(&step.post)?
-                .iter()
-                .all(|bound| bound.holds(&clocks))
-            {
-                continue;
-            }
+            };
+            super::key_budget::admit_state_clone(&step.post, policy)?;
             let reached = TimedState {
                 discrete: step.post.clone(),
                 clocks,
             };
+            super::key_budget::reserve(policy, &mut found, 1)?;
             found.push((step, reached));
         }
         Ok(found)
+    }
+
+    /// The one physical guard/reset/post-invariant relation used by both full
+    /// step construction and borrowed original-law qualification.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    fn clock_post(
+        &self,
+        step: &GuardedStep,
+        state: &TimedState,
+        policy: Option<&dyn super::key_budget::KeyPolicy>,
+    ) -> Result<Option<ClockValuation>, TimedStop> {
+        visit(policy, 1)?;
+        if !step
+            .parts
+            .iter()
+            .any(|part| part.iter().all(|c| c.holds(&state.clocks)))
+        {
+            return Ok(None);
+        }
+        if let Some(policy) = policy {
+            // reset clones the complete valuation, then applies carries and
+            // resets. Reuse the existing exact shallow scalar-copy owner.
+            let bytes = state
+                .clocks
+                .values()
+                .len()
+                .checked_mul(size_of::<Rational>())
+                .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
+            policy.admit(bytes)?;
+            for value in state
+                .clocks
+                .values()
+                .iter()
+                .chain(
+                    step.carries()
+                        .iter()
+                        .filter_map(|(_, from)| state.clocks.values().get(*from)),
+                )
+                .chain(step.resets().iter().map(|(_, value)| value))
+            {
+                super::key_budget::admit_rational_clone(value, Some(policy))?;
+            }
+        }
+        let clocks = step.reset(&state.clocks);
+        if !self
+            .invariants_in(&step.post, policy)?
+            .iter()
+            .all(|bound| bound.holds(&clocks))
+        {
+            return Ok(None);
+        }
+        Ok(Some(clocks))
     }
 
     /// FR-236's canonical key of `state`: the canonical identity of its
@@ -3681,24 +4553,35 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 /// The field/case map key for a guarded clock place: direct cases retain their
 /// case name, while deeper paths use an opaque suffix derived from the checked
 /// path steps. This mirrors `fsl-semantics`'s PlacePresence identity.
-fn place_presence_key(path: &[PlaceStep]) -> Option<(String, Option<String>)> {
+#[implements("FR-204-AC-45")]
+fn place_presence_key(
+    path: &[PlaceStep],
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<Option<(String, Option<String>)>, ExpansionStop> {
     let [PlaceStep::Field(field), suffix @ ..] = path else {
-        return None;
+        return Ok(None);
     };
     if suffix.is_empty() {
-        return Some((field.clone(), None));
+        return Ok(Some((text_copy(field, policy)?, None)));
     }
-    if suffix.iter().any(|step| matches!(step, PlaceStep::Slot(_)))
-        || !suffix
-            .iter()
-            .any(|step| matches!(step, PlaceStep::Union(_)))
-    {
-        return None;
+    let mut union = false;
+    for step in suffix {
+        visit(policy, 1)?;
+        match step {
+            PlaceStep::Slot(_) => return Ok(None),
+            PlaceStep::Union(_) => union = true,
+            _ => (),
+        }
     }
-    if let [PlaceStep::Union(case)] = suffix {
-        return Some((field.clone(), Some(case.clone())));
+    if !union {
+        return Ok(None);
     }
-    Some((field.clone(), Some(format!("@clock-path:{suffix:?}"))))
+    let case = if let [PlaceStep::Union(case)] = suffix {
+        text_copy(case, policy)?
+    } else {
+        local_admission::formatted(format_args!("@clock-path:{suffix:?}"), policy)?
+    };
+    Ok(Some((text_copy(field, policy)?, Some(case))))
 }
 
 /// One position of a timed behaviour (FR-231 "Behaviours, positions and
@@ -4064,26 +4947,61 @@ fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
 ///
 /// An odometer: each distribution is the next one in lexicographic order,
 /// found from the right, so no native stack is used per part.
+#[cfg(test)]
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
+    distributions_in_scope(total, parts, None)
+        .unwrap_or_else(|_| unreachable!("unmetered distributions have no admission refusal"))
+}
+
+#[implements("FR-204-AC-45", "FR-356-AC-11")]
+fn distributions_in_scope(
+    total: u64,
+    parts: usize,
+    policy: Option<&dyn super::key_budget::KeyPolicy>,
+) -> Result<Vec<Vec<u64>>, ExpansionStop> {
+    if let Some(policy) = policy {
+        policy.work(1)?;
+    }
     let Some(last) = parts.checked_sub(1) else {
-        return if total == 0 {
-            vec![Vec::new()]
-        } else {
-            Vec::new()
-        };
+        let mut empty = Vec::new();
+        if total == 0 {
+            super::key_budget::reserve(policy, &mut empty, 1)?;
+            empty.push(Vec::new());
+        }
+        return Ok(empty);
     };
     // The least distribution: everything in the last count.
-    let mut current = vec![0_u64; parts];
+    let mut current = Vec::new();
+    if let Some(policy) = policy {
+        policy.work(
+            u64::try_from(parts).map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+        )?;
+    }
+    super::key_budget::reserve(policy, &mut current, parts)?;
+    current.resize(parts, 0_u64);
     current[last] = total;
     let mut all = Vec::new();
     loop {
-        all.push(current.clone());
+        if let Some(policy) = policy {
+            policy.work(
+                u64::try_from(current.len())
+                    .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+            )?;
+        }
+        let mut copy = Vec::new();
+        super::key_budget::reserve(policy, &mut copy, current.len())?;
+        copy.extend_from_slice(&current);
+        super::key_budget::reserve(policy, &mut all, 1)?;
+        all.push(copy);
         // The rightmost count before the last that can grow is the first
         // whose later counts hold something; it takes one from them, and the
         // rest goes to the last count, the least suffix.
         let mut later = current[last];
         let mut grows = None;
         for at in (0..last).rev() {
+            if let Some(policy) = policy {
+                policy.work(1)?;
+            }
             if later > 0 {
                 grows = Some(at);
                 break;
@@ -4091,8 +5009,14 @@ fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
             later += current[at];
         }
         let Some(at) = grows else {
-            return all;
+            return Ok(all);
         };
+        if let Some(policy) = policy {
+            policy.work(
+                u64::try_from(last - at + 1)
+                    .map_err(|_| policy.fail(super::ModelKeyError::SizeOverflow))?,
+            )?;
+        }
         current[at] += 1;
         current[at + 1..last].fill(0);
         current[last] = later - 1;

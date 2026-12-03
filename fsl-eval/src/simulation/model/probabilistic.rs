@@ -558,6 +558,50 @@ fn is_negative(value: &Value) -> bool {
 }
 
 impl ModelSystem<'_> {
+    /// Clone an existing scheduled identity after its ordinary owning string,
+    /// argument vector and atomic payload copies have been admitted by the
+    /// caller. Arc-backed value graphs remain shared as in ordinary Clone.
+    ///
+    /// # Errors
+    /// The caller's original storage, work, integer or cancellation denial.
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    pub fn clone_scheduled_identity_with_budget(
+        &self,
+        scheduled: &ScheduledIdentity,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ScheduledIdentity, super::ModelKeyError> {
+        use super::key_budget::KeyPolicy;
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            scope.work(
+                u64::try_from(scheduled.operation.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(u64::try_from(scheduled.arguments.len()).unwrap_or(u64::MAX))
+                    .saturating_add(1),
+            )?;
+            let bytes = scheduled
+                .arguments
+                .len()
+                .checked_mul(std::mem::size_of::<Value>())
+                .ok_or_else(|| scope.fail(super::ModelKeyError::SizeOverflow))?;
+            scope.admit(scheduled.operation.len())?;
+            scope.admit(bytes)?;
+            super::key_budget::admit_reference_clone(&scheduled.receiver, Some(&scope))?;
+            for value in &scheduled.arguments {
+                super::key_budget::admit_value_clone(value, Some(&scope))?;
+            }
+            Ok(scheduled.clone())
+        })();
+        scope.finish_key(result)
+    }
+
     /// The checked declarations this system reads.
     fn declarations(&self) -> &CheckedProbabilisticModel {
         self.input.probabilistic
@@ -656,6 +700,95 @@ impl ModelSystem<'_> {
             quire_canonical::Limits::new(u64::try_from(longest).ok()?),
         )
         .ok()
+    }
+
+    /// Encode a complete native draw, retaining every nonrandom argument's
+    /// original canonical document, including opaque clock selectors.
+    ///
+    /// This removes only declared random DATA argument positions from the
+    /// Schedule. Native timed invocations append Clock selectors after that
+    /// data prefix. The caller supplies the authenticated invocation; this
+    /// representation operation does not prove source membership.
+    ///
+    /// # Errors
+    /// Original metadata, identity, work, storage and cancellation refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn pending_drawn_transition_key_bytes_with_budget(
+        &self,
+        actual: &ModelTransition,
+        random: &[Value],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        use super::key_budget::KeyPolicy;
+        use super::ModelKeyError;
+        let supports = {
+            let scope = super::key_budget::KeyScope {
+                identity,
+                budget: std::cell::RefCell::new(&mut *budget),
+                cancel,
+                refused: std::cell::RefCell::new(None),
+            };
+            let result = (|| {
+                let mut selected = None;
+                for application in self.applications.values().flatten() {
+                    scope.work(1)?;
+                    if scope
+                        .compare(application.text.as_bytes(), actual.operation().as_bytes())?
+                        .is_eq()
+                    {
+                        selected = Some(application);
+                        break;
+                    }
+                }
+                let application = selected.ok_or_else(|| {
+                    scope.fail(ModelKeyError::Unsupported("original drawn operation"))
+                })?;
+                let mut supports = &[][..];
+                for ((declaring, name), values) in &self.probabilistic.random {
+                    scope.work(1)?;
+                    if Self::operation_declaration_order(
+                        declaring,
+                        name,
+                        &application.declaring,
+                        &application.name,
+                        &scope,
+                    )?
+                    .is_eq()
+                    {
+                        supports = values.as_slice();
+                        break;
+                    }
+                }
+                if supports.len() != random.len() {
+                    return Err(scope.fail(ModelKeyError::Unsupported(
+                        "original drawn parameter vector",
+                    )));
+                }
+                // These are DATA argument positions. Native timed invocation
+                // documents append Clock selectors after the data prefix.
+                for support in supports {
+                    scope.work(1)?;
+                    if support.position >= application.declaration.parameters().len() {
+                        return Err(scope.fail(ModelKeyError::Unsupported(
+                            "original random data parameter position",
+                        )));
+                    }
+                }
+                Ok(supports)
+            })();
+            scope.finish_key(result)?
+        };
+        super::encode::bounded::pending_drawn_transition_bytes(
+            actual,
+            supports.iter().map(|support| support.position),
+            random,
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+        )
     }
 
     /// Every reward of the model, in canonical order.
@@ -976,6 +1109,45 @@ impl ModelSystem<'_> {
         scope.finish(self.actions_impl(state, Some(cancel), Some(&scope)))
     }
 
+    /// The same complete action construction with its original model findings
+    /// retained. Source qualification can distinguish a semantic premise miss
+    /// from the exact accounting refusal that the legacy undecided result
+    /// deliberately does not carry. No finding is copied or reconstructed.
+    /// `None` means the findings left the action relation undecided; `Some`
+    /// contains the complete kernel from that same expansion.
+    ///
+    /// # Errors
+    /// Original identity admission, cancellation or expansion stops.
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    pub fn actions_with_budget_and_findings(
+        &self,
+        state: &ModelSimState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), super::ModelKeyExpansionError>
+    {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = super::walk::expand_enabled_with_context(
+            self,
+            state,
+            None,
+            None,
+            None,
+            Some(cancel),
+            Some(&scope),
+        )
+        .and_then(|expansion| {
+            self.actions_and_findings_from_expansion(state, Some(cancel), Some(&scope), expansion)
+        });
+        scope.finish(result)
+    }
+
     fn actions_impl(
         &self,
         state: &ModelSimState,
@@ -1024,6 +1196,60 @@ impl ModelSystem<'_> {
             }))
     }
 
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    pub(super) fn actions_with_timed_context_and_findings<'s>(
+        &'s self,
+        state: &'s ModelSimState,
+        post_presence: super::walk::PostPresence<'s>,
+        clock_selectors: &'s super::domain::ClockSelectorMaxima,
+        cancel: &filament_exact::Cancel,
+        key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
+        let expansion = super::walk::expand_enabled_with_context(
+            self,
+            state,
+            Some(post_presence),
+            Some(clock_selectors),
+            None,
+            Some(cancel),
+            key_policy,
+        )?;
+        self.actions_and_findings_from_expansion(state, Some(cancel), key_policy, expansion)
+    }
+
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    fn actions_and_findings_from_expansion(
+        &self,
+        state: &ModelSimState,
+        cancel: Option<&filament_exact::Cancel>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
+        let findings = std::mem::take(&mut expansion.findings);
+        // Do not perform even the undecided result's state-key conversion
+        // after a recorded refusal: its new charge could hide the original
+        // scalar stop. None means that no complete kernel was produced.
+        if super::guard_stop(&findings).is_some() {
+            return Ok((None, findings));
+        }
+        let actions = self
+            .actions_from_expansion_findings(
+                state,
+                cancel,
+                key_policy,
+                SuccessorOrdering::Canonical,
+                (expansion, enabled),
+                &findings,
+            )?
+            .ok()
+            .map(|mut actions| {
+                actions
+                    .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
+                actions
+            });
+        Ok((actions, findings))
+    }
+
     /// [`Self::actions`] with every enabled scheduled identity, those with no
     /// post-state for any draw included: a state with none is terminal
     /// (FR-124), and a drawn vector with no post-state is [`NotMarkov`].
@@ -1067,14 +1293,35 @@ impl ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
+        (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+        let findings = std::mem::take(&mut expansion.findings);
+        self.actions_from_expansion_findings(
+            state,
+            cancel,
+            key_policy,
+            successor_ordering,
+            (expansion, enabled),
+            &findings,
+        )
+    }
+
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8", "FR-204-AC-45")]
+    fn actions_from_expansion_findings(
+        &self,
+        state: &ModelSimState,
+        cancel: Option<&filament_exact::Cancel>,
+        key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        successor_ordering: SuccessorOrdering,
         (expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
+        findings: &[super::ModelFinding],
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         if cancel.is_some_and(|cancel| cancel.tripped().is_some()) {
             return Err(exhausted(ExpansionLimit::EvaluationMeter(
                 filament_exact::LimitKind::WorkUnits,
             )));
         }
-        if let Some(classified) = super::guard_stop(&expansion.findings) {
+        if let Some(classified) = super::guard_stop(findings) {
             // A model expansion records no protocol finding.
             let undefined = match classified {
                 super::GuardStop::Undefined(super::GuardSite::Contract(contract)) => Some(contract),

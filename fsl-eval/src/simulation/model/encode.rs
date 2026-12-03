@@ -1235,10 +1235,14 @@ fn take_reference(text: &str) -> Option<(ObjectReference, &str)> {
     ))
 }
 
-/// The reference [`reference_enc`] wrote as `text`.
+/// Read the native reference text written by [`reference_canonical_text`].
+/// Returns `None` for a malformed reference, universe or effective identity,
+/// unknown members, or trailing input. This establishes structural identity,
+/// not membership in any source model.
 /// `#[string_edge]`: reads the canonical text this module's own encoder wrote.
 #[ix_trace_rs::string_edge]
-pub(crate) fn parse_reference(text: &str) -> Option<ObjectReference> {
+#[implements("FR-196-AC-15")]
+pub fn parse_reference(text: &str) -> Option<ObjectReference> {
     match take_reference(text)? {
         (reference, "") => Some(reference),
         _ => None,
