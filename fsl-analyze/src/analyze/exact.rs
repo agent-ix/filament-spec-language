@@ -2881,13 +2881,19 @@ fn region_not_built(
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
         None => return Ok(None),
         Some(TimedRoute::Product { region: true })
-            if matches!(
+            if (matches!(
+                &request.claim.form,
+                ProbForm::Reach {
+                    target: ReachTarget::Eventually(_),
+                    ..
+                }
+            ) || matches!(
                 &request.claim.form,
                 ProbForm::Probability {
                     event: Event::Formula { formula, timed_horizon: None, .. },
                     ..
                 } if is_unbounded_eventually_formula(formula)
-            ) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
+            )) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
                 && !crate::exact_probabilistic::every_delay_free(&system, request.claim) =>
         {
             // The bounded mixed construction does not build this unbounded

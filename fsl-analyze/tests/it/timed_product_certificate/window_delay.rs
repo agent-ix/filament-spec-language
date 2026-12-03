@@ -3,6 +3,55 @@
 
 use super::*;
 
+fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumentLimits {
+    let original = request(world, claim);
+    fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    )
+}
+
+fn check_with_limits(
+    world: &World,
+    claim: &str,
+    document: &Value,
+    limits: fsl_replay::ProbabilityDocumentLimits,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let claims = world.package.graph().probabilistic_model().claims();
+    let identity = claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(claim)
+            .expect("original claim"),
+    )
+    .expect("original identity");
+    world.checker().check_document(
+        claims,
+        &identity,
+        &serde_json::to_vec(document).expect("certificate JSON"),
+        limits,
+        &Cancel::new(),
+    )
+}
+
+fn check(
+    world: &World,
+    claim: &str,
+    document: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_with_limits(world, claim, document, original_limits(world, claim))
+}
+
+fn assert_accepted(world: &World, claim: &str, document: &Value) {
+    let checked = check(world, claim, document);
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "original source checker: {checked:?}"
+    );
+}
+
 fn source(send: &str, reply: &str, horizon: &str, predicate: &str, bound: &str) -> World {
     source_at(
         send,
@@ -97,13 +146,21 @@ fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root()
     // starts a fresh five-millisecond window, all spent in phase1 (1).
     let origin = source("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6");
     assert_eq!(proved_value(&settle(&origin, "Claim")), ratio(3, 5));
-    let later = source_at(
+    // FR-875's existing window profile uses its on-each binder, with no
+    // separate over binder. The two-binder profile remains unfinished.
+    let body = source_body(
         "2 ms",
         "10 ms",
         "5 ms",
         "c.phase = 1",
         ">= 0.99",
-        "on each (q: M::Call) when (q.phase = 1)",
+        "on each (c: M::Call) when (c.phase = 1)",
+    )
+    .replace("over (c: M::Call) ", "");
+    let later = timed_world::world(
+        &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
+        PROFILES,
+        &body,
     );
     let record = settle(&later, "Claim");
     assert_eq!(proved_value(&record), ratio(1, 1));
@@ -115,7 +172,7 @@ fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root()
             .expect("conditional certificate"),
     )
     .expect("JSON");
-    assert!(accepted(&later, "Claim", &proof));
+    assert_accepted(&later, "Claim", &proof);
     let root = &proof["roots"][0];
     assert_ne!(
         root["activations"][0]["key"], root["initial"],
@@ -124,7 +181,10 @@ fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root()
     let mut altered = proof.clone();
     altered["roots"][0]["activations"][0]["key"] = root["initial"].clone();
     assert!(
-        !accepted(&later, "Claim", &altered),
+        !matches!(
+            check(&later, "Claim", &altered),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ),
         "the original guard does not activate at phase0"
     );
 }
@@ -185,7 +245,15 @@ fn scaled_delay_window_retains_original_unit_sums_and_idle_tail() {
     let record = settle(&world, "Claim");
     assert_eq!(proved_value(&record), ratio(3, 5));
     let proof = document(&record);
-    assert!(accepted(&world, "Claim", &proof));
+    assert_accepted(&world, "Claim", &proof);
+    let mut bounded_check = original_limits(&world, "Claim");
+    bounded_check.accounting.work_units = fsl_replay::AccountingLimits::default().0.work_units;
+    let bounded = check_with_limits(&world, "Claim", &proof, bounded_check);
+    assert!(
+        matches!(bounded, Err(ProbabilityDocumentError::Accounting(ref cause))
+        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == 1_000_000),
+        "the SAME valid certificate retains its actual 1m-work stop: {bounded:?}"
+    );
     let keys = document_keys(&proof);
     let complete: Vec<_> = keys.iter().filter(|key| key[5][2] == "complete").collect();
     assert!(
@@ -220,7 +288,7 @@ fn delay_window_endpoint_has_zero_duration_and_clock_free_truth_uses_actual_data
     let at_zero = source("0 ms", "2 ms", "5 ms", "c.phase = 1", "0.4");
     let record = settle(&at_zero, "Claim");
     assert_eq!(proved_value(&record), ratio(2, 5));
-    assert!(accepted(&at_zero, "Claim", &document(&record)));
+    assert_accepted(&at_zero, "Claim", &document(&record));
 }
 
 #[trace("FR-196-AC-32", "FR-204-AC-59", "FR-921-AC-38")]
@@ -236,7 +304,7 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
     );
     let mean = "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay) <= 0.6";
     assert!(original.contains(mean));
-    for (bound, expected) in [("0.6", true), ("0.5", false)] {
+    for (bound, expected) in [("rational(3, 5)", true), ("rational(1, 2)", false)] {
         let body = original.replace(mean, &format!(
             "probability >= 0.5 [fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay <= {bound}]"));
         let world = timed_world::world(
@@ -247,7 +315,7 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
         let record = settle(&world, "Claim");
         if expected {
             assert_eq!(proved_value(&record), ratio(1, 1));
-            assert!(accepted(&world, "Claim", &document(&record)));
+            assert_accepted(&world, "Claim", &document(&record));
         } else {
             assert!(
                 is_refuted(&record),
@@ -320,5 +388,8 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
         terminal.value(),
         TerminalValue::Proved { .. } | TerminalValue::Refuted
     )));
-    assert!(!accepted(&clock, "Claim", &proof));
+    assert!(!matches!(
+        check(&clock, "Claim", &proof),
+        Ok(ExactProbabilityCertificateCheck::Accepted(_))
+    ));
 }

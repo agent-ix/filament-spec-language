@@ -249,7 +249,7 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
     ));
 }
 
-#[trace("FR-204-AC-60", "FR-203-AC-37", "FR-125-AC-13")]
+#[trace("FR-204-AC-60", "FR-203-AC-37", "FR-125-AC-13", "FR-281-AC-11")]
 #[test]
 fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let mut world = overtake(&unbounded(
@@ -297,11 +297,27 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     missing_universe.initial.clear();
     missing_universe.universes.clear();
     let record = run(&world, missing_universe, &Cancel::new());
+    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+        panic!("an original RequiresBound refusal: {record:#?}");
+    };
+    assert_eq!(
+        disposed.kind,
+        fsl_analyze::analyze::DispositionKind::Unsupported
+    );
+    let diagnostic = disposed
+        .diagnostic
+        .as_ref()
+        .expect("the original extent diagnostic");
+    assert_eq!(
+        (diagnostic.code.code(), diagnostic.code.cause()),
+        ("unsupported_projection", "unbounded-extent")
+    );
     assert!(
-        matches!(record.settlement,
-        fsl_analyze::analyze::Settlement::Disposed(ref disposed)
-            if disposed.kind == fsl_analyze::analyze::DispositionKind::RequiresBound),
-        "{record:#?}"
+        matches!(&diagnostic.payload, fsl_analyze::analyze::Payload::Unbounded {
+        kind, candidate, modes,
+    } if kind.to_wire() == "probabilistic-satisfaction" && candidate.as_str() == "en-5"
+        && modes.len() == 1 && modes[0].to_wire() == "unbounded"),
+        "{diagnostic:?}"
     );
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
