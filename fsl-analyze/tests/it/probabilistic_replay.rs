@@ -273,7 +273,7 @@ fn randomized_scheduler_entry_without_a_fairness_set_has_no_token() {
 /// initial product key.
 #[trace("TC-637", "FR-202-AC-48")]
 #[test]
-fn path_set_replay_selects_one_failing_initial() {
+fn path_set_replay_selects_one_failing_initial_and_keeps_multiple_bindings_unsupported() {
     let model = prob_world::link(CLAIMS);
     let mut delivered = model.initial.clone();
     delivered["delivered"] = serde_json::json!({"boolean": true});
