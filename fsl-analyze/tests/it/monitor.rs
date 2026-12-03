@@ -302,7 +302,7 @@ fn a_model_snapshot_with_sample_authority_still_requires_snapshot_admission() {
         "authority": fsl_replay::spine::SAMPLE_AUTHORITY, "identity": "never-provisioned"
     }}]})
     .to_string();
-    let refusal = refused(world.run(&["P"], trace.as_bytes(), UNLIMITED, &Cancel::new()));
+    let refusal = refused(world.run(&["Ghost", "P"], trace.as_bytes(), UNLIMITED, &Cancel::new()));
     assert!(
         matches!(refusal, MonitorRefusal::Admission { position: 0, .. }),
         "{refusal:?}"
