@@ -1369,6 +1369,7 @@ fn read_limit(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-1037-AC-3")]
 fn select_claim<'p>(
     package: &'p filament_contract_model::CheckedPackageV2,
     requested: Option<&str>,
