@@ -1180,7 +1180,7 @@ mod tests {
 
     /// An explicit unavailable origin cannot take the legacy missing-index
     /// fallback, before or after checking or retaining declaration regions.
-    #[trace("FR-096-AC-1", "FR-107-AC-23")]
+    #[trace("FR-096-AC-1")]
     #[test]
     fn recorded_absent_function_source_does_not_take_the_legacy_fallback() {
         let mut declarations = unit();
