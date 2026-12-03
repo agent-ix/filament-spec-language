@@ -632,10 +632,11 @@ fn a_synthesis_objective_alone_admits_its_ieee_literal() {
     let filament_checked::node::NodeKind::Literal(literal) = root.kind() else {
         panic!("the authored IEEE literal");
     };
-    assert_eq!(
-        literal.0,
-        filament_exact::Value::Float(filament_exact::IeeeValue::binary64(0x3ff0000000000000))
-    );
+    let filament_exact::Value::Float(value) = &literal.0 else {
+        panic!("the original literal carries an IEEE value");
+    };
+    assert_eq!(value.width(), filament_exact::IeeeWidth::Binary64);
+    assert_eq!(value.bits(), 0x3ff0000000000000);
 }
 
 /// A float occurring only in `satisfies` selects the original IEEE policy too;
@@ -672,9 +673,10 @@ fn a_synthesis_predicate_alone_admits_its_ieee_literals() {
         let filament_checked::node::NodeKind::Literal(literal) = operand.kind() else {
             panic!("the original IEEE literal");
         };
-        assert_eq!(
-            literal.0,
-            filament_exact::Value::Float(filament_exact::IeeeValue::binary64(bits))
-        );
+        let filament_exact::Value::Float(value) = &literal.0 else {
+            panic!("the original operand carries an IEEE value");
+        };
+        assert_eq!(value.width(), filament_exact::IeeeWidth::Binary64);
+        assert_eq!(value.bits(), bits);
     }
 }
