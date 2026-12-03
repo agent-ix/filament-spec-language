@@ -279,7 +279,18 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
                 (footprint.writes == *writes).then_some(footprint)
             })
             .collect();
-        assert_eq!(matching.len(), 1, "one {node} with writes {writes:?}");
+        assert_eq!(
+            matching.len(),
+            1,
+            "one {node} with writes {writes:?}; identities={:?}",
+            identities
+                .iter()
+                .map(|identity| (
+                    identity.node(),
+                    system.por_footprint(identity).expect("static footprint")
+                ))
+                .collect::<Vec<_>>()
+        );
         matching.remove(0)
     };
     let a_writes = BTreeSet::from([field(&c, "v")]);
