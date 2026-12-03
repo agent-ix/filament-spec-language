@@ -866,6 +866,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
             "lowering builds no option literal (UnbuiltLiteral)",
         ),
         (
+            K::Value(ValueForm::MapValue),
+            "the emitter builds no MapValue literal node yet",
+        ),
+        (
             K::Expression(ExpressionForm::Reference),
             "a name read lowers to a reference term, not a node",
         ),
