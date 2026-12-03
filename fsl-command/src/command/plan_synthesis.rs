@@ -121,8 +121,18 @@ fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
 }
 
 /// The objective as the outcome names it.
-#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-fn objective(checked: &CheckedSynthesis) -> PlanObjective {
+#[implements(
+    "FSpec-FR-802-AC-3",
+    "FSpec-FR-805-AC-7",
+    "FSpec-FR-808-AC-1",
+    "FSpec-FR-808-AC-2",
+    "FSpec-FR-808-AC-3"
+)]
+fn objective(
+    package: &CheckedPackage,
+    package_name: &str,
+    checked: &CheckedSynthesis,
+) -> Result<PlanObjective, RunCause> {
     let (direction, expression, value_type) = match checked.objective() {
         None => (Direction::Minimize, "length", None),
         Some(body) => (
@@ -139,15 +149,13 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
             scale: decimal.max_scale(),
         },
         Some(ValueType::Rational(_)) => ValueForm::Rational,
-        Some(ValueType::Quantity(unit)) => ValueForm::Quantity {
-            unit: checked
-                .plan()
-                .and_then(|plan| plan.shape().time_source.as_ref())
-                .filter(|source| {
-                    unit == &filament_exact::UnitId::declared(source.unit_node.clone())
-                })
-                .map_or_else(|| "time".to_owned(), |source| source.unit.clone()),
-        },
+        Some(ValueType::Quantity(unit)) => quantity_value_form(package, package_name, unit)?,
+        Some(ValueType::BoundedQuantity(quantity)) => {
+            quantity_value_form(package, package_name, quantity.unit())?
+        }
+        Some(ValueType::CarriedQuantity(quantity)) => {
+            quantity_value_form(package, package_name, quantity.unit())?
+        }
         None if checked
             .plan()
             .is_some_and(|plan| plan.shape().time_source.is_some()) =>
@@ -162,11 +170,31 @@ fn objective(checked: &CheckedSynthesis) -> PlanObjective {
         }
         _ => ValueForm::Integer,
     };
-    PlanObjective {
+    Ok(PlanObjective {
         direction,
         expression: expression.to_owned(),
         form,
-    }
+    })
+}
+
+#[implements("FSpec-FR-802-AC-3", "FSpec-FR-805-AC-7")]
+fn quantity_value_form(
+    package: &CheckedPackage,
+    package_name: &str,
+    unit: &filament_exact::UnitId,
+) -> Result<ValueForm, RunCause> {
+    fsl_semantics::model::observation::unit_name_of(
+        package.graph().scope().types(),
+        package_name,
+        unit,
+    )
+    .map(|unit| ValueForm::Quantity { unit })
+    .ok_or_else(|| RunCause::SynthesisRequest {
+        path: "/request/synthesis".to_owned(),
+        code: Code::RuntimeInvariant,
+        cause: "objective-unit-unresolved",
+        reason: "the checked objective's quantity unit has no source name".to_owned(),
+    })
 }
 
 /// Run `plan` over the plan synthesis.
@@ -463,7 +491,7 @@ pub(super) fn run(
     }
     let result = result.map_err(plan_failure)?;
 
-    let objective = objective(checked);
+    let objective = objective(package, package_name, checked)?;
     let rendered = render(package, &system, &rules, &result)?;
     let header = OutcomeHeader {
         package: package_name,
@@ -491,7 +519,7 @@ fn run_hybrid_plan(
         wire,
         synthesis_node,
     } = context;
-    let objective = objective(checked);
+    let objective = objective(package, package_name, checked)?;
     let header = OutcomeHeader {
         package: package_name,
         declaration,
