@@ -1271,6 +1271,42 @@ mod tests {
             .contains_ready_fire(actual.clocks(), &fraction(1, 1), grid.scale, &mut budget)
             .unwrap());
     }
+    fn later_mixed_draw_world(reset: bool) -> crate::timed_world::World {
+        let b_modifies: &[&str] = if reset { &["phase", "x"] } else { &["phase"] };
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&crate::timed_world::document(
+                &["x"],
+                &[("a", &["phase"]), ("b", b_modifies), ("c", &["late"])],
+            ))
+            .unwrap();
+        document["types"][1]["operations"][1]["params"] =
+            serde_json::json!([crate::timed_world::boolean_parameter("b", "hit")]);
+        let clock_post = if reset { " and self.x = 0 ms" } else { "" };
+        let body = format!("{}\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+            pre B using v on M::Call::b {{ true }}\n\
+            post BPost using v on M::Call::b {{ (if pre(self.late) then self.phase = 3 else (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3)){clock_post} }}\n\
+            pre C using v on M::Call::c {{ true }}\n\
+            post CSame using v on M::Call::c {{ self.late = true }}\n\
+            time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+            time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
+            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
+            random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
+            workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
+            workload Quiet on M {{ weight Call::a = 1; weight Call::b = 0; weight Call::c = 1; }}\n\
+            probabilistic Law using inf on M under W on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE);
+        crate::timed_world::world(
+            &serde_json::to_vec(&document).unwrap(),
+            crate::timed_hand_models::PROFILES,
+            &body,
+        )
+    }
+
     #[trace(
         "FR-196-AC-28",
         "FR-204-AC-20",
@@ -1281,38 +1317,7 @@ mod tests {
     #[test]
     fn symbolic_later_tie_keeps_mixed_positive_draws_as_causal_obligations() {
         for reset in [false, true] {
-            let b_modifies: &[&str] = if reset { &["phase", "x"] } else { &["phase"] };
-            let mut document: serde_json::Value =
-                serde_json::from_slice(&crate::timed_world::document(
-                    &["x"],
-                    &[("a", &["phase"]), ("b", b_modifies), ("c", &[])],
-                ))
-                .unwrap();
-            document["types"][1]["operations"][1]["params"] =
-                serde_json::json!([crate::timed_world::boolean_parameter("b", "hit")]);
-            let clock_post = if reset { " and self.x = 0 ms" } else { "" };
-            let body = format!("{}\
-                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-                pre B using v on M::Call::b {{ true }}\n\
-                post BPost using v on M::Call::b {{ (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3){clock_post} }}\n\
-                pre C using v on M::Call::c {{ true }}\n\
-                post CSame using v on M::Call::c {{ true }}\n\
-                time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
-                time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
-                delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-                delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-                delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
-                random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
-                workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
-                probabilistic Law using inf on M under W on origin {{\
-                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
-                crate::timed_world::DENSE);
-            let world = crate::timed_world::world(
-                &serde_json::to_vec(&document).unwrap(),
-                crate::timed_hand_models::PROFILES,
-                &body,
-            );
+            let world = later_mixed_draw_world(reset);
             let system = world.system();
             let claim = &world.package.graph().probabilistic_model().claims()[0];
             let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
@@ -1443,6 +1448,317 @@ mod tests {
                         "the original workload qualifier preserves its typed unavailable refusal for a positive zero-post draw");
                 }
             }
+        }
+    }
+    #[trace(
+        "FR-196-AC-28",
+        "FR-204-AC-19",
+        "FR-204-AC-20",
+        "FR-204-AC-45",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20"
+    )]
+    #[test]
+    fn actual_current_selection_preserves_mixed_inventory_until_positive_choice() {
+        for reset in [false, true] {
+            let world = later_mixed_draw_world(reset);
+            let system = world.system();
+            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 61;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
+            let initial = budget.initial_states(&timed).unwrap().remove(0);
+            let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+            let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
+            let racers =
+                given::conditioned_racers_at_point(&ready, &initial, &source, &mut budget).unwrap();
+            let vector = racers
+                .iter()
+                .map(|racer| (racer.schedule.clone(), grid.scale))
+                .collect::<Vec<_>>();
+            let inventory =
+                eligible_racers_at_point(&ready, &initial, &vector, &source, &mut budget).unwrap();
+            assert_eq!(inventory.len(), 3);
+            let original = inventory
+                .iter()
+                .map(|choice| choice.schedule.clone())
+                .collect::<Vec<_>>();
+            let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+            let ordinary =
+                super::super::physical_choices_at_point(&fire, &inventory, &timed, &mut budget)
+                    .unwrap();
+            let selected = super::super::current_physical_choices_at_point(
+                &fire,
+                &inventory,
+                &original,
+                &timed,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(ordinary.len(), 3);
+            assert_eq!(selected.len(), ordinary.len());
+            for (left, right) in ordinary.iter().zip(&selected) {
+                assert_eq!(left.schedule, right.schedule);
+                assert_eq!(left.draws.len(), right.draws.len());
+                for (left, right) in left.draws.iter().zip(&right.draws) {
+                    assert_eq!(left.probability, right.probability);
+                    assert_eq!(
+                        left.pending, right.pending,
+                        "complete rows retain original canonical draw bytes"
+                    );
+                    assert_eq!(left.posts.len(), right.posts.len());
+                    for (left, right) in left.posts.iter().zip(&right.posts) {
+                        assert_eq!(left.reset(fire.clocks()), right.reset(fire.clocks()));
+                        assert_eq!(
+                            super::super::discrete_key(&timed, left.post(), &mut budget).unwrap(),
+                            super::super::discrete_key(&timed, right.post(), &mut budget).unwrap()
+                        );
+                    }
+                }
+            }
+            let a = ordinary
+                .iter()
+                .find(|choice| choice.identity.operation.contains("Call/a"))
+                .unwrap();
+            let point = timed
+                .steps_over_candidates(vec![a.draws[0].posts[0].clone()], &fire)
+                .unwrap()
+                .remove(0)
+                .1;
+            let later =
+                Frame::at_point(&timed, &point, &grid.caps, grid.scale, &mut budget).unwrap();
+            let remaining = original
+                .iter()
+                .filter(|schedule| *schedule != &a.schedule)
+                .cloned()
+                .collect::<Vec<_>>();
+            let templates = physical_templates(&later, &timed, &mut budget).unwrap();
+            let (potential, disabled) = given::remaining_choices(
+                &later,
+                Some(&point),
+                &original,
+                &remaining,
+                true,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(
+                potential.len(),
+                2,
+                "preselection discovery must retain the mixed identity"
+            );
+            assert!(disabled.is_empty());
+            let b = potential
+                .iter()
+                .find(|choice| choice.identity.operation.contains("Call/b"))
+                .unwrap();
+            let c = potential
+                .iter()
+                .find(|choice| choice.identity.operation.contains("Call/c"))
+                .unwrap();
+            assert_eq!(b.draws.len(), 2);
+            assert!(b
+                .draws
+                .iter()
+                .all(|draw| draw.probability == fraction(1, 2)));
+            assert_eq!(
+                b.draws.iter().filter(|draw| draw.posts.is_empty()).count(),
+                usize::from(!reset)
+            );
+            let (_, every_disabled) = given::remaining_choices(
+                &later,
+                Some(&point),
+                &original,
+                &remaining,
+                false,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert!(
+                every_disabled.is_empty(),
+                "an unselected Every mixed identity has no disabled-neutral discharge"
+            );
+            let all =
+                super::super::physical_choices_at_point(&point, &templates, &timed, &mut budget)
+                    .unwrap();
+            let fair =
+                super::super::enabled_physical_identities(&later, &timed, grid.scale, &mut budget)
+                    .unwrap();
+            let all_ids = all
+                .iter()
+                .map(|choice| choice.schedule.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                fair.iter()
+                    .map(|(schedule, _)| schedule.clone())
+                    .collect::<Vec<_>>(),
+                all_ids,
+                "the original fairness ALL-complete theorem is unchanged"
+            );
+            assert_eq!(all.len(), if reset { 2 } else { 1 });
+            let shares = super::super::workload::selection_probabilities(
+                &inventory,
+                &remaining,
+                &potential,
+                "Quiet",
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            let positive = potential
+                .iter()
+                .zip(&shares)
+                .filter_map(|(choice, share)| {
+                    if choice.schedule == b.schedule {
+                        assert_eq!(*share, fraction(0, 1));
+                    }
+                    if choice.schedule == c.schedule {
+                        assert_eq!(*share, fraction(1, 1));
+                    }
+                    (!share.is_zero()).then(|| choice.schedule.clone())
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(positive, vec![c.schedule.clone()]);
+            let current = super::super::current_physical_choices_at_point(
+                &point,
+                &templates,
+                &positive,
+                &timed,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(
+                current.len(),
+                1,
+                "zero-share B must not trigger a selected-law refusal"
+            );
+            assert_eq!(current[0].schedule, c.schedule);
+            let before_refusal = *budget.storage;
+            let b_selected = super::super::current_physical_choices_at_point(
+                &point,
+                &templates,
+                std::slice::from_ref(&b.schedule),
+                &timed,
+                &mut budget,
+            );
+            if reset {
+                let b_selected = b_selected.unwrap();
+                assert_eq!(b_selected.len(), 1);
+                assert!(b_selected[0]
+                    .draws
+                    .iter()
+                    .all(|draw| !draw.posts.is_empty()));
+            } else {
+                assert!(matches!(b_selected, Err(Error::Build(issue)) if matches!(*issue,
+                    crate::ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::DelayWeightedFraction))),
+                    "actually selecting mixed B must preserve the existing typed unavailable boundary");
+                assert!(
+                    *budget.storage > before_refusal && before_refusal > 61,
+                    "a semantic refusal retains the original spent request prefix"
+                );
+            }
+            let after_c = timed
+                .steps_over_candidates(vec![current[0].draws[0].posts[0].clone()], &point)
+                .unwrap()
+                .remove(0)
+                .1;
+            let after_c_frame =
+                Frame::at_point(&timed, &after_c, &grid.caps, grid.scale, &mut budget).unwrap();
+            let after_c_templates =
+                physical_templates(&after_c_frame, &timed, &mut budget).unwrap();
+            let after_b = super::super::current_physical_choices_at_point(
+                &after_c,
+                &after_c_templates,
+                std::slice::from_ref(&b.schedule),
+                &timed,
+                &mut budget,
+            )
+            .unwrap();
+            let (after_potential, after_disabled) = given::remaining_choices(
+                &after_c_frame,
+                Some(&after_c),
+                &original,
+                std::slice::from_ref(&b.schedule),
+                true,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            if reset {
+                assert_eq!(after_b.len(), 1);
+                assert_eq!(after_potential.len(), 1);
+                assert!(after_disabled.is_empty());
+            } else {
+                let native_b = after_c_templates
+                    .iter()
+                    .find(|choice| choice.schedule == b.schedule)
+                    .unwrap();
+                assert_eq!(native_b.draws.len(), 2);
+                for draw in &native_b.draws {
+                    assert!(!draw.probability.is_zero());
+                    assert!(!super::super::qualify_physical_draw(
+                        &after_c,
+                        draw,
+                        &timed,
+                        &mut budget,
+                        |_, _| Ok(())
+                    )
+                    .unwrap());
+                }
+                assert!(
+                    after_b.is_empty(),
+                    "a genuine all-empty identity is omitted instead of refused"
+                );
+                assert!(after_potential.is_empty());
+                assert_eq!(
+                    after_disabled,
+                    vec![b.schedule.clone()],
+                    "Every may select C first and its real native post then disables unselected B"
+                );
+            }
+            let spent = *budget.storage;
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            budget.limits.storage_bytes = spent;
+            assert!(matches!(
+                super::super::current_physical_choices_at_point(
+                    &point,
+                    &templates,
+                    &positive,
+                    &timed,
+                    &mut budget
+                ),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert!(matches!(
+                super::super::physical_choices_at_point(&point, &templates, &timed, &mut budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            assert!(matches!(
+                super::super::potential_physical_choices_at_point(
+                    &point,
+                    &templates,
+                    &remaining,
+                    &timed,
+                    &mut budget
+                ),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert_eq!(*budget.storage, spent);
         }
     }
 }

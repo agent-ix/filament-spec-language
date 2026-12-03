@@ -879,7 +879,13 @@ pub(super) fn remaining_choices(
                 return Err(unavailable());
             }
             let templates = super::physical_templates(frame, source.timed, budget)?;
-            super::physical_choices_at_point(point, &templates, source.timed, budget)?
+            super::potential_physical_choices_at_point(
+                point,
+                &templates,
+                remaining,
+                source.timed,
+                budget,
+            )?
         }
     };
     remaining_from_qualified(choices, original, remaining, workload, budget)
@@ -1180,7 +1186,9 @@ fn ordered_trees_with(
             None => {
                 rebuilt = if finite {
                     let templates = super::physical_templates(&frame, timed, budget)?;
-                    super::physical_choices_at_point(point, &templates, timed, budget)?
+                    super::potential_physical_choices_at_point(
+                        point, &templates, &remaining, timed, budget,
+                    )?
                 } else {
                     physical_choices(&frame, timed, scale, budget)?
                 };

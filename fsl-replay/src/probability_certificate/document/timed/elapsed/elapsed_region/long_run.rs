@@ -2417,26 +2417,84 @@ fn physical_choices_at_point(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
+    physical_choices_at_point_with(point, templates, None, timed, budget)
+}
+
+/// Discover potential original due identities before selection, retaining
+/// mixed positive draw rows so selection cannot turn them into neutral work.
+fn potential_physical_choices_at_point(
+    point: &TimedState,
+    templates: &[PhysicalChoice],
+    remaining: &[Schedule],
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    physical_choices_at_point_with(point, templates, Some((remaining, false)), timed, budget)
+}
+
+/// Qualify only an explicitly selected Every identity or positive PM2 scope.
+/// A suppressed or unselected mixed identity is outside this decision.
+fn current_physical_choices_at_point(
+    point: &TimedState,
+    templates: &[PhysicalChoice],
+    selected: &[Schedule],
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    physical_choices_at_point_with(point, templates, Some((selected, true)), timed, budget)
+}
+
+fn physical_choices_at_point_with(
+    point: &TimedState,
+    templates: &[PhysicalChoice],
+    current: Option<(&[Schedule], bool)>,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    if let Some((scope, _)) = current {
+        budget.work(scope.len())?;
+        if scope.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(unavailable());
+        }
+    }
     let mut result = budget.vector(templates.len())?;
     for template in templates {
+        if let Some((scope, _)) = current {
+            if scope.binary_search(&template.schedule).is_err() {
+                continue;
+            }
+        }
         let mut complete = true;
+        let mut any_post = false;
         let mut draws = budget.vector(template.draws.len())?;
         for draw in &template.draws {
             let mut posts = Vec::new();
-            complete &= qualify_physical_draw(point, draw, timed, budget, |step, budget| {
+            let enabled = qualify_physical_draw(point, draw, timed, budget, |step, budget| {
                 // Keep every original qualified physical effect, including
                 // reset/carry alternatives with the same post data key.
                 budget.reserve_vector(&mut posts, 1)?;
                 posts.push(budget.step_copy(timed, step)?);
                 Ok(())
             })?;
+            if current.is_none() || !draw.probability.is_zero() {
+                complete &= enabled;
+            }
+            any_post |= !draw.probability.is_zero() && enabled;
             draws.push(PhysicalDraw {
                 probability: budget.rational_copy(timed, &draw.probability)?,
                 pending: budget.copy_slice(&draw.pending)?,
                 posts,
             });
         }
-        if complete {
+        if let Some((_, strict)) = current {
+            if !any_post {
+                continue;
+            }
+            if strict && !complete {
+                return Err(unavailable());
+            }
+        }
+        if complete || current.is_some() {
             let (identity, schedule) = {
                 let mut admission = ProbabilityKeyAdmission::new(
                     budget.meter,
