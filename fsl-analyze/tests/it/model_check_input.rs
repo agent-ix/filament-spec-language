@@ -155,13 +155,13 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             "the package joins the same Armed clock-place identity"
         );
         let source_initial_states = source
-            .try_initial()
+            .initial()
             .expect("the fixture native initial domain constructs");
         let [source_initial] = source_initial_states.as_slice() else {
             panic!("one source initial state")
         };
         let package_initial_states = package
-            .try_initial()
+            .initial()
             .expect("the fixture native initial domain constructs");
         let [package_initial] = package_initial_states.as_slice() else {
             panic!("one package initial state")
@@ -338,10 +338,10 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         assert_eq!(source.clock(), bytes.clock());
     }
     let source_initial = source
-        .try_initial()
+        .initial()
         .expect("the fixture native initial domain constructs");
     let bytes_initial = bytes
-        .try_initial()
+        .initial()
         .expect("the fixture native initial domain constructs");
     assert_eq!(source_initial.len(), 1);
     assert_eq!(source_initial[0].clocks().values().len(), 2);

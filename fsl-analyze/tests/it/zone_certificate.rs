@@ -178,7 +178,13 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     let system = refused.system();
     let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
     let expansion = timed
-        .guarded_expansion(timed.initial().remove(0).discrete())
+        .guarded_expansion(
+            timed
+                .initial()
+                .expect("the initial timed states construct")
+                .remove(0)
+                .discrete(),
+        )
         .expect("the initial state expands");
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");

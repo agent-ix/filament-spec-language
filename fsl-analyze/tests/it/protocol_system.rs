@@ -786,7 +786,8 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
         &request,
         &Cancel::new(),
         |_| panic!("NoInitialState has no replay"),
-    );
+    )
+    .expect("the empty protocol settles without native construction failure");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)

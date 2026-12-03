@@ -927,7 +927,8 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |_| Err(fault()),
-    );
+    )
+    .expect("the unsupported item settles without native construction failure");
     assert_eq!(record.label, ResultLabel::Unsupported);
     assert_eq!(
         record.value,

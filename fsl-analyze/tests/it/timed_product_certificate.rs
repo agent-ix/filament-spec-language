@@ -2398,7 +2398,8 @@ fn elapsed_quantile_checks_every_initial_product_root() {
 
     let system = ModelSystem::new(world.request()).expect("the timed subject admits");
     let initial_semantics = system
-        .initial()
+        .try_initial()
+        .expect("the initial states construct")
         .into_iter()
         .map(|state| {
             let bytes = system

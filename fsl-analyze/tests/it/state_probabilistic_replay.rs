@@ -545,7 +545,10 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             std::slice::from_ref(&model.initial),
         );
         let system = ModelSystem::new(both.subject().simulation).unwrap();
-        let initial = system.initial().remove(0);
+        let initial = system
+            .try_initial()
+            .expect("the initial states construct")
+            .remove(0);
         let state_key = system
             .state_key(
                 &initial,

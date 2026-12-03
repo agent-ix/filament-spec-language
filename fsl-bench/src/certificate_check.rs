@@ -319,7 +319,9 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         .expect("probability seed checks");
     let simulation = simulation(&world);
     let system = ModelSystem::new(simulation.clone()).expect("probability subject admits");
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("probability initial states build");
     assert_eq!(initial.len(), 1, "one terminal initial state");
     let model_key = system
         .state_key(&initial[0], Default::default())

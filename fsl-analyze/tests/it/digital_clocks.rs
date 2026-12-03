@@ -1559,7 +1559,8 @@ fn free_delay_refusal_names_product_key_and_transition() {
     };
     use fsl_eval::simulation::TransitionSystem;
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
+        .expect("one initial state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     assert!(actions
         .iter()

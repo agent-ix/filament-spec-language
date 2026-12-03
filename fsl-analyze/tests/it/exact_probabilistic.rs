@@ -4701,7 +4701,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         .expect("both bindings are admitted");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -4800,7 +4800,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
         .expect("both bindings admit");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("initial key")
@@ -4890,7 +4890,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         )
         .expect("the admitted instance has a reference");
     let mut roots = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -5002,7 +5002,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
     let binding = claim_binding(&system, world.claim("Upper")).expect("the binding admits");
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let mut roots = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
