@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned checked-package entry over the native B2 session scheduler.
 
+use ix_trace_rs::implements;
+
 use super::{admission, driver::Driver};
 use filament_checked::node::NodeKind;
 use filament_eval::{
@@ -17,6 +19,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::{CheckedExpression, CheckedGraph};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[implements("FR-049-AC-1", "FR-049-AC-2", "FR-049-AC-3", "FR-049-AC-6", "FR-898-AC-6", "FR-403-AC-13")]
 pub(in super::super) fn evaluate(
     package: &CheckedPackage,
     expression: &CheckedExpression,

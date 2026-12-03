@@ -13,11 +13,13 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::loss::ValueLoss;
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::stop::Stop;
+use ix_trace_rs::implements;
 use num_bigint::BigUint;
 use num_integer::Integer as _;
 use num_traits::{ToPrimitive, Zero};
 
 /// Convert the retained text, charging only FR-478's declared boundaries.
+#[implements("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-5", "FSpec-FR-478-AC-11")]
 pub(super) fn convert(
     types: &TypeEnvironment,
     units: &UnitScope<'_>,
@@ -84,6 +86,7 @@ pub(super) fn convert(
     Ok((value, None))
 }
 
+#[implements("FSpec-FR-478-AC-5", "FSpec-FR-478-AC-11")]
 fn charge_text(
     input: &str,
     retained: &str,
@@ -127,6 +130,7 @@ fn signed(text: &str) -> Option<(bool, &str)> {
     (!magnitude.is_empty()).then_some((negative, magnitude))
 }
 
+#[implements("FSpec-FR-478-AC-1", "FSpec-FR-478-AC-2")]
 fn integer(text: &str) -> Option<Integer> {
     let (negative, digits) = signed(text)?;
     if !natural(digits) || (negative && digits == "0") {
@@ -136,6 +140,7 @@ fn integer(text: &str) -> Option<Integer> {
     Some(if negative { value.neg() } else { value })
 }
 
+#[implements("FSpec-FR-478-AC-2")]
 fn decimal_parts(text: &str, signed_zero: bool) -> Option<(Integer, u32, bool)> {
     let (negative, magnitude) = signed(text)?;
     let (whole, fraction) = magnitude.split_once('.').unwrap_or((magnitude, ""));
@@ -160,6 +165,7 @@ fn decimal_parts(text: &str, signed_zero: bool) -> Option<(Integer, u32, bool)> 
     Some((coefficient, u32::try_from(fraction.len()).ok()?, negative))
 }
 
+#[implements("FSpec-FR-478-AC-7")]
 fn rational(text: &str) -> Option<Rational> {
     if let Some((numerator, denominator)) = text.split_once('/') {
         if !natural(denominator) || denominator == "0" {
@@ -171,6 +177,7 @@ fn rational(text: &str) -> Option<Rational> {
     Rational::new(coefficient, Integer::power_of_ten(u64::from(scale))).ok()
 }
 
+#[implements("FSpec-FR-478-AC-6")]
 fn decimal(
     text: &str,
     target: &DecimalType,
@@ -221,6 +228,7 @@ enum FloatInput {
     Finite(Rational, bool),
 }
 
+#[implements("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
 fn float_input(text: &str) -> Option<FloatInput> {
     match text {
         "inf" => return Some(FloatInput::Infinity(false)),
@@ -288,6 +296,7 @@ fn float_input(text: &str) -> Option<FloatInput> {
     Some(FloatInput::Finite(value, false))
 }
 
+#[implements("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
 fn float(
     text: &str,
     target: &FloatType,
@@ -391,6 +400,7 @@ fn binary_coefficient(
     ))
 }
 
+#[implements("FSpec-FR-478-AC-8", "FSpec-FR-478-AC-9")]
 fn round_binary(
     value: &Rational,
     width: IeeeWidth,

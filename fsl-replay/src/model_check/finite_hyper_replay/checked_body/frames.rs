@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned local slots and nested frames over the caller's live context.
 
+use ix_trace_rs::implements;
+
 use filament_eval::LiveContext;
 use filament_exact::{Charge, ChargePoint, Integer, Meter, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -29,6 +31,7 @@ impl Frame {
 
     /// Open a nested activation, charging the original meter exactly once before
     /// admitting its live occurrences in the original session context.
+    #[implements("FR-898-AC-6", "FR-403-AC-12")]
     pub(super) fn call(
         slots: usize,
         arguments: Vec<Value>,

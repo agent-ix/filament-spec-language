@@ -16,6 +16,8 @@
 //! the evaluator without passing [`admit_objects`]. The walks are explicit
 //! worklists, so a deep value cannot overflow the stack.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeMap;
 
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
@@ -38,6 +40,7 @@ use fsl_semantics::model::observation::OutOfRange;
 /// This finite entry borrows the request cancellation handle. Projection
 /// already admitted the values, and this structural environment check creates
 /// no supplied-value run, reference allowance or scalar accounting meter.
+#[implements("FR-049-AC-2", "FR-049-AC-3")]
 pub(super) fn admit_objects(
     objects: &ObjectEnvironment,
     types: &TypeEnvironment,
@@ -139,6 +142,7 @@ pub(super) fn fault_identifier(failure: &EnvironmentFailure) -> &'static str {
 /// required attribute holds a present value, and a present value is a
 /// member of the declared type ([`admits`]). An absent or null slot carries
 /// no integer, so a witness for it is forged.
+#[implements("FR-049-AC-2", "FR-049-AC-3")]
 pub(super) fn admits_slot(
     types: &TypeEnvironment,
     field: &FieldDeclaration,
@@ -189,6 +193,7 @@ fn presence_steps(presence: Presence) -> Vec<PathStep> {
 /// to `Integer` in the type the value carries. Such a carried type is
 /// admitted for its declared one; each integer is still checked at its
 /// declared range.
+#[implements("FR-049-AC-2", "FR-049-AC-3")]
 fn admits(
     types: &TypeEnvironment,
     declared: &ValueType,

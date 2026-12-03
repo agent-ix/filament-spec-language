@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned retained values, conversions, comparison and composite operations.
 
+use ix_trace_rs::implements;
+
 use super::collections::{charge_element, retain_scalar};
 use super::composite::{construct_record, construct_tuple, present_slots};
 use super::ordering::Application;
@@ -91,6 +93,7 @@ fn unresolved_unit() -> Halt {
 }
 
 impl Values<'_, '_> {
+    #[implements("FR-049-AC-3", "FR-049-AC-6")]
     pub(super) fn apply(
         &mut self,
         node: CheckedNode<'_>,

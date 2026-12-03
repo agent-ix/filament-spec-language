@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned admission of finite projections against the owning checked graph.
 
+use ix_trace_rs::implements;
+
 use super::slot_admission;
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
@@ -9,6 +11,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
+#[implements("FR-049-AC-2", "FR-049-AC-3")]
 pub(super) fn admit_arguments(
     parameters: &[(String, ValueType)],
     arguments: &[Value],
@@ -26,6 +29,7 @@ pub(super) fn admit_arguments(
     slot_admission::admit_objects(objects, types, cancel, parameters.len())
 }
 
+#[implements("FR-049-AC-2", "FR-049-AC-3")]
 pub(super) fn admit_argument_values(
     parameters: &[(String, ValueType)],
     arguments: &[Value],

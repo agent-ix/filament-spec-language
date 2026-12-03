@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned explicit continuations for checked finite bodies and calls.
 
+use ix_trace_rs::implements;
+
 use super::carried_sum;
 use super::ordering::{Application, Position};
 use super::stop::{fault, Halt};
@@ -69,6 +71,7 @@ pub(super) struct Driver<'a, 'run> {
 impl<'a, 'run> Driver<'a, 'run> {
     /// The caller already admitted the expression root in its B2 session.
     /// All nested activations borrow that same session's original live context.
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn run(
         graph: &'a CheckedGraph,
         expression: &'a CheckedExpression,
@@ -89,6 +92,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         )
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn function(
         graph: &'a CheckedGraph,
         function: fsl_semantics::check::FunctionState<'a>,
@@ -109,6 +113,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         )
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn root(
         graph: &'a CheckedGraph,
         root: CheckedNode<'a>,
@@ -142,6 +147,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         result
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn drive(&mut self, root: CheckedNode<'a>) -> Result<Evaluation, InternalFault> {
         while let Some(task) = self.tasks.pop() {
             let site = match &task {
@@ -226,6 +232,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         })
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn step(&mut self, task: Task<'a>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
@@ -491,6 +498,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         Ok(())
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn apply(
         &mut self,
         node: CheckedNode<'a>,
@@ -686,6 +694,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         })
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn start_iteration(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
         let (identity, reduce) = match node.kind() {
             NodeKind::Fold { identity, .. } => (
@@ -727,6 +736,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         self.iterate(node, Box::new(state))
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn iterate(&mut self, node: CheckedNode<'a>, mut state: Box<Iteration>) -> Result<(), Halt> {
         let spec = Self::spec(node)?;
         if state.awaiting {
@@ -793,6 +803,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         Ok(())
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn sequence(&mut self, node: CheckedNode<'a>, mut state: Box<Sequence>) -> Result<(), Halt> {
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
             return Err(fault("seq-node-expected"));
@@ -911,6 +922,7 @@ impl<'a, 'run> Driver<'a, 'run> {
         Ok(())
     }
 
+    #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn sum(
         &mut self,
         node: CheckedNode<'a>,

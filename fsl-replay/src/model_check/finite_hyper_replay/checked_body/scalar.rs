@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned scalar operation dispatch over the caller's accounting meter.
 
+use ix_trace_rs::implements;
+
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::node::{Arithmetic, IntegerDivisionOperator, NodeKind};
 use filament_eval::modulo as integer_modulo;
@@ -34,6 +36,7 @@ fn unresolved_unit() -> Halt {
 impl Scalar<'_, '_> {
     /// Classify scalar operations without assigning any outcome to other
     /// operation families. The complete body driver dispatches those families.
+    #[implements("FR-049-AC-3", "FR-049-AC-6")]
     pub(super) fn apply(
         &mut self,
         node: CheckedNode<'_>,
