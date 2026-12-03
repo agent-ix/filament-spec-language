@@ -17,6 +17,7 @@
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
+//! fsl-bench-probe package emit <count> --output-package <path> # byte verification only
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! ```
 //!
@@ -46,7 +47,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count> [--output-package <path> (emit byte verification only)]"
     );
     ExitCode::from(2)
 }
@@ -307,6 +308,53 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Retain the actual returned emission for byte comparison. Its API-return
+/// timing excludes result destruction and is not a performance sample.
+#[implements("NFR-141-AC-1")]
+fn probe_package_emission_artifact(count: usize, path: &std::path::Path) -> ExitCode {
+    let fixture = match package::fixture(count) {
+        Ok(fixture) => fixture,
+        Err(error) => {
+            eprintln!("package fixture refused: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let checked = fixture.checked.package();
+    let started = Instant::now();
+    let result = fsl_package::emit_package(
+        checked,
+        |location| checked.graph().region(location),
+        package::emit_limits(),
+    );
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
+    let peak_rss = rss();
+    let emission = match result {
+        Ok(emission) => emission,
+        Err(error) => {
+            eprintln!("package artifact emission refused: {error:?}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = write_package_artifact(path, &emission) {
+        eprintln!("write package artifact {}: {error}", path.display());
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "axis=package/emit-artifact M={count} wall_ms={elapsed_ms:.6} peak_rss_kib={peak_rss} measurement_basis=api-return-verification-only succeeded=true package_bytes_path={}",
+        path.display()
+    );
+    ExitCode::SUCCESS
+}
+
+#[implements("NFR-141-AC-1")]
+fn write_package_artifact(
+    path: &std::path::Path,
+    emission: &fsl_package::Emission,
+) -> std::io::Result<()> {
+    let mut file = std::fs::File::create_new(path)?;
+    std::io::Write::write_all(&mut file, emission.package().bytes())
 }
 
 fn probe_isolated_replay(count: usize) -> ExitCode {
@@ -825,9 +873,16 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("package") => match (arguments.get(1).map(String::as_str), size(arguments.get(2))) {
-            (Some("emit" | "read"), Some(count)) if count > 0 => {
-                probe_package(arguments[1].as_str(), count)
+            (Some("emit"), Some(count)) if count > 0 => {
+                match arguments.get(3).map(String::as_str) {
+                    None => probe_package("emit", count),
+                    Some("--output-package") if arguments.len() == 5 => {
+                        probe_package_emission_artifact(count, std::path::Path::new(&arguments[4]))
+                    }
+                    _ => usage(),
+                }
             }
+            (Some("read"), Some(count)) if count > 0 => probe_package("read", count),
             (Some("replay/request"), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
                 probe_package("replay/request", count)
             }
@@ -932,5 +987,26 @@ fn main() -> ExitCode {
             None => usage(),
         },
         _ => usage(),
+    }
+}
+
+#[cfg(test)]
+mod package_artifact_tests {
+    use super::{probe_package_emission_artifact, write_package_artifact, ExitCode};
+    use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-1")]
+    #[test]
+    fn artifact_probe_writes_exact_package_bytes_without_overwriting() {
+        let directory = tempfile::tempdir().expect("an isolated artifact directory");
+        let path = directory.path().join("package.json");
+        assert_eq!(probe_package_emission_artifact(1, &path), ExitCode::SUCCESS);
+        let expected = fsl_bench::package::fixture(1).expect("the same checked fixture");
+        let actual = std::fs::read(&path).expect("the returned package was written");
+        assert_eq!(actual, expected.emission.package().bytes());
+        let refused = write_package_artifact(&path, &expected.emission)
+            .expect_err("an existing baseline artifact must be preserved");
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), actual);
     }
 }
