@@ -24,7 +24,7 @@ fn body(claim: &str) -> String {
            }} join all [l, r]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
-         temporal StableA using t0 over (k: M::Cell) clock \"model-steps\" on origin {{ {claim} }}\n",
+         temporal StableA using t0 over (a: M::Cell) clock \"model-steps\" on origin {{ {claim} }}\n",
         contracts("true")
     )
 }
