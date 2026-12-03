@@ -39,7 +39,7 @@ use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
-use fsl_eval::fairness::{analyze, Analysis, Constraint, EdgeLabel, Graph, Identity, Strength};
+use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, Graph, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{states_non_zeno, GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -850,17 +850,20 @@ impl<O> Checker<'_, '_, O> {
                 .filter(|(_, transition)| transition.operation() == operation.as_str())
                 .filter_map(|(index, _)| identities.get(index).copied())
                 .collect();
-            let strength = Strength::from(fairness.kind());
             match fairness.granularity() {
                 FairnessGranularity::Whole => {
-                    constraints.push(Constraint::new(strength, members));
+                    constraints.push(crate::certificate::fairness::enablement_constraint(
+                        fairness.kind(),
+                        members,
+                    ));
                 }
                 FairnessGranularity::Each => {
-                    constraints.extend(
-                        members
-                            .into_iter()
-                            .map(|member| Constraint::new(strength, [member])),
-                    );
+                    constraints.extend(members.into_iter().map(|member| {
+                        crate::certificate::fairness::enablement_constraint(
+                            fairness.kind(),
+                            [member],
+                        )
+                    }));
                 }
             }
         }
