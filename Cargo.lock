@@ -3947,6 +3947,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "arch-lint",
+ "filament-contract-codegen",
  "filament-contract-model",
  "filament-eval",
  "filament-exact",

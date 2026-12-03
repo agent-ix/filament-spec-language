@@ -15,6 +15,7 @@ use super::{Execution, Failure, InputFile, InputKind, Inputs};
 #[ix_trace_rs::string_edge]
 pub(super) fn request<'a>(
     inputs: &'a Inputs<'_>,
+    format: fsl_foundation::wire_format::WireFormat,
 ) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
     let mut request = None;
     for (file, bytes) in &inputs.files {
@@ -23,15 +24,20 @@ pub(super) fn request<'a>(
         }
         let document = fsl_command::unique_json::read(bytes)
             .map_err(|message| Failure::decode(&file.path, message))?;
-        if document.get("format").and_then(Value::as_str)
-            != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
-        {
+        let selected = document.get("format").and_then(Value::as_str);
+        if selected != Some(format.as_str()) {
+            if matches!(selected, Some("native-run/1" | "native-analyze/1")) {
+                return Err(Failure::decode(
+                    "/input/files",
+                    "native request mode does not match the vector operation",
+                ));
+            }
             continue;
         }
         if request.is_some() {
             return Err(Failure::decode(
                 "/input/files",
-                "more than one native-run/1 request",
+                "more than one native request",
             ));
         }
         request = Some((*file, bytes.as_slice()));
