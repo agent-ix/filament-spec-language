@@ -195,13 +195,18 @@ pub(crate) fn observe_path_search() {
 /// admission table: the one reading the route choice uses, exposed so a test
 /// can tie a decline reason to its own claim. A visibility change only; no
 /// behaviour differs from the route choice's own call.
+///
+/// # Errors
+///
+/// The original model expansion stop while reading the route conditions.
 #[cfg(feature = "test-support")]
 pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     cancel: &filament_exact::Cancel,
-) -> Option<fsl_eval::simulation::model::RouteConditions> {
+) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
+{
     route::conditions(system, timed, claim, cancel)
 }
 

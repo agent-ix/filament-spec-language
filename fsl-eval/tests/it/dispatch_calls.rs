@@ -30,7 +30,6 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{
     BinaryOperator, ClauseKind, DeclarationSpans, DeclaredClauseKind, Expression, ExpressionSpans,
