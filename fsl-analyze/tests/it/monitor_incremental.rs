@@ -2568,6 +2568,247 @@ fn work(usage: &fsl_replay::spine::ClauseRunUsage) -> u64 {
         .map_or(0, |(_, consumed)| *consumed)
 }
 
+/// Leave two aggregate samples held until the progress-only call reads and
+/// summarizes them. Both profiles use the real carried-state entry point.
+fn aggregate_cache_state<'a>(
+    world: &'a World,
+    name: &str,
+    accounting: filament_exact::ScalarLimits,
+) -> ClauseState<'a> {
+    let stamped = name == "Counted";
+    let mut open = clause_open(
+        world,
+        if stamped {
+            ClauseTraceKind::Timestamped
+        } else {
+            ClauseTraceKind::Progressed
+        },
+        Some(if stamped {
+            stamped_binding()
+        } else {
+            events_binding()
+        }),
+        ProgressLowerBoundary::AuthoritativeOrigin,
+    );
+    open.limits.accounting = accounting;
+    let mut state =
+        ClauseState::open(world.unit.package(), clause_node(world, name), &open).unwrap();
+    for (index, level) in [0, 1].iter().enumerate() {
+        state
+            .advance(
+                admitted(world, name, &text(*level), u64::try_from(index).unwrap()),
+                &Cancel::new(),
+            )
+            .unwrap();
+    }
+    state
+}
+
+/// Measure the same cache reader independently of admission and evaluation.
+fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
+    use fsl_eval::temporal::{
+        ClockCover, LetterTape, LowerBoundary, TapeEntry, TimestampedTrace, Watermark, WindowClock,
+        WindowProgress, WindowValuations,
+    };
+    let mut tape = LetterTape::new();
+    for (index, level) in [0, 1].iter().enumerate() {
+        let position = admitted(world, name, &text(*level), u64::try_from(index).unwrap());
+        let AdmittedValue::Sample(value) = position.value else {
+            panic!("a record sample")
+        };
+        tape.push(TapeEntry::Held(value));
+    }
+    let trace = TimestampedTrace::admit(
+        name,
+        WindowClock {
+            name: if name == "Counted" {
+                "plant-ms"
+            } else {
+                "events"
+            }
+            .into(),
+            profile: if name == "Counted" { STAMPED } else { EVENTS }.into(),
+            unit: "ms".into(),
+            cover: ClockCover::Exact,
+        },
+        (0..2)
+            .map(|stamp| fsl_eval::temporal::TimestampedObservation {
+                stamp,
+                order_key: None,
+                observation: stamp.to_string(),
+            })
+            .collect(),
+        WindowProgress {
+            watermark: Watermark::Inclusive(20),
+            completeness: fsl_eval::temporal::ProgressCompleteness::Complete { through: 20 },
+            scope: fsl_eval::temporal::ProgressClosure::Open,
+            execution: fsl_eval::temporal::ProgressClosure::Open,
+            lower_boundary: LowerBoundary::AuthoritativeOrigin,
+        },
+    )
+    .unwrap();
+    let mut meter = filament_exact::Meter::new(UNLIMITED);
+    for at in 0..2 {
+        let _ = fsl_eval::temporal::read_anchor_letter(
+            world.unit.package(),
+            clause_node(world, name),
+            &tape,
+            &trace,
+            at,
+            WindowValuations {
+                absent: &[],
+                classes: &[],
+                silent_from: None,
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            },
+            &mut meter,
+        )
+        .unwrap();
+    }
+    (
+        meter.consumed(filament_exact::LimitKind::WorkUnits),
+        meter.admission_count(),
+    )
+}
+
+#[test]
+#[trace("FR-643-AC-12", "FR-820-AC-2")]
+fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
+    let world = world();
+    for name in ["Recent", "Counted"] {
+        let mut state = aggregate_cache_state(&world, name, UNLIMITED);
+        let cancel = Cancel::new();
+        let charges = cancel.count_charges();
+        let advance = state.assert_progress(&progress(20), &cancel).unwrap();
+        assert_eq!(
+            advance.report.usage.evaluation_admissions,
+            u64::from(cancel.charges()),
+            "{name}: all work, including cache reads, is reported"
+        );
+        drop(charges);
+        let total = work(&advance.report.usage);
+        let checkpoint: serde_json::Value =
+            serde_json::from_slice(&state.to_bytes().unwrap()).unwrap();
+        assert!(
+            checkpoint["positions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|position| !position["letter"].is_null()),
+            "{name}: the successful call froze both letters"
+        );
+
+        let (cache_work, cache_charges) = aggregate_cache_cost(&world, name);
+        let main_work = total.checked_sub(cache_work).unwrap();
+        let main_charges = advance
+            .report
+            .usage
+            .evaluation_admissions
+            .checked_sub(cache_charges)
+            .unwrap();
+        assert!(
+            cache_work > 0 && main_work > 0 && main_charges > 0,
+            "{name}"
+        );
+        let limit = main_work.max(cache_work);
+        assert!(
+            main_work <= limit && cache_work <= limit && total > limit,
+            "{name}: main {main_work}, cache {cache_work}, total {total}"
+        );
+        let mut limited = aggregate_cache_state(
+            &world,
+            name,
+            filament_exact::ScalarLimits {
+                work_units: limit,
+                ..UNLIMITED
+            },
+        );
+        let stopped = limited
+            .assert_progress(&progress(20), &Cancel::new())
+            .unwrap();
+        assert!(
+            matches!(&stopped.report.disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(incomplete)) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits && incomplete.limit == limit),
+            "{name}: {:?}",
+            stopped.report.disposition
+        );
+        assert!(
+            stopped.decided.is_none(),
+            "{name}: the denied call decides nothing"
+        );
+        assert!(work(&stopped.report.usage) <= limit, "{name}");
+    }
+}
+
+#[test]
+#[trace("FR-820-AC-3")]
+fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
+    use filament_exact::CancelCause;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let world = world();
+    for name in ["Recent", "Counted"] {
+        let mut state = aggregate_cache_state(&world, name, UNLIMITED);
+        let before = state.to_bytes().unwrap();
+        let mut probe = state.clone();
+        let counted = Cancel::new();
+        let guard = counted.count_charges();
+        let advance = probe.assert_progress(&progress(20), &counted).unwrap();
+        let last = usize::try_from(counted.charges()).unwrap();
+        let (_, cache_charges) = aggregate_cache_cost(&world, name);
+        let main_charges = advance
+            .report
+            .usage
+            .evaluation_admissions
+            .checked_sub(cache_charges)
+            .unwrap();
+        assert!(
+            cache_charges > 1 && u64::try_from(last).unwrap() > main_charges,
+            "{name}: cancellation is after main evaluation, inside caching"
+        );
+        assert_eq!(
+            advance.report.usage.evaluation_admissions,
+            u64::try_from(last).unwrap(),
+            "{name}"
+        );
+        drop(guard);
+        let handle = Arc::new(OnceLock::<Cancel>::new());
+        let observed = Arc::clone(&handle);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&polls);
+        let cancel = Cancel::observing(move || {
+            if seen.fetch_add(1, Ordering::Relaxed) + 1 == last {
+                observed.get().unwrap().cancel(CancelCause::Requested);
+            }
+        });
+        handle.set(cancel.clone()).unwrap();
+        // Summarization is the final charged work of this call. Cancelling
+        // its last charge exercises rollback after an earlier letter was read.
+        assert!(
+            matches!(
+                state.assert_progress(&progress(20), &cancel),
+                Err(spine::ClauseRefusal::Cancelled(CancelCause::Requested))
+            ),
+            "{name}"
+        );
+        assert_eq!(polls.load(Ordering::Relaxed), last, "{name}");
+        assert_eq!(
+            state.to_bytes().unwrap(),
+            before,
+            "{name}: no partial cache or admission mutation"
+        );
+        let retried = state
+            .assert_progress(&progress(20), &Cancel::new())
+            .unwrap();
+        assert_eq!(members(&retried.report), members(&advance.report), "{name}");
+        assert_eq!(
+            state.to_bytes().unwrap(),
+            probe.to_bytes().unwrap(),
+            "{name}"
+        );
+    }
+}
+
 /// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1
 /// each report's usage is the session's `{cumulative, step}`, `step` the
 /// call's own charge and `cumulative` the sum of the steps, while every
