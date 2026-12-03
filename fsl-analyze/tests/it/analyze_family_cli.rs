@@ -1255,11 +1255,8 @@ fn a_hyper_clause_over_two_models_analyzes_and_replays_per_trace() {
 #[test]
 fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     use filament_exact::Cancel;
-    use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, ParameterBinding};
-    use fsl_eval::model_subject::ModelInstance;
     use fsl_replay::{
-        replay_hyper_trace_tuple, settle_hyper_check, HyperOutcome, HyperReplay, ModelCheckLimits,
-        TerminalValue,
+        replay_hyper_trace_tuple, settle_hyper_check, HyperOutcome, ModelCheckLimits, TerminalValue,
     };
 
     let declaration = "hyper Saves using ep over behaviours (v: V::Vault, w: N::Vault) \
@@ -1279,42 +1276,14 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         panic!("Saves is refuted by the initial model values: {outcome:?}");
     };
 
-    // One system per trace variable's own model.
-    let seams = world.seams();
-    let systems = seams.per_trace();
-    let letters =
-        CheckedHyperLetters::new(&world.package, &world.evaluator_clause, systems.clone())
-            .expect("the clause letters admit the subject");
-    let matcher = CheckedStepMatch::new(&world.package, &world.evaluator_clause);
-    let instance = [
-        ParameterBinding {
-            parameter: "v".to_owned(),
-            instance: ModelInstance {
-                population: crate::hyper_world::key("vaults"),
-                key: "saving".to_owned(),
-            },
-        },
-        ParameterBinding {
-            parameter: "w".to_owned(),
-            instance: ModelInstance {
-                population: crate::hyper_world::other_key("vaults"),
-                key: "normal".to_owned(),
-            },
-        },
-    ];
     let cancel = Cancel::new();
-    let replay = HyperReplay {
-        clause: &world.clause,
-        evaluator_clause: world.evaluator_clause.clone(),
-        systems,
-        instance: &instance,
-        letters: &letters,
-        matcher: &matcher,
-        meter: crate::counter::UNLIMITED,
-        max_witness_set: limits.max_witness_set,
-        max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
-        cancel: &cancel,
-    };
+    let mut replay = world.replay_request(&cancel);
+    replay.instance = vec![
+        ("v".to_owned(), "saving".to_owned()),
+        ("w".to_owned(), "normal".to_owned()),
+    ];
+    replay.max_witness_set = limits.max_witness_set;
+    replay.max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     assert!(matches!(
         replay_hyper_trace_tuple(&replay, counterexample),
         Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })

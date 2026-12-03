@@ -312,16 +312,31 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             proof_bounds: Vec::new(),
         })
         .collect();
-    let originals =
-        PackageHyperClosureRequest::new(&bare, &occurrence, &subjects, UNLIMITED, 10_000)
-            .expect("independently rebuilt model roots");
+    let originals = PackageHyperClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native package subject")
+                })
+                .collect(),
+            claim: occurrence.clone(),
+            position_limit: 10_000,
+        },
+        meter: UNLIMITED,
+    };
+    let independently_read = input
+        .hyper_clause_with_source(&occurrence, 10_000)
+        .expect("independently rebuilt model roots")
+        .0;
     // The independent rebuild holds the same parameters, each with the one
     // population of its own model that overlaps its type.
     assert_eq!(
-        originals.clause().parameters(),
+        independently_read.parameters(),
         package_source_clause.parameters()
     );
-    for parameter in originals.clause().parameters() {
+    for parameter in independently_read.parameters() {
         assert_eq!(parameter.populations.len(), 1, "{}", parameter.name);
     }
     let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);

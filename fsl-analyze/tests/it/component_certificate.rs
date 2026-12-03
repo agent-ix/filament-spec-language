@@ -26,9 +26,9 @@ use fsl_replay::{
     CertificateRejection, CertificateRequest, CertificateRule, Certification, ClosureCertificate,
     ClosureRefusal, Component, ComponentCertificate, ComponentWitness, Execution, HyperOutcome,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ProductClosureClause, ProductClosureRequest, ProductStateRef, ProofBasis,
-    ProofCertificate, ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits,
-    TemporalCertificateCheck, TerminalValue,
+    ModelCheckOutcome, ProductClosureRequest, ProductStateRef, ProofBasis, ProofCertificate,
+    ResultLabel, RunStats, SettlementBasis, SmtEncodingLimits, TemporalCertificateCheck,
+    TerminalValue,
 };
 use fsl_semantics::check::TemporalClauseNode;
 use ix_trace_rs::trace;
@@ -449,10 +449,20 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     }
     let subjects = [world.subject()];
     let request = ProductClosureRequest {
-        package: &world.package,
-        clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&world.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     let record = settle_hyper_check(&forged, &limits, &[], Some(&request), &cancel, |_| {

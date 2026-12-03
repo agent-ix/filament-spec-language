@@ -1953,10 +1953,20 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
     };
     let subjects = vec![world.subject()];
     let request = ProductClosureRequest {
-        package: &world.package,
-        clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&world.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: crate::counter::UNLIMITED,
     };
     let checked = |proof: &fsl_replay::ProductClosureCertificate, limits: &ModelCheckLimits| {
@@ -2120,10 +2130,23 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
         };
         let subjects = [world.subject()];
         let request = ProductClosureRequest {
-            package: &world.package,
-            clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+            subject: fsl_replay::CheckedProductSubject {
+                subjects: subjects
+                    .iter()
+                    .map(|subject| {
+                        fsl_replay::checked_subject(
+                            &subject.simulation,
+                            subject.proof_bounds.clone(),
+                        )
+                        .expect("native checked owner")
+                    })
+                    .collect(),
+                claim: (&world.clause)
+                    .assembled_occurrence()
+                    .expect("authored claim occurrence")
+                    .clone(),
+                position_limit: u64::MAX,
+            },
             meter: UNLIMITED,
         };
         let mut proof = certificates.into_iter().next().expect("one binding");
@@ -2172,10 +2195,20 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
         .expect("proof");
     let subjects = [world.subject()];
     let request = ProductClosureRequest {
-        package: &world.package,
-        clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&world.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     let settle = |outcome: &HyperOutcome, limits: &ModelCheckLimits| {
@@ -2302,10 +2335,20 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     };
     let subjects = [subject];
     let request = ProductClosureRequest {
-        package: &world.package,
-        clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&world.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     assert!(
@@ -2451,10 +2494,20 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
     assert!(product_members(&proof).len() > secure.explore().graph.states().len());
     let subjects = [leaky.subject()];
     let request = ProductClosureRequest {
-        package: &leaky.package,
-        clause: fsl_replay::ProductClosureClause::Hyper(&leaky.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&leaky.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     assert!(

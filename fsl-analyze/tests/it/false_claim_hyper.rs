@@ -17,7 +17,7 @@ use fsl_eval::simulation::{Limits, TransitionSystem};
 use fsl_replay::{
     check_product_closure, product_state_key, CertificateRule, Component, ComponentWitness,
     HyperOutcome, ModelCheckLimits, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureClause, ProductClosureRequest,
+    ProductClosureRequest,
 };
 
 use ix_trace_rs::trace;
@@ -122,10 +122,20 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
     };
     let subjects = [subject];
     let request = ProductClosureRequest {
-        package: &world.package,
-        clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (&world.clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     let checked = check_product_closure(&request, &forged, &ModelCheckLimits::default(), &cancel)

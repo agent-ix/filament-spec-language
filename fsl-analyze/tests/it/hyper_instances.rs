@@ -21,10 +21,10 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_hyper_trace_tuple, settle_existential, DisagreementCause, ExistentialOutcome,
-    HyperCounterexampleKind, HyperOutcome, HyperReplay, HyperStep, InconclusiveCause,
-    ModelCheckLimits, ModelStep, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
-    ProductClosureClause, ProductClosureRefusal, ProductClosureRequest, ResultLabel,
-    StateGraphMethod, TerminalValue, UndecidedCause,
+    HyperCounterexampleKind, HyperOutcome, HyperStep, InconclusiveCause, ModelCheckLimits,
+    ModelStep, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
+    ProductClosureRefusal, ProductClosureRequest, ResultLabel, StateGraphMethod, TerminalValue,
+    UndecidedCause,
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::CheckedHyperClause;
@@ -248,10 +248,23 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         );
         let subjects = [held.subject(&package, both())];
         let request = ProductClosureRequest {
-            package: &package,
-            clause: ProductClosureClause::Hyper(clause),
-            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+            subject: fsl_replay::CheckedProductSubject {
+                subjects: subjects
+                    .iter()
+                    .map(|subject| {
+                        fsl_replay::checked_subject(
+                            &subject.simulation,
+                            subject.proof_bounds.clone(),
+                        )
+                        .expect("native checked owner")
+                    })
+                    .collect(),
+                claim: (clause)
+                    .assembled_occurrence()
+                    .expect("authored claim occurrence")
+                    .clone(),
+                position_limit: u64::MAX,
+            },
             meter: UNLIMITED,
         };
         let method = StateGraphMethod {
@@ -924,7 +937,6 @@ fn property_key_of(member: &Json) -> String {
 /// The members of `certificate`'s product closure, as written, once the
 /// checker has derived its own keys and accepted them.
 fn accepted_members(
-    package: &CheckedPackage,
     clause: &CheckedHyperClause,
     subject: ModelSubject<'_>,
     certificate: &ProductClosureCertificate,
@@ -932,10 +944,23 @@ fn accepted_members(
     let subjects = [subject];
     let checked = fsl_replay::check_product_closure(
         &ProductClosureRequest {
-            package,
-            clause: ProductClosureClause::Hyper(clause),
-            subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-            limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+            subject: fsl_replay::CheckedProductSubject {
+                subjects: subjects
+                    .iter()
+                    .map(|subject| {
+                        fsl_replay::checked_subject(
+                            &subject.simulation,
+                            subject.proof_bounds.clone(),
+                        )
+                        .expect("native checked owner")
+                    })
+                    .collect(),
+                claim: (clause)
+                    .assembled_occurrence()
+                    .expect("authored claim occurrence")
+                    .clone(),
+                position_limit: u64::MAX,
+            },
             meter: UNLIMITED,
         },
         certificate,
@@ -990,7 +1015,7 @@ fn lamp_members(
         panic!("one hyper clause");
     };
     let subject = held.subject(package, universes(&[("pets", &["l", "m"])]));
-    let members = accepted_members(package, clause, subject, certificate);
+    let members = accepted_members(clause, subject, certificate);
     assert_distinct(&members, 3, 3);
     let components: BTreeSet<String> = members
         .iter()
@@ -1080,12 +1105,7 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
-    let members = accepted_members(
-        &world.package,
-        &world.clause,
-        world.subject(),
-        &held_certificate(outcome),
-    );
+    let members = accepted_members(&world.clause, world.subject(), &held_certificate(outcome));
     assert_distinct(&members, 5, 3);
     for member in &members {
         assert_eq!(member["states"][0], member["states"][1], "{member}");
@@ -1585,17 +1605,22 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                 .into_iter()
                 .find(|instance| &instance.key == key)
                 .expect("an instance");
+            let replay_subject = subject();
             replay_hyper_trace_tuple(
-                &HyperReplay {
-                    clause,
-                    evaluator_clause: clause.evaluator_view(),
-                    systems: vec![&system, &system],
-                    instance: &[ParameterBinding {
-                        parameter: parameter.clone(),
-                        instance: bound,
-                    }],
-                    letters: &letters,
-                    matcher: &matcher,
+                &fsl_replay::HyperReplayRequest {
+                    subject: fsl_replay::CheckedProductSubject {
+                        subjects: vec![fsl_replay::checked_subject(
+                            &replay_subject.simulation,
+                            replay_subject.proof_bounds,
+                        )
+                        .expect("native checked owner")],
+                        claim: clause
+                            .assembled_occurrence()
+                            .expect("authored claim occurrence")
+                            .clone(),
+                        position_limit: u64::MAX,
+                    },
+                    instance: vec![(parameter.clone(), bound.key)],
                     meter: UNLIMITED,
                     max_witness_set: limits.max_witness_set,
                     max_states: u64::try_from(limits.limits.max_states).expect("small"),
@@ -1732,10 +1757,20 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     };
     let subjects = [held.subject(&package, universes(listed))];
     let request = ProductClosureRequest {
-        package: &package,
-        clause: ProductClosureClause::Hyper(clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     let settle = |outcome: &HyperOutcome| {

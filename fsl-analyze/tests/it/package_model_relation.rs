@@ -449,9 +449,24 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     };
     assert_eq!(stats.relation_tuples, 64);
     let request = ModelRelationClosureRequest {
-        relation: &relation,
-        evaluator: &bare,
-        subjects: &subjects,
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("the subject retains its admitted package owner")
+                })
+                .collect(),
+            claim: filament_semantic_value::provenance::OccurrenceKey::new(
+                bare.node_key(&selected.declaration)
+                    .expect("the selected relation key"),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    selected.occurrence.ordinal,
+                ),
+            ),
+            position_limit: u64::MAX,
+        },
         meter: UNLIMITED,
     };
     for allowance in [64, 63, 64] {

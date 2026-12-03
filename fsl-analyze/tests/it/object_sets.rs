@@ -53,9 +53,9 @@ use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
     encode_temporal_smt_query, ClosureCertificate, ComponentCertificate, HyperQueryRequest,
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure, ProductClosureCertificate,
-    ProductClosureClause, ProductClosureRequest, ProofCertificate, Refusal as SmtRefusal,
-    SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate,
-    StateGraphCertificateRequest, StateGraphOutcome,
+    ProductClosureRequest, ProofCertificate, Refusal as SmtRefusal, SmtEncodingLimits,
+    SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate, StateGraphCertificateRequest,
+    StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
 use fsl_semantics::model::intake::package_input;
@@ -1342,10 +1342,23 @@ impl Library {
         let subjects = vec![self.subject()];
         let checked = check_product_closure(
             &ProductClosureRequest {
-                package: &self.package,
-                clause: ProductClosureClause::Hyper(&self.package.graph().hyper_clauses()[0]),
-                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: subjects
+                        .iter()
+                        .map(|subject| {
+                            fsl_replay::checked_subject(
+                                &subject.simulation,
+                                subject.proof_bounds.clone(),
+                            )
+                            .expect("native checked owner")
+                        })
+                        .collect(),
+                    claim: (&self.package.graph().hyper_clauses()[0])
+                        .assembled_occurrence()
+                        .expect("authored claim occurrence")
+                        .clone(),
+                    position_limit: u64::MAX,
+                },
                 meter: UNLIMITED,
             },
             &ProductClosureCertificate {
