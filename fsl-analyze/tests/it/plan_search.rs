@@ -3783,7 +3783,8 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
         let world = positive_policy_world(formula);
         let system = world_system(&world);
         let state = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("one initial state");
@@ -3828,7 +3829,10 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
     use fsl_eval::temporal::AtomReading;
     let world = positive_policy_world("always holds(c.number != 4)");
     let system = world_system(&world);
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut violating = initial.clone();
     for _ in 0..3 {
         violating = system
@@ -3899,7 +3903,10 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
     let world = positive_policy_world("always holds(c.number >= 0)");
     let system = world_system(&world);
     let node = &world.package.graph().temporal_clauses()[0];
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut rules = SourcePlan::new(
         &world.package,
         &world.package.graph().syntheses()[0],
@@ -4021,7 +4028,13 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
     .unwrap();
     assert_eq!(
         rules
-            .policy_advance(0, &before, &system.initial()[0])
+            .policy_advance(
+                0,
+                &before,
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
+            )
             .unwrap(),
         MonitorStep::Continue(before.clone())
     );
@@ -4054,7 +4067,13 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
         system
             .evaluation_meter()
             .enable_charge_capture(10_000, 10_000);
-        let result = rules.policy_advance(0, &before, &system.initial()[0]);
+        let result = rules.policy_advance(
+            0,
+            &before,
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        );
         let totals = preparation_totals(&system);
         let captured = system
             .evaluation_meter()
@@ -4103,7 +4122,8 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
             };
             assert!(used <= bound && used + requested > bound);
             assert!(
-                matches!(rules.policy_advance(0, &before, &system.initial()[0]),
+                matches!(rules.policy_advance(0, &before, &system.try_initial()
+                    .expect("the fixture native initial domain constructs")[0]),
                     Err(RuleStop::Accounting { counter, value })
                     if counter == kind.as_str() && value == bound),
                 "retry cannot acquire a fresh allowance or publish a partial monitor"
@@ -4142,7 +4162,10 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
             } else {
                 system
             };
-            let state = system.initial().remove(0);
+            let state = system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0);
             let mut rules = SourcePlan::new(
                 &world.package,
                 &world.package.graph().syntheses()[0],
@@ -4226,12 +4249,28 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
         counter: "work_units",
         value: 1,
     });
-    assert_eq!(rules.policy_start(0, &system.initial()[0]), stop);
+    assert_eq!(
+        rules.policy_start(
+            0,
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        ),
+        stop
+    );
     let paid = preparation_totals(&system);
     assert_eq!(paid.0, 1);
     rules.begin_replay();
     assert_eq!(preparation_totals(&system), paid);
-    assert_eq!(rules.policy_start(0, &system.initial()[0]), stop);
+    assert_eq!(
+        rules.policy_start(
+            0,
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        ),
+        stop
+    );
     assert_eq!(preparation_totals(&system), paid);
 }
 
@@ -4266,7 +4305,10 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
     let before = policy
         .encode_source_monitor(0, &[], &mut Meter::new(UNLIMITED))
         .unwrap();
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     assert!(rules.has_empty_policy_instance().unwrap());
     let mut malformed = Meter::new(UNLIMITED);
     assert!(policy
