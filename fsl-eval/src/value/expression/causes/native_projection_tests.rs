@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn original_fixed_field_causes_keep_ordinary_fields_through_controlled_owner() {
     let causes: Vec<Box<dyn CatalogCoded>> = vec![
-        Box::new(ClockIdentityAllocation(usize::MAX)),
+        Box::new(NativeAllocation(usize::MAX)),
         Box::new(NonintegralNarrowing),
         Box::new(UnsupportedConstruct {
             what: "actual construct",

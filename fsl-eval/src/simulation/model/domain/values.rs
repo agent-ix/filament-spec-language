@@ -1603,6 +1603,7 @@ impl Values<'_> {
             self.stopped = Some(ModelKeyExpansionError::Expansion(ExpansionStop {
                 cause: super::super::EXHAUSTED,
                 limit: None,
+                allocation_requested: None,
             }));
         }
         None
