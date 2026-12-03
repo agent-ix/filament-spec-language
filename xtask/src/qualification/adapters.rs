@@ -546,6 +546,7 @@ pub(super) fn execute(
     overrides: &[String],
     schemas: &Schemas,
     parser_context: &fsl_cst::ParserContext,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution, Failure> {
     let inputs = Inputs::read(vector, root)?;
     match (vector.subject.consumer_type, &vector.subject.operation) {
@@ -572,7 +573,7 @@ pub(super) fn execute(
                     "analyze requires one native-analyze/1 request",
                 )
             })?;
-            native_analyze::execute(&inputs, file, bytes, overrides)
+            native_analyze::execute(&inputs, file, bytes, overrides, analysis)
         }
         (ConsumerType::Language, Operation::Compile) => {
             if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {

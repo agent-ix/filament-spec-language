@@ -65,27 +65,55 @@ enum InputKind {
     Bytes,
 }
 
+/// The corpus's declared consumer scope, shared with its operation-owner host.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum ConsumerType {
+pub enum ConsumerType {
+    /// Language conformance.
     Language,
+    /// Runtime conformance.
     Runtime,
+    /// Tool conformance.
     Tool,
+    /// Monitor conformance.
     Monitor,
+    /// Analyzer or backend conformance.
     #[serde(rename = "analyzer/backend")]
     AnalyzerBackend,
+    /// Consuming-system conformance.
     #[serde(rename = "consuming-system")]
     ConsumingSystem,
 }
 
+/// The corpus's existing operation selection, including unrecognized names.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Operation {
+pub enum Operation {
+    /// Compile a source unit.
     Compile,
+    /// Execute a runtime request.
     Run,
+    /// Analyze a native request.
     Analyze,
+    /// Replay retained evidence.
     Replay,
+    /// Format a source unit.
     Format,
+    /// An operation outside the runner's recognized dispatch set.
     Other(String),
+}
+
+impl Operation {
+    /// The original corpus spelling used by serialization and owner lookup.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Compile => "compile",
+            Self::Run => "run",
+            Self::Analyze => "analyze",
+            Self::Replay => "replay",
+            Self::Format => "format",
+            Self::Other(operation) => operation,
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Operation {
@@ -112,14 +140,7 @@ impl Serialize for Operation {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(match self {
-            Self::Compile => "compile",
-            Self::Run => "run",
-            Self::Analyze => "analyze",
-            Self::Replay => "replay",
-            Self::Format => "format",
-            Self::Other(operation) => operation,
-        })
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -196,11 +217,24 @@ struct Vector {
     expected: Expected,
 }
 
+/// The admitted corpus subject borrowed by its operation-owner classifier.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Subject {
+pub struct Subject {
     consumer_type: ConsumerType,
     operation: Operation,
+}
+
+impl Subject {
+    /// The consumer scope retained from the corpus subject.
+    pub fn consumer_type(&self) -> ConsumerType {
+        self.consumer_type
+    }
+
+    /// The operation retained from the corpus subject.
+    pub fn operation(&self) -> &Operation {
+        &self.operation
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -222,15 +256,23 @@ struct InputFile {
     path: String,
 }
 
+/// The corpus's existing independently authored value or refusal disposition.
+/// Classification borrows this representation without a host-specific wire.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "disposition", rename_all = "snake_case")]
-enum Expected {
+pub enum Expected {
+    /// The complete value returned by the selected operation.
     Value {
+        /// The authored JSON value retained without projection.
         value: Deep,
     },
+    /// A catalog refusal and its operation-defined comparison details.
     Refusal {
+        /// The exact operation-owner catalog code.
         code: String,
+        /// The exact operation-owner cause.
         cause: String,
+        /// The authored operation-defined detail selectors.
         details: Deep,
     },
 }
@@ -579,6 +621,16 @@ pub(crate) fn execute_with_parts_and_parity(
     matrix: Option<&[fsl_conformance::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
 ) -> Result<Execution> {
+    execute_with_host(fspec, operands, matrix, parity_runner, None)
+}
+
+pub(crate) fn execute_with_host(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+) -> Result<Execution> {
     let PreparedCorpus {
         args,
         limits,
@@ -588,6 +640,22 @@ pub(crate) fn execute_with_parts_and_parity(
         scope_ids,
         default_scope,
     } = prepare(fspec, operands)?;
+    if analysis.is_none()
+        && corpus.vectors.iter().any(|vector| {
+            scope_ids.contains(&vector.capability_id)
+                && vector
+                    .applicability
+                    .consumer_types
+                    .contains(&vector.subject.consumer_type)
+                && vector.subject.consumer_type == ConsumerType::Runtime
+                && vector.subject.operation == Operation::Analyze
+        })
+    {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingAnalysisHost,
+            locus: crate::error::QualificationLocus::AnalysisHost,
+        });
+    }
     let scope = corpus
         .coverage
         .primary
@@ -607,8 +675,14 @@ pub(crate) fn execute_with_parts_and_parity(
         {
             continue;
         }
-        let (report, bytes) =
-            execute_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
+        let (report, bytes) = execute_vector_with_analysis(
+            vector,
+            &corpus_root,
+            &limits,
+            &args.limits,
+            &adapters,
+            analysis,
+        );
         if report.outcome == VectorOutcome::Passed {
             if let Some(bytes) = bytes {
                 outputs.insert(vector.id.clone(), bytes);
@@ -898,16 +972,25 @@ fn is_fsl_subject(subject: &Subject) -> bool {
     )
 }
 
-fn execute_vector(
+fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schemas: &adapters::Schemas,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> (VectorReport, Option<Vec<u8>>) {
     let parser_context = fsl_cst::ParserContext::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapters::execute(vector, root, limits, overrides, schemas, &parser_context)
+        adapters::execute(
+            vector,
+            root,
+            limits,
+            overrides,
+            schemas,
+            &parser_context,
+            analysis,
+        )
     }))
     .unwrap_or_else(|payload| Err(adapters::Failure::panic(payload)));
     match result {
@@ -1129,119 +1212,15 @@ fn json_equal(left: &Value, right: &Value) -> bool {
     true
 }
 
+/// Test-harness assertions using the normal production analysis port.
+#[cfg(feature = "test-support")]
+pub mod native_analysis_controls;
+
 #[cfg(test)]
 mod tests {
     use super::json_equal;
     use fsl_command::unique_json::{self, Deep};
     use ix_trace_rs::trace;
-
-    /// This external-oracle lane reads the materializer's source corpus in
-    /// place. Oracle mutations stay in memory and never rewrite its files.
-    #[test]
-    #[ignore = "requires FSL_ANALYZE_CONFORMANCE_FSPEC pointing to a materialized FSpec checkout"]
-    #[trace("FR-350-AC-27")]
-    fn native_analysis_external_protocol_oracles_and_item_mutations() {
-        use super::{execute_vector, Expected, VectorOutcome};
-        use serde_json::json;
-        use std::ffi::OsString;
-
-        let fspec = std::path::PathBuf::from(
-            std::env::var_os("FSL_ANALYZE_CONFORMANCE_FSPEC").expect("explicit FSpec checkout"),
-        );
-        let corpus = fspec.join("proposals/conformance-corpus-v1/fixtures");
-        let mut prepared = super::prepare(
-            &fspec,
-            &[
-                OsString::from("--corpus"),
-                corpus.into_os_string(),
-                OsString::from("--capability"),
-                OsString::from("V1-PROT-002"),
-            ],
-        )
-        .expect("external independently authored corpus is valid");
-        let mut checked = 0;
-        for vector in prepared.corpus.vectors.iter_mut().filter(|vector| {
-            matches!(
-                vector.id.as_str(),
-                "V1-PROT-002-positive" | "V1-PROT-002-refusal"
-            )
-        }) {
-            checked += 1;
-            let (report, bytes) = execute_vector(
-                vector,
-                &prepared.corpus_root,
-                &prepared.limits,
-                &prepared.args.limits,
-                &prepared.adapters,
-            );
-            assert_eq!(
-                report.outcome,
-                VectorOutcome::Passed,
-                "{}: {}",
-                vector.id,
-                serde_json::to_string(&report).unwrap()
-            );
-            assert!(
-                bytes.is_some(),
-                "passed operation retains its whole envelope"
-            );
-            let actual = report.actual;
-            assert!(actual["result"].is_null());
-            assert_eq!(actual["diagnostics"], json!([]));
-            let mut mutations = vec![("/registry/0/tool/version", json!("planted"))];
-            if vector.id.ends_with("refusal") {
-                assert_eq!(actual["category"], "refusal");
-                assert_eq!(
-                    actual["items"][0]["record"]["diagnostic"]["code"],
-                    "invalid_runtime_input"
-                );
-                assert_eq!(
-                    actual["items"][0]["record"]["diagnostic"]["cause"],
-                    "invalid-value"
-                );
-                mutations.push(("/items/0/record/diagnostic/cause", json!("planted")));
-                mutations.push((
-                    "/items/0/record/diagnostic/detail",
-                    json!({"invented":true}),
-                ));
-            } else {
-                assert_eq!(actual["category"], "success");
-                assert_eq!(
-                    actual["items"][0]["obligations"].as_array().unwrap().len(),
-                    16
-                );
-                mutations.push(("/items/0/axes/truth", json!("false")));
-                mutations.push(("/items/0/axes/settlement", json!("open")));
-                mutations.push(("/items/0/obligations/0/witness", json!([999])));
-            }
-            let original = vector.expected.clone();
-            for (pointer, wrong) in mutations {
-                vector.expected = original.clone();
-                let Expected::Value { value } = &mut vector.expected else {
-                    panic!("whole typed value oracle")
-                };
-                *value
-                    .pointer_mut(pointer)
-                    .unwrap_or_else(|| panic!("{pointer} in {}", vector.id)) = wrong;
-                let (failed, _) = execute_vector(
-                    vector,
-                    &prepared.corpus_root,
-                    &prepared.limits,
-                    &prepared.args.limits,
-                    &prepared.adapters,
-                );
-                assert_eq!(
-                    failed.outcome,
-                    VectorOutcome::Failed,
-                    "{}: {pointer}: {failed:?}",
-                    vector.id
-                );
-                assert!(json_equal(&failed.actual, &actual));
-            }
-            vector.expected = original;
-        }
-        assert_eq!(checked, 2, "both independent protocol oracles execute");
-    }
 
     fn monitor_only_corpus(fspec: &std::path::Path) -> tempfile::TempDir {
         let fixtures = fspec.join("proposals/conformance-corpus-v1/fixtures");

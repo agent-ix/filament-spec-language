@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Listed source-backed native analysis and its complete typed outcome.
 
-use fsl_command::command::{self, CommandLimits, RunLimits};
+use fsl_command::command::{CommandLimits, RunLimits};
 use ix_trace_rs::implements;
 
 use super::{Execution, Failure, InputFile, Inputs};
-
-mod negotiation;
-use negotiation::NativeNegotiation;
 
 #[implements("FR-350-AC-27")]
 #[ix_trace_rs::string_edge]
@@ -16,6 +13,7 @@ pub(super) fn execute(
     file: &InputFile,
     bytes: &[u8],
     operands: &[String],
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution, Failure> {
     let document = fsl_command::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
@@ -41,27 +39,12 @@ pub(super) fn execute(
             .map_err(|error| Failure::decode("/limits", error.to_string()))?;
     }
     let cancel = fsl_replay::Cancel::new();
-    let reference = fsl_analyze::analyze::Engine::hybrid_reference().map_err(|error| Failure {
-        code: "qualification_fault",
-        cause: Some("native-engine-registration"),
-        pointer: String::new(),
-        message: format!("{error:?}"),
-    })?;
-    let engines =
-        fsl_analyze::analyze::Engines::fsl_with_reference_hybrid().map_err(|error| Failure {
-            code: "qualification_fault",
-            cause: Some("native-engine-registration"),
-            pointer: String::new(),
-            message: format!("{error:?}"),
-        })?;
-    let negotiation = NativeNegotiation::new(&engines);
-    let result = command::analyze_with_providers_and_limits(
+    let analysis =
+        analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
+    let result = analysis.analyze(
         &directory.path().join(&file.path),
         RunLimits::default(),
         &limits,
-        &negotiation,
-        vec![reference],
-        &fsl_analyze::provider::ProviderOptions::default(),
         &cancel,
     );
     let bytes = match result {

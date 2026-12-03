@@ -75,7 +75,6 @@ layer = "repository-tool"
 core = false
 normal = [
     "arch-lint",
-    "filament-contract-codegen",
     "filament-contract-model",
     "filament-eval",
     "filament-exact",

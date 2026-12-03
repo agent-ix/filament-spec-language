@@ -12,6 +12,48 @@ use tempfile::TempDir;
 const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(x: Int[0,9], y: Int[0,9]): Integer pure { x * 10 + y }\n";
 const FALSE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction negative using v(x: Int[0,9]): Boolean pure { x < 0 }\n";
 
+/// Encoding failure retains its original error and the observed categories.
+#[test]
+fn native_outcome_assessment_retains_canonical_failure_and_categories() {
+    use filament_semantic_value::catalog::Category;
+    use fsl_foundation::canonical_json::CanonicalJsonError;
+
+    let value = json!({
+        "category": "unsupported",
+        "items": [{"category": "unsupported"}, {"category": "incomplete"}],
+        "unsafe": 9_007_199_254_740_992_u64,
+    });
+    let (document, root, items) = xtask::qualify::assess_native_outcome(&value);
+    assert!(matches!(
+        document,
+        Err(CanonicalJsonError::UnsafeInteger { pointer, value })
+            if pointer == "/unsafe" && value == "9007199254740992"
+    ));
+    assert_eq!(root, Some(Category::Unsupported));
+    assert_eq!(
+        items,
+        vec![Some(Category::Unsupported), Some(Category::Incomplete)]
+    );
+}
+
+/// Canonical JSON that is not an outcome retains the independent read error.
+#[test]
+fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
+    use filament_semantic_value::catalog::Category;
+
+    let value = json!({
+        "category": "unsupported",
+        "items": [{"category": "unsupported"}, {"category": "unknown-category"}],
+    });
+    let (document, root, items) = xtask::qualify::assess_native_outcome(&value);
+    assert!(matches!(
+        document,
+        Ok(Err(fsl_replay::OutcomeReadError::Schema { .. }))
+    ));
+    assert_eq!(root, Some(Category::Unsupported));
+    assert_eq!(items, vec![Some(Category::Unsupported), None]);
+}
+
 struct Fixture {
     _temp: TempDir,
     _fspec_temp: TempDir,
@@ -1430,175 +1472,46 @@ population items: Item;
     fixture
 }
 
-fn native_analysis_fixture(refusal: bool) -> Fixture {
-    // Registry metadata comes from the public backend descriptors. Semantic
-    // expectations below are authored independently of an analysis result.
-    let engines = fsl_analyze::analyze::Engines::fsl_with_reference_hybrid().unwrap();
-    let mut registry: Vec<Value> = engines
-        .tools()
-        .map(|(descriptor, tool)| {
-            json!({
-                "backend": descriptor.id().as_str(),
-                "tool": {"name": tool.name(), "version": tool.version()}
-            })
-        })
-        .collect();
-    registry.sort_by(|a, b| a["backend"].as_str().cmp(&b["backend"].as_str()));
-    let expected = json!({"disposition":"value", "value":{
-        "format":"filament-outcome/1", "operation":"analyze",
-        "category":if refusal { "refusal" } else { "success" },
-        "last_stage":"S4", "artifacts":[], "diagnostics":[], "result":null,
-        "items":if refusal { json!([{
-            "request_index":0, "claim_name":"Missing", "request":null,
-            "category":"refusal", "record":{
-                "diagnostic":{"code":"invalid_capability", "cause":"unknown-claim", "detail":{"name":"Missing"}},
-                "settled_by":"disposition"
-            }
-        }]) } else { json!([]) },
-        "aggregate":if refusal { json!({"status":"incomplete", "gaps":[{"request_index":0,"reason":"not-proved","result":"invalid-request"}]}) }
-            else { json!({"status":"complete", "gaps":[]}) },
-        "registry":registry
-    }});
-    let mut fixture = Fixture::new("runtime", "analyze", COUNTER, expected);
-    if refusal {
-        fixture.value["vectors"][0]["class"] = json!("refusal");
-    }
-    fixture.file("input", "inputs/analyze.json", &serde_json::to_vec(&json!({
-        "format":"native-analyze/1", "request":{
-            "program":{"source":{"authority":"agent-ix", "identity":"qualification/analyze", "document":"unit", "formal_revision":1, "file":"unit.native"}},
-            "items":if refusal { json!([{"claim":"Missing"}]) } else { json!([]) }
-        }
-    })).unwrap());
-    fixture
-}
-
 #[test]
-#[trace("FR-350-AC-27")]
-fn native_analysis_matches_independent_complete_success_and_nested_refusal() {
-    for refusal in [false, true] {
-        let mut fixture = native_analysis_fixture(refusal);
-        let execution = fixture.execute(&[]);
-        assert_eq!(
-            report(&execution)["counts"]["passed"],
-            1,
-            "{}",
-            execution.outcome.stdout
-        );
-        let actual: Value =
-            serde_json::from_slice(&execution.outputs["V1-TOOL-004-operation"]).unwrap();
-        assert_eq!(actual, fixture.value["vectors"][0]["expected"]["value"]);
-        assert!(actual["result"].is_null());
-        if refusal {
-            assert_eq!(actual["diagnostics"], json!([]));
-            for (pointer, wrong) in [
-                ("/items/0/record/diagnostic/code", json!("planted")),
-                ("/items/0/record/diagnostic/cause", json!("planted")),
-                ("/items/0/record/diagnostic/detail/name", json!("other")),
-                ("/items/0/request_index", json!(1)),
-                ("/aggregate/status", json!("complete")),
-                ("/registry/0/tool/version", json!("planted")),
-            ] {
-                let mut expected = actual.clone();
-                *expected.pointer_mut(pointer).unwrap() = wrong;
-                fixture.value["vectors"][0]["expected"]["value"] = expected;
-                let failed = fixture.execute(&[]);
-                let row = &report(&failed)["capabilities"][0]["vectors"][0];
-                assert_eq!(
-                    row["outcome"], "failed",
-                    "{pointer}: {}",
-                    failed.outcome.stdout
-                );
-                assert_eq!(row["actual"], actual);
-            }
-            for (member, wrong) in [
-                ("axes", json!({"truth":"true","settlement":"closed-scope"})),
-                ("witness", json!({"identity":"invented"})),
-            ] {
-                let mut expected = actual.clone();
-                expected["items"][0][member] = wrong;
-                fixture.value["vectors"][0]["expected"]["value"] = expected;
-                let failed = fixture.execute(&[]);
-                assert_eq!(
-                    report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
-                    "failed"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-#[trace("FR-350-AC-27")]
-fn native_analysis_rejects_unlisted_dependencies_modes_and_malformed_requests() {
-    for member in ["program", "models", "documents"] {
-        for reference in ["missing.json", "../outside.json", "/etc/hostname"] {
-            let fixture = native_analysis_fixture(false);
-            let path = fixture.corpus.join("inputs/analyze.json");
-            let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            match member {
-                "program" => request["request"]["program"]["source"]["file"] = json!(reference),
-                "models" => {
-                    request["request"]["models"] =
-                        json!([{"format":"semantic-ir/2.0.0","source":{"file":reference}}])
-                }
-                "documents" => request["request"]["documents"] = json!([{"file":reference}]),
-                _ => unreachable!(),
-            }
-            fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
-            let failed = fixture.execute(&[]);
-            assert_eq!(
-                report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
-                "tool-failure",
-                "{member}/{reference}: {}",
-                failed.outcome.stdout
-            );
-        }
-    }
-    for other in [
-        b"{broken".as_slice(),
-        br#"{"format":"native-analyze/1","request":{}}"#,
-        br#"{"format":"native-run/1","request":{}}"#,
-    ] {
-        let mut fixture = native_analysis_fixture(false);
-        fixture.file("input", "inputs/other.json", other);
-        let failed = fixture.execute(&[]);
-        assert_eq!(
-            report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
-            "tool-failure",
-            "{}",
-            failed.outcome.stdout
-        );
-    }
-    let mut fixture = native_analysis_fixture(false);
-    fixture.run_call(json!([]), json!({}));
-    let failed = fixture.execute(&[]);
-    assert_eq!(
-        report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
-        "tool-failure"
+fn native_analysis_without_host_refuses_before_vector_input_is_read() {
+    let fixture = Fixture::new(
+        "runtime",
+        "analyze",
+        COUNTER,
+        json!({"disposition":"value", "value":null}),
     );
-
-    let fixture = native_analysis_fixture(false);
+    fixture.write();
     fs::remove_file(fixture.corpus.join("inputs/unit.native")).unwrap();
-    let failed = fixture.execute(&[]);
-    assert_eq!(
-        report(&failed)["capabilities"][0]["vectors"][0]["outcome"],
-        "tool-failure"
-    );
-}
-
-#[test]
-#[trace("FR-350-AC-27")]
-fn native_analysis_preserves_caller_limits() {
-    let fixture = native_analysis_fixture(false);
-    let limited = fixture.execute(&["--limit", "s3.nodes=0"]);
-    let report = report(&limited);
-    let vector = &report["capabilities"][0]["vectors"][0];
-    assert_eq!(
-        vector["outcome"], "incomplete",
-        "{}",
-        limited.outcome.stdout
-    );
-    assert_eq!(vector["actual"]["category"], "incomplete");
+    for text in [false, true] {
+        let mut operands = vec![
+            OsString::from("--corpus"),
+            fixture.corpus.clone().into_os_string(),
+        ];
+        if text {
+            operands.push(OsString::from("--text"));
+        }
+        for result in [
+            qualify(&fixture.fspec, operands.clone()),
+            xtask::qualification::execute_with_fspec(&fixture.fspec, &operands),
+        ] {
+            let error = match result {
+                Err(error) => error,
+                Ok(execution) => panic!(
+                    "missing host returned a report: {}",
+                    execution.outcome.stdout
+                ),
+            };
+            assert!(matches!(
+                error,
+                xtask::error::Error::QualificationHostRefusal {
+                    cause: xtask::error::QualificationCause::MissingAnalysisHost,
+                    locus: xtask::error::QualificationLocus::AnalysisHost,
+                }
+            ));
+            assert_eq!(error.code(), xtask::error::Code::Qualification);
+            assert_eq!(error.exit_code(), 2);
+        }
+    }
 }
 
 #[test]

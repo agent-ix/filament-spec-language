@@ -12,6 +12,8 @@ use crate::refinement::report::Verdict;
 pub enum QualificationCause {
     /// The default qualification scope resolved to no capabilities.
     EmptyScope,
+    /// Native analysis was selected without its production Driver host.
+    MissingAnalysisHost,
 }
 
 impl fmt::Display for QualificationCause {
@@ -19,6 +21,7 @@ impl fmt::Display for QualificationCause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyScope => f.write_str("empty-scope"),
+            Self::MissingAnalysisHost => f.write_str("missing-analysis-host"),
         }
     }
 }
@@ -29,6 +32,8 @@ impl fmt::Display for QualificationCause {
 pub enum QualificationLocus {
     /// The capability set selected by the qualification scope resolver.
     ResolvedScope,
+    /// The production native-analysis operation required by the selected run.
+    AnalysisHost,
 }
 
 impl fmt::Display for QualificationLocus {
@@ -36,6 +41,7 @@ impl fmt::Display for QualificationLocus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ResolvedScope => f.write_str("resolved-scope"),
+            Self::AnalysisHost => f.write_str("analysis-host"),
         }
     }
 }
@@ -533,6 +539,14 @@ pub enum Error {
         /// The resolved input location to which the refusal applies.
         locus: QualificationLocus,
     },
+    /// FR-353-AC-6: a selected native analysis operation has no Driver host.
+    #[error("qualify: {cause} at {locus}")]
+    QualificationHostRefusal {
+        /// The stable reason qualification cannot execute.
+        cause: QualificationCause,
+        /// The missing production operation.
+        locus: QualificationLocus,
+    },
 }
 
 impl Error {
@@ -591,9 +605,9 @@ impl Error {
             | Self::RefinementCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
-            Self::QualificationRefusal(_) | Self::QualificationScopeRefusal { .. } => {
-                Code::Qualification
-            }
+            Self::QualificationRefusal(_)
+            | Self::QualificationScopeRefusal { .. }
+            | Self::QualificationHostRefusal { .. } => Code::Qualification,
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
                 Code::ExamplesCheckInput
             }

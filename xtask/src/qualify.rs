@@ -14,6 +14,54 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::{qualification, Outcome};
 
+/// The existing corpus subject and oracle types shared with the operation host.
+pub use crate::qualification::{ConsumerType, Expected, Operation, Subject};
+
+/// Canonical encoding, then the complete native read, and retained categories.
+/// The nested results preserve each owner's original typed error; the tuple
+/// is not a replacement outcome or a policy permission.
+pub type NativeOutcomeAssessment = (
+    std::result::Result<
+        std::result::Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError>,
+        fsl_foundation::canonical_json::CanonicalJsonError,
+    >,
+    Option<filament_semantic_value::catalog::Category>,
+    Vec<Option<filament_semantic_value::catalog::Category>>,
+);
+
+/// Assess a carrier already selected as a genuine native outcome by its adapter.
+///
+/// Both canonical encoding and the complete owner read must succeed before any
+/// whole-outcome permission. Their original typed failures remain separate.
+/// Known category observations remain available when it fails; an unknown item
+/// never hides an earlier known unsupported item. This function does not select
+/// carrier mode from user JSON and does not rewrite the oracle or operation bytes.
+pub fn assess_native_outcome(value: &serde_json::Value) -> NativeOutcomeAssessment {
+    use filament_semantic_value::catalog::Category;
+
+    let category = |value: &serde_json::Value| {
+        value.as_str().and_then(|spelling| {
+            Category::ALL
+                .into_iter()
+                .find(|category| category.as_str() == spelling)
+        })
+    };
+    let root = value.get("category").and_then(category);
+    let items = value
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| item.get("category").and_then(category))
+                .collect()
+        })
+        .unwrap_or_default();
+    let document = fsl_foundation::canonical_json::encode(value)
+        .map(|bytes| fsl_replay::read_outcome_document(&bytes));
+    (document, root, items)
+}
+
 /// How a part of the gate settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -82,6 +130,33 @@ pub struct QualifyInputs<'a> {
     /// Keep the test-support lifetime well-formed in normal builds.
     #[cfg(not(feature = "test-support"))]
     pub _marker: std::marker::PhantomData<&'a ()>,
+}
+
+/// Production native-analysis operation supplied by the Driver host.
+///
+/// This port does not select a parity reference or backend. Its types are
+/// the public FSL command boundary, including the caller's cancellation.
+pub trait NativeAnalysis {
+    /// Classify whether the entire expected outcome is unsupported for policy
+    /// preflight. Mixed or ordinary outcomes return `Some(false)`; unavailable
+    /// owner classification returns `None`, never permission.
+    fn classify_expected(
+        &self,
+        subject: &Subject,
+        expected: &Expected,
+    ) -> Option<bool>;
+
+    /// Analyze one staged request through the host's public operation.
+    ///
+    /// # Errors
+    /// Returns the operation's original typed error and admitted sources.
+    fn analyze(
+        &self,
+        path: &Path,
+        limits: fsl_command::command::RunLimits,
+        caller: &fsl_command::command::CommandLimits,
+        cancel: &fsl_replay::Cancel,
+    ) -> std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>;
 }
 
 /// Test-only substitution for the parity oracle and supplied backends.
@@ -206,6 +281,20 @@ pub fn run(inputs: &QualifyInputs<'_>) -> Result<Outcome> {
 ///
 /// As [`run`].
 pub fn execute(inputs: &QualifyInputs<'_>) -> Result<qualification::Execution> {
+    execute_with_analysis(inputs, None)
+}
+
+/// Run all qualification parts with the host's production analysis operation.
+/// The existing library entry passes no host and remains available to runs
+/// that do not select native analysis.
+///
+/// # Errors
+/// As [`execute`], including typed refusal when a selected analysis vector
+/// requires an absent host.
+pub fn execute_with_analysis(
+    inputs: &QualifyInputs<'_>,
+    analysis: Option<&dyn NativeAnalysis>,
+) -> Result<qualification::Execution> {
     #[cfg(feature = "test-support")]
     let replacement = inputs.matrix.as_deref();
     #[cfg(not(feature = "test-support"))]
@@ -224,12 +313,13 @@ pub fn execute(inputs: &QualifyInputs<'_>) -> Result<qualification::Execution> {
                 None => crate::parity::report_with_inputs(&parity_inputs).map(parity_report_part),
             }
         };
-        return qualification::execute_with_parts_and_parity(
+        return qualification::execute_with_host(
             &inputs.fspec,
             &inputs.operands,
             replacement,
             Some(&run_parity),
+            analysis,
         );
     }
-    qualification::execute_with_parts(&inputs.fspec, &inputs.operands, replacement)
+    qualification::execute_with_host(&inputs.fspec, &inputs.operands, replacement, None, analysis)
 }
