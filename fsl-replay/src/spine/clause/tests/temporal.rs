@@ -5244,6 +5244,14 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
+    mixed_unit_clock_over(library, checked_with_selections, "Sample")
+}
+
+fn mixed_unit_clock_over(
+    library: &str,
+    checked_with_selections: bool,
+    over_type: &str,
+) -> MixedUnitClock {
     use crate::spine::{
         check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
         ParseRequest, SpineLimits,
@@ -5272,7 +5280,7 @@ fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUni
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
-         temporal Window using t over (e: Sample) clock \"plant-ms\" on origin \
+         temporal Window using t over (e: {over_type}) clock \"plant-ms\" on origin \
          {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n"
     );
     let identity = fsl_foundation::SourceIdentity::new("test", "window");
@@ -5718,13 +5726,20 @@ fn closure_path_reemits_in(library: &str) {
         packages,
         selections,
         ..
-    } = mixed_unit_clock_in(library, true);
+    } = mixed_unit_clock_over(library, true, "Counters::Counter");
     let package = checked.package();
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
     };
     let snapshots = std::collections::BTreeMap::new();
-    let simulation = reemit_subject(package, &packages, &snapshots).simulation;
+    let mut simulation = reemit_subject(package, &packages, &snapshots).simulation;
+    simulation.universes = vec![fsl_eval::simulation::model::PopulationUniverse {
+        population: filament_checked::key::DeclarationKey {
+            package: super::receiver_frames::fixture::PACKAGE.to_owned(),
+            node: super::receiver_frames::fixture::id("counters"),
+        },
+        keys: Vec::new(),
+    }];
     let claim = crate::model_check::identity::node_occurrence(node);
     let request = |selections| CertificateRequest {
         subject: CheckedSubject {
@@ -5756,9 +5771,8 @@ fn closure_path_reemits_in(library: &str) {
     let cancel = filament_exact::Cancel::new();
     let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
     assert!(
-        !matches!(with, Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(_)))),
-        "the selections reach the re-emit: {:?}",
-        with.err()
+        matches!(&with, Err(ClosureRefusal::NoInitialState)),
+        "the selections resolve before the empty subject is refused: {with:?}"
     );
     let without = check_closure(&request(&[]), &certificate, &limits, &cancel);
     assert!(
@@ -5773,7 +5787,7 @@ fn closure_path_reemits_in(library: &str) {
     );
 }
 
-#[trace("TC-1267", "FR-337-AC-15")]
+#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13")]
 #[test]
 fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
     closure_path_reemits_in(super::receiver_frames::fixture::PACKAGE);
@@ -5782,7 +5796,7 @@ fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
 /// QSL-1662: the same path with the unit compiled in a library other than the
 /// model package that owns the time units. The owning package itself is
 /// asserted by the identity-path test (FSpec FR-370-AC-20).
-#[trace("TC-1267", "FR-337-AC-15")]
+#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13")]
 #[test]
 fn the_closure_path_places_the_clock_unit_in_the_owning_package() {
     closure_path_reemits_in(OTHER_LIBRARY);
