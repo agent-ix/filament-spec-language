@@ -2829,7 +2829,7 @@ where
         workers: usize,
     ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>
     {
-        parallel_map(states, workers, |state| self.system.successors(&state))
+        parallel_map(states, workers, |state| self.system.successors(state))
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]

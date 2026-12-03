@@ -175,7 +175,7 @@ pub(crate) fn actions_at(
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = family_incomplete_error(&outcome);
+                    family_incomplete = family_incomplete_error(outcome);
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)

@@ -977,14 +977,16 @@ impl<'a> PackageClauseSubject<'a> {
         run: ClauseLimits,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::new_with_invocation(
-            package,
-            package_bytes,
-            supply,
-            binding,
-            limits,
+            super::PackageItemInputs {
+                input: package,
+                package_bytes,
+                supply,
+                binding,
+                limits,
+                invocation: None,
+            },
             claim,
             run,
-            None,
         )
     }
 
@@ -992,15 +994,18 @@ impl<'a> PackageClauseSubject<'a> {
     /// identity for a function-target protocol replay.
     #[implements("FR-620-AC-17")]
     pub fn new_with_invocation(
-        package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
-        package_bytes: &'a [u8],
-        supply: fsl_replay::HandoffSupply<'a>,
-        binding: SubjectBinding<'a>,
-        limits: AnalyzeLimits,
+        inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
         run: ClauseLimits,
-        invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Result<Self, ClauseItemRefusal> {
+        let super::PackageItemInputs {
+            input: package,
+            package_bytes,
+            supply,
+            binding,
+            limits,
+            invocation,
+        } = inputs;
         let key = claim.node();
         let input = package.input();
         input

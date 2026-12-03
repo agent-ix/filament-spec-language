@@ -171,6 +171,8 @@ pub struct PackageItemInputs<'a> {
     pub binding: SubjectBinding<'a>,
     /// The shared limits.
     pub limits: AnalyzeLimits,
+    /// The caller-selected invocation identity, when this package request has one.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> PackageInvariantSubject<'a> {
