@@ -484,7 +484,7 @@ fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
         TemporalTraceRefusal::SameStampOrderUnavailable { position } => {
             positioned("same-stamp-order-unavailable", *position)
         }
-        TemporalTraceRefusal::Fault(_) => return None,
+        TemporalTraceRefusal::Encoding(_) | TemporalTraceRefusal::Fault(_) => return None,
     })
 }
 

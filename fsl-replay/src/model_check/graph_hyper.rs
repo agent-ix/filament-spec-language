@@ -466,6 +466,11 @@ fn replay_undefined(
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
             let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
                 Ok(reading) => reading,
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ReplayRefusal::ObservedTemporalRefusal(
+                        fsl_eval::temporal::TemporalRefusal::Encoding(error),
+                    ))
+                }
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(ReplayRefusal::FamilyIncomplete(cause));

@@ -1379,6 +1379,9 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// Canonical identity encoding preserved the selected caller allowance.
+    #[error(transparent)]
+    Encoding(fsl_eval::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -1462,6 +1465,9 @@ impl TemporalTraceRefusal {
             | Self::LassoUnderBoundedProfile { .. }
             | Self::ProfileNotEvaluated { .. } => {
                 CatalogCode::new("unsupported_construct", "expression-form")
+            }
+            Self::Encoding(error) => {
+                fsl_eval::temporal::TemporalRefusal::Encoding(error.clone()).catalog_code()
             }
             Self::Fault(fault) => fault.catalog_code(),
         }

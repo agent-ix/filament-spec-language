@@ -3075,6 +3075,28 @@ impl Disposition {
                     result.outcome = Some(outcome);
                 }
                 None => {
+                    if let super::TemporalTraceRefusal::Encoding(error) = refusal {
+                        use filament_semantic_value::catalog::CatalogCoded;
+                        let catalog = refusal.catalog_code();
+                        let fields = match error {
+                            fsl_eval::simulation::EncodingRefusal::Limit(limit) => limit
+                                .catalog_fields()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|(key, value)| (key.to_owned(), value))
+                                .collect(),
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                                BTreeMap::from([("requested".to_owned(), requested.to_string())])
+                            }
+                            fsl_eval::simulation::EncodingRefusal::NoEncoding(reason) => {
+                                BTreeMap::from([("reason".to_owned(), reason.clone())])
+                            }
+                        };
+                        result.refusal = Some(
+                            RefusalRecord::new(catalog.code(), Some(catalog.cause()))
+                                .fields(fields),
+                        );
+                    }
                     if let super::TemporalTraceRefusal::Fault(fault) = refusal {
                         result.internal_fault =
                             Some(InternalFault::new(fault.stage(), fault.invariant()));

@@ -357,6 +357,11 @@ pub(super) fn run_model(
             Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
                 disposition = ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(cause));
             }
+            Some(Err(DecisiveStop::Encoding(error))) => {
+                disposition = ClauseDisposition::TemporalRefusal(super::temporal::trace_refusal(
+                    TemporalRefusal::Encoding(error),
+                ));
+            }
             Some(Err(DecisiveStop::Fault(internal))) => {
                 disposition = ClauseDisposition::EvaluateFault(internal);
             }

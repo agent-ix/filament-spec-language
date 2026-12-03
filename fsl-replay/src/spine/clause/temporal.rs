@@ -3541,6 +3541,7 @@ fn progressed_search(observed: fsl_eval::temporal::ObservedRun) -> DecisiveSearc
     Err(match observed.result {
         Ok(TemporalOutcome::Incomplete(incomplete)) => DecisiveStop::Incomplete(incomplete),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => DecisiveStop::FamilyIncomplete(cause),
+        Err(TemporalRefusal::Encoding(error)) => DecisiveStop::Encoding(error),
         Err(TemporalRefusal::Fault(fault)) => DecisiveStop::Fault(fault),
         _ => DecisiveStop::Fault(filament_semantic_value::catalog::InternalFault::new(
             "temporal-progress",
@@ -3624,6 +3625,11 @@ pub(crate) fn with_decisive_by<C>(
             return stopped(ClauseDisposition::Temporal(
                 TemporalVerdict::FamilyIncomplete(cause),
             ));
+        }
+        Some(Err(DecisiveStop::Encoding(error))) => {
+            return stopped(ClauseDisposition::TemporalRefusal(trace_refusal(
+                TemporalRefusal::Encoding(error),
+            )));
         }
         Some(Err(DecisiveStop::Fault(fault))) => {
             return stopped(ClauseDisposition::EvaluateFault(fault));
@@ -4429,6 +4435,7 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
 /// The spine's own form of the evaluator's trace refusal (FR-100-AC-8).
 pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
     match refusal {
+        TemporalRefusal::Encoding(error) => TemporalTraceRefusal::Encoding(error),
         TemporalRefusal::EmptyTrace => TemporalTraceRefusal::EmptyTrace,
         TemporalRefusal::TupleArity { expected, found } => {
             TemporalTraceRefusal::TupleArity { expected, found }
