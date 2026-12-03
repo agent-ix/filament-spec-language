@@ -610,6 +610,7 @@ pub fn analyze(
             limits,
             cancel,
             certification: request.certification,
+            source_read: None,
         },
     )
 }
@@ -666,6 +667,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         limits,
         cancel,
         certification,
+        source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     let needs_invocation = requested
@@ -703,13 +705,15 @@ pub(crate) fn with_analyze_bound<'a, R>(
     // settle as they do without one.
     let mut own_refusal = None;
     let selections = super::clause_item::clock_selections(package, provision);
-    let (read, retained) = crate::provider::read_package_with_graph(
-        package,
-        binding.packages,
-        limits.emit,
-        limits.read,
-        &selections,
-    );
+    let (read, retained) = source_read.unwrap_or_else(|| {
+        crate::provider::read_package_with_graph(
+            package,
+            binding.packages,
+            limits.emit,
+            limits.read,
+            &selections,
+        )
+    });
     let read = match read {
         Ok(read) => Some(read),
         Err(crate::provider::NotAdmitted::Refused(refusal)) => {
@@ -893,6 +897,12 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
+    /// The original acquisition when document reduction admission needed it
+    /// before negotiation; no reader or allowance is restarted for execution.
+    pub(crate) source_read: Option<(
+        Result<fsl_package::AdmittedPackageRead<'a>, crate::provider::NotAdmitted>,
+        Option<fsl_package::EmissionGraph>,
+    )>,
 }
 
 #[implements("FR-281-AC-20")]
