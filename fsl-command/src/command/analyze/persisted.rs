@@ -148,6 +148,7 @@ pub struct AnalyzeCompute<'a> {
 
 impl<'a> AnalyzeCompute<'a> {
     #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-36")]
     pub(super) fn new(
         execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
         sources: crate::Sources,
@@ -178,6 +179,7 @@ impl<'a> AnalyzeCompute<'a> {
     ///
     /// # Errors
     /// Preserves the original cause and source provisions.
+    #[implements("FR-620-AC-18", "FR-621-AC-36")]
     pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
         let settled = (self.execute)().map_err(|cause| {
             Box::new(RunError {
@@ -294,6 +296,7 @@ struct ReadItem {
 
 impl<'a> AnalyzeReadContext<'a> {
     #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-36")]
     pub(super) fn new(
         selection: AnalyzeSelection<'a>,
         sources: crate::Sources,

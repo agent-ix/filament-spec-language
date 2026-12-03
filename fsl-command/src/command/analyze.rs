@@ -1422,6 +1422,7 @@ impl<'a> AnalyzeExecution<'a> {
 
     /// Separate the original one-shot execution from its retained reader/finish context.
     #[implements("FR-621-AC-34")]
+    #[implements("FR-620-AC-19", "FR-621-AC-36")]
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
         let session = std::rc::Rc::new(());

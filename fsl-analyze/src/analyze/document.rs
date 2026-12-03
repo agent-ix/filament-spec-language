@@ -5693,6 +5693,7 @@ struct SettledParts {
     clippy::too_many_arguments,
     reason = "The single owning writer receives the existing settled, evidence and route contexts directly."
 )]
+#[implements("FR-621-AC-36")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,

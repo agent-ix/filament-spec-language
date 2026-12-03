@@ -602,6 +602,7 @@ impl SettledRun {
     /// Malformed selectors or canonical documents refuse the request; an internal
     /// projection fault is reported separately from a binding refusal.
     #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
+    #[implements("FR-621-AC-36")]
     pub fn bind_effect_decisions(
         &mut self,
         items: &[ItemSelection],
