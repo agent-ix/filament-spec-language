@@ -80,7 +80,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         let source = world.package.graph().temporal_clauses()[0].clause();
         assert!(source.time_binding().is_some());
         assert!(package.timed());
-        assert_eq!(package.time_binding(), source.time_binding(), "{formula}");
+        let source_binding = source.time_binding().expect("source binding");
+        let package_binding = package.time_binding().expect("package binding");
+        assert_eq!(package_binding.source, source_binding.source, "{formula}");
+        assert_eq!(package_binding.unit, source_binding.unit, "{formula}");
+        assert_eq!(package_binding.model, input.input().time_sources[0].model);
         assert_eq!(package.binding_unit(), source.binding_unit(), "{formula}");
         assert_eq!(package.timed_form(), source.timed_form(), "{formula}");
         for operator in source.operators() {
@@ -147,7 +151,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut simulation = request.clone();
             simulation.input = input.input();
             let system = ModelSystem::new(simulation.clone()).expect("package system");
-            let timed = TimedSystem::new(&system, "M").expect("timed subject");
+            let timed = TimedSystem::new(&system, &package_binding.model).expect("timed subject");
             let letters = system
                 .package_clause_letters(&package, claim.node())
                 .expect("package letters");
@@ -180,7 +184,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     fsl_replay::ZoneCertificateRequest {
                         subject: fsl_replay::checked_subject(&simulation, Vec::new())
                             .expect("checked package owner"),
-                        model: "M",
+                        model: &package_binding.model,
                         max_clocks: DEFAULT_MAX_CLOCKS,
                         item: fsl_replay::CertifiedItem::Clause { claim },
                     },
