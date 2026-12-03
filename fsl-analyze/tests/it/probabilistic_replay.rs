@@ -4,7 +4,7 @@ use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{analyze_items, claim_binding, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
@@ -273,7 +273,7 @@ fn randomized_scheduler_entry_without_a_fairness_set_has_no_token() {
 /// initial product key.
 #[trace("TC-637", "FR-202-AC-48")]
 #[test]
-fn path_set_replay_selects_one_failing_initial_and_keeps_multiple_bindings_unsupported() {
+fn path_set_replay_selects_one_failing_initial() {
     let model = prob_world::link(CLAIMS);
     let mut delivered = model.initial.clone();
     delivered["delivered"] = serde_json::json!({"boolean": true});
@@ -285,6 +285,19 @@ fn path_set_replay_selects_one_failing_initial_and_keeps_multiple_bindings_unsup
         &ExactProbLimits::default(),
         &Cancel::new()
     )) > ratio(1, 2));
+}
+
+/// FR-202-AC-48 (TC-637): path-set replay still rejects multiple `over` bindings.
+#[trace("TC-637", "FR-202-AC-48")]
+#[test]
+fn multiple_over_bindings_remain_unsupported() {
+    let model = prob_world::link(CLAIMS);
+    let world = World::with_objects(&model, &["m", "n"]);
+    let system = ModelSystem::new(world.subject().simulation).expect("the model admits");
+    assert!(matches!(
+        claim_binding(&system, world.claim("TooMuch")),
+        Err(ExactProbabilityGraphError::UnsupportedBinding)
+    ));
 }
 
 #[trace("TC-637", "FR-202-AC-10")]
