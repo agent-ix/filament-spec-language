@@ -3953,7 +3953,7 @@ mod tests {
         ProbabilityProductKey::for_model_state(None, model_bytes(index)).unwrap()
     }
 
-    #[trace("FR-196-AC-9", "FR-196-AC-18")]
+    #[trace("FR-196-AC-9", "FR-196-AC-18", "FR-259-AC-7")]
     #[test]
     fn key_transport_preserves_legacy_and_rooted_parts_before_admission() {
         let legacy = fixture_key(0);
