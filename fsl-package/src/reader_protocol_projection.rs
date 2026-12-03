@@ -4408,6 +4408,38 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         let literal = term
             .literal_read()
             .ok_or_else(|| fault("reader-inline-literal-is-typed"))?;
+        // Aggregate thresholds carry an exact rational literal over the scalar
+        // carrier. Its singleton domain is the source checker's literal domain.
+        if let filament_contract_model::CheckedLiteralValue::Rational {
+            numerator,
+            denominator,
+        } = literal.value
+        {
+            if self
+                .index
+                .node(literal.type_id)
+                .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational))
+            {
+                let value = filament_exact::Rational::new(
+                    numerator.to_string().parse().map_err(|_| unsupported())?,
+                    denominator.to_string().parse().map_err(|_| unsupported())?,
+                )
+                .map_err(|_| unsupported())?;
+                let point = |value: &filament_exact::Integer| {
+                    filament_exact::IntegerInterval::new(value.clone(), value.clone())
+                        .map_err(|_| unsupported())
+                };
+                let domain = filament_exact::RationalDomain::new(
+                    point(value.numerator())?,
+                    point(value.denominator())?,
+                )
+                .map_err(|_| unsupported())?;
+                return Ok(self.push(ReaderProjectedNode::leaf(
+                    NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
+                    ValueType::Rational(domain),
+                )));
+            }
+        }
         let value =
             literal_value(literal.value, literal.type_id, self.index).ok_or_else(unsupported)?;
         let value_type = match self
