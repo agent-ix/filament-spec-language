@@ -414,6 +414,7 @@ impl ClauseLetters<'_, '_> {
 
     /// Evaluate one `holds` atom with the capture values fixed for its
     /// activation position.
+    #[implements("FSpec-FR-803-AC-2")]
     pub(super) fn atom_with_captures(
         &self,
         atom: FormulaNodeId,
@@ -482,7 +483,12 @@ impl ClauseLetters<'_, '_> {
             .ok_or_else(|| fault("engine-reads-only-holds-atoms"))?;
         let observed = self.observe(state)?;
         let condition = Condition { body, slots };
-        let further = captures.to_vec();
+        let mut further =
+            Vec::with_capacity(captures.len() + usize::from(node.clause().trigger().is_some()));
+        if node.clause().trigger().is_some() {
+            further.push(Value::Reference(self.key_reference(instance)?));
+        }
+        further.extend(captures.iter().cloned());
         let evaluation = if let Some(package) = self.system.source_package() {
             match self.bound(&observed.rows, instance) {
                 Some(bound) => evaluate_state_predicate_with_reference_bindings(

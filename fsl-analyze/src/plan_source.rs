@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::node::{Arithmetic, NodeKind, Visit};
 use filament_exact::{
     from_admitted, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
@@ -149,11 +150,12 @@ pub struct SourcePlan<'a> {
     /// The temporal clauses the plan must satisfy, in the request's order
     /// (FSpec FR-803).
     policies: Vec<&'a TemporalClauseNode>,
-    /// The states of each policy monitor's prefix, by monitor id: a policy
-    /// monitor id is used only for zero-length closed source-policy reads.
-    /// Positive-length source policies refuse until canonical monitors exist.
+    /// The states of each full-prefix policy trace, by monitor id. The
+    /// history adapter preserves activation positions and captures for source
+    /// policies outside the compact canonical monitor fragment.
     traces: Vec<Vec<ModelSimState>>,
     positive_policies: bool,
+    canonical_policies: bool,
     timed: Option<fsl_eval::simulation::model::TimedSystem<'a, 'a>>,
     policy_cache: Vec<StepPolicy>,
     /// Policy instance lists prepared before search. An inner `None` marks a
@@ -164,12 +166,20 @@ pub struct SourcePlan<'a> {
 }
 
 impl<'a> SourcePlan<'a> {
-    /// Whether a checked policy has a canonical positive-length source adapter.
-    /// Model compatibility is admitted separately against the plan grammar.
+    /// Whether a checked model-step policy can be read over a positive-length
+    /// plan prefix and its terminal stutter. Model compatibility is admitted
+    /// separately against the plan grammar.
     #[ix_trace_rs::string_edge]
+    #[implements(
+        "FSpec-FR-803-AC-1",
+        "FSpec-FR-803-AC-2",
+        "FSpec-FR-803-AC-3",
+        "FSpec-FR-803-AC-5"
+    )]
     pub fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
-            && StepPolicy::new(&node.clause().evaluator_view()).is_some()
+            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
+                == TemporalProfile::InfiniteTrace
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -180,6 +190,11 @@ impl<'a> SourcePlan<'a> {
     /// subject gives one key two types.
     #[implements(
         "FR-1012-AC-14",
+        "FSpec-FR-803-AC-1",
+        "FSpec-FR-803-AC-2",
+        "FSpec-FR-803-AC-3",
+        "FSpec-FR-803-AC-5",
+        "FSpec-FR-803-AC-8",
         "FSpec-FR-802-AC-3",
         "FSpec-FR-808-AC-1",
         "FSpec-FR-808-AC-2",
@@ -212,10 +227,15 @@ impl<'a> SourcePlan<'a> {
         let positive_policies = policies
             .iter()
             .all(|node| Self::supports_positive_policy(node));
+        let canonical_policies = positive_policies
+            && policies
+                .iter()
+                .all(|node| StepPolicy::new(&node.clause().evaluator_view()).is_some());
         if positive_length && !positive_policies {
             return Err(PlanSourceError::UnsupportedForm {
-                form: "positive-length source policy outside capture-free origin safety and bounded F/G[0,k]"
-                    .to_owned(),
+                form:
+                    "positive-length source policy outside the infinite-trace model-steps adapter"
+                        .to_owned(),
                 location: synthesis.satisfies().root().location().clone(),
             });
         }
@@ -397,6 +417,7 @@ impl<'a> SourcePlan<'a> {
             policies,
             traces: Vec::new(),
             positive_policies,
+            canonical_policies,
             timed,
             policy_cache: Vec::new(),
             policy_instances: None,
@@ -1017,7 +1038,7 @@ impl<'a> SourcePlan<'a> {
         Ok(self.policy_cache[index])
     }
 
-    #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11")]
+    #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11", "FSpec-FR-803-AC-8")]
     fn canonical_policy(
         &mut self,
         index: usize,
@@ -1753,38 +1774,56 @@ impl PlanRules for SourcePlan<'_> {
         Ok(has_empty)
     }
 
+    #[implements(
+        "FSpec-FR-803-AC-1",
+        "FSpec-FR-803-AC-2",
+        "FSpec-FR-803-AC-3",
+        "FSpec-FR-803-AC-8"
+    )]
     fn policy_start(
         &mut self,
         policy: usize,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
-        if self.positive_policies {
+        if self.canonical_policies {
             self.canonical_policy(policy, None, state, false)
         } else {
             self.advance(policy, Vec::new(), state)
         }
     }
 
+    #[implements(
+        "FSpec-FR-803-AC-1",
+        "FSpec-FR-803-AC-2",
+        "FSpec-FR-803-AC-3",
+        "FSpec-FR-803-AC-8"
+    )]
     fn policy_advance(
         &mut self,
         policy: usize,
         monitor: &[u8],
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
-        if self.positive_policies {
+        if self.canonical_policies {
             return self.canonical_policy(policy, Some(monitor), state, false);
         }
         let prefix = self.prefix(monitor)?;
         self.advance(policy, prefix, state)
     }
 
+    #[implements(
+        "FSpec-FR-803-AC-2",
+        "FSpec-FR-803-AC-3",
+        "FSpec-FR-803-AC-5",
+        "FSpec-FR-803-AC-8"
+    )]
     fn policy_accepts(
         &mut self,
         policy: usize,
         monitor: &[u8],
         last: &ModelSimState,
     ) -> Result<bool, RuleStop> {
-        if self.positive_policies {
+        if self.canonical_policies {
             return Ok(matches!(
                 self.canonical_policy(policy, Some(monitor), last, true)?,
                 MonitorStep::Continue(_)

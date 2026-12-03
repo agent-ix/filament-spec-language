@@ -3628,20 +3628,132 @@ fn a_genuine_spine_zero_step_policy_is_evaluated() {
     assert_eq!(outcome["certification"], "certified", "{value}");
 }
 
-/// The positive-length adapter boundary precedes exploration and gives no
-/// planning verdict or certificate for an unavailable canonical monitor.
+/// A guarded on-each policy starts only at positions whose guard holds.
 #[test]
-#[trace("FR-1012")]
-fn positive_length_policy_planning_refuses_before_search() {
-    let (exit, value) = plan(
-        &plan_unit("Int[0, 1]", "", "true"),
-        json!({"policy":["SomeTime"], "limits":{"max_work":1}}),
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-1")]
+fn guarded_on_each_policy_activates_only_when_its_guard_holds() {
+    let unit = plan_unit("Int[1,1]", "", "true")
+        .replace("temporal SomeTime", "temporal GuardedEach")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on each (q: Config::ConfigVersion) when (q.versionNumber > 0) { always holds(c.versionNumber > 0) }",
+        );
+    let (exit, value) = plan(&unit, json!({"policy":["GuardedEach"]}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["plan"]["steps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
-    assert_eq!(exit, 21, "{value}");
-    assert_eq!(value["code"], "unsupported_construct", "{value}");
-    assert_eq!(value["cause"], "not-yet-implemented", "{value}");
-    names(&value, "policy");
-    assert!(value.get("synthesis").is_none(), "{value}");
+}
+
+/// An unguarded on-each policy activates at the initial position, so a
+/// violation there rules out every completion.
+#[test]
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-1")]
+fn unguarded_on_each_policy_creates_an_activation_at_each_position() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let path = directory.path().join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let population = snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|population| population["population"] == "ix://example/config-version/config_history")
+        .expect("config_history");
+    for object in population["objects"].as_array_mut().unwrap() {
+        object["fields"]["versionNumber"] = json!({"integer":"0"});
+    }
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let unit = plan_unit("Int[0,0]", "", "true")
+        .replace("temporal SomeTime", "temporal UnguardedEach")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on each (q: Config::ConfigVersion) { always holds(c.versionNumber > 0) }",
+        );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"policy":["UnguardedEach"]}),
+    );
+    assert_eq!(exit, 10, "{value}");
+    assert_eq!(value["synthesis"]["status"], "infeasible", "{value}");
+    assert_eq!(
+        value["synthesis"]["certificate"]["outcome"], "accepted",
+        "{value}"
+    );
+}
+
+/// Captures are reconstructed independently for every on-each activation and
+/// every admitted instance in the snapshot order.
+#[test]
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-2")]
+fn on_each_captures_are_separate_by_activation_and_instance() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let path = directory.path().join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let population = snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|population| population["population"] == "ix://example/config-version/config_history")
+        .expect("config_history");
+    let objects = population["objects"].as_array_mut().expect("objects");
+    let mut first = objects[0].clone();
+    let mut second = objects[1].clone();
+    first["fields"]["versionNumber"] = json!({"integer":"1"});
+    second["fields"]["versionNumber"] = json!({"integer":"0"});
+    *objects = vec![first, second];
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+
+    let unit = plan_unit("Int[1,1]", "", "true")
+        .replace("temporal SomeTime", "temporal CapturedEach")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on each (q: Config::ConfigVersion) { capture start: Int[0,3] = c.versionNumber; eventually holds(c.versionNumber = start) }",
+        );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"policy":["CapturedEach"]}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["replay"]["outcome"], "reproduced",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["certification"], "certified", "{value}");
+}
+
+/// Bounded deadlines beyond the plan's last step are evaluated on terminal
+/// stutter and retain the native replay and certificate.
+#[test]
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-3")]
+fn bounded_policy_deadline_reads_terminal_stutter() {
+    let unit = plan_unit("Int[1,1]", "", "true")
+        .replace("temporal SomeTime", "temporal TailDeadline")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on origin { always[0,4] holds(c.versionNumber >= 0) }",
+        );
+    let (exit, value) = plan(&unit, json!({"policy":["TailDeadline"]}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["replay"]["outcome"], "reproduced",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["certification"], "certified", "{value}");
 }
 
 /// One step exposes its exact argument values and adjacent states to the
@@ -4144,8 +4256,8 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
 /// Policy instances follow the snapshot list order, and max_work is charged
 /// once for the clause even when its second instance decides the result.
 #[test]
-#[trace("TC-2862", "FR-1012-AC-10", "FSpec-FR-803-AC-8")]
-fn two_instance_policy_preserves_snapshot_order_and_clause_work_charge() {
+#[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
+fn policy_metering_uses_clause_work_and_ordered_instance_visits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -4235,6 +4347,31 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(value["synthesis"]["explored"]["states"], states, "{value}");
         assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
     }
+
+    let mut limited = snapshot;
+    let population = limited["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["population"] == format!("ix://{}/config_history", spine::PACKAGE_IDENTITY))
+        .expect("config_history population");
+    let mut decisive = second;
+    decisive["fields"]["versionNumber"] = json!({"integer":"4"});
+    population["objects"] = json!([first, decisive]);
+    std::fs::write(&path, serde_json::to_vec(&limited).unwrap()).unwrap();
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "spine-model.semantic-ir.json",
+        "spine-initial.json",
+        json!({"policy":["NeverFour"], "accounting":{"work_units":1}}),
+    );
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "accounting.work_units",
+        "{value}"
+    );
 }
 
 /// Operation contracts and state invariants consume the same accounting

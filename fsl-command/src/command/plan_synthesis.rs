@@ -427,7 +427,7 @@ pub(super) fn run(
                 path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
                 code: Code::UnsupportedConstruct,
                 cause: "not-yet-implemented",
-                reason: format!("positive-length policy `{name}` is outside capture-free origin model-step safety and bounded F/G[0,k]"),
+                reason: format!("positive-length policy `{name}` is outside the infinite-trace model-steps adapter"),
             });
         }
         policies.push(node);
