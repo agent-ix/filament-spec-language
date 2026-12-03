@@ -2322,6 +2322,15 @@ struct Target {
     trace_step: Option<TraceStep>,
 }
 
+// The original observation result and its one native history stay together.
+type ObservedChain = (
+    Result<Target, (DState, ProbKey, Hit)>,
+    Vec<TraceHop>,
+    Vec<Value>,
+    Vec<(Identifier, Value)>,
+    ScheduledIdentity,
+);
+
 #[derive(Clone)]
 struct TraceStep {
     choice_source: Option<Box<ProbKey>>,
@@ -4441,16 +4450,26 @@ impl<'c> Builder<'_, '_, 'c> {
     /// Validate only a selected workload identity, after its positive PM2 choice.
     #[implements("FR-187-AC-3", "FR-204-AC-20", "FR-204-AC-45")]
     fn validate_current_posts(&self, model: &ModelSimState, action: &Enabled<'_>) -> Step<()> {
+        if let Some(draw) = self.nonunique_current_draw(action)? {
+            return self.refuse_enabled_draw_posts(model, &action.identity, draw);
+        }
+        Ok(())
+    }
+
+    fn nonunique_current_draw<'draw, 'local>(
+        &self,
+        action: &'draw Enabled<'local>,
+    ) -> Step<Option<&'draw EnabledDraw<'local>>> {
         for draw in &action.draws {
             self.poll()?;
             if draw.probability.is_zero() {
                 continue;
             }
             if draw.posts.len() != 1 {
-                return self.refuse_enabled_draw_posts(model, &action.identity, draw);
+                return Ok(Some(draw));
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     #[implements("FR-187-AC-3", "FR-204-AC-45")]
@@ -7877,7 +7896,12 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut windows: Vec<Window> = Vec::new();
         for (k, state) in trajectory.states.iter().enumerate() {
             let local = self.local(&state.model)?;
-            for action in self.enabled(&local, &state.model, &state.clocks)? {
+            let available = if self.workload.is_some() {
+                self.potential_enabled(&local, &state.model, &state.clocks)?
+            } else {
+                self.enabled(&local, &state.model, &state.clocks)?
+            };
+            for action in available {
                 let delay = u64::try_from(k).map_err(|_| fault("delay-count"))?;
                 match windows.iter_mut().find(|w| w.identity == action.identity) {
                     Some(window) => {
@@ -8190,6 +8214,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut given = racers
             .into_iter()
             .map(|(window, mut support)| {
+                support.retain(|(_, mass)| !mass.is_zero());
                 support.sort_by_key(|(delay, _)| *delay);
                 Ok((
                     self.schedule_key(&window.identity)?,
@@ -8227,8 +8252,25 @@ impl<'c> Builder<'_, '_, 'c> {
             .first()
             .map(|(_, identity, _)| (*identity).clone())
             .ok_or_else(|| fault("a-free-delay-races"))?;
-        let mut planned: Vec<Planned> = Vec::new();
+        // A scheduler action supplies a legal choice at every positive Given
+        // row. Complete the unobserved rows before reading any selected post.
+        let mut default_rows = self.source_buffer(0)?;
         for draw in Odometer::new(given.iter().map(|(_, _, support)| support.len())) {
+            let mut drawn = self.source_buffer(given.len())?;
+            for ((_, identity, support), index) in given.iter().zip(&draw) {
+                let (ticks, _) = support
+                    .get(*index)
+                    .ok_or_else(|| fault("receipt-row-is-in-original-support"))?;
+                drawn.push((self.copy_schedule(identity)?, *ticks));
+            }
+            let row = self.first_complete_tick_row(trajectory, &original_ready, &drawn, &free)?;
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut default_rows, 1)?;
+            default_rows.push(row);
+        }
+        let mut planned: Vec<Planned> = Vec::new();
+        for (row_index, draw) in
+            Odometer::new(given.iter().map(|(_, _, support)| support.len())).enumerate()
+        {
             let mut probability = one();
             let mut drawn = Vec::with_capacity(given.len());
             for ((_, identity, support), index) in given.iter().zip(&draw) {
@@ -8261,6 +8303,22 @@ impl<'c> Builder<'_, '_, 'c> {
                     .filter(|(_, delay)| *delay == least)
                     .map(|(identity, _)| identity.clone())
                     .collect();
+                let start = trajectory
+                    .states
+                    .get(
+                        usize::try_from(least)
+                            .map_err(|_| fault("delay-count"))?
+                            .min(trajectory.states.len().saturating_sub(1)),
+                    )
+                    .ok_or_else(|| fault("race-delay-is-reachable"))?;
+                match self.complete_due_episode(start, &original_ready, &tied) {
+                    Ok(true) => {}
+                    Ok(false)
+                    | Err(Halt::Refusal(
+                        ProductRefusal::NotMarkov(_) | ProductRefusal::NotMarkovOutput(_, _),
+                    )) => continue,
+                    Err(stop) => return Err(stop),
+                }
                 let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
                     given: drawn
                         .iter()
@@ -8277,37 +8335,23 @@ impl<'c> Builder<'_, '_, 'c> {
                         })
                         .collect::<Step<Vec<_>>>()?,
                 }]);
-                let mut receipt_rows = self.source_buffer(0)?;
-                for row_draw in Odometer::new(given.iter().map(|(_, _, support)| support.len())) {
-                    let mut row_given = self.source_buffer(given.len())?;
-                    for ((_, identity, support), index) in given.iter().zip(&row_draw) {
-                        let (ticks, _) = support
-                            .get(*index)
-                            .ok_or_else(|| fault("receipt-row-is-in-original-support"))?;
-                        row_given.push((self.copy_schedule(identity)?, *ticks));
-                    }
-                    let mut row_free = self.source_buffer(free.len())?;
-                    for ((_, identity, delays), selected) in free.iter().zip(&assignment) {
-                        let index = if row_draw == draw { *selected } else { 0 };
-                        let ticks = delays.get(index).ok_or_else(|| {
-                            fault("receipt-free-assignment-is-in-original-window")
-                        })?;
-                        row_free.push((
-                            self.copy_schedule(identity)?,
-                            fsl_replay::FreeDelay::Tick(*ticks),
-                        ));
-                    }
-                    Self::reserve_source_capacity(
-                        self.caller_admission.as_ref(),
-                        &mut receipt_rows,
-                        1,
-                    )?;
-                    receipt_rows.push(FreeDelayRow {
-                        given: row_given,
-                        free: row_free,
-                    });
-                }
-                let receipt = ProductAction::FreeDelays(receipt_rows);
+                let mut receipt = ProductAction::FreeDelays(std::mem::take(&mut default_rows));
+                let ProductAction::FreeDelays(receipt_rows) = &mut receipt else {
+                    return Err(fault("tick-policy-remains-free-delays").into());
+                };
+                let default = receipt_rows
+                    .get_mut(row_index)
+                    .ok_or_else(|| fault("observed-given-row-is-covered"))?;
+                let ProductAction::FreeDelays(mut observed) = self.copy_source_action(&choice)?
+                else {
+                    return Err(fault("tick-row-remains-free-delays").into());
+                };
+                let original = std::mem::replace(
+                    default,
+                    observed
+                        .pop()
+                        .ok_or_else(|| fault("observed-tick-policy-has-one-row"))?,
+                );
                 let first = planned.len();
                 self.race_edges(
                     at,
@@ -8321,6 +8365,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
                 }
+                let ProductAction::FreeDelays(mut rows) = receipt else {
+                    return Err(fault("tick-policy-remains-free-delays").into());
+                };
+                rows[row_index] = original;
+                default_rows = rows;
             }
         }
         self.decisions = true;
@@ -8328,6 +8377,83 @@ impl<'c> Builder<'_, '_, 'c> {
             self.time_locked.push(at);
         }
         Ok(planned)
+    }
+
+    /// Search native completions in the original assignment order. Only a
+    /// non-Markov candidate is skipped; a typed stop cannot choose another row.
+    fn first_complete_tick_row(
+        &mut self,
+        trajectory: &Trajectory,
+        original_ready: &[ScheduledIdentity],
+        drawn: &[(ScheduledIdentity, u64)],
+        free: &[(Vec<u8>, &ScheduledIdentity, Vec<u64>)],
+    ) -> Step<FreeDelayRow> {
+        let mut first_refusal = None;
+        for assignment in Odometer::new(free.iter().map(|(_, _, delays)| delays.len())) {
+            self.poll()?;
+            let mut least = drawn.iter().map(|(_, ticks)| *ticks).min();
+            for ((_, _, delays), selected) in free.iter().zip(&assignment) {
+                let ticks = *delays
+                    .get(*selected)
+                    .ok_or_else(|| fault("free-assignment-is-in-original-window"))?;
+                least = Some(least.map_or(ticks, |before| before.min(ticks)));
+            }
+            let least = least.ok_or_else(|| fault("a-race-has-a-racer"))?;
+            let mut tied = self.source_buffer(original_ready.len())?;
+            for (identity, ticks) in drawn {
+                if *ticks == least {
+                    tied.push(self.copy_schedule(identity)?);
+                }
+            }
+            for ((_, identity, delays), selected) in free.iter().zip(&assignment) {
+                if delays.get(*selected) == Some(&least) {
+                    tied.push(self.copy_schedule(identity)?);
+                }
+            }
+            let start = trajectory
+                .states
+                .get(
+                    usize::try_from(least)
+                        .map_err(|_| fault("delay-count"))?
+                        .min(trajectory.states.len().saturating_sub(1)),
+                )
+                .ok_or_else(|| fault("race-delay-is-reachable"))?;
+            match self.complete_due_episode(start, original_ready, &tied) {
+                Ok(true) => {
+                    let mut given = self.source_buffer(drawn.len())?;
+                    for (identity, ticks) in drawn {
+                        given.push((self.copy_schedule(identity)?, *ticks));
+                    }
+                    let mut chosen = self.source_buffer(free.len())?;
+                    for ((_, identity, delays), selected) in free.iter().zip(&assignment) {
+                        let ticks = *delays
+                            .get(*selected)
+                            .ok_or_else(|| fault("free-assignment-is-in-original-window"))?;
+                        chosen.push((
+                            self.copy_schedule(identity)?,
+                            fsl_replay::FreeDelay::Tick(ticks),
+                        ));
+                    }
+                    return Ok(FreeDelayRow {
+                        given,
+                        free: chosen,
+                    });
+                }
+                Ok(false) => {}
+                Err(
+                    stop @ Halt::Refusal(
+                        ProductRefusal::NotMarkov(_) | ProductRefusal::NotMarkovOutput(_, _),
+                    ),
+                ) => {
+                    if first_refusal.is_none() {
+                        first_refusal = Some(stop);
+                    }
+                }
+                Err(stop) => return Err(stop),
+            }
+        }
+        Err(first_refusal
+            .unwrap_or_else(|| fault("original-given-row-has-no-complete-free-assignment").into()))
     }
 
     /// FR-187's canonical order key of `identity`.
@@ -8426,64 +8552,45 @@ impl<'c> Builder<'_, '_, 'c> {
         )
     }
 
-    /// Expand the original due episode, observing each physical post before
-    /// querying its continuation. The caller freezes the eligible Ready set
-    /// and supplies the unmultiplied Given/outcome mass.
-    #[implements("FR-204-AC-20")]
-    #[implements("FR-877-AC-10", "FR-877-AC-17")]
-    #[implements("FR-196-AC-13", "FR-202-AC-25")]
-    #[implements("FR-204-AC-21", "FR-196-AC-30")]
-    fn chain_edges(
+    /// Walk one original due episode. Observation and law completion consume
+    /// this same native frontier; only observation attaches keys and reads P.
+    fn due_episode<C>(
         &mut self,
-        at: usize,
         start: &DState,
         original_ready: &[ScheduledIdentity],
         order: TieOrder<'_>,
-        race_probability: &Rational,
-        outcome: (Rational, bool, u64, &ScheduledIdentity),
-        outer_choice: Option<&ProductAction>,
-        planned: &mut Vec<Planned>,
-    ) -> Step<()> {
+        probability: Rational,
+        state_of: impl for<'state> Fn(&'state C) -> &'state DState,
+        absorbed: impl Fn(&C) -> bool,
+        immediate: impl Fn(&C) -> bool,
+        mut advance: impl FnMut(
+            &mut Self,
+            Option<&C>,
+            &DState,
+            DState,
+            &ScheduledIdentity,
+            &EnabledDraw<'_>,
+            &Rational,
+            &[Enabled<'_>],
+        ) -> Step<C>,
+        mut finish: impl FnMut(&mut Self, Rational, Option<C>) -> Step<()>,
+    ) -> Step<bool> {
         let TieOrder {
             identities,
             factors,
         } = order;
-        let (probability, zero_delay, elapsed_ticks, representative) = outcome;
-        if self.given_censor(at, elapsed_ticks, &probability, representative, planned)? {
-            return Ok(());
-        }
-        // The existing chain owns only independent continuation state. Hops
-        // retain actual pre-read snapshots; the target retains updated control.
-        type Chain = (
-            Rational,
-            Option<Target>,
-            Vec<ScheduledIdentity>,
-            Option<Vec<Value>>,
-            Vec<(Identifier, Value)>,
-            Vec<TraceHop>,
-            Option<ScheduledIdentity>,
-        );
-        let mut frontier = self.source_buffer::<Chain>(1)?;
+        let mut frontier = self.source_buffer(1)?;
         frontier.push((
             probability,
-            None,
+            None::<C>,
             self.copy_source_schedules(identities)?,
-            None,
-            self.system.zero_rewards(),
-            Vec::new(),
-            None,
         ));
         let workload = self.workload;
-        while let Some((mass, last, remaining, first_draw, rewards, hops, first)) = frontier.pop() {
+        while let Some((mass, last, remaining)) = frontier.pop() {
             self.poll()?;
-            let completed = last.as_ref().is_some_and(|target| {
-                self.activation_frontier && target.state.window.is_some()
-                    || matches!(self.form, Form::Elapsed { .. })
-                        && target.key.monitor.is_some_and(MonitorState::is_decided)
-            });
-            let mut finish = remaining.is_empty() || completed;
-            let current = last.as_ref().map_or(start, |target| &target.state);
-            let local = if finish {
+            let mut done = remaining.is_empty() || last.as_ref().is_some_and(&absorbed);
+            let current = last.as_ref().map_or(start, &state_of);
+            let local = if done {
                 None
             } else {
                 Some(self.local(&current.model)?)
@@ -8495,7 +8602,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 Some(local) => self.enabled(local, &current.model, &current.clocks)?,
                 None => Vec::new(),
             };
-            let shares = if finish {
+            let shares = if done {
                 Vec::new()
             } else if let Some(workload) = workload {
                 self.current_ready_probabilities(workload, original_ready, &remaining, &available)?
@@ -8513,65 +8620,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 shares[0] = self.copy_rational(share)?;
                 shares
             };
-            if !finish && workload.is_some() && shares.iter().all(Rational::is_zero) {
-                finish = true;
+            if !done && workload.is_some() && shares.iter().all(Rational::is_zero) {
+                done = true;
             }
-            if finish {
-                let mut target =
-                    last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?;
-                let first = first.ok_or_else(|| fault("race-takes-an-identity"))?;
-                // Only after the last actual read and a proved empty enabled
-                // due set does the episode return to its ordinary Ready key.
-                if !target.state.tied.is_empty() {
-                    target.state.tied.clear();
-                    target.key = self.key_of(
-                        &target.state,
-                        self.binding_of(at)?,
-                        target.key.monitor,
-                        None,
-                    )?;
-                }
-                let mut hops = hops;
-                if let Some(hop) = hops.last_mut() {
-                    hop.target = Some(self.copy_source_key(&target.key)?);
-                }
-                let taken = TraceStep {
-                    choice_source: if outer_choice.is_some() {
-                        self.scheduler_choice_source(at)?
-                    } else {
-                        None
-                    },
-                    choice: Some(match outer_choice {
-                        Some(choice) => self.copy_source_action(choice)?,
-                        None => ProductAction::Identity(self.copy_schedule(representative)?),
-                    }),
-                    action: Some(self.copy_schedule(&first)?),
-                    draw: first_draw
-                        .as_ref()
-                        .map(|draw| self.copy_values(draw))
-                        .transpose()?,
-                    probability: self.copy_rational(&mass)?,
-                    elapsed_ticks,
-                    chain: hops,
-                };
-                target.trace_step = Some(self.copy_source_trace(&taken)?);
-                // Distinct native histories can reach the same final key.
-                // Keep each chain's own mass and observations together here;
-                // target equality alone does not identify a witnessed path.
-                let target = self.retain_arrival(target, planned, |_| false)?;
-                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
-                super::observe_edge_construction();
-                planned.push(Planned {
-                    choice: ProductAction::Identity(self.copy_schedule(representative)?),
-                    action: Some(first),
-                    draw: first_draw,
-                    target,
-                    probability: mass,
-                    rewards,
-                    elapsed_ticks,
-                    step: Some(taken),
-                    zero_delay,
-                });
+            if done {
+                finish(self, mass, last)?;
                 continue;
             }
             if workload.is_none()
@@ -8582,8 +8635,24 @@ impl<'c> Builder<'_, '_, 'c> {
                 let mut rest = remaining;
                 rest.remove(0);
                 Self::reserve_source_capacity(self.caller_admission.as_ref(), &mut frontier, 1)?;
-                frontier.push((mass, last, rest, first_draw, rewards, hops, first));
+                frontier.push((mass, last, rest));
                 continue;
+            }
+            // Every positive PM2 identity belongs to this current law. Validate
+            // all of them before staging any draw or observing any sibling post.
+            if workload.is_some() {
+                for (selected, share) in shares.iter().enumerate() {
+                    if share.is_zero() {
+                        continue;
+                    }
+                    let action = available
+                        .iter()
+                        .find(|action| action.identity == remaining[selected])
+                        .ok_or_else(|| fault("positive-due-share-has-a-current-native-action"))?;
+                    if let Some(draw) = self.nonunique_current_draw(action)? {
+                        self.refuse_enabled_draw_posts(&current.model, &action.identity, draw)?;
+                    }
+                }
             }
             for (selected, share) in shares.iter().enumerate() {
                 if share.is_zero() {
@@ -8594,15 +8663,13 @@ impl<'c> Builder<'_, '_, 'c> {
                     .iter()
                     .find(|action| action.identity == *identity)
                     .ok_or_else(|| fault("positive-due-share-has-a-current-native-action"))?;
-                if workload.is_some() {
-                    self.validate_current_posts(&current.model, action)?;
-                }
                 for draw in &action.draws {
                     if draw.probability.is_zero() {
                         continue;
                     }
                     let [post] = draw.posts.as_slice() else {
-                        return self.refuse_enabled_draw_posts(&current.model, identity, draw);
+                        self.refuse_enabled_draw_posts(&current.model, identity, draw)?;
+                        return Err(fault("refused-current-draw-cannot-continue").into());
                     };
                     let mut rest = self.copy_source_schedules(&remaining)?;
                     rest.remove(selected);
@@ -8625,134 +8692,266 @@ impl<'c> Builder<'_, '_, 'c> {
                     let next_mass = self.source_arithmetic(
                         filament_exact::RationalArithmetic::Multiply(&mass, &selected_mass),
                     )?;
-                    let hop_mass = if hops.is_empty() {
-                        self.source_arithmetic(filament_exact::RationalArithmetic::Multiply(
-                            race_probability,
-                            &selected_mass,
-                        ))?
-                    } else {
-                        self.copy_rational(&selected_mass)?
-                    };
-                    let previous = match &last {
-                        Some(target) => self.copy_state(&target.state)?,
-                        None => self.copy_state(&self.nodes[at].state)?,
-                    };
-                    let source = last
-                        .as_ref()
-                        .map_or(self.nodes[at].key.monitor, |target| target.key.monitor);
-                    let weight = match &self.form {
-                        Form::Window(window) => Some(window.step_reward(&draw.rewards)?),
-                        _ => None,
-                    };
-                    let cached = if hops.is_empty() {
-                        None
-                    } else {
-                        self.race_residual.take()
-                    };
-                    let observed = self.observe_post(
-                        at,
-                        &previous,
+                    let next = advance(
+                        self,
+                        last.as_ref(),
+                        current,
                         reached,
-                        source,
-                        if hops.is_empty() { elapsed_ticks } else { 0 },
-                        weight.as_ref(),
-                    );
-                    if !hops.is_empty() {
-                        self.race_residual = cached;
-                    }
-                    let mut next_hops = self.copy_source_hops(&hops)?;
-                    let choice = if hops.is_empty() {
-                        match outer_choice {
-                            Some(choice) => self.copy_source_action(choice)?,
-                            None => ProductAction::Identity(self.copy_schedule(representative)?),
-                        }
-                    } else {
-                        let dispatch = available
-                            .iter()
-                            .find(|action| remaining.contains(&action.identity))
-                            .ok_or_else(|| fault("due-dispatch-has-a-representative"))?;
-                        ProductAction::Identity(self.copy_schedule(&dispatch.identity)?)
-                    };
-                    let (target, hit) = match observed? {
-                        Ok(target) => (Some(target), None),
-                        Err((state, key, hit)) => (None, Some((state, key, hit))),
-                    };
-                    let (state, key) = match (&target, &hit) {
-                        (Some(target), None) => (&target.state, &target.key),
-                        (None, Some((state, key, _))) => (state, key),
-                        _ => return Err(fault("actual-post-has-one-observation-result").into()),
-                    };
-                    Self::reserve_source_capacity(
-                        self.caller_admission.as_ref(),
-                        &mut next_hops,
-                        1,
+                        identity,
+                        draw,
+                        &selected_mass,
+                        &available,
                     )?;
-                    next_hops.push(TraceHop {
-                        choice_source: if hops.is_empty() && outer_choice.is_some() {
-                            self.scheduler_choice_source(at)?
-                        } else {
-                            None
-                        },
-                        choice: Some(choice),
-                        action: self.copy_schedule(identity)?,
-                        draw: self.copy_values(&draw.random)?,
-                        probability: hop_mass,
-                        elapsed_ticks: if hops.is_empty() { elapsed_ticks } else { 0 },
-                        reached: self.copy_state(state)?,
-                        target: Some(self.copy_source_key(key)?),
-                    });
-                    let next_first = first.as_ref().unwrap_or(identity);
-                    if let Some((_, key, hit)) = hit {
-                        let taken = TraceStep {
-                            choice_source: if outer_choice.is_some() {
-                                self.scheduler_choice_source(at)?
-                            } else {
-                                None
-                            },
-                            choice: Some(match outer_choice {
-                                Some(choice) => self.copy_source_action(choice)?,
-                                None => {
-                                    ProductAction::Identity(self.copy_schedule(representative)?)
-                                }
-                            }),
-                            action: Some(self.copy_schedule(next_first)?),
-                            draw: Some(match &first_draw {
-                                Some(draw) => self.copy_values(draw)?,
-                                None => self.copy_values(&draw.random)?,
-                            }),
-                            probability: next_mass,
-                            elapsed_ticks,
-                            chain: next_hops,
-                        };
-                        return Err(self.undefined(
-                            Some(at),
-                            Some(&taken),
-                            None,
-                            self.nodes[at].initial,
-                            key,
-                            hit,
-                        ));
+                    if immediate(&next) {
+                        finish(self, next_mass, Some(next))?;
+                        continue;
                     }
                     Self::reserve_source_capacity(
                         self.caller_admission.as_ref(),
                         &mut frontier,
                         1,
                     )?;
-                    frontier.push((
-                        next_mass,
-                        target,
-                        rest,
-                        Some(match &first_draw {
-                            Some(draw) => self.copy_values(draw)?,
-                            None => self.copy_values(&draw.random)?,
-                        }),
-                        add_rewards(&rewards, &draw.rewards)?,
-                        next_hops,
-                        Some(self.copy_schedule(next_first)?),
-                    ));
+                    frontier.push((next_mass, Some(next), rest));
                 }
             }
         }
+        Ok(true)
+    }
+
+    fn complete_due_episode(
+        &mut self,
+        start: &DState,
+        original_ready: &[ScheduledIdentity],
+        identities: &[ScheduledIdentity],
+    ) -> Step<bool> {
+        let mut fired = true;
+        let complete = self.due_episode(
+            start,
+            original_ready,
+            TieOrder {
+                identities,
+                factors: &[],
+            },
+            one(),
+            |state: &DState| state,
+            |_| false,
+            |_| false,
+            |_, _, _, reached, _, _, _, _| Ok(reached),
+            |_, _, last| {
+                fired &= last.is_some();
+                Ok(())
+            },
+        )?;
+        Ok(complete && fired)
+    }
+
+    /// Expand the original due episode, observing each physical post before
+    /// querying its continuation. The caller freezes the eligible Ready set.
+    #[implements("FR-204-AC-20", "FR-877-AC-10", "FR-877-AC-17")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-21", "FR-196-AC-30")]
+    fn chain_edges(
+        &mut self,
+        at: usize,
+        start: &DState,
+        original_ready: &[ScheduledIdentity],
+        order: TieOrder<'_>,
+        race_probability: &Rational,
+        outcome: (Rational, bool, u64, &ScheduledIdentity),
+        outer_choice: Option<&ProductAction>,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        let (probability, zero_delay, elapsed_ticks, representative) = outcome;
+        if self.given_censor(at, elapsed_ticks, &probability, representative, planned)? {
+            return Ok(());
+        }
+        let activation_frontier = self.activation_frontier;
+        let elapsed_form = matches!(self.form, Form::Elapsed { .. });
+        self.due_episode(
+            start,
+            original_ready,
+            order,
+            probability,
+            |chain: &ObservedChain| match &chain.0 {
+                Ok(target) => &target.state,
+                Err((state, _, _)) => state,
+            },
+            |chain| match &chain.0 {
+                Err(_) => true,
+                Ok(target) => {
+                    activation_frontier && target.state.window.is_some()
+                        || elapsed_form && target.key.monitor.is_some_and(MonitorState::is_decided)
+                }
+            },
+            |chain| chain.0.is_err(),
+            |builder, last, _, reached, identity, draw, selected_mass, available| {
+                let first_hop = last.is_none();
+                let previous = match last {
+                    Some((Ok(target), ..)) => builder.copy_state(&target.state)?,
+                    None => builder.copy_state(&builder.nodes[at].state)?,
+                    Some((Err(_), ..)) => return Err(fault("undefined-post-is-terminal").into()),
+                };
+                let source = match last {
+                    Some((Ok(target), ..)) => target.key.monitor,
+                    None => builder.nodes[at].key.monitor,
+                    Some((Err(_), ..)) => return Err(fault("undefined-post-is-terminal").into()),
+                };
+                let weight = match &builder.form {
+                    Form::Window(window) => Some(window.step_reward(&draw.rewards)?),
+                    _ => None,
+                };
+                let cached = if first_hop {
+                    None
+                } else {
+                    builder.race_residual.take()
+                };
+                let observed = builder.observe_post(
+                    at,
+                    &previous,
+                    reached,
+                    source,
+                    if first_hop { elapsed_ticks } else { 0 },
+                    weight.as_ref(),
+                );
+                if !first_hop {
+                    builder.race_residual = cached;
+                }
+                let observed = observed?;
+                let (state, key) = match &observed {
+                    Ok(target) => (&target.state, &target.key),
+                    Err((state, key, _)) => (state, key),
+                };
+                let mut hops = match last {
+                    Some((_, hops, ..)) => builder.copy_source_hops(hops)?,
+                    None => builder.source_buffer(0)?,
+                };
+                let choice = if first_hop {
+                    match outer_choice {
+                        Some(choice) => builder.copy_source_action(choice)?,
+                        None => ProductAction::Identity(builder.copy_schedule(representative)?),
+                    }
+                } else {
+                    let dispatch = available
+                        .iter()
+                        .find(|action| previous.tied.contains(&action.identity))
+                        .ok_or_else(|| fault("due-dispatch-has-a-representative"))?;
+                    ProductAction::Identity(builder.copy_schedule(&dispatch.identity)?)
+                };
+                Self::reserve_source_capacity(builder.caller_admission.as_ref(), &mut hops, 1)?;
+                hops.push(TraceHop {
+                    choice_source: if first_hop && outer_choice.is_some() {
+                        builder.scheduler_choice_source(at)?
+                    } else {
+                        None
+                    },
+                    choice: Some(choice),
+                    action: builder.copy_schedule(identity)?,
+                    draw: builder.copy_values(&draw.random)?,
+                    probability: if first_hop {
+                        builder.source_arithmetic(filament_exact::RationalArithmetic::Multiply(
+                            race_probability,
+                            selected_mass,
+                        ))?
+                    } else {
+                        builder.copy_rational(selected_mass)?
+                    },
+                    elapsed_ticks: if first_hop { elapsed_ticks } else { 0 },
+                    reached: builder.copy_state(state)?,
+                    target: Some(builder.copy_source_key(key)?),
+                });
+                let first_draw = match last {
+                    Some((_, _, first_draw, ..)) => builder.copy_values(first_draw)?,
+                    None => builder.copy_values(&draw.random)?,
+                };
+                let rewards = match last {
+                    Some((_, _, _, rewards, _)) => add_rewards(rewards, &draw.rewards)?,
+                    None => add_rewards(&builder.system.zero_rewards(), &draw.rewards)?,
+                };
+                let first = match last {
+                    Some((_, _, _, _, first)) => builder.copy_schedule(first)?,
+                    None => builder.copy_schedule(identity)?,
+                };
+                Ok((observed, hops, first_draw, rewards, first))
+            },
+            |builder, mass, last| {
+                let (observed, mut hops, first_draw, rewards, first) =
+                    last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?;
+                let mut target = match observed {
+                    Ok(target) => target,
+                    Err((_, key, hit)) => {
+                        let taken = TraceStep {
+                            choice_source: if outer_choice.is_some() {
+                                builder.scheduler_choice_source(at)?
+                            } else {
+                                None
+                            },
+                            choice: Some(match outer_choice {
+                                Some(choice) => builder.copy_source_action(choice)?,
+                                None => {
+                                    ProductAction::Identity(builder.copy_schedule(representative)?)
+                                }
+                            }),
+                            action: Some(first),
+                            draw: Some(first_draw),
+                            probability: mass,
+                            elapsed_ticks,
+                            chain: hops,
+                        };
+                        return Err(builder.undefined(
+                            Some(at),
+                            Some(&taken),
+                            None,
+                            builder.nodes[at].initial,
+                            key,
+                            hit,
+                        ));
+                    }
+                };
+                if !target.state.tied.is_empty() {
+                    target.state.tied.clear();
+                    target.key = builder.key_of(
+                        &target.state,
+                        builder.binding_of(at)?,
+                        target.key.monitor,
+                        None,
+                    )?;
+                }
+                if let Some(hop) = hops.last_mut() {
+                    hop.target = Some(builder.copy_source_key(&target.key)?);
+                }
+                let taken = TraceStep {
+                    choice_source: if outer_choice.is_some() {
+                        builder.scheduler_choice_source(at)?
+                    } else {
+                        None
+                    },
+                    choice: Some(match outer_choice {
+                        Some(choice) => builder.copy_source_action(choice)?,
+                        None => ProductAction::Identity(builder.copy_schedule(representative)?),
+                    }),
+                    action: Some(builder.copy_schedule(&first)?),
+                    draw: Some(builder.copy_values(&first_draw)?),
+                    probability: builder.copy_rational(&mass)?,
+                    elapsed_ticks,
+                    chain: hops,
+                };
+                target.trace_step = Some(builder.copy_source_trace(&taken)?);
+                let target = builder.retain_arrival(target, planned, |_| false)?;
+                Self::reserve_source_capacity(builder.caller_admission.as_ref(), planned, 1)?;
+                super::observe_edge_construction();
+                planned.push(Planned {
+                    choice: ProductAction::Identity(builder.copy_schedule(representative)?),
+                    action: Some(first),
+                    draw: Some(first_draw),
+                    target,
+                    probability: mass,
+                    rewards,
+                    elapsed_ticks,
+                    step: Some(taken),
+                    zero_delay,
+                });
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 
@@ -10301,3 +10500,6 @@ mod potential_enabled_tests {
 
 #[cfg(test)]
 mod dynamic_chain_tests;
+
+#[cfg(test)]
+mod complete_policy_tests;

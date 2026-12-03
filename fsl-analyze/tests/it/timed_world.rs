@@ -1342,6 +1342,22 @@ pub(crate) fn mixed_elapsed_race_world(profiles: &str, claims: &str, b_from: u32
 }
 
 pub(crate) fn mixed_due_draw_world(profiles: &str, reset: bool) -> World {
+    mixed_due_draw_world_with(
+        profiles,
+        reset,
+        1,
+        "delay M::Call::a ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::b ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::c ~ discrete { 1 ms: 1 };\n",
+    )
+}
+
+pub(crate) fn mixed_due_draw_world_with(
+    profiles: &str,
+    reset: bool,
+    legal_until: u64,
+    delays: &str,
+) -> World {
     let b_modifies: &[&str] = if reset { &["phase", "x"] } else { &["phase"] };
     let mut document: serde_json::Value = serde_json::from_slice(&document(
         &["x"],
@@ -1358,11 +1374,9 @@ pub(crate) fn mixed_due_draw_world(profiles: &str, reset: bool) -> World {
             post BPost using v on M::Call::b {{ (if pre(self.late) then self.phase = 3 else (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3)){clock_post} }}\n\
             pre C using v on M::Call::c {{ true }}\n\
             post CSame using v on M::Call::c {{ self.late = true }}\n\
-            time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+            time invariant Good when {{ self.phase = 2 }} {{ self.x <= {legal_until} ms }}\n\
             time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
-            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
-            delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
+            {delays}\
             random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
             workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
             workload Quiet on M {{ weight Call::a = 1; weight Call::b = 0; weight Call::c = 1; }}\n\
