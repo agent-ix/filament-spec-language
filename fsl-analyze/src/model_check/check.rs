@@ -5907,7 +5907,7 @@ mod worker_determinism_tests {
     fn protocol_candidate_closure_keeps_b_alone_and_bringing_a_with_disabled_c() {
         let location = |name: &str| {
             Location::Protocol(fsl_eval::simulation::protocol::ProtocolLocation::Control(
-                ThreadPath::root(0).child("Main/Both", name, 0),
+                fsl_eval::simulation::protocol::ThreadPath::root(0).child("Main/Both", name, 0),
             ))
         };
         let (a, b, c) = (location("A"), location("B"), location("C"));
