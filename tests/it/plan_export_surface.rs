@@ -4908,6 +4908,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 /// Native result-domain capability is checked before a search budget can
 /// produce an incomplete or infeasible verdict for a non-enumerable family.
 #[test]
+#[trace("FSpec-FR-806-AC-9")]
 fn unsupported_native_result_domains_refuse_before_plan_search() {
     // This is an authored SemanticIR source fixture, built from the real
     // spine document. Native model-unit aliases currently cannot declare
