@@ -490,6 +490,10 @@ fn open_graph_timing<'s, 'a>(
 
 /// Check a graph's truth independently of the route that supplied its model.
 /// The routes admit digital subjects before reading their evidence.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "graph truth binds the checked subject, certificate, typed evidence, limits, and cancellation"
+)]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 fn state_graph_truth<S>(
     system: &ModelSystem<'_>,
