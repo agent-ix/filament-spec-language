@@ -238,11 +238,11 @@ pub(super) fn qualify_post_effects(
 /// Actual cells preserve saturated source origins; a legacy forgotten Above
 /// value remains an unavailable boundary rather than an equality witness.
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-pub(super) fn qualify_post_effects_in_cell(
+pub(super) fn qualify_post_effects_in_cell<Post: std::borrow::Borrow<GuardedStep>>(
     cell: law_cell::LawCell,
     frame: &Frame,
     ages: &[law_cell::Age],
-    choice: &PhysicalChoice,
+    choice: &PhysicalChoice<Post>,
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
@@ -255,10 +255,12 @@ pub(super) fn qualify_post_effects_in_cell(
         let Some(first) = draw.posts.first() else {
             return Err(unavailable());
         };
+        let first: &GuardedStep = std::borrow::Borrow::borrow(first);
         if !first.task_releases().is_empty() {
             return Ok(Vec::new());
         }
         for post in draw.posts.iter().skip(1) {
+            let post: &GuardedStep = std::borrow::Borrow::borrow(post);
             let mut next = Vec::new();
             for cell in cells {
                 for cell in same_effect_in_cell(cell, frame, ages, first, post, source, budget)? {
@@ -338,10 +340,10 @@ fn same_effect_in_cell(
     "FSpec-FR-725-AC-20",
     "FSpec-FR-406-AC-7"
 )]
-pub(super) fn selection_probabilities(
+pub(super) fn selection_probabilities<Post: std::borrow::Borrow<GuardedStep>>(
     inventory: &[PhysicalChoice],
     remaining: &[Schedule],
-    choices: &[PhysicalChoice],
+    choices: &[PhysicalChoice<Post>],
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,

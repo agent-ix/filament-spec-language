@@ -1055,10 +1055,15 @@ mod tests {
                 &fsl_semantics::check::ProbScheduler::Workload("W".into()),
                 &source,
                 &mut budget,
-            )
-            .unwrap();
-            assert_eq!(!workload.is_empty(), reset && unique,
-                "Every may select native data posts, while PM3 must inspect the whole enabled post set per draw");
+            );
+            if !reset {
+                assert!(matches!(workload, Err(Error::Build(issue)) if matches!(*issue,
+                    crate::ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::DelayWeightedFraction))),
+                    "a selected positive zero-post draw retains the original workload typed unavailable boundary");
+            } else {
+                assert_eq!(!workload.unwrap().is_empty(), unique,
+                    "Every may select native data posts, while PM3 must inspect the whole enabled post set per draw");
+            }
             if reset && !unique {
                 assert!(
                     every.len() > 1,

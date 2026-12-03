@@ -632,14 +632,19 @@ struct PhysicalDraw<Post = GuardedStep> {
     posts: Vec<Post>,
 }
 
-impl PhysicalDraw {
+impl<Post> PhysicalDraw<Post> {
     #[implements("FR-204-AC-45")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork_with<Other>(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_>,
+        mut posts: impl FnMut(&[Post], &mut Budget<'_>) -> Result<Vec<Other>, Error>,
+    ) -> Result<PhysicalDraw<Other>, Error> {
         budget.work(1)?;
-        Ok(Self {
+        Ok(PhysicalDraw {
             probability: budget.rational_copy(timed, &self.probability)?,
             pending: budget.copy_slice(&self.pending)?,
-            posts: Payload::fork_posts(&self.posts, timed, budget)?,
+            posts: posts(&self.posts, budget)?,
         })
     }
 }
@@ -651,9 +656,14 @@ struct PhysicalChoice<Post = GuardedStep> {
     draws: Vec<PhysicalDraw<Post>>,
 }
 
-impl PhysicalChoice {
+impl<Post> PhysicalChoice<Post> {
     #[implements("FR-204-AC-45")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork_with<Other>(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_>,
+        mut posts: impl FnMut(&[Post], &mut Budget<'_>) -> Result<Vec<Other>, Error>,
+    ) -> Result<PhysicalChoice<Other>, Error> {
         budget.work(1)?;
         let schedule = SourceAction::fork_schedule(&self.schedule, budget)?;
         let identity = {
@@ -675,12 +685,20 @@ impl PhysicalChoice {
         };
         let mut draws = budget.vector(self.draws.len())?;
         for draw in &self.draws {
-            draws.push(draw.fork(timed, budget)?);
+            draws.push(draw.fork_with(timed, budget, &mut posts)?);
         }
-        Ok(Self {
+        Ok(PhysicalChoice {
             schedule,
             identity,
             draws,
+        })
+    }
+}
+
+impl PhysicalChoice {
+    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        self.fork_with(timed, budget, |posts, budget| {
+            Payload::fork_posts(posts, timed, budget)
         })
     }
 }

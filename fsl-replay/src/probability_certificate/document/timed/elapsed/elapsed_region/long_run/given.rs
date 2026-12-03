@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{ClockPlace, Schedule};
 use filament_exact::{Integer, Rational};
-use fsl_eval::simulation::model::{TimedState, TimedSystem};
+use fsl_eval::simulation::model::{GuardedStep, TimedState, TimedSystem};
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
@@ -892,13 +892,13 @@ pub(super) fn remaining_choices(
     "FSpec-FR-725-AC-18",
     "FSpec-FR-725-AC-20"
 )]
-fn remaining_from_qualified(
-    mut choices: Vec<PhysicalChoice>,
+fn remaining_from_qualified<Post: std::borrow::Borrow<GuardedStep>>(
+    mut choices: Vec<PhysicalChoice<Post>>,
     original: &[Schedule],
     remaining: &[Schedule],
     workload: bool,
     budget: &mut Budget<'_>,
-) -> Result<(Vec<PhysicalChoice>, Vec<Schedule>), Error> {
+) -> Result<(Vec<PhysicalChoice<Post>>, Vec<Schedule>), Error> {
     validate_remaining(original, remaining)?;
     choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
     let mut disabled = budget.vector(remaining.len())?;
@@ -1324,14 +1324,14 @@ fn ordered_trees_with(
 }
 
 #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
-fn fork_choices(
-    choices: &[PhysicalChoice],
+fn fork_choices<'a>(
+    choices: &[PhysicalChoice<&'a GuardedStep>],
     timed: &TimedSystem<'_, '_>,
     budget: &mut Budget<'_>,
-) -> Result<Vec<PhysicalChoice>, Error> {
+) -> Result<Vec<PhysicalChoice<&'a GuardedStep>>, Error> {
     let mut result = budget.vector(choices.len())?;
     for choice in choices {
-        result.push(choice.fork(timed, budget)?);
+        result.push(choice.fork_with(timed, budget, |posts, budget| budget.copy_slice(posts))?);
     }
     Ok(result)
 }
@@ -1415,26 +1415,30 @@ fn split_post(
 /// Partition before deciding enabledness, so no conditional positive draw
 /// or PM2 identity disappears through an existential post selection.
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-fn symbolic_choices(
+fn symbolic_choices<'a>(
     cell: LawCell,
     frame: &Frame,
     ages: &[law_cell::Age],
     remaining: &[Schedule],
+    templates: &'a [PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
-) -> Result<Vec<(LawCell, Vec<PhysicalChoice>)>, Error> {
-    let mut templates = super::physical_templates(frame, source.timed, budget)?;
-    templates.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
-    let mut empty = fork_choices(&templates, source.timed, budget)?;
-    for choice in &mut empty {
-        for draw in &mut choice.draws {
-            draw.posts.clear();
-        }
+) -> Result<Vec<(LawCell, Vec<PhysicalChoice<&'a GuardedStep>>)>, Error> {
+    let mut empty: Vec<PhysicalChoice<&'a GuardedStep>> = budget.vector(templates.len())?;
+    for template in templates
+        .iter()
+        .filter(|choice| remaining.binary_search(&choice.schedule).is_ok())
+    {
+        empty.push(template.fork_with(source.timed, budget, |_, _| Ok(Vec::new()))?);
     }
     let pre_live = budget.live_places(source.timed, &frame.state)?;
     let mut cases = budget.vector(1)?;
     cases.push((cell, empty));
-    for (choice_at, choice) in templates.iter().enumerate() {
+    for (choice_at, choice) in templates
+        .iter()
+        .filter(|choice| remaining.binary_search(&choice.schedule).is_ok())
+        .enumerate()
+    {
         for (draw_at, draw) in choice.draws.iter().enumerate() {
             if draw.probability.is_zero() {
                 continue;
@@ -1453,7 +1457,7 @@ fn symbolic_choices(
                                 .ok_or_else(unavailable)?
                                 .posts;
                             budget.reserve_vector(posts, 1)?;
-                            posts.push(budget.step_copy(source.timed, post)?);
+                            posts.push(post);
                         }
                         budget.reserve_vector(&mut next, 1)?;
                         next.push((cell, selected));
@@ -1502,7 +1506,16 @@ fn symbolic_node(
     };
     let mut result = Vec::new();
     let pre_live = budget.live_places(source.timed, &frame.state)?;
-    for (cell, choices) in symbolic_choices(cell, frame, before, remaining, source, budget)? {
+    let rebuilt;
+    let templates = if initial {
+        inventory
+    } else {
+        rebuilt = super::physical_templates(frame, source.timed, budget)?;
+        &rebuilt
+    };
+    for (cell, choices) in
+        symbolic_choices(cell, frame, before, remaining, templates, source, budget)?
+    {
         if initial
             && remaining
                 .iter()
