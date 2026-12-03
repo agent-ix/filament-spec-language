@@ -233,6 +233,7 @@ impl Frame {
     }
     /// Retain an independently reached physical Ready without replacing its
     /// clock tuple by a region representative. The corner is only geometry.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
     fn at_point(
         timed: &TimedSystem<'_, '_>,
         actual: &TimedState,
