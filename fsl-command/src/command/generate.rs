@@ -4992,10 +4992,23 @@ mod tests {
                 let claim = package.requirement_rows().claim_context("Unused").unwrap();
                 let subject = package.subject().clone();
                 if self.hybrid_limit.is_some() {
-                    assert!(package.requirement_rows().requires_hybrid_read(row).unwrap(), "the hybrid control must reach the actual hybrid owner");
+                    assert!(
+                        package
+                            .requirement_rows()
+                            .requires_hybrid_read(row)
+                            .unwrap(),
+                        "the hybrid control must reach the actual hybrid owner"
+                    );
                 }
-                let error = package.route_context(row, 0, &subject, self.hybrid_limit.unwrap_or(package.limits().read.work))
-                    .err().expect("the real retained allowance must stop projection");
+                let error = package
+                    .route_context(
+                        row,
+                        0,
+                        &subject,
+                        self.hybrid_limit.unwrap_or(package.limits().read.work),
+                    )
+                    .err()
+                    .expect("the real retained allowance must stop projection");
                 if let Some(denied) = package.native_join_budget().first_unpaid() {
                     let budget = package.native_join_budget();
                     self.expected = Some(match denied.kind {
@@ -5105,7 +5118,9 @@ mod tests {
         // A plain record temporal clause correctly performs no hybrid read.
         let hybrid_directory = tempfile::tempdir().unwrap();
         let hybrid_header = UNIT.replace("record Sample", "profile v = \"filament.value.complete/v1\";\nprofile p = \"filament.temporal.infinite-trace/v1\";\nrecord Sample");
-        let hybrid_unit = format!("{hybrid_header}\n{}", r#"
+        let hybrid_unit = format!(
+            "{hybrid_header}\n{}",
+            r#"
 dimension Time;
 unit s : Time = rational(1, 1);
 hybrid Braking using p {
@@ -5115,7 +5130,8 @@ hybrid Braking using p {
   mode Stopped invariant { v = 0 }
     flow { v' = 0; a' = 0; t' = 1; }
 }
-"#);
+"#
+        );
         let hybrid_request = package_request_unit(hybrid_directory.path(), &hybrid_unit);
         let mut executor = LedgerProjection {
             project: true,

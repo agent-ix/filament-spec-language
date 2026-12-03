@@ -19,8 +19,8 @@
 //! - a capture's declared type is carried only by the node of a read of the
 //!   capture, so a capture no term reads has no type in the package.
 
-use std::collections::BTreeMap;
 use ix_trace_rs::implements;
+use std::collections::BTreeMap;
 
 use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
 
