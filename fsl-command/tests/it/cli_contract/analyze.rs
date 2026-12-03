@@ -480,9 +480,13 @@ mod persisted_analyze {
     }
 
     fn engine(calls: &Arc<AtomicUsize>) -> Engine {
+        engine_with_origin(calls, fsl_route::ProviderOrigin::Linked)
+    }
+
+    fn engine_with_origin(calls: &Arc<AtomicUsize>, origin: fsl_route::ProviderOrigin) -> Engine {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
-            fsl_route::ProviderOrigin::Linked,
+            origin,
             [
                 (Some("value-validity"), Some("bounded")),
                 (Some("value-validity"), Some("unbounded")),
@@ -1108,6 +1112,54 @@ mod persisted_analyze {
                 1,
                 "index refusals never execute provider work"
             );
+        }
+    }
+    #[test]
+    #[trace("FR-620-AC-18", "FR-620-AC-19")]
+    fn admitted_analyze_process_origin_is_preserved_beside_builtin_items() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            input["request"]["items"] = json!([
+                {"claim":"Yes","kind":"value-validity","backend":BACKEND},
+                {"claim":"WithinCapacity"}]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let result = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine_with_origin(
+                    &calls,
+                    fsl_route::ProviderOrigin::Process,
+                )],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    assert_eq!(
+                        execution
+                            .selection()
+                            .providers()
+                            .map(|provider| provider.origin())
+                            .collect::<Vec<_>>(),
+                        [
+                            fsl_route::ProviderOrigin::Process,
+                            fsl_route::ProviderOrigin::Linked
+                        ]
+                    );
+                    execution
+                        .execute()
+                        .expect("original mixed provider settlement")
+                },
+            )
+            .expect("source/package admission");
+            assert_eq!(results(&result.value.as_value()), ["proved", "proved"]);
+            assert_eq!(
+                result.value.as_value()["items"][0]["record"]["certification"],
+                "trusted"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
     }
 }
