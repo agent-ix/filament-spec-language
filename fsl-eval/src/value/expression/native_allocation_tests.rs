@@ -282,10 +282,21 @@ fn assert_route(
         cancelled.evaluation.location,
         ordinary_cancelled.evaluation.location
     );
-    assert_eq!(
-        not_reached.calls, 0,
-        "the native allocator is not reached after an earlier cancellation"
-    );
+    if require_prefix {
+        assert_eq!(
+            not_reached.calls, 0,
+            "the native allocator is not reached after an earlier cancellation"
+        );
+    } else {
+        // PlaceReference is a non-reading constructor. Without an earlier
+        // semantic charge, cancellation is first polled by the comparison;
+        // the original native text constructions precede that poll.
+        assert_eq!(not_reached.calls, expected_calls);
+        assert_eq!(
+            not_reached.requests, permitted.requests,
+            "direct construction retains the original allocation order before the first poll"
+        );
+    }
     assert!(cancelled_meter.admitted_charges().is_empty());
     assert_eq!(
         cancelled_meter.admitted_charges(),
@@ -300,12 +311,21 @@ fn ordinary_source_clock_failure_preserves_detecting_point_and_usage() {
     let checked = crate::test_native_clock::checked();
     let package = CheckedPackage::link(checked.graph);
     let snapshots = crate::test_native_clock::snapshots();
+    assert_source_clock_route(&package, &checked.packages, &snapshots, false);
+}
+
+fn assert_source_clock_route(
+    package: &CheckedPackage,
+    packages: &PackageInput,
+    snapshots: &DocumentProvision,
+    require_prefix: bool,
+) {
     let observations = observations(
         "Stored",
-        &package,
+        package,
         package.graph().scope().types(),
-        &checked.packages,
-        &snapshots,
+        packages,
+        snapshots,
     );
     let name = QualifiedName::unqualified("Stored").expect("declared clause name");
     let mut pending = vec![package
@@ -333,7 +353,7 @@ fn ordinary_source_clock_failure_preserves_detecting_point_and_usage() {
         |meter| package.evaluate_clause(&name, &observations, meter),
         |meter, allocation| {
             super::evaluate_source_clause_with_observation_using_allocation(
-                &package,
+                package,
                 &name,
                 &observations,
                 meter,
@@ -343,7 +363,7 @@ fn ordinary_source_clock_failure_preserves_detecting_point_and_usage() {
         },
         expected_point,
         2,
-        false,
+        require_prefix,
     );
 }
 
@@ -353,16 +373,25 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
     let checked = crate::test_native_clock::checked();
     let package = CheckedPackage::link(checked.graph);
     let snapshots = crate::test_native_clock::snapshots();
+    assert_strict_clock_route(&package, &checked.packages, &snapshots, false);
+}
+
+fn assert_strict_clock_route(
+    package: &CheckedPackage,
+    packages: &PackageInput,
+    snapshots: &DocumentProvision,
+    require_prefix: bool,
+) {
     let read = fsl_package::read_evaluation_package(
-        &package,
+        package,
         fsl_semantics::library::LibraryName::new(package.graph().package_name())
             .expect("actual library name"),
-        &checked.packages,
+        packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
     .unwrap_or_else(|refusal| {
-        let omissions = fsl_package::emit_checked(&package, EmitLimits::fixture())
+        let omissions = fsl_package::emit_checked(package, EmitLimits::fixture())
             .map(|emission| format!("{:?}", emission.omitted()));
         panic!("strict admission of this source's real emission: {refusal:?}; omissions: {omissions:?}");
     });
@@ -389,13 +418,10 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the strict package's actual native supply")
-        .with_call_model(&checked.packages, ModelNormalizationLimits::default());
-    let prepared = PackageModelInput::of_timed_trace(
-        &bare,
-        &checked.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the original package model prepares its checked data attributes");
+        .with_call_model(packages, ModelNormalizationLimits::default());
+    let prepared =
+        PackageModelInput::of_timed_trace(&bare, packages, ModelNormalizationLimits::default())
+            .expect("the original package model prepares its checked data attributes");
     let input = prepared.input();
     let declaration = prepared
         .state_clauses()
@@ -471,8 +497,8 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
             .with_clock_declaration_table(&clock_declarations),
         input.types,
         &facts,
-        &checked.packages,
-        &snapshots,
+        packages,
+        snapshots,
     );
     assert_route(
         |meter| bare.evaluate_clause(&name, &observations, meter),
@@ -489,8 +515,19 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         },
         expected_point,
         2,
-        false,
+        require_prefix,
     );
+}
+
+/// Zero native allocations require a real semantic poll before either Clock constructor.
+#[trace("FR-1040-AC-13", "FR-262-AC-14")]
+#[test]
+fn ordinary_precharged_clock_failure_preserves_source_and_strict_cancellation_order() {
+    let checked = crate::test_native_clock::checked_precharged();
+    let package = CheckedPackage::link(checked.graph);
+    let snapshots = crate::test_native_clock::snapshots();
+    assert_source_clock_route(&package, &checked.packages, &snapshots, true);
+    assert_strict_clock_route(&package, &checked.packages, &snapshots, true);
 }
 
 #[trace("FR-262-AC-14")]

@@ -8,14 +8,28 @@ pub use ring_queue::{key, node, CLOCKS};
 
 /// Build actual checked Clock places over the shared imported model fixture.
 pub fn checked() -> ring_queue::Checked {
-    ring_queue::check_clock_refinement(
+    checked_clock_declarations(
+        "invariant Stored using m on C::Call at current { ref(self.x) = ref(self.x) }",
+    )
+}
+
+/// The original Clock body after a genuine function-call precharge.
+pub fn checked_precharged() -> ring_queue::Checked {
+    checked_clock_declarations(
+        "function ready(): Boolean pure { true }
+         invariant Stored using m on C::Call at current { ready() and ref(self.x) = ref(self.x) }",
+    )
+}
+
+fn checked_clock_declarations(declarations: &str) -> ring_queue::Checked {
+    let text = format!(
         "dimension Time;
          unit s : Time = rational(1, 1);
          unit ms : Time = rational(1, 1000) * s;
          time C dense unit ms;
-         invariant Stored using m on C::Call at current { ref(self.x) = ref(self.x) }",
-    )
-    .unwrap_or_else(|refusals| {
+         {declarations}"
+    );
+    ring_queue::check_clock_refinement(&text).unwrap_or_else(|refusals| {
         panic!(
             "the authenticated Clock fixture checks: {:?}",
             refusals
