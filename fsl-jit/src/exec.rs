@@ -215,6 +215,7 @@ impl Machine {
     /// A module with the kernel shim declared, built for the host. The
     /// generated code is position-dependent only through the shim's address,
     /// and Cranelift reads no ambient clock, so equal inputs give equal code.
+    #[implements("FR-1056-AC-2")]
     pub(crate) fn new() -> Result<(Self, Shim), MachineError> {
         let mut flags = settings::builder();
         flags

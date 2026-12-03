@@ -190,6 +190,8 @@ pub(crate) enum OpKind {
     FrameArgument {
         boolean: bool,
         integer: bool,
+        target_boolean: bool,
+        target_integer: bool,
     },
     FrameEnter,
     FrameAddress,
@@ -1126,6 +1128,32 @@ impl Emitter<'_, '_, '_> {
         Failure::Unsupported(untranslated(node))
     }
 
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn frame_argument_kind(
+        &self,
+        call: CheckedNode<'_>,
+        position: usize,
+        source_ty: Ty,
+    ) -> Result<OpKind, Failure> {
+        let NodeKind::Call { function, .. } = call.kind() else {
+            return Err(self.unsupported(call));
+        };
+        let Some((_, parameter_type)) = self
+            .graph
+            .function_state(*function)
+            .and_then(|function| function.parameters.get(position))
+        else {
+            return Err(fault("jit-call-parameter-present"));
+        };
+        let target_ty = type_of(parameter_type).unwrap_or(Ty::Opaque);
+        Ok(OpKind::FrameArgument {
+            boolean: source_ty == Ty::Boolean,
+            integer: matches!(source_ty, Ty::Int(..)),
+            target_boolean: target_ty == Ty::Boolean,
+            target_integer: matches!(target_ty, Ty::Int(..)),
+        })
+    }
+
     fn unsupported_operation(&self, node: CheckedNode<'_>) -> Failure {
         let Some(key) = self.graph.node_key(node) else {
             return fault("jit-unsupported-operation-has-node-key");
@@ -1315,13 +1343,10 @@ impl Emitter<'_, '_, '_> {
         let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
         let arguments_builder = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
-        for (value, ty) in &call_values {
+        for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 call_node,
-                OpKind::FrameArgument {
-                    boolean: *ty == Ty::Boolean,
-                    integer: matches!(ty, Ty::Int(..)),
-                },
+                self.frame_argument_kind(call_node, position, *ty)?,
                 (arguments_builder, Ty::Opaque),
                 (*value, *ty),
             );
@@ -1332,6 +1357,8 @@ impl Emitter<'_, '_, '_> {
                 OpKind::FrameArgument {
                     boolean: *ty == Ty::Boolean,
                     integer: matches!(ty, Ty::Int(..)),
+                    target_boolean: *ty == Ty::Boolean,
+                    target_integer: matches!(ty, Ty::Int(..)),
                 },
                 (arguments_builder, Ty::Opaque),
                 (*value, *ty),
@@ -2578,13 +2605,10 @@ impl Emitter<'_, '_, '_> {
         let _ = self.shim_call(left_call, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
         let frame = self.shim_call(left_call, OpKind::FrameStart, zero, zero);
-        for (value, ty) in &values {
+        for (position, (value, ty)) in values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 left_call,
-                OpKind::FrameArgument {
-                    boolean: *ty == Ty::Boolean,
-                    integer: matches!(ty, Ty::Int(..)),
-                },
+                self.frame_argument_kind(left_call, position, *ty)?,
                 (frame, Ty::Opaque),
                 (*value, *ty),
             );
@@ -2772,13 +2796,10 @@ impl Emitter<'_, '_, '_> {
             let _ = emitter.shim_call(right_call, OpKind::ChargeCall, zero, zero);
             let continuation = emitter.shim_call(root, OpKind::ContinuationStart, zero, zero);
             let frame = emitter.shim_call(right_call, OpKind::FrameStart, zero, zero);
-            for (value, ty) in &values {
+            for (position, (value, ty)) in values.iter().enumerate() {
                 let _ = emitter.shim_call_typed(
                     right_call,
-                    OpKind::FrameArgument {
-                        boolean: *ty == Ty::Boolean,
-                        integer: matches!(ty, Ty::Int(..)),
-                    },
+                    emitter.frame_argument_kind(right_call, position, *ty)?,
                     (frame, Ty::Opaque),
                     (*value, *ty),
                 );
@@ -2788,6 +2809,8 @@ impl Emitter<'_, '_, '_> {
                 OpKind::FrameArgument {
                     boolean: left_result_ty == Ty::Boolean,
                     integer: matches!(left_result_ty, Ty::Int(..)),
+                    target_boolean: left_result_ty == Ty::Boolean,
+                    target_integer: matches!(left_result_ty, Ty::Int(..)),
                 },
                 (frame, Ty::Opaque),
                 (left_result, left_result_ty),
@@ -3050,13 +3073,10 @@ impl Emitter<'_, '_, '_> {
         let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
         let record = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
-        for (value, ty) in &call_values {
+        for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
                 call_node,
-                OpKind::FrameArgument {
-                    boolean: *ty == Ty::Boolean,
-                    integer: matches!(ty, Ty::Int(..)),
-                },
+                self.frame_argument_kind(call_node, position, *ty)?,
                 (record, Ty::Opaque),
                 (*value, *ty),
             );
@@ -3066,6 +3086,8 @@ impl Emitter<'_, '_, '_> {
             OpKind::FrameArgument {
                 boolean: false,
                 integer: matches!(pending_ty, Ty::Int(..)),
+                target_boolean: false,
+                target_integer: matches!(pending_ty, Ty::Int(..)),
             },
             (record, Ty::Opaque),
             (pending, pending_ty),
@@ -3128,6 +3150,7 @@ impl Emitter<'_, '_, '_> {
         } else {
             self.builder.ins().ireduce(pointer, continuation)
         };
+        let result = self.builder.ins().iconst(types::I64, 0);
         self.builder.ins().return_call(
             function_ref,
             &[
@@ -3138,7 +3161,7 @@ impl Emitter<'_, '_, '_> {
             ],
         );
         self.terminated = true;
-        Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
+        Ok((result, Ty::Opaque))
     }
 
     fn arithmetic_continuation(
@@ -4634,13 +4657,10 @@ impl Emitter<'_, '_, '_> {
                 let charged = self.shim_call(node, OpKind::ChargeCall, zero, zero);
                 let _ = charged;
                 let arguments_builder = self.shim_call(node, OpKind::FrameStart, zero, zero);
-                for (value, ty) in &values {
+                for (position, (value, ty)) in values.iter().enumerate() {
                     let _ = self.shim_call_typed(
                         node,
-                        OpKind::FrameArgument {
-                            boolean: *ty == Ty::Boolean,
-                            integer: matches!(ty, Ty::Int(..)),
-                        },
+                        self.frame_argument_kind(node, position, *ty)?,
                         (arguments_builder, Ty::Opaque),
                         (*value, *ty),
                     );

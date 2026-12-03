@@ -235,7 +235,7 @@ impl<'a> KernelState<'a> {
 }
 
 /// Run `op` on the operands `a` and `b` over `state`.
-#[implements("FR-560-AC-2", "FR-1056-AC-3")]
+#[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
 pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
     let KernelState {
         meter,
@@ -288,6 +288,8 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         OpKind::FrameArgument {
             boolean,
             integer: is_integer,
+            target_boolean,
+            target_integer,
         } => {
             let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
             let argument = if *boolean {
@@ -297,6 +299,22 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             } else {
                 value(values, b)?
             };
+            let slot = if *target_boolean {
+                match &argument {
+                    Value::Boolean(value) => i64::from(*value),
+                    _ => return Err(Halt::Fault("jit-call-boolean-argument-kind")),
+                }
+            } else if *target_integer {
+                match &argument {
+                    Value::Integer(value) => crate::translate::integer_to_i64(value)
+                        .ok_or(Halt::Fault("jit-call-integer-argument-fits"))?,
+                    _ => return Err(Halt::Fault("jit-call-integer-argument-kind")),
+                }
+            } else if matches!(op.operands[1], Repr::Handle) {
+                b
+            } else {
+                store_value(values, argument.clone())?
+            };
             call_arguments
                 .get_mut(index)
                 .ok_or(Halt::Fault("jit-call-frame-index"))?
@@ -304,7 +322,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             call_slots
                 .get_mut(index)
                 .ok_or(Halt::Fault("jit-call-frame-index"))?
-                .push(b);
+                .push(slot);
             Ok(0)
         }
         OpKind::FrameEnter => {

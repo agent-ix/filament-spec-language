@@ -120,8 +120,11 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                  function input_values using v(n: Int[0, 4]): Sequence<Total> pure {\
                  sequence[n]\
                  }\
-                 function selected using v(n: Int[0, 16]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else if selected(n - 1) = 0 then 1 else 2\
+                 function recurse_yes using v(n: Int[0, 16]): Boolean pure decreases(n) {\
+                 if n = 0 then true else recurse_test(n - 1)\
+                 }\
+                 function recurse_test using v(n: Int[0, 16]): Boolean pure decreases(n) {\
+                 if n = 0 then false else if recurse_yes(n - 1) then true else false\
                  }\
                  function collected using v(n: Int[0, 4]): Integer pure decreases(n) {\
                  if n = 0 then 0 else let values: Sequence<Integer>[1, 1] = sequence[collected(n - 1)] in size(values)\
@@ -141,7 +144,8 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                     "twice",
                     "negated",
                     "input_values",
-                    "selected",
+                    "recurse_yes",
+                    "recurse_test",
                     "collected",
                     "queried",
                     "folded",
@@ -160,6 +164,13 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
             let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
             assert_eq!(actual.result, expected.result);
             assert_eq!(actual.charges, expected.charges);
+            for depth in [1, 4, 8] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "recurse_test", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "recurse_test", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
             for depth in [1, 4, 8] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "twice", &arguments, UNLIMITED);
