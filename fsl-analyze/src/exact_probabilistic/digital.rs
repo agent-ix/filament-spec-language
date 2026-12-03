@@ -8543,6 +8543,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// a latent row or preselecting a PM2 order in its visible path.
     #[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
     #[implements("FR-196-AC-13", "FR-202-AC-25")]
+    #[implements("FR-204-AC-45")]
     fn race_edges(
         &mut self,
         at: usize,
@@ -8866,6 +8867,13 @@ impl<'c> Builder<'_, '_, 'c> {
         )
     }
 
+    #[implements(
+        "FR-196-AC-13",
+        "FR-202-AC-8",
+        "FR-202-AC-25",
+        "FR-204-AC-20",
+        "FR-204-AC-45"
+    )]
     fn retain_merged_histories(
         &mut self,
         at: usize,
@@ -9357,6 +9365,7 @@ impl<'c> Builder<'_, '_, 'c> {
         ))
     }
 
+    #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-21", "FR-204-AC-45")]
     fn marginal_undefined(
         &self,
         at: usize,
