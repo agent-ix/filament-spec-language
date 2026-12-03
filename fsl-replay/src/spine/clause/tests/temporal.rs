@@ -5244,13 +5244,14 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
-    mixed_unit_clock_over(library, checked_with_selections, "Sample")
+    mixed_unit_clock_over(library, checked_with_selections, "Sample", "plant-ms")
 }
 
 fn mixed_unit_clock_over(
     library: &str,
     checked_with_selections: bool,
     over_type: &str,
+    clock: &str,
 ) -> MixedUnitClock {
     use crate::spine::{
         check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
@@ -5280,7 +5281,7 @@ fn mixed_unit_clock_over(
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
-         temporal Window using t over (e: {over_type}) clock \"plant-ms\" on origin \
+         temporal Window using t over (e: {over_type}) clock {clock:?} on origin \
          {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n"
     );
     let identity = fsl_foundation::SourceIdentity::new("test", "window");
@@ -5726,7 +5727,7 @@ fn closure_path_reemits_in(library: &str) {
         packages,
         selections,
         ..
-    } = mixed_unit_clock_over(library, true, "Counters::Counter");
+    } = mixed_unit_clock_over(library, true, "Counters::Counter", "model-steps");
     let package = checked.package();
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
