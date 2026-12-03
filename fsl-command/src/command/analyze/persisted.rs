@@ -9,7 +9,7 @@ use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_replay::planner::{read_analyze_record, EntryOrigin, ResultEntryRefusal};
 use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
 use fsl_route::ProviderOrigin;
-use quire_canonical::{Limits, Writer};
+use quire_canonical::{Encode, Limits, Writer};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Value};
 
@@ -255,7 +255,7 @@ impl<'a> AnalyzeReadContext<'a> {
         writer.name("meaning")?;
         writer.serialize(&stored.meaning)?;
         writer.name("outcome")?;
-        writer.canonical_value(&native)?;
+        native.encode_into(&mut writer)?;
         writer.end_object()?;
         writer.finish()?;
         self.check_cancel()?;
@@ -331,6 +331,14 @@ impl<'a> AnalyzeReadContext<'a> {
         if document.aggregate() != Some(&serde_json::to_value(expected_aggregate)?) {
             return Err(AnalyzeReadError::Context("/aggregate"));
         }
+        let cancelled = records.iter().any(|record| matches!(record.value(), TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { .. })));
+        let expected_stage = if cancelled { None } else if records.iter().any(|record| matches!(record.value(), TerminalValue::Refuted)) {
+            Some(fsl_replay::OutcomeStage::S8)
+        } else if records.is_empty() { Some(fsl_replay::OutcomeStage::S4) }
+        else if records.iter().any(|record| matches!(self.selection.route(record.request_index()), Some(fsl_analyze::analyze::ItemRoute::InProcess))) {
+            Some(fsl_replay::OutcomeStage::S6c)
+        } else { Some(fsl_replay::OutcomeStage::S6b) };
+        if document.last_stage() != expected_stage { return Err(AnalyzeReadError::Context("/last_stage")); }
         let category = Category::ALL.into_iter().find(|category| category.as_str() == document.category())
             .ok_or(AnalyzeReadError::Context("/category"))?;
         let exit = Category::most_severe(records.iter().map(|record| record.value().category().exit_code())).unwrap_or(0);
@@ -339,6 +347,11 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     fn replay_assignment(&self, item: &ReadItem, expected: &Value, graph: &fsl_semantics::check::wire_id::WireGraph, remaining: &mut u64) -> Result<(), AnalyzeReadError> {
+        let replay = item.replay.as_ref().and_then(Value::as_object).ok_or(AnalyzeReadError::Context("/items/replay"))?;
+        let target = replay.get("target").and_then(Value::as_object).ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
+        if replay.len() != 2 || target.len() != 1 || target.get("function").and_then(Value::as_str) != item.claim_name.as_deref() {
+            return Err(AnalyzeReadError::Context("/items/replay/target"));
+        }
         let request = fsl_replay::planner::read_premise_item(expected)?;
         let name = item.claim_name.as_deref().ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
         let target = match &self.inputs.package {
@@ -354,15 +367,16 @@ impl<'a> AnalyzeReadContext<'a> {
         let mut values = Vec::new();
         for (assignment, parameter) in assignments.into_iter().zip(target.parameters()) {
             if assignment.parameter != parameter.node() { return Err(AnalyzeReadError::Context("/items/counterexample/parameter")); }
-            values.push(match assignment.value {
-                fsl_replay::WitnessValue::Boolean(value) => filament_exact::Value::Boolean(value),
-                fsl_replay::WitnessValue::Integer(value) => filament_exact::Value::Integer(value.into()),
-                fsl_replay::WitnessValue::ExactInteger(value) => filament_exact::Value::Integer(value),
+            values.push(match &assignment.value {
+                fsl_replay::WitnessValue::Boolean(value) => filament_exact::Value::Boolean(*value),
+                fsl_replay::WitnessValue::Integer(value) => filament_exact::Value::Integer((*value).into()),
+                fsl_replay::WitnessValue::ExactInteger(value) => filament_exact::Value::Integer(value.clone()),
                 _ => return Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
             });
         }
         let (verdict, cases) = target.evaluate_with_case_budget(&values, self.cancel, *remaining).map_err(AnalyzeReadError::Evaluation)?;
         *remaining = remaining.checked_sub(cases).ok_or(AnalyzeReadError::ReplayLimit)?;
+        if matches!(verdict, fsl_replay::value_check::Verdict::CaseLimit) { return Err(AnalyzeReadError::ReplayLimit); }
         let fsl_replay::value_check::Verdict::Violated(violation) = verdict else { return Err(AnalyzeReadError::Context("/items/counterexample/replay")); };
         let (reproduced, cases, exhausted) = target.replay_with_case_budget(&values, &violation, self.cancel, *remaining).map_err(AnalyzeReadError::Evaluation)?;
         *remaining = remaining.checked_sub(cases).ok_or(AnalyzeReadError::ReplayLimit)?;

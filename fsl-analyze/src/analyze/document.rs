@@ -4707,7 +4707,7 @@ fn settle_run_for_operation<'a>(
     evidence: &'a [TemporalSmtOutcomeEvidence],
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    with_settlement(run, negotiate, cancel, evidence, operation, |_, _, _, execute| execute())?
+    with_settlement(run, negotiate, cancel, evidence, operation, |_, _, _, _, execute| execute())?
 }
 
 /// Visit an admitted and negotiated source analyze operation before any engine runs.
@@ -4727,8 +4727,8 @@ pub fn with_admitted_analyze<'a, R>(
 ) -> Result<R, AnalyzeDocumentError> {
     with_settlement(
         run, negotiate, cancel, &[], fsl_replay::Operation::Analyze,
-        |selected, requests, claim_names, execute| {
-            visit(AdmittedAnalyze::new(registry, selected, requests, claim_names, execute))
+        |selected, requests, claim_names, routes, execute| {
+            visit(AdmittedAnalyze::new(registry, selected, requests, claim_names, routes, execute))
         },
     )
 }
@@ -4740,7 +4740,7 @@ fn with_settlement<'a, R>(
     evidence: &'a [TemporalSmtOutcomeEvidence],
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
-        Vec<BackendId>, Vec<Value>, Vec<String>,
+        Vec<BackendId>, Vec<Value>, Vec<String>, BTreeMap<RequestIndex, super::ItemRoute>,
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
@@ -4866,6 +4866,7 @@ fn with_settlement<'a, R>(
     }).collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
     let claim_names = echoes.values().map(|echo| echo.claim_name.clone()).collect();
+    let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
     let components = components
@@ -5210,7 +5211,7 @@ fn with_settlement<'a, R>(
         operation,
     )
     });
-    visit(selected, requests, claim_names, execute)
+    visit(selected, requests, claim_names, admitted_routes, execute)
         },
     ).map_err(analysis_failure)
 }

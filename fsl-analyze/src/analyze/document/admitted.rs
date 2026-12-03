@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The scoped, one-shot admitted analyze execution boundary (FR-620).
 
-use fsl_foundation::BackendId;
+use std::collections::BTreeMap;
+
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::{BackendDescriptor, Registry};
 use serde_json::Value;
 
@@ -13,6 +15,7 @@ pub struct AnalyzeSelection<'a> {
     selected: Vec<BackendId>,
     requests: Vec<Value>,
     claim_names: Vec<String>,
+    routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
 }
 
 impl AnalyzeSelection<'_> {
@@ -31,6 +34,11 @@ impl AnalyzeSelection<'_> {
     /// The owner's effective FR-331 request items in request-index order.
     pub fn requests(&self) -> &[Value] {
         &self.requests
+    }
+
+    /// The actual negotiated route of one requested item.
+    pub fn route(&self, index: RequestIndex) -> Option<super::super::ItemRoute> {
+        self.routes.get(&index).copied()
     }
 
     /// The resolved names paired with the effective request items.
@@ -54,9 +62,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         selected: Vec<BackendId>,
         requests: Vec<Value>,
         claim_names: Vec<String>,
+        routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
         execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
     ) -> Self {
-        Self { selection: AnalyzeSelection { registry, selected, requests, claim_names }, execute }
+        Self { selection: AnalyzeSelection { registry, selected, requests, claim_names, routes }, execute }
     }
 
     /// Borrow admission facts before deciding whether to execute.
@@ -76,7 +85,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Retain a settlement that an existing non-analyze command already completed.
     /// No engine is invoked by the returned continuation.
     pub fn completed(registry: &'a Registry, result: SettledRun) -> Self {
-        Self::new(registry, Vec::new(), Vec::new(), Vec::new(), Box::new(move || Ok(result)))
+        Self::new(registry, Vec::new(), Vec::new(), Vec::new(), BTreeMap::new(), Box::new(move || Ok(result)))
     }
 
     /// Separate the retained admission facts from the original one-shot work.

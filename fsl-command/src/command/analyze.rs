@@ -561,37 +561,7 @@ fn run_package_with<R>(
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
                 let mut settled = result.map_err(|failure| {
-match failure {
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
-        PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
-        PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::InvalidPackage,
-            cause: refusal.operation_effect_cause().map(str::to_owned),
-            pointer: None,
-            message: refusal.to_string(),
-        },
-        PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
-            member: "package",
-            detail: pending.detail(),
-            locus: pending.locus(),
-        },
-        PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
-            admission_cause(refusal)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
-            reference_output_cause(error)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
-        PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
-            RunCause::AnalyzeFault
-        }
-        PackageRunError::Composition { node, refusal } => {
-            package_composition_cause(&node, &refusal)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::Identity(error)) => {
-            super::identity_cause(error)
-        }
-    }
+package_run_cause(failure, package.package().name())
                 })?;
                 settled.bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
                     .map_err(document_cause)?;
@@ -612,8 +582,13 @@ match failure {
             with_admitted_package_analyze(run, negotiate, cancel, invoke)
         }
     }).map_err(|failure| {
-match failure {
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
+package_run_cause(failure, package.package().name())
+    })
+}
+
+fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+    match failure {
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
@@ -643,7 +618,6 @@ match failure {
             super::identity_cause(error)
         }
     }
-    })
 }
 
 /// Retain the original admission, limit or invariant class of an input that
