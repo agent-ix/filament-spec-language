@@ -1347,7 +1347,7 @@ fn a_monitor_request_supplies_the_integer_division_law() {
 
 /// A position window has the same definite value on a progressed trace.
 #[test]
-#[trace("FR-194-AC-2", "FR-641-AC-9")]
+#[trace("FR-194-AC-2")]
 fn a_window_aggregate_over_a_progressed_sample_trace_matches_the_finite_verdict() {
     let directory = tempfile::tempdir().unwrap();
     let unit = trace_unit()
@@ -1381,7 +1381,7 @@ fn a_window_aggregate_over_a_progressed_sample_trace_matches_the_finite_verdict(
 }
 
 #[test]
-#[trace("FR-194-AC-2", "FR-194-AC-14", "FR-641-AC-9")]
+#[trace("FR-194-AC-2", "FR-194-AC-14")]
 fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
     let directory = tempfile::tempdir().unwrap();
     for (atom, expected) in [
@@ -1426,7 +1426,7 @@ fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
 }
 
 #[test]
-#[trace("FR-194-AC-3", "FR-194-AC-9", "FR-641-AC-9")]
+#[trace("FR-194-AC-3", "FR-194-AC-9")]
 fn progressed_windows_keep_the_default_min_count_undefined_at_the_origin() {
     let directory = tempfile::tempdir().unwrap();
     let unit = trace_unit() + "temporal Missing using e over (r: Reading) clock \"events\" on origin { always[0,2] (sum of r.level over past[1,2] >= 0) }\n";
