@@ -445,6 +445,10 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         pending.extend(children);
     }
     let expected_point = Some(expected_point.expect("the actual reader body reaches ref(self.x)"));
+    let selected_model = bare
+        .selection_of_object(&declaration.context)
+        .expect("the actual declared context has one package owner")
+        .expect("the original context belongs to a selected model");
     let clock_declarations = bare
         .clock_declaration_table()
         .expect("the strict package authenticates its actual Clock declarations");
@@ -458,8 +462,7 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
     };
     let observations = observations_from(
         "Stored",
-        input
-            .model_inputs()
+        ModelSelections::new(std::slice::from_ref(&selected_model), &[])
             .with_clock_declaration_table(&clock_declarations),
         input.types,
         &facts,
