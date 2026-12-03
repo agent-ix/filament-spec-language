@@ -1482,6 +1482,10 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// Read an aggregate consuming component through the existing expression evaluator.
+    /// An absent optional filter is `None`.
+    ///
+    /// # Errors
+    /// The original expression call, exact-use or native allowance refusal.
     #[allow(clippy::too_many_arguments)]
     fn evaluate_aggregate_component(
         &self,

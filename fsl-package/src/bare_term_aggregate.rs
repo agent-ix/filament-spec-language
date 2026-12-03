@@ -147,6 +147,7 @@ pub(super) fn read<W: FormWork>(
 
 impl BarePackage<'_> {
     /// Project an aggregate's exact threshold, value, filter or predicate.
+    /// An absent optional filter remains `None`.
     ///
     /// # Errors
     /// A slot not owned by the selected aggregate or the existing expression refusal.
@@ -163,6 +164,7 @@ impl BarePackage<'_> {
     }
 
     /// Project an aggregate component at its exact consuming use and original ledger.
+    /// An absent optional filter remains `None`.
     ///
     /// # Errors
     /// The original expression projection, consuming-use attribution or native denial.

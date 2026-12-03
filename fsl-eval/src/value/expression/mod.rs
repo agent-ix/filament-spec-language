@@ -1941,6 +1941,10 @@ pub fn expression_locus(
 /// bounds at its own admission before it calls.
 pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// Evaluate one exact aggregate consuming component in the original frame.
+    /// An absent optional filter is `None`.
+    ///
+    /// # Errors
+    /// The original expression call, exact-use or native allowance refusal.
     #[allow(clippy::too_many_arguments)]
     fn evaluate_aggregate_component(
         &self,

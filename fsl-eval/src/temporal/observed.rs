@@ -2818,10 +2818,8 @@ fn package_observed_valuation_with_context(
     }
 }
 
-/// [`evaluate_positions`] for a clause a checked package carries: the clause's
-/// formula evaluated over `positions` of `trace`, its atoms and guard read
-/// through the package's own evaluator `evaluator` (FR-330). A clause with
-/// captures is not read.
+/// Evaluate a finite record trace with its admitted aggregate facts. A supplied
+/// consuming owner is used unchanged; no native allowance is manufactured.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-531-AC-76")]
 pub fn evaluate_package_positions_with_aggregates(

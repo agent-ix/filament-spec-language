@@ -1567,7 +1567,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// [`BareClauseRefusal::Selection`] for a clause the package does not
     /// select; [`BareClauseRefusal::Pending`] for a fact the form does not
-    /// read yet: a non-operation fairness target, an unconvertible interval or an aggregate atom.
+    /// read yet: a non-operation fairness target, an unconvertible interval or a duration-window aggregate.
     #[implements("FR-531-AC-72")]
     pub fn temporal_clause_form(
         &self,
