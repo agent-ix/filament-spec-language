@@ -213,11 +213,10 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     }
     let timed_subject = !simulation.input.time_sources.is_empty();
     let occurrences = OccurrenceTable::Source(package);
-    let timed = subject
-        .timed
-        .as_ref()
-        .map(|reading| open_graph_timing(&system, reading))
-        .transpose()?;
+    let timed = match subject.timed.as_ref() {
+        Some(reading) => Some(open_graph_timing(&system, reading)?),
+        None => None,
+    };
     if let (Some(claim), Some(reading), Some(timed)) =
         (claim, subject.timed.as_ref(), timed.as_ref())
     {
@@ -431,11 +430,10 @@ pub fn replay_model_graph_from_package(
         subject.timed.as_ref(),
         envelope.zone_certificate().is_some(),
     )?;
-    let timed = subject
-        .timed
-        .as_ref()
-        .map(|reading| open_graph_timing(&system, reading))
-        .transpose()?;
+    let timed = match subject.timed.as_ref() {
+        Some(reading) => Some(open_graph_timing(&system, reading)?),
+        None => None,
+    };
     if let (Some(reading), Some(timed)) = (subject.timed.as_ref(), timed.as_ref()) {
         if reading.digital {
             admit_digital_state_graph(timed, &claim)?;
