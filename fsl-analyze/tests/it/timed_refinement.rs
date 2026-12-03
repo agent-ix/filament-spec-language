@@ -440,7 +440,7 @@ fn timed_hidden_fair(guard: &str) -> Refining {
 /// obligation has a liveness half: it is read per candidate from the guarded
 /// steps (it replaces the typed refusal this test used to pin), and here no
 /// loop is refuted, since the concrete `send` takes the class.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
     let world = timed_hidden_fair("self.x >= 1 ms");
@@ -467,7 +467,7 @@ fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
 
 /// The same refinement whose concrete send is too early for the abstract
 /// guard: the violated safety half is reported, with no liveness half.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn a_violated_safety_half_is_reported_with_no_liveness_half() {
     let world = timed_hidden_fair("self.x >= 0 ms");

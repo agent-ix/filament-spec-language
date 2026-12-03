@@ -6425,10 +6425,10 @@ mod tests {
         ));
     }
 
-    /// FR-866 / FR-869: a raised `s1.input_bytes` raises check's source read
+ /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
-    #[trace("FR-866", "TC-2457")]
+    #[trace("TC-2457")]
     fn check_source_read_ceiling_never_undercuts_the_s1_limit() {
         assert_eq!(check_source_read_ceiling(0), TOTAL_BYTES);
         assert_eq!(check_source_read_ceiling(TOTAL_BYTES), TOTAL_BYTES);

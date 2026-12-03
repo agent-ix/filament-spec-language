@@ -1420,7 +1420,7 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
 /// its one counterexample is written with the steps `fork(Both)` and
 /// `attempt(A)` as protocol transition identities with post-state keys,
 /// `kind: deadlock`, the blocked list of FR-429 and FR-433's `subject`.
-#[trace("TC-387", "FR-433-AC-1")]
+#[trace("TC-387", "FSpec-FR-433-AC-1")]
 #[test]
 fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     use crate::derived_request_support::items_of_kind;
@@ -1522,7 +1522,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
 }
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::{

@@ -323,7 +323,7 @@ fn a_power_over_an_affine_non_quantity_or_carried_operand_refuses() {
 
 /// FR-091-OQ-15: an exponent literal outside `i128` refuses
 /// `IntegerOutsideI128`; the largest and smallest `i128` are admitted.
-#[trace("FR-093-AC-58", "TC-1336", "FR-091-OQ-15")]
+#[trace("FR-093-AC-58", "TC-1336")]
 #[test]
 fn an_exponent_outside_i128_refuses_and_the_i128_extremes_check() {
     let refusal = refusal(

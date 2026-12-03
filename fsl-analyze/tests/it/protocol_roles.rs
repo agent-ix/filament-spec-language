@@ -2363,9 +2363,9 @@ fn a_retire_predicate_reads_a_named_population() {
 }
 
 /// A protocol capture calls a Kernel-checked function whose `mod` divisor is
-/// zero. Under `on each`, FR-882 requires an undefined-evaluation violation
+/// zero. Under `on each`, the requirement requires an undefined-evaluation violation
 /// whose counterexample prefix contains the activation step.
-#[trace("TC-654", "FR-209-AC-9", "FR-882")]
+#[trace("TC-654", "FR-209-AC-9")]
 #[test]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";

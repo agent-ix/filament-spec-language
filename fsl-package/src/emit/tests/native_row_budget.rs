@@ -800,7 +800,7 @@ fn cold_integer_emission_with_bounds(lower: &str, upper: &str) -> Emission {
         .expect("genuine checked numeric emission")
 }
 
-#[trace("FR-825-AC-1")]
+#[trace("FSpec-FR-825-AC-1")]
 #[test]
 fn synthesized_value_validity_region_names_its_application_occurrence() {
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -860,7 +860,7 @@ fn synthesized_value_validity_region_names_its_application_occurrence() {
     );
 }
 
-#[trace("FR-825-AC-1")]
+#[trace("FSpec-FR-825-AC-1")]
 #[test]
 fn shared_value_validity_application_uses_each_occurrence_region() {
     const COUNT: usize = 2_000;

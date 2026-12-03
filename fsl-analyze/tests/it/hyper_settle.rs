@@ -868,9 +868,9 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
     ));
 }
 
-/// FR-182: a step-relation proof has no FR-163 `Det` certificate behind it, so
+/// a step-relation proof has no FR-163 `Det` certificate behind it, so
 /// it settles `incomplete` with no proof or counterexample.
-#[trace("TC-607", "FR-182")]
+#[trace("TC-607")]
 #[test]
 fn a_step_relation_proof_is_never_certified_without_a_checked_certificate() {
     let outcome = HyperOutcome::HoldsUnchecked {
@@ -929,8 +929,8 @@ fn clean_fingerprint_completion_settles_inconclusive_without_evidence() {
     assert!(record.counterexample.is_none());
 }
 
-/// FR-182: an undecided relation run settles inconclusive, never `failed`.
-#[trace("TC-607", "FR-182")]
+/// an undecided relation run settles inconclusive, never `failed`.
+#[trace("TC-607")]
 #[test]
 fn an_undecided_relation_run_settles_inconclusive_not_failed() {
     let outcome = HyperOutcome::Undecided {

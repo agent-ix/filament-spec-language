@@ -4270,7 +4270,7 @@ mod tests {
         assert_eq!(settled, 1);
     }
 
-    /// Trace: FR-230, FR-390
+ /// Trace:
     #[test]
     fn generated_reference_binders_do_not_acquire_the_over_population() {
         let over_binder = fsl_package::checked_node_id_of(&crate::test_ids::node_key(b"over"));

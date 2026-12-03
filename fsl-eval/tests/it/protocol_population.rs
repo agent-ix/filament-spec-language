@@ -563,7 +563,7 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
 }
 
 /// Provenance: QSL-2216.
-#[trace("TC-2507", "FR-883")]
+#[trace("TC-2507")]
 #[test]
 fn event_and_finish_constraints_resolve_named_model_populations() {
     let _ = package(EVENT_AND_FINISH_SOURCE);

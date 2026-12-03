@@ -2030,7 +2030,7 @@ mod tests {
             .is_some_and(|text| text.contains("a prefix was refused")));
     }
 
-    #[trace("TC-2805", "FR-990-AC-1")]
+    #[trace("FR-990-AC-1")]
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
         let output = recording_output(

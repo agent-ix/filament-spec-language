@@ -4650,7 +4650,7 @@ mod tests {
 
     /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
     /// the provider cause's complete, path-free payload.
-    #[trace("TC-3245", "FR-331-AC-77")]
+    #[trace("TC-3245", "FSpec-FR-331-AC-77")]
     #[test]
     fn spill_storage_failure_serializes_the_provider_cause() {
         let record = TerminalRecord::spill_storage_failed(

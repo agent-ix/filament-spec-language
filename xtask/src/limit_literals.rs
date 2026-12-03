@@ -395,7 +395,6 @@ mod tests {
 
     use super::{allowed, scan_source, violations, Finding};
 
-    #[trace("FR-255")]
     #[test]
     fn a_literal_limit_is_reported_and_saturating_arithmetic_is_not() {
         let source = r#"

@@ -821,11 +821,11 @@ mod tests {
         }
     }
 
-    /// FR-634, FR-109: a trace is charged by its length before it is built,
+ /// FR-109: a trace is charged by its length before it is built,
     /// so a run whose leaves times depth pass `result_units` stops naming
     /// the counter, and the written traces' bytes stop at
     /// `emit.output_bytes`.
-    #[trace("TC-1594", "FR-634")]
+    #[trace("TC-1594")]
     #[test]
     fn traces_stop_at_the_result_and_emit_limits() {
         let mut meter = Meter::new(limits(5));

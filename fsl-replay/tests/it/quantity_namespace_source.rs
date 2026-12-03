@@ -77,7 +77,7 @@ fn distinct_and_case_distinct_type_names_pass_strict_v2() {
 
 /// QSL-950: a unit, a dimension and a record of one name are three
 /// namespaces; each declaration is used so all three nodes are emitted.
-#[trace("TC-483", "FR-091-AC-44", "FR-142-AC-13")]
+#[trace("TC-483", "FR-091-AC-44", "FSpec-FR-142-AC-13")]
 #[test]
 fn same_name_unit_dimension_and_record_pass_strict_v2() {
     for body in [
@@ -96,7 +96,7 @@ fn same_name_unit_dimension_and_record_pass_strict_v2() {
 
 /// A record named like a dimension is used first, so it is minted before the
 /// dimension and unit nodes; it must not take their keys.
-#[trace("TC-483", "FR-091-AC-44", "FR-142-AC-13")]
+#[trace("TC-483", "FR-091-AC-44", "FSpec-FR-142-AC-13")]
 #[test]
 fn record_used_before_same_name_dimension_keeps_dimension_node() {
     assert_admitted(&format!(
@@ -106,7 +106,7 @@ fn record_used_before_same_name_dimension_keeps_dimension_node() {
 
 /// An enum named like a used dimension is a different namespace; both nodes
 /// are emitted and keep distinct keys.
-#[trace("TC-483", "FR-091-AC-44", "FR-142-AC-13")]
+#[trace("TC-483", "FR-091-AC-44", "FSpec-FR-142-AC-13")]
 #[test]
 fn enum_named_like_used_dimension_passes_strict_v2() {
     assert_admitted(&format!(

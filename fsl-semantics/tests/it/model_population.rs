@@ -1460,7 +1460,7 @@ fn l05_duplicate_collapses_and_recovers_l01() {
 /// Raw document records consume admission capacity even when their identities
 /// collapse. A denied final record must not expose its foreign-type error.
 #[test]
-#[trace("NFR-012-AC-8", "FR-084-AC-4")]
+#[trace("FR-084-AC-4")]
 fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
     let view = view_of(&fixture_f1());
     let mut document = p1("test/orders");
@@ -1535,7 +1535,6 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
 /// following three member admissions. The last scan costs three units even
 /// when the matching value happens to occur first in the candidate list.
 #[test]
-#[trace("NFR-012-AC-9")]
 fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
     let view = view_of(&r06_bundle());
     let document = |invalid: bool| PopulationDocument {

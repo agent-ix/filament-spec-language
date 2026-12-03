@@ -230,8 +230,7 @@ fn integers_above_u64_settle_per_protocol_item() {
     assert_eq!(label(&run.item(2)), "proved", "{}", run.item(2));
 }
 
-/// FR-620: non-protocol temporal bounds keep the shared safe-count rejection.
-#[trace("FR-620")]
+/// non-protocol temporal bounds keep the shared safe-count rejection.
 #[test]
 fn oversized_nonprotocol_depth_refuses_the_request() {
     let ws = Workspace::new("nonprotocol-depth-over-safe-count");

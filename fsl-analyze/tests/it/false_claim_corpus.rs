@@ -538,7 +538,6 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
 /// over the same activation model. The reference runs the checked model to its
 /// value, and the analyzer route is then checked against it: a one-step
 /// success mass of 1/2 cannot prove a lower bound of 3/4.
-#[trace("FR-1051")]
 #[test]
 fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_value() {
     use filament_exact::{
@@ -1118,7 +1117,6 @@ fn reference_refuses_infinite_fields_and_object_deletion() {
 /// The grammar admits only literal weights, so a state-dependent weight is
 /// refused by the parser and no checked model carries one to the reference.
 // AC-19 is partial here: the parser refuses the weight before the reference sees it.
-#[trace("FR-1051")]
 #[test]
 fn the_parser_refuses_a_non_literal_probability_weight() {
     let parses = |weight: &str| {
@@ -1172,7 +1170,6 @@ fn reference_accepts_a_conjunctive_integer_clock_subject() {
 
 /// A horizon past the reference's step bound is refused, naming the bound,
 /// before any path is enumerated.
-#[trace("FR-1051")]
 #[test]
 fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
     use filament_exact::{

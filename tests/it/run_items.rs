@@ -1401,7 +1401,7 @@ fn canonical_function_selection_refuses_native_argument_shortcuts() {
 }
 
 #[test]
-#[trace("FR-650-AC-7", "FR-277")]
+#[trace("FR-650-AC-7")]
 fn canonical_function_selection_spends_one_cumulative_supplied_allowance() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
@@ -1446,7 +1446,7 @@ fn canonical_function_selection_spends_one_cumulative_supplied_allowance() {
 }
 
 #[test]
-#[trace("FR-650-AC-7", "FR-277")]
+#[trace("FR-650-AC-7")]
 fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());

@@ -4309,9 +4309,8 @@ mod tests {
     /// now resolves an attempt's own operation at assembly (E3),
     /// mirroring a `pre`/`post` clause's own resolution, so this undeclared
     /// model now refuses there rather than only at the check stage's own
-    /// FR-113 anchor pass -- an earlier, stronger catch of the same defect,
+ /// anchor pass -- an earlier, stronger catch of the same defect,
     /// not a weaker one.
-    #[trace("FR-113")]
     #[test]
     fn a_protocol_naming_an_undeclared_model_does_not_compile_silently() {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4535,7 +4534,6 @@ mod tests {
     /// an undeclared binder type and ill-typed bodies -- still refuses at
     /// check, through the whole front-end pipeline, rather than compiling
     /// with the protocol silently missing from the emitted package.
-    #[trace("FR-113", "FR-114")]
     #[test]
     fn a_protocol_with_unchecked_garbage_content_does_not_compile_silently() {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\

@@ -5709,7 +5709,7 @@ const OTHER_LIBRARY: &str = "acme/orders";
 /// `past[0 M::s, 300000 M::ms]` under a clock in `M::ms`, in a library other
 /// than the model package that owns the time units, re-emits with both bounds
 /// typed by the model's own `ms` node and reads back.
-#[trace("TC-1267", "FR-370-AC-20")]
+#[trace("TC-1267", "FSpec-FR-370-AC-20")]
 #[test]
 fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
     use crate::model_check::identity::ClauseIdentity;
