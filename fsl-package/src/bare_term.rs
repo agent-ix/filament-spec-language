@@ -37,6 +37,9 @@ use crate::reader_protocol_projection::{
     BareWalker, ReaderProtocolProjection, UnsupportedView, WalkFailure,
 };
 
+#[path = "bare_term_aggregate.rs"]
+mod aggregate;
+
 /// Which binder of its temporal clause a clause term reads (FR-337 "Captures
 /// at S3": `over` first, then the trigger binder, then the captures).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,6 +122,7 @@ pub(crate) fn walk_failure(failure: WalkFailure) -> BareSelectionFailure {
 /// Which term of the clause to project.
 enum ClauseTerm {
     Holds(usize),
+    Aggregate(filament_contract_model::CheckedUseLocationSlot),
     Guard,
     Capture(usize),
 }
@@ -685,6 +689,7 @@ impl<'p> BarePackage<'p> {
                     )
                 })?,
             },
+            ClauseTerm::Aggregate(ref slot) => slot.clone(),
         };
         let root = self.temporal_use_root(claim, slot, budget)?;
         let Some(mut projected) =
@@ -801,6 +806,37 @@ impl<'p> BarePackage<'p> {
                     initializer,
                     clause_index.map(|clause| format!("temporal {clause} capture {index}")),
                 )
+            }
+            ClauseTerm::Aggregate(ref slot) => {
+                let (position, component) = aggregate::component(slot).ok_or_else(malformed)?;
+                let used = subject
+                    .formula_graph()
+                    .get(position)
+                    .ok_or_else(malformed)?;
+                let argument = used.aggregate.ok_or_else(malformed)?;
+                let value = group_member(argument, component).ok_or_else(malformed)?;
+                if matches!(value, CheckedTerm::Literal { .. }) {
+                    let walker = BareWalker::new(
+                        package,
+                        identities,
+                        self.equality_decisions(),
+                        self.exact_type_projections(),
+                        self.dependency_views(),
+                    )
+                    .map_err(SlotSelectionFailure::Fault)?
+                    .with_populations(self);
+                    return Ok(Some(BareClauseTerm {
+                        projection: walker
+                            .project_inline_literal(used.node, value)
+                            .map_err(walk_failure)?,
+                        binders: Vec::new(),
+                        names: Vec::new(),
+                    }));
+                }
+                let CheckedTerm::Reference { target } = value else {
+                    return Err(malformed());
+                };
+                (target, None)
             }
         };
         // The term's free binders: the `value`/`parameter` nodes its

@@ -1476,6 +1476,14 @@ impl<'wire> WireIndex<'wire> {
     }
 
     fn project_slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, BuildError> {
+        self.project_slot_operand(request, None)
+    }
+
+    fn project_slot_operand(
+        &self,
+        request: &SlotRequest,
+        inline: Option<&CheckedTerm>,
+    ) -> Result<ReaderProtocolProjection, BuildError> {
         let root = *self
             .ids
             .get(&request.root)
@@ -1504,13 +1512,17 @@ impl<'wire> WireIndex<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
         };
-        builder.read_functions(root)?;
-        let root_index = builder.project_tree(NodeRequest {
-            owner: 0,
-            id: root.clone(),
-            context: Context::Root,
-            locals: std::rc::Rc::new(locals),
-        })?;
+        let root_index = if let Some(inline) = inline {
+            builder.project_inline_literal(root, inline)?
+        } else {
+            builder.read_functions(root)?;
+            builder.project_tree(NodeRequest {
+                owner: 0,
+                id: root.clone(),
+                context: Context::Root,
+                locals: std::rc::Rc::new(locals),
+            })?
+        };
         let mut projection = ReaderProtocolProjection {
             runtime_positions: Vec::new(),
             nodes: builder.nodes,
@@ -1977,7 +1989,15 @@ impl<'wire> BareWalker<'wire> {
     /// walk (a `Package` locus) is reported before a `Node` refusal the walk
     /// reached first.
     fn slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, WalkFailure> {
-        let failure = match self.index.project_slot(request) {
+        self.slot_operand(request, None)
+    }
+
+    fn slot_operand(
+        &self,
+        request: &SlotRequest,
+        inline: Option<&CheckedTerm>,
+    ) -> Result<ReaderProtocolProjection, WalkFailure> {
+        let failure = match self.index.project_slot_operand(request, inline) {
             Ok(projection) => return Ok(projection),
             Err(BuildError::Fault(fault)) => return Err(WalkFailure::Fault(fault)),
             Err(failure) => failure,
@@ -2114,6 +2134,23 @@ impl<'wire> BareWalker<'wire> {
             .locate_function_bodies(self.index.admitted)
             .map_err(WalkFailure::Fault)?;
         Ok(projection)
+    }
+
+    /// Read an admitted inline literal through the same operand projector.
+    pub(crate) fn project_inline_literal(
+        &self,
+        parent: &CheckedNodeId,
+        term: &CheckedTerm,
+    ) -> Result<ReaderProtocolProjection, WalkFailure> {
+        self.slot_operand(
+            &SlotRequest {
+                root: self.index.key(parent).map_err(WalkFailure::Fault)?,
+                origin: String::new(),
+                binders: Vec::new(),
+                level_offset: 0,
+            },
+            Some(term),
+        )
     }
 
     /// The number of rows each type-declaration origin holds for each
