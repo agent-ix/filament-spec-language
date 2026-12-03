@@ -22,7 +22,7 @@ impl TaskKernel<'_, '_, '_> {
         let mut queue = Vec::new();
         for (position, job) in control.jobs.iter().enumerate() {
             funding::spend(self.funding, 1)?;
-            funding::identity_work(self.funding, &job.release)?;
+            funding::transition_clone_work(self.funding, &job.release)?;
             let rank = self.rank(control, position)?;
             let phase = match job.phase {
                 JobPhase::Pending => TaskJobPhase::Pending,

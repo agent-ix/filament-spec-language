@@ -150,6 +150,24 @@ pub(in super::super) fn identity_work(
     Ok(())
 }
 
+/// Native transition cloning copies its stored strings once. Encoding work
+/// belongs to the encoder, rather than to a scheduler's data copy.
+pub(in super::super) fn transition_clone_work(
+    funding: &dyn Funding,
+    value: &filament_semantic_value::model_transition::ModelTransition,
+) -> Checked<()> {
+    spend(funding, std::mem::size_of_val(value))?;
+    spend(funding, value.operation().len())?;
+    if let Some(receiver) = value.receiver() {
+        spend(funding, receiver.len())?;
+    }
+    spend(funding, std::mem::size_of_val(value.arguments()))?;
+    for argument in value.arguments() {
+        spend(funding, argument.len())?;
+    }
+    Ok(())
+}
+
 pub(in super::super) fn control(
     funding: &dyn Funding,
     value: &fsl_eval::simulation::model::TaskControl,
@@ -159,7 +177,7 @@ pub(in super::super) fn control(
         value.arrival_started.len().saturating_add(value.jobs.len()),
     )?;
     for job in &value.jobs {
-        identity_work(funding, &job.release)?;
+        transition_clone_work(funding, &job.release)?;
     }
     Ok(fsl_eval::simulation::model::TaskControl {
         arrival_started: map(funding, &value.arrival_started, |started| *started)?,

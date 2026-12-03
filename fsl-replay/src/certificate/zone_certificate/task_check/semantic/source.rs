@@ -419,7 +419,7 @@ impl TaskKernel<'_, '_, '_> {
                     .position(|job| job.task_index > task_index)
                     .unwrap_or(target.jobs.len());
                 funding::reserve(self.funding, &mut target.jobs, 1)?;
-                funding::identity_work(self.funding, step.transition())?;
+                funding::transition_clone_work(self.funding, step.transition())?;
                 target.jobs.insert(
                     position,
                     LiveJob {
@@ -436,7 +436,7 @@ impl TaskKernel<'_, '_, '_> {
                 );
             }
             if let Some(task_index) = overflow {
-                funding::identity_work(self.funding, step.transition())?;
+                funding::transition_clone_work(self.funding, step.transition())?;
                 funding::push(
                     self.funding,
                     &mut result.overflows,
@@ -498,7 +498,7 @@ impl TaskKernel<'_, '_, '_> {
                 .source
                 .system()
                 .state_key(step.post(), IdentityLimits::default())?;
-            funding::identity_work(self.funding, step.transition())?;
+            funding::transition_clone_work(self.funding, step.transition())?;
             funding::push(
                 self.funding,
                 &mut result.edges,

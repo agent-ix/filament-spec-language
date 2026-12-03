@@ -63,9 +63,9 @@ impl TaskKernel<'_, '_, '_> {
                 .len()
                 .saturating_add(task.name().len()),
         )?;
-        funding::identity_work(self.funding, &job.release)?;
+        funding::transition_clone_work(self.funding, &job.release)?;
         if let Some(transition) = source_transition {
-            funding::identity_work(self.funding, transition)?;
+            funding::transition_clone_work(self.funding, transition)?;
         }
         Ok(TaskTemplate {
             action,
@@ -169,7 +169,7 @@ impl TaskKernel<'_, '_, '_> {
         target: TaskControl,
     ) -> Checked<TaskEdge> {
         funding::spend(self.funding, 1)?;
-        funding::spend(self.funding, at.source_key().as_bytes().len())?;
+        funding::spend(self.funding, 1)?;
         Ok(TaskEdge {
             kind: EdgeKind::Scheduler(self.template(at.control(), position, action, None)?),
             guard: condition,
@@ -299,7 +299,7 @@ impl TaskKernel<'_, '_, '_> {
                     self.funding,
                     template.task_set.len().saturating_add(template.task.len()),
                 )?;
-                funding::identity_work(self.funding, &template.release)?;
+                funding::transition_clone_work(self.funding, &template.release)?;
                 funding::push(
                     self.funding,
                     &mut edge.subtractions,
