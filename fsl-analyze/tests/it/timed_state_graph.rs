@@ -53,7 +53,7 @@ fn rpc_empty_snapshot() -> Vec<u8> {
 /// within the server deadline and refutes.
 #[trace("TC-2412", "FR-852-AC-1")]
 #[trace("TC-2412", "FSpec-FR-712-AC-1")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_timed_possible_claim_proves_on_zones_and_refutes() {
     let run = run(
@@ -215,7 +215,7 @@ fn a_timed_unique_path_counts_step_sequences() {
 /// timed state-graph item, and a state budget settles `incomplete`.
 #[trace("TC-2412", "FR-852-AC-4")]
 #[trace("TC-2412", "FSpec-FR-712-AC-4")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     let named = run(

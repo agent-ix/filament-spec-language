@@ -156,7 +156,7 @@ impl fsl_analyze::provider::ExternalProvider for AccountedProvider {
     }
 }
 
-#[trace("FR-621-AC-33", "FR-621-AC-34", "FR-950-AC-1")]
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-950-AC-1")]
 #[test]
 fn provider_accounting_reaches_the_nonzero_native_item_without_losing_tool_fields() {
     let body = "function Even using v(n: Integer): Boolean pure { n * 2 - n = n }\n".to_owned()

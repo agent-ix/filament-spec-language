@@ -22,7 +22,7 @@ fn unit(formula: &str) -> String {
 
 /// Both timed forms run over one required direct Clock and a quiescent model.
 #[trace("FR-234-AC-1", "FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
-#[trace("FR-621-AC-33", "FR-621-AC-34")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
 fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
     let mut mismatches = Vec::new();
@@ -108,6 +108,13 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
                     .to_string()
                     .as_bytes(),
             ),
+        );
+        assert_eq!(package.exit, source.exit, "{case}: {}", package.document());
+        assert_eq!(
+            package.item(0)["record"]["result"],
+            expected,
+            "{case}: {}",
+            package.document()
         );
         let package_read = fsl_replay::read_outcome_document(
             &serde_json::to_vec(&package.document()).expect("native package result bytes"),

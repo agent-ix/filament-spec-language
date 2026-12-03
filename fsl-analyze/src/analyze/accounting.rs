@@ -21,13 +21,13 @@ pub(crate) fn update(
 }
 
 /// Complete accounting after the real route has settled, using its retained owners.
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn finish(record: &mut AnalyzeRecord, engine: &Engine) {
     let previous = std::mem::replace(&mut record.accounting, Err(AccountingError::Identity));
     record.accounting = capture(record, engine, previous);
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn capture(
     record: &AnalyzeRecord,
     engine: &Engine,
@@ -79,7 +79,7 @@ fn capture(
     Ok(accounting)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn hyper_parameters(
     accounting: &mut ItemAccounting,
     hyper: &fsl_replay::HyperRecord,
@@ -94,6 +94,18 @@ pub(crate) fn hyper_parameters(
         exploration_method(&hyper.value)
     };
     accounting.set_method(method, hyper.depth)?;
+    if let TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+        fingerprint_bits,
+        fingerprint_seed,
+        fingerprint_key_inputs,
+    }) = &hyper.value
+    {
+        accounting.set_fingerprint(
+            *fingerprint_bits,
+            fingerprint_seed,
+            *fingerprint_key_inputs,
+        )?;
+    }
     for used in &hyper.limits {
         match used.limit {
             fsl_replay::ModelCheckLimit::MaxWitnessSet
@@ -112,7 +124,7 @@ pub(crate) fn hyper_parameters(
     reached(accounting, hyper.limit_reached)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn graph_parameters(
     accounting: &mut ItemAccounting,
     graph: &fsl_replay::StateGraphRecord,
@@ -124,7 +136,7 @@ pub(crate) fn graph_parameters(
     reached(accounting, graph.limit_reached)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T>,
@@ -135,7 +147,7 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
     model_metadata(accounting, model)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T>,
@@ -184,7 +196,7 @@ pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn reached(
     accounting: &mut ItemAccounting,
     reached: Option<fsl_replay::ReachedLimit>,
@@ -203,7 +215,7 @@ pub(crate) fn reached(
     Ok(())
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn zone_limits(
     accounting: &mut ItemAccounting,
     limits: crate::zone_check::ZoneCheckLimits,
@@ -219,7 +231,7 @@ pub(super) fn zone_limits(
     Ok(())
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn zone_checker(
     accounting: &mut ItemAccounting,
     limits: fsl_replay::CertificateCheckLimits,
@@ -234,7 +246,7 @@ pub(super) fn zone_checker(
     Ok(())
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn value_stop(
     accounting: &mut ItemAccounting,
     value: &TerminalValue,

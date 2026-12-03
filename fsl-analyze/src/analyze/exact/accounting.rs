@@ -12,7 +12,7 @@ use crate::exact_probabilistic::ExactProbLimits;
 
 pub(super) type Capture = Result<AccountingRecord<RecordedWarning>, AccountingError>;
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn update(
     capture: &mut Capture,
     change: impl FnOnce(&mut AccountingRecord<RecordedWarning>) -> Result<(), AccountingError>,
@@ -24,12 +24,12 @@ fn update(
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn limit(capture: &mut Capture, limit: ModelCheckLimit, value: u64) {
     update(capture, |record| record.set_limit(limit.as_str(), value));
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn count(capture: &mut Capture, limit: ModelCheckLimit, value: usize) {
     match u64::try_from(value) {
         Ok(value) => self::limit(capture, limit, value),
@@ -37,7 +37,7 @@ pub(super) fn count(capture: &mut Capture, limit: ModelCheckLimit, value: usize)
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn product<'a>(
     capture: &mut Capture,
     request: ProductRequest<'a>,
@@ -65,7 +65,7 @@ pub(super) fn product<'a>(
     request
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn document(
     capture: &mut Capture,
     limits: ProbabilityDocumentLimits,
@@ -85,7 +85,7 @@ pub(super) fn document(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn solver<'a>(
     capture: &mut Capture,
     limits: &'a ExactProbLimits,
@@ -108,7 +108,7 @@ pub(super) fn solver<'a>(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn bounded_solver<'a>(
     capture: &mut Capture,
     limits: &'a ExactProbLimits,
@@ -122,7 +122,7 @@ pub(super) fn bounded_solver<'a>(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn interval_solver<'a>(
     capture: &mut Capture,
     limits: &'a ExactProbLimits,
@@ -136,7 +136,7 @@ pub(super) fn interval_solver<'a>(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-331-AC-85")]
 pub(super) fn stopped(capture: &mut Capture, report: &EngineReport) {
     let cause = match report {
@@ -177,7 +177,7 @@ pub(super) fn stopped(capture: &mut Capture, report: &EngineReport) {
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn model<'a>(capture: &mut Capture, limits: &'a ExactProbLimits) -> &'a ExactProbLimits {
     count(
         capture,
@@ -192,7 +192,7 @@ pub(super) fn model<'a>(capture: &mut Capture, limits: &'a ExactProbLimits) -> &
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn timed_model<'a>(
     capture: &mut Capture,
     limits: &'a ExactProbLimits,
@@ -226,13 +226,13 @@ pub(super) fn timed_model<'a>(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn witness_paths(capture: &mut Capture, paths: u64) -> u64 {
     limit(capture, ModelCheckLimit::ExactProbMaxWitnessPaths, paths);
     paths
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn replay<'a>(
     capture: &mut Capture,
     limits: &'a ExactProbLimits,
@@ -257,7 +257,7 @@ pub(super) fn replay<'a>(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn io(
     capture: &mut Capture,
     limits: fsl_replay::ProbabilityDocumentIoLimits,
@@ -271,7 +271,7 @@ pub(super) fn io(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn built(capture: &mut Capture, build: &crate::exact_probabilistic::ProbBuild) {
     if matches!(build, crate::exact_probabilistic::ProbBuild::Partial { .. }) {
         update(capture, |record| {
@@ -280,7 +280,7 @@ pub(super) fn built(capture: &mut Capture, build: &crate::exact_probabilistic::P
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn timed_product<'a>(
     capture: &mut Capture,
     request: ProductRequest<'a>,
@@ -289,7 +289,7 @@ pub(super) fn timed_product<'a>(
     product(capture, request)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn candidate(
     capture: &mut Capture,
     limits: ProbabilityDocumentLimits,
@@ -302,19 +302,19 @@ pub(super) fn candidate(
     limits
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn rational_bits(capture: &mut Capture, bound: u64) -> u64 {
     limit(capture, ModelCheckLimit::ExactProbMaxRationalBits, bound);
     bound
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn reached(capture: &mut Capture, name: ModelCheckLimit, value: u64) {
     limit(capture, name, value);
     update(capture, |record| record.mark_reached(name.as_str()));
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn precision_bits(capture: &mut Capture, bound: u32) -> u32 {
     limit(
         capture,
@@ -324,7 +324,7 @@ pub(super) fn precision_bits(capture: &mut Capture, bound: u32) -> u32 {
     bound
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn bounded_stop(
     capture: &mut Capture,
     limits: &ExactProbLimits,
@@ -351,7 +351,7 @@ pub(super) fn bounded_stop(
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn unbounded_stop(
     capture: &mut Capture,
     limits: &ExactProbLimits,

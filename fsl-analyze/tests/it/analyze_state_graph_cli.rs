@@ -116,7 +116,7 @@ fn sampled_witnesses_repeat_under_one_seed() {
     assert_eq!(first.item(0)["request"]["temporal"]["witness_samples"], 3);
 }
 
-#[trace("FR-621-AC-33", "FR-621-AC-34", "FR-286-AC-32", "FR-628-AC-3")]
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-286-AC-32", "FR-628-AC-3")]
 #[test]
 fn disabled_sampling_still_records_its_admitted_method_parameters() {
     let run = run(
@@ -200,7 +200,7 @@ fn witness_samples_on_another_form_is_refused_naming_the_member() {
 /// one, and a budget that stops the exploration settles `incomplete`.
 #[trace("TC-1588", "FR-628-AC-1")]
 #[test]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     let run = run(
         "sg-unique",
@@ -289,7 +289,7 @@ fn graph_counterexample_steps_name_their_states_by_key_alone() {
 /// `unsupported`.
 #[trace("TC-1588", "FR-628-AC-1")]
 #[test]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
     let run = run(
         "sg-unsupported",

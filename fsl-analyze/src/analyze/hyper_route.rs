@@ -49,7 +49,7 @@ pub(super) fn search_parameters(
 /// occurrence names no hyper clause. Every alias ranges over the one admitted
 /// request subject: its populations carry each model's objects, and each
 /// object parameter names its own model's population.
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn hyper_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -308,7 +308,7 @@ struct SingleControl<'a, 'capture> {
 /// Decide and settle an HP-5 item, instance by instance, and report the record
 /// of the instance that decides it.
 #[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,
@@ -601,8 +601,8 @@ pub(super) fn relation_item<'a>(
     )
 }
 
+#[implements("FR-621-AC-37")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
-#[implements("FR-621-AC-33")]
 fn run_relation(
     index: RequestIndex,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
@@ -665,6 +665,7 @@ fn run_relation(
         };
         let (stats, stopped) = match &outcome {
             ModelRelationOutcome::Holds { stats, .. }
+            | ModelRelationOutcome::FingerprintComplete { stats, .. }
             | ModelRelationOutcome::Refuted { stats, .. }
             | ModelRelationOutcome::BoundReached { stats, .. }
             | ModelRelationOutcome::Undecided { stats } => (*stats, None),
@@ -923,7 +924,7 @@ struct ReplayEnvelope<'r, 'a> {
     document: &'r serde_json::Value,
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn capture_replay_stop(accounting: &mut AccountingCapture, error: &fsl_replay::ReplayRefusal) {
     if let fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::BoundExceeded(
         bound,

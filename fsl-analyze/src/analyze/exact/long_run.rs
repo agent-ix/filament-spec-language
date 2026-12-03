@@ -27,7 +27,7 @@ pub(super) use general::run_in_scope as run_delay_general_in_scope;
 #[implements("FR-199-AC-4")]
 #[implements("FR-199-AC-5")]
 #[implements("FR-199-AC-6")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -43,7 +43,7 @@ pub(super) fn run(
 /// undefined read that needs the existing concrete-path replay owner.
 #[implements("FR-203-AC-29", "FR-203-AC-33", "FR-203-AC-25")]
 #[implements("FR-940-AC-39")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -562,7 +562,7 @@ struct EveryScheduler<'a> {
 /// induces and settled only after FR-202 replay reproduces it (FR-412-AC-27).
 #[implements("FR-199-AC-6")]
 #[implements("FR-203-AC-29")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn every_scheduler(
     request: EveryScheduler<'_>,
     candidate: &mut CandidateBudget<'_>,
@@ -1014,7 +1014,7 @@ fn every_scheduler(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,

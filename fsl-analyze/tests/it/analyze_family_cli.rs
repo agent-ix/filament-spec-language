@@ -123,7 +123,7 @@ fn refinement_request(ws: &Workspace, body: &str, items: Value) -> std::path::Pa
 /// the first concrete `inc` maps to an abstract `inc` the abstract contract
 /// rejects: `abstract-step-disabled` (RS-4, `AbstractStepRejected`).
 #[trace("TC-1590", "FR-630-AC-1")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_refinement_proves_and_a_wrong_mapping_refutes() {
     let body = refinement("Same", "self.value", "")
@@ -239,7 +239,7 @@ fn a_refuted_refinement_names_its_first_failing_edge_and_abstract_images() {
 /// "Budgets" (FR-625): a refinement item whose product reaches
 /// `max_states` 1 settles `incomplete` naming the limit, never `proved`.
 #[trace("TC-1590")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_refinement_budget_of_one_state_is_incomplete() {
     let ws = Workspace::new("family-refinement-budget");
@@ -520,7 +520,7 @@ fn a_nested_reference_row_checks_and_proves() {
 /// FR-631-AC-1: non-interference proves for the secure vault and refutes
 /// for the leaky one with a two-trace counterexample.
 #[trace("TC-1591", "FR-631-AC-1")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn non_interference_proves_and_refutes() {
     use crate::hyper_world::{
@@ -597,7 +597,7 @@ fn an_object_free_hyper_clause_is_analyzed() {
 /// FR-632-AC-1: the no-late-reply claim proves with a zone certificate at
 /// timeout 4 and refutes with exact delays at timeout 3.
 #[trace("TC-1592", "FR-632-AC-1")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn zone_items_prove_with_certificates_and_refute_with_exact_delays() {
     let claim = "temporal NoLateReply using tt over (c: M::Call) clock \"model-time\" on origin \
@@ -807,7 +807,7 @@ fn fixed_priority_schedulable_matches_en7_before_negotiation() {
 /// the fixpoint refutes with the miss evidence.
 #[trace("TC-1593", "FR-633-AC-1")]
 #[trace("TC-1593", "FR-633-AC-2")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn schedulability_proves_on_en7_and_a_tight_response_refutes() {
     let claims = "schedulable CtlFp on Ctl under fixed_priority;\n\
@@ -953,7 +953,7 @@ fn edf_and_amc_schedulability_items_settle_through_the_wire() {
 /// budgets: EDF's default QPA demand-point cap settles
 /// incomplete through the native-analyze request path.
 #[trace("TC-1593")]
-#[trace("FR-621-AC-33")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     let period = 1_048_580_u64;

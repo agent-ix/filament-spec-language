@@ -806,6 +806,13 @@ where
     let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
     let mut initial = Vec::new();
     let mut fingerprint_key_inputs = 0_u64;
+    if let Some(bytes) = spill_memory_ceiling_bytes {
+        if let Some(accounting) = accounting.as_deref_mut() {
+            crate::analyze::accounting::update(accounting, |record| {
+                record.set_spill_memory_ceiling(bytes)
+            });
+        }
+    }
     if let Some(options) = fingerprint_options {
         if let Some(accounting) = accounting.as_deref_mut() {
             crate::analyze::accounting::update(accounting, |record| {

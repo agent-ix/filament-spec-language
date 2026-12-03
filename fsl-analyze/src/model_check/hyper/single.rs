@@ -132,7 +132,7 @@ pub fn check_single_existential(
     check_single_existential_capturing(request, cancel, &mut |_, _, _| {})
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
     cancel: &Cancel,
@@ -428,7 +428,7 @@ impl<'a> Run<'_, 'a, '_> {
     }
 
     /// Phase 0 for every instance (FR-166): `Err` is the stop that ended it.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     fn sample(
         &mut self,
         bindings: &[Vec<ParameterBinding>],

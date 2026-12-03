@@ -92,7 +92,7 @@ pub fn project(
     project_accounted(package, request, &mut |_| {})
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,

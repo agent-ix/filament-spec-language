@@ -126,9 +126,14 @@ fn complete_source_locks(
 /// Reconstruct the original Every source before candidate solving. Each uses
 /// its original conditional history; an unestablished source premise retains
 /// the native explicit region-unavailable cause.
-#[implements("FR-204-AC-45", "FR-204-AC-46", "FR-920-AC-11", "FR-921-AC-33")]
+#[implements(
+    "FR-204-AC-45",
+    "FR-204-AC-46",
+    "FR-920-AC-11",
+    "FR-921-AC-33",
+    "FR-621-AC-37"
+)]
 #[implements("FR-204-AC-49")]
-#[implements("FR-621-AC-33")]
 pub(in crate::analyze::exact) fn run_in_scope(
     request: ProductRequest<'_>,
     cancel: &Cancel,

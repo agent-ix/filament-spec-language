@@ -164,7 +164,7 @@ pub(super) fn has_non_atomic_access(
 #[ix_trace_rs::string_edge]
 #[implements("FR-1051-AC-4")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,

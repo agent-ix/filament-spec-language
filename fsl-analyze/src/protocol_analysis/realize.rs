@@ -625,7 +625,7 @@ pub fn realize(
     realize_accounted(package, request, &mut |_| {})
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn realize_accounted(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
