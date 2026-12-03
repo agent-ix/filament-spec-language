@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original finite Given laws before free completion or any physical wait.
 
-use super::{physical_choices, physical_templates, unavailable, Budget, Error, Frame};
+use super::{
+    enabled_physical_identities, physical_choices, physical_templates, unavailable, Budget, Error,
+    Frame,
+};
 use crate::{ClockPlace, Schedule};
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::TimedSystem;
@@ -153,9 +156,9 @@ pub(super) fn conditioned_racers(
             else {
                 continue;
             };
-            if !physical_choices(&frame, timed, scale, budget)?
+            if !enabled_physical_identities(&frame, timed, scale, budget)?
                 .iter()
-                .any(|choice| choice.schedule == template.schedule)
+                .any(|(schedule, _)| schedule == &template.schedule)
             {
                 continue;
             }

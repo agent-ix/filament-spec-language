@@ -1096,7 +1096,7 @@ impl SourceGraph {
             || !node.frame.lawful_region(timed, scale, budget)?
             || budget.quiescent(timed, &node.frame.state)?
             || node.frame.wait_successor(timed, scale, budget)?.is_some()
-            || !physical_choices(&node.frame, timed, scale, budget)?.is_empty()
+            || !enabled_physical_identities(&node.frame, timed, scale, budget)?.is_empty()
         {
             return Ok(false);
         }
