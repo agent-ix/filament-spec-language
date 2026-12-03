@@ -41,26 +41,28 @@ fn lines(records: &[Value]) -> Vec<u8> {
 #[trace("FR-644-AC-6", "FR-643-AC-10")]
 fn through_record_settles_the_original_timed_deadline() {
     let (_case, path) = timed_case();
-    let stream = monitor(
-        &path,
-        &lines(&[
-            observation(true, false, "0"),
-            json!({"through": "250"}),
-            json!({"end": true}),
-        ]),
-    );
-    let (events, summary) = stream.completed(10);
-    let ack = events
-        .iter()
-        .find(|event| event["clause"] == "Ack" && event["settled"] == true)
-        .expect("through decides Ack");
-    assert_eq!(ack["record"], 1);
-    assert_eq!(ack["category"], "violation");
-    assert_eq!(
-        ack["settlement"],
-        json!({"step": "2", "trigger": "decided", "basis": "closed-scope", "horizon": "250", "position": "0", "through": "250"})
-    );
-    assert_eq!(summary["refused"], 0);
+    for through in ["250", "501/2"] {
+        let stream = monitor(
+            &path,
+            &lines(&[
+                observation(true, false, "0"),
+                json!({"through": through}),
+                json!({"end": true}),
+            ]),
+        );
+        let (events, summary) = stream.completed(10);
+        let ack = events
+            .iter()
+            .find(|event| event["clause"] == "Ack" && event["settled"] == true)
+            .expect("through decides Ack");
+        assert_eq!(ack["record"], 1);
+        assert_eq!(ack["category"], "violation");
+        assert_eq!(
+            ack["settlement"],
+            json!({"step": "2", "trigger": "decided", "basis": "closed-scope", "horizon": through, "position": "0", "through": through})
+        );
+        assert_eq!(summary["refused"], 0);
+    }
 }
 
 #[test]
