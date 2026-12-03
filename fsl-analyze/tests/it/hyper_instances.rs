@@ -52,6 +52,16 @@ const EVENT_POSITION: &str = "filament.temporal.event-position.false-extension/v
 /// set the request's exit.
 const TERMINAL: &str = "terminal Done using v on M when { true };\n";
 
+/// The caller selects revision 1 of this fixture's zero-argument `Noop` invocation.
+fn noop_invocation(caller: &str) -> Json {
+    json!({
+        "authority": "test",
+        "identity": format!("ix://test/hyper-instances/{caller}/Noop"),
+        "revision_namespace": "fixture",
+        "revision": "1"
+    })
+}
+
 /// The binding `reference` (`UniverseId`, `object_type`, `key`) of a
 /// parameter of type `Thing` (FR-125 "Instancing").
 fn thing_reference(key: &str, object_type: &str) -> Json {
@@ -154,6 +164,7 @@ impl Pets<'_> {
             &initial.document,
             &[held.clone(), universe],
             json!({
+                "invocation": noop_invocation(name),
                 "items": [item],
                 "subject": {
                     "initial_states": [{"authority": "test", "identity": "s0"}],
@@ -704,6 +715,7 @@ fn ranged_counter_analyze(
         model.to_string().as_bytes(),
         &[counter_snapshot(held), universe],
         json!({
+            "invocation": noop_invocation(name),
             "items": [item],
             "subject": {
                 "initial_states": [{"authority": "test", "identity": "start"}],
@@ -1280,6 +1292,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             &document,
             &[counter_snapshot(&[("c", 0), ("d", 0)]), universe],
             json!({
+                "invocation": noop_invocation(&format!("hyper-created-key-{name}")),
                 "items": [claim()],
                 "subject": {
                     "initial_states": [{"authority": "test", "identity": "start"}],
@@ -1370,6 +1383,7 @@ fn an_empty_initial_list_reports_no_initial_state() {
             &held.document,
             std::slice::from_ref(&universe),
             json!({
+                "invocation": noop_invocation(&format!("hyper-empty-initial-{name}")),
                 "items": [claim()],
                 "subject": {
                     "initial_states": [],
@@ -1684,6 +1698,7 @@ fn an_hp5_item_with_an_undefined_read_is_refuted_with_its_evaluation() {
         &counter_with_drop(),
         &[counter_snapshot(&[("c", 0)]), universe],
         json!({
+            "invocation": noop_invocation("hyper-dropped-key"),
             "items": [claim()],
             "subject": {
                 "initial_states": [{"authority": "test", "identity": "start"}],
