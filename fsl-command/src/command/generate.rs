@@ -1437,7 +1437,16 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
-        let view = fsl_package::BarePackage::new(self.package);
+        let identities = self.identity_rows.ok_or(GeneratePackageItemError::RouteContextUnavailable {
+            row_index,
+            field: "admitted identity rows for temporal fairness projection",
+        })?;
+        let view = fsl_package::BarePackage::new(self.package)
+            .with_supply(fsl_package::BareSupply {identities, equality: self.equality_rows}, budget)
+            .map_err(|_| GeneratePackageItemError::RouteContextRefused {
+                row_index,
+                field: "temporal fairness identity supply",
+            })?;
         let subject =
             fsl_package::AnalysisView::temporal_subject(&view, &row.claim).map_err(|_| {
                 GeneratePackageItemError::RouteContextUnavailable {
@@ -1453,7 +1462,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             },
         )?;
         let timed = profile == fsl_semantics::check::TemporalProfile::Timed;
-        let fairness = fsl_package::BarePackage::new(self.package)
+        let fairness = view
             .temporal_clause_fairness_with_budget(&row.claim, budget)
             .map_err(|_| GeneratePackageItemError::RouteContextRefused {
                 row_index,
