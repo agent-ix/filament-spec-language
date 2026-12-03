@@ -56,6 +56,7 @@ pub use admission::timed_certificate_route;
     "FR-201-AC-88",
     "FR-201-AC-89"
 )]
+#[implements("FR-196-AC-9")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -424,6 +425,7 @@ pub(super) fn check(
     Ok(checked)
 }
 
+#[implements("FR-196-AC-9")]
 fn formula_monitor_identity(
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
@@ -477,6 +479,7 @@ fn formula_monitor_identity(
 }
 
 /// Admit structural monitor identities before looking up complete product keys.
+#[implements("FR-196-AC-9")]
 pub(super) fn formula_keys_admitted(
     graph: &CheckerGraph,
     values: &[ExactProbabilityValue],
@@ -539,6 +542,7 @@ pub(super) fn formula_keys_admitted(
     Ok(true)
 }
 
+#[implements("FR-196-AC-9")]
 fn monitor_index(
     monitors: &[Vec<u8>],
     key: &[u8],
