@@ -30,7 +30,8 @@ use fsl_semantics::source::{
 use ix_trace_rs::implements;
 
 use super::access::{
-    EnabledApplication, EnabledReader, InstanceAccess, StateWeakAccesses, ThreadAttempt,
+    cell_unchanged, effective_access, effective_ordering, EnabledApplication, EnabledReader,
+    InstanceAccess, StateWeakAccesses, ThreadAttempt,
 };
 use super::identity::{
     BlockedThread, ProtocolTransition, StepKind, ThreadPath, VisibilityRead, WaitCause,
@@ -70,20 +71,6 @@ struct ThreadStep<'a> {
     ordinal: u64,
     path: &'a ThreadPath,
     node: ProtocolNodeId,
-}
-
-/// FR-902: restrict an ordering to the access kind that takes it.
-fn effective_ordering(
-    class: AccessClass,
-    ordering: Option<AccessOrdering>,
-) -> Option<AccessOrdering> {
-    match (class, ordering) {
-        (AccessClass::Load, Some(AccessOrdering::Release)) => Some(AccessOrdering::Relaxed),
-        (AccessClass::Load, Some(AccessOrdering::AcqRel)) => Some(AccessOrdering::Acquire),
-        (AccessClass::Store, Some(AccessOrdering::Acquire)) => Some(AccessOrdering::Relaxed),
-        (AccessClass::Store, Some(AccessOrdering::AcqRel)) => Some(AccessOrdering::Release),
-        _ => ordering,
-    }
 }
 
 /// One successor of a protocol state.
@@ -2742,6 +2729,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// enabled footprints in `accesses`. A currently local application can
     /// still need the reserved message/store-buffer representation so that a
     /// later enabled application can observe it.
+    #[implements("FR-229-AC-3", "FR-220-AC-14")]
     fn memory_access<'a>(
         &'a self,
         node: ProtocolNodeId,
@@ -2774,20 +2762,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 "a-potential-shared-location-has-a-cell",
             ));
         };
-        let unchanged = observed
-            .cell(cell)
-            .map(|value| value_enc(value, self.model.typing()))
-            == applied
-                .state
-                .cell(cell)
-                .map(|value| value_enc(value, self.model.typing()));
+        let unchanged = cell_unchanged(&self.model, observed, &applied.state, cell);
+        let (class, ordering) = effective_access(*class, potential.ordering, unchanged);
         Ok(Access {
-            class: if *class == AccessClass::Rmw && unchanged {
-                AccessClass::Load
-            } else {
-                *class
-            },
-            ordering: effective_ordering(*class, potential.ordering),
+            class,
+            ordering,
             shared: Some(SharedCell {
                 location,
                 cell,
@@ -2973,6 +2952,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
+    #[implements("FR-229-AC-3", "FR-220-AC-14")]
     fn access<'s>(
         &'s self,
         state: &ProtocolState<M>,
@@ -3018,22 +2998,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             None => None,
         };
         let unchanged = shared.is_some_and(|shared| {
-            observed
-                .cell(shared.cell)
-                .map(|value| value_enc(value, self.model.typing()))
-                == applied
-                    .state
-                    .cell(shared.cell)
-                    .map(|value| value_enc(value, self.model.typing()))
+            cell_unchanged(&self.model, observed, &applied.state, shared.cell)
         });
-        let class = if *class == AccessClass::Rmw && unchanged {
-            AccessClass::Load
-        } else {
-            *class
-        };
+        let (class, ordering) = effective_access(*class, weak.ordering, unchanged);
         Ok(Access {
             class,
-            ordering: effective_ordering(class, weak.ordering),
+            ordering,
             shared,
         })
     }

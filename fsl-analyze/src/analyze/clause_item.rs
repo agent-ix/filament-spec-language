@@ -41,8 +41,8 @@ use fsl_semantics::check::{Capability, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::items::{
-    admission, settle_model_item, settle_protocol_item, ModelItem, ProtocolItem, BROKEN,
-    CLAUSE_FAMILY,
+    admission, selected_snapshot_admission, settle_model_item, settle_protocol_item, ModelItem,
+    ProtocolItem, BROKEN, CLAUSE_FAMILY,
 };
 use super::request::ProtocolBinding;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
@@ -241,6 +241,7 @@ impl<'a> ClauseSubject<'a> {
     /// counterexample through the production `replay_model_trace`.
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -270,7 +271,29 @@ impl<'a> ClauseSubject<'a> {
                     &subject.limits,
                 ) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
-                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                    Err(failure) => {
+                        let selected = match &failure {
+                            fsl_semantics::model::observation::AdmissionFailure::Refused(
+                                record,
+                            )
+                            | fsl_semantics::model::observation::AdmissionFailure::Incomplete(
+                                record,
+                            ) => record.fields.get("document"),
+                            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => None,
+                        }
+                        .and_then(|identity| {
+                            subject
+                                .binding
+                                .initial
+                                .iter()
+                                .find(|document| document.identity == *identity)
+                        });
+                        let refusal = selected.map_or_else(
+                            || admission(&failure),
+                            |document| selected_snapshot_admission(&failure, document, None),
+                        );
+                        return EngineReport::Refused(refusal);
+                    }
                 };
                 let Ok(letters) =
                     system.clause_letters_with_identity(subject.node, system.identity_limits())
@@ -1466,12 +1489,18 @@ pub(super) fn package_protocol_freedom_item<'a>(
 }
 
 impl<'a> PackageProtocolWork<'a> {
+    #[implements("FSpec-FR-520-AC-11")]
     #[ix_trace_rs::string_edge]
     #[implements("FR-159-AC-2", "FR-159-AC-3")]
     #[implements("FR-1048-AC-4")]
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
+        let diagnostics = super::diagnostics::requires_grant(
+            &self.input,
+            &self.protocol.protocol,
+            &self.protocol.memory,
+        );
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {
             fsl_route::request::ItemKind::Formula => CLAUSE_FAMILY,
@@ -1734,6 +1763,7 @@ impl<'a> PackageProtocolWork<'a> {
                         engines: self.limits.engines,
                         replay,
                     },
+                    self.form.reductions.constraint.as_deref(),
                     &self.form.reductions,
                     cancel,
                 );
@@ -1743,6 +1773,7 @@ impl<'a> PackageProtocolWork<'a> {
                 }
             },
         )
+        .with_diagnostic_grant_requirement(diagnostics)
         .claimed(claim)
     }
 

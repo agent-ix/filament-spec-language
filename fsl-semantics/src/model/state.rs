@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ix_trace_rs::implements;
 
@@ -25,15 +25,21 @@ use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
 
+mod mutation;
+mod storage;
+pub use mutation::StateMutationAdmission;
+pub use storage::{visit_state_objects_storage, StateStorageSink};
+
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackageRecord, FieldMemberRecord, ValueTypeRef};
 use crate::model::index::ModelIndex;
 use crate::model::intake::{NormalizedModel, PackageInput};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
-    admit_initial_state, model_views, observation_facts, observe_state, state_fields,
-    state_reference, AdmissionFailure, DocumentRef, ModelFacts, ModelSelections, ModelView,
-    Observation, ObservationLimits, PathStep, SelectedAnchor,
+    admit_initial_state, model_views, observation_facts, observation_facts_with_budget,
+    observe_state, observe_state_with_budget, state_fields, state_reference, AdmissionFailure,
+    DocumentRef, ModelFacts, ModelSelections, ModelView, Observation, ObservationLimits, PathStep,
+    SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::EndSide;
@@ -63,11 +69,10 @@ impl ModelState {
         population: &DeclarationKey,
         key: &str,
     ) -> Option<&mut StateObject> {
-        let objects = self.populations.get_mut(population)?;
-        if !objects.contains_key(key) {
-            return None;
+        match self.object_mut_with_admission(population, key, &mut mutation::Plain) {
+            Ok(object) => object,
+            Err(never) => match never {},
         }
-        Arc::make_mut(objects).get_mut(key).map(Arc::make_mut)
     }
 }
 
@@ -814,21 +819,25 @@ pub struct StateModel {
     pub(crate) limits: ModelNormalizationLimits,
     observation_facts: OnceLock<Result<ModelFacts, AdmissionFailure>>,
     normalized_models: Option<Arc<Vec<NormalizedModel>>>,
+    // Only actual original fields() products enter this native owner cache.
+    // Effective identity is the same first-view resolution used by state_fields.
+    shared_fields: Mutex<BTreeMap<EffectiveId, Arc<Vec<StateField>>>>,
 }
 
 #[derive(Debug)]
 pub(crate) enum StateTypes {
     Owned(Box<TypeEnvironment>),
-    Shared(Arc<TypeEnvironment>),
+    Shared(Arc<dyn filament_semantic_value::relationship_extent::TypeEnvironmentOwner>),
 }
 
 impl std::ops::Deref for StateTypes {
     type Target = TypeEnvironment;
 
+    #[implements("FR-226-AC-13")]
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Owned(types) => types,
-            Self::Shared(types) => types,
+            Self::Shared(owner) => owner.type_environment(),
         }
     }
 }
@@ -1203,6 +1212,7 @@ impl StateModel {
             limits: limits.map_or_else(ModelNormalizationLimits::default, |(_, limits)| limits),
             observation_facts: OnceLock::new(),
             normalized_models: Some(owners.clone()),
+            shared_fields: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -1247,6 +1257,32 @@ impl StateModel {
         selections: impl Into<ModelSelections<'a>>,
         types: &TypeEnvironment,
         owners: &Arc<Vec<NormalizedModel>>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::from_prepared_models_using_types(selections, owners, || {
+            StateTypes::Owned(Box::new(types.clone()))
+        })
+    }
+
+    /// Construct over the same original normalized models and retain the
+    /// immutable owner of their actual type environment without copying it.
+    ///
+    /// # Errors
+    /// The same selection, normalization and native preparation failures as
+    /// [`Self::from_prepared_models`].
+    #[implements("FR-226-AC-13", "FR-940-AC-61")]
+    pub fn from_prepared_models_with_type_environment_owner<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        owner: Arc<dyn filament_semantic_value::relationship_extent::TypeEnvironmentOwner>,
+        owners: &Arc<Vec<NormalizedModel>>,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::from_prepared_models_using_types(selections, owners, || StateTypes::Shared(owner))
+    }
+
+    #[implements("FR-226-AC-13", "FR-940-AC-61")]
+    fn from_prepared_models_using_types<'a>(
+        selections: impl Into<ModelSelections<'a>>,
+        owners: &Arc<Vec<NormalizedModel>>,
+        types: impl FnOnce() -> StateTypes,
     ) -> Result<Self, AdmissionFailure> {
         use crate::model::observation::{admission_record, AdmissionRecordExt};
         let selections = selections.into();
@@ -1293,13 +1329,8 @@ impl StateModel {
                 selected.push(actual.clone());
             }
         }
-        Self::from_retained_parts(
-            &selected,
-            StateTypes::Owned(Box::new(types.clone())),
-            owners,
-            None,
-        )
-        .map_err(|failure| match failure {
+        Self::from_retained_parts(&selected, types(), owners, None).map_err(|failure| match failure
+        {
             RetainedModelFailure::Normalization { incomplete, .. } => {
                 AdmissionFailure::Refused(Box::new(
                     crate::model::observation::normalization_limit_record(&incomplete),
@@ -1329,6 +1360,19 @@ impl StateModel {
                 ))
             }
         })
+    }
+
+    /// Lend the actual retained native input owner without acquiring a pin.
+    /// Legacy standalone environments have no shared input owner. A caller
+    /// cloning this handle admits its actual work and outgoing reference.
+    #[implements("FR-226-AC-13")]
+    pub fn retained_type_environment_owner(
+        &self,
+    ) -> Option<&Arc<dyn filament_semantic_value::relationship_extent::TypeEnvironmentOwner>> {
+        match &self.types {
+            StateTypes::Owned(_) => None,
+            StateTypes::Shared(owner) => Some(owner),
+        }
     }
 
     /// Prepare and retain owners at this model's original normalization.
@@ -1474,6 +1518,7 @@ impl StateModel {
             limits,
             observation_facts: OnceLock::new(),
             normalized_models: None,
+            shared_fields: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -1491,6 +1536,7 @@ impl StateModel {
             limits,
             observation_facts: OnceLock::new(),
             normalized_models: None,
+            shared_fields: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -1519,6 +1565,35 @@ impl StateModel {
         )
     }
 
+    /// Admit the same original snapshot and move its authenticated origin
+    /// owner alongside the state. This runs no second observer or admission.
+    ///
+    /// # Errors
+    /// The original ordered failures of [`Self::admit_initial`].
+    #[implements("FR-226-AC-9")]
+    pub fn admit_initial_with_origins(
+        &self,
+        provision: &BTreeMap<DocumentRef, Vec<u8>>,
+        selected: &DocumentRef,
+        limits: ObservationLimits,
+    ) -> Result<
+        (
+            ModelState,
+            SelectedAnchor,
+            crate::model::object_environment::ObjectEnvironment,
+        ),
+        AdmissionFailure,
+    > {
+        crate::model::observation::admit_initial_state_with_origins(
+            &self.views,
+            &self.types,
+            provision,
+            selected,
+            limits,
+            self.limits.ancestor_steps,
+        )
+    }
+
     /// Admit a multi-model initial snapshot for this model's subject.
     /// Original bytes pass native read, duplicate-member and resource checks
     /// before another selected model's declared populations are excluded.
@@ -1534,6 +1609,36 @@ impl StateModel {
         limits: ObservationLimits,
     ) -> Result<(ModelState, SelectedAnchor), AdmissionFailure> {
         crate::model::observation::admit_initial_state_scoped(
+            &self.views,
+            Some(&all_models.views),
+            &self.types,
+            provision,
+            selected,
+            limits,
+            self.limits.ancestor_steps,
+        )
+    }
+
+    /// The same scoped admission, retaining its actual origin owner by move.
+    ///
+    /// # Errors
+    /// The original ordered failures of [`Self::admit_initial_scoped`].
+    #[implements("FR-226-AC-9")]
+    pub fn admit_initial_scoped_with_origins(
+        &self,
+        all_models: &Self,
+        provision: &BTreeMap<DocumentRef, Vec<u8>>,
+        selected: &DocumentRef,
+        limits: ObservationLimits,
+    ) -> Result<
+        (
+            ModelState,
+            SelectedAnchor,
+            crate::model::object_environment::ObjectEnvironment,
+        ),
+        AdmissionFailure,
+    > {
+        crate::model::observation::admit_initial_state_scoped_with_origins(
             &self.views,
             Some(&all_models.views),
             &self.types,
@@ -1673,6 +1778,7 @@ impl StateModel {
     /// # Errors
     ///
     /// A `Fault` when `state` is not a state of this model.
+    #[implements("FR-120-AC-29")]
     pub fn observation(
         &self,
         state: &ModelState,
@@ -1680,13 +1786,220 @@ impl StateModel {
     ) -> Result<Observation, AdmissionFailure> {
         let facts = self
             .observation_facts
-            .get_or_init(|| observation_facts(&self.views, &self.types));
+            .get_or_init(|| observation_facts(self, &self.views, &self.types));
         observe_state(
             &self.views,
             &self.types,
             state,
             identity,
             Some(facts.as_ref().map_err(Clone::clone)?),
+        )
+    }
+
+    /// The SAME original state observation with its local preparation owned
+    /// by the actual diagnostic request, for a successfully built ModelSystem.
+    /// It creates no allowance and never calls a cold fields getter as fallback.
+    ///
+    /// # Preconditions
+    /// `state` has the same native run authority as [`Self::observation`]. The
+    /// original ModelSystem constructor has called [`Self::fields_shared`] at
+    /// its unchanged exhaustive native object-type getter sites. The actual
+    /// caller admits those exact shared field roots through its one ledger.
+    /// This precondition is NOT established by an arbitrary map or equal data.
+    /// A standalone unprepared StateModel must use its original ordinary port.
+    ///
+    /// # Errors
+    /// Original native observation failure or the caller's first resource
+    /// stop, with local allocator/arithmetic failures retained distinctly.
+    #[implements("FR-120-AC-29")]
+    #[implements("FR-226-AC-13")]
+    pub fn observation_with_budget<B>(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        budget: &mut B,
+    ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        self.prepared_observation_with_budget(state, identity, budget)
+            .map(|(observation, _facts)| observation)
+    }
+
+    /// The SAME paid observer, returning its original facts product by move.
+    ///
+    /// Keep this product when its exact native universe roots must remain
+    /// available for later liveness marking. No facts are copied, installed
+    /// into a different cache or reconstructed from the resulting closure.
+    /// The original `observation_with_budget` immediately delegates here and
+    /// retains its previous facts-drop policy. Its ModelSystem preparation
+    /// preconditions apply unchanged.
+    ///
+    /// # Errors
+    /// The first original preparation or native observation error unchanged.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn prepared_observation_with_budget<B>(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        budget: &mut B,
+    ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        let facts = observation_facts_with_budget(self, &self.views, &self.types, budget)?;
+        let observation =
+            observe_state_with_budget(&self.views, &self.types, state, identity, &facts, budget)?;
+        Ok((observation, facts))
+    }
+
+    /// Borrow the ordinary observer's existing facts cache without preparing
+    /// it. A failed original cache remains distinguishable from absence and
+    /// its native error is borrowed unchanged. This accessor does not fund or
+    /// authenticate a new holder, and never substitutes for an observation.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn prepared_observation_facts(&self) -> Option<Result<&ModelFacts, &AdmissionFailure>> {
+        self.observation_facts.get().map(Result::as_ref)
+    }
+
+    /// Observe the same state once, then install ONLY its actual admitted
+    /// origin custody and exact native write shadows. Values and keys remain
+    /// the original observer's output; equality is not custody authority.
+    ///
+    /// # Errors
+    /// The original observer or declaring-field invariant failure.
+    #[implements("FR-226-AC-9")]
+    pub fn observation_with_origins(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
+    ) -> Result<Observation, AdmissionFailure> {
+        let observation = self.observation(state, identity)?;
+        crate::model::observation::install_origins(self, state, observation, indices, writes)
+    }
+
+    /// The SAME observer/custody installer with original preparation charged
+    /// to the caller. Before this call, its actual retained field and index
+    /// roots must have been registered through the SAME native ledgers.
+    ///
+    /// # Errors
+    /// Original observation, copy, allocation or first caller stop unchanged.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub fn observation_with_origins_with_budget<B>(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
+        budget: &mut B,
+    ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        self.observation_with_origins_using_facts(state, identity, indices, writes, budget, drop)
+            .map(|(observation, ())| observation)
+    }
+
+    /// The same paid observer and authentic origin installer, preserving the
+    /// original facts product by move for the caller's native root lifetime.
+    /// No input origin index or result is cloned by this companion.
+    ///
+    /// # Errors
+    /// The first original observation or origin-installation error unchanged.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn prepared_observation_with_origins_with_budget<B>(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
+        budget: &mut B,
+    ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        self.observation_with_origins_using_facts(
+            state,
+            identity,
+            indices,
+            writes,
+            budget,
+            |facts| facts,
+        )
+    }
+
+    /// One original observer/installer sequence with an ownership action on
+    /// its actual facts BEFORE installation. The existing budgeted wrapper
+    /// drops its temporary facts at precisely that original boundary; the
+    /// prepared continuation instead moves and keeps that exact product.
+    /// This private action changes no construction, failure or funding body.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn observation_with_origins_using_facts<B, Kept>(
+        &self,
+        state: &ModelState,
+        identity: DocumentRef,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
+        budget: &mut B,
+        keep: impl FnOnce(ModelFacts) -> Kept,
+    ) -> Result<(Observation, Kept), crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        let (observation, facts) =
+            self.prepared_observation_with_budget(state, identity, budget)?;
+        let kept = keep(facts);
+        let observation = crate::model::observation::install_origins_with_budget(
+            self,
+            state,
+            observation,
+            indices,
+            writes,
+            budget,
+        )?;
+        Ok((observation, kept))
+    }
+
+    /// Prepare the original native write shadows for an immediate controlled
+    /// delta construction. This creates no observation or alternate index.
+    ///
+    /// # Errors
+    /// The original field, copy, allocation or caller preparation failure.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub fn origin_shadow_rows_with_budget<B>(
+        &self,
+        state: &ModelState,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
+        budget: &mut B,
+    ) -> Result<
+        Vec<(
+            filament_exact::NodeKey,
+            String,
+            filament_semantic_value::declaration::FieldRef,
+            crate::model::object_environment::ReferenceOrigins,
+        )>,
+        crate::model::observation::ObservationPreparationError,
+    >
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        crate::model::observation::origin_shadow_rows_with_budget(
+            self, state, indices, writes, budget,
         )
     }
 
@@ -1712,6 +2025,18 @@ impl StateModel {
         crate::model::observation::observe_protocol_state(&self.views, &self.types, state, identity)
     }
 
+    /// Whether this original model contains the exact selected domain package.
+    /// This reads retained native view identities without model admission.
+    #[implements("FR-533-AC-5", "FR-533-AC-6")]
+    pub fn selects_model(
+        &self,
+        selected: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
+        self.views
+            .iter()
+            .any(|view| &view.view.domain_package().model_selection == selected)
+    }
+
     /// The model index `population`'s declarations resolve in, for the
     /// [`FrameDecision`](crate::model::population::FrameDecision) over that
     /// population; `None` when no selected model declares it.
@@ -1726,6 +2051,34 @@ impl StateModel {
     /// [`FrameDecision::ancestor_steps`](crate::model::population::FrameDecision).
     pub fn ancestor_steps(&self) -> u64 {
         self.limits.ancestor_steps
+    }
+
+    /// Visit original retained population records in their view/record order,
+    /// without cloning a table. A caller needing declaration-key order sorts
+    /// its own admitted borrowed index as [`Self::populations`] does.
+    ///
+    /// # Errors
+    /// The original work or visitor error, before later records are visited.
+    #[implements("FR-155-AC-7", "FR-226-AC-13")]
+    pub fn try_for_each_population_with_work<'model, E>(
+        &'model self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(&'model DeclarationKey, &'model [DeclarationKey], bool) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for view in &self.views {
+            work(1)?;
+            for record in &view.view.domain_package().records {
+                work(1)?;
+                if let DomainPackageRecord::Population(population) = record {
+                    visit(
+                        &population.key,
+                        &population.member_types,
+                        population.symmetric,
+                    )?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Every population of the selected models, in ascending declaration
@@ -1965,11 +2318,346 @@ impl StateModel {
     /// # Errors
     ///
     /// A `Fault` when a field's owner has no declaration key.
+    #[implements("FR-120-AC-29")]
     pub fn fields(
         &self,
         type_key: &DeclarationKey,
     ) -> Result<Option<Vec<StateField>>, AdmissionFailure> {
         state_fields(&self.views, &self.types, type_key)
+    }
+
+    /// Retain the SAME original field-vector product for native consumers.
+    ///
+    /// Calls resolve the requested key through the same first view as
+    /// [`Self::fields`]. Equal effective aliases share the actual stored vector;
+    /// unrelated equal-looking descriptors do not stand in for that owner.
+    /// This is original model preparation, not a caller-funded cold fallback.
+    /// A diagnostic consumer must separately admit this actual prepared root.
+    ///
+    /// # Errors
+    /// The original field getter failure, or a poisoned native owner cache.
+    #[implements("FR-120-AC-29")]
+    pub fn fields_shared(
+        &self,
+        type_key: &DeclarationKey,
+    ) -> Result<Option<Arc<Vec<StateField>>>, AdmissionFailure> {
+        let Some(identity) = self
+            .views
+            .iter()
+            .find_map(|view| view.view.type_identities().get(type_key))
+        else {
+            return Ok(None);
+        };
+        let mut cache = self.shared_fields.lock().map_err(|_| {
+            AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "state-field-cache",
+                "original-field-cache-is-not-poisoned",
+            ))
+        })?;
+        if let Some(fields) = cache.get(identity) {
+            return Ok(Some(Arc::clone(fields)));
+        }
+        let Some(fields) = state_fields(&self.views, &self.types, type_key)? else {
+            return Ok(None);
+        };
+        let fields = Arc::new(fields);
+        cache.insert(identity.clone(), Arc::clone(&fields));
+        Ok(Some(fields))
+    }
+
+    /// Visit the original declared-only field Arc products retained by THIS
+    /// StateModel, without copying a table/key/descriptor or inferring owner
+    /// identity from an augmented consumer list. Native consumers use these
+    /// exact owners for their existing baseline admission and GC roots.
+    ///
+    /// # Errors
+    /// Original caller work/visitor error unchanged; `native` moves the actual
+    /// native cache fault into that same caller's existing error owner.
+    #[implements("FR-226-AC-13")]
+    pub fn try_for_each_prepared_field_product<E>(
+        &self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(&EffectiveId, &Arc<Vec<StateField>>) -> Result<(), E>,
+        native: &mut impl FnMut(AdmissionFailure) -> E,
+    ) -> Result<(), E> {
+        work(1)?;
+        let cache = self.shared_fields.lock().map_err(|_| {
+            native(AdmissionFailure::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "state-field-cache",
+                    "original-field-cache-is-not-poisoned",
+                ),
+            ))
+        })?;
+        work(1)?;
+        let mut products = cache.iter();
+        loop {
+            work(1)?;
+            let Some((identity, fields)) = products.next() else {
+                return Ok(());
+            };
+            visit(identity, fields)?;
+        }
+    }
+
+    /// Get ONLY an already prepared original field product, with admission
+    /// before each native declaration/effective-identity comparison and the
+    /// new outgoing Arc reference. None means metadata was not prepared; it is
+    /// never evidence of an empty field vector or permission for a cold getter.
+    /// The same ledger must admit the actual backing before diagnostic use.
+    ///
+    /// # Errors
+    /// The caller's original denied marker/arithmetic failure, or cache fault.
+    #[implements("FR-120-AC-29")]
+    #[implements("FR-226-AC-13")]
+    pub fn prepared_fields_with_budget<B>(
+        &self,
+        type_key: &DeclarationKey,
+        budget: &mut B,
+    ) -> Result<Option<Arc<Vec<StateField>>>, crate::model::observation::ObservationPreparationError>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
+    {
+        use crate::model::observation::ObservationPreparationError as Error;
+        let mut identity = None;
+        budget.work(1).map_err(|_| Error::Denied)?;
+        'views: for view in &self.views {
+            budget.work(1).map_err(|_| Error::Denied)?;
+            budget.work(1).map_err(|_| Error::Denied)?;
+            for (key, candidate) in view.view.type_identities() {
+                budget.work(1).map_err(|_| Error::Denied)?;
+                if crate::model::key::declaration_equal_with_work(key, type_key, &mut |units| {
+                    budget.work(units)
+                })
+                .map_err(|_| Error::Denied)?
+                {
+                    identity = Some(candidate);
+                    break 'views;
+                }
+            }
+        }
+        let Some(identity) = identity else {
+            return Ok(None);
+        };
+        let cache = self.shared_fields.lock().map_err(|_| {
+            Error::Native(AdmissionFailure::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "state-field-cache",
+                    "original-field-cache-is-not-poisoned",
+                ),
+            ))
+        })?;
+        budget.work(1).map_err(|_| Error::Denied)?;
+        for (key, fields) in &*cache {
+            budget.work(1).map_err(|_| Error::Denied)?;
+            if Self::reference_identity_equal_with_work(key, identity, &mut |units| {
+                budget.work(units)
+            })
+            .map_err(|_| Error::Denied)?
+            {
+                budget.reserve(8).map_err(|_| Error::Denied)?;
+                budget.work(1).map_err(|_| Error::Denied)?;
+                return Ok(Some(Arc::clone(fields)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Copy the actual declaring identity of a field returned by this model's
+    /// [`Self::fields`], admitting scans and owned identity/name storage first.
+    /// Inherited and redefined fields use their original retained declaration.
+    ///
+    /// # Errors
+    /// The caller's original work/storage denial, a native allocation refusal,
+    /// or a representational size overflow. An unresolved declaration is `None`.
+    #[implements("FR-226-AC-9")]
+    pub fn field_identity_with(
+        &self,
+        field: &StateField,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<
+        Option<filament_semantic_value::declaration::FieldRef>,
+        crate::model::object_environment::ReferenceOriginProjectionError,
+    > {
+        use crate::model::object_environment::ReferenceOriginProjectionError as Error;
+
+        let Some(owner) = self.field_owner_with_work(field, &mut |units| {
+            budget.work(units).map_err(|_| Error::Denied)
+        })?
+        else {
+            return Ok(None);
+        };
+        for part in owner.owner_chain() {
+            let bytes = part
+                .package()
+                .len()
+                .checked_add(part.node().len())
+                .ok_or(Error::SizeOverflow)?;
+            budget
+                .work(u64::try_from(bytes).map_err(|_| Error::SizeOverflow)?)
+                .map_err(|_| Error::Denied)?;
+        }
+        let owner = owner
+            .try_clone_with(&mut |bytes| budget.reserve(bytes).map_err(|_| Error::Denied))
+            .map_err(|error| match error {
+                filament_exact::IdentityCopyError::Policy(error) => error,
+                filament_exact::IdentityCopyError::Allocation { requested }
+                | filament_exact::IdentityCopyError::Capacity { requested } => {
+                    Error::Allocation { requested }
+                }
+            })?;
+        budget
+            .work(u64::try_from(field.name.len()).map_err(|_| Error::SizeOverflow)?)
+            .map_err(|_| Error::Denied)?;
+        budget
+            .reserve(field.name.len())
+            .map_err(|_| Error::Denied)?;
+        let mut name = String::new();
+        name.try_reserve_exact(field.name.len())
+            .map_err(|_| Error::Allocation {
+                requested: field.name.len(),
+            })?;
+        name.push_str(&field.name);
+        Ok(Some(filament_semantic_value::declaration::FieldRef::new(
+            owner, name,
+        )))
+    }
+
+    /// Borrow the ORIGINAL declaring owner selected by the field admission.
+    /// Work precedes the same original view/record comparisons and lookup.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    fn field_owner_with_work<E>(
+        &self,
+        field: &StateField,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<&EffectiveId>, E> {
+        for view in &self.views {
+            work(1)?;
+            for record in &view.view.domain_package().records {
+                work(1)?;
+                let DomainPackageRecord::FieldMember(declared) = record else {
+                    continue;
+                };
+                if crate::model::key::declaration_equal_with_work(&declared.key, &field.key, work)?
+                {
+                    return self.type_identity_with_work(&declared.owner, work);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Copy the actual declaring field identity using the ordinary native
+    /// metadata policy. No diagnostic owner or verdict counter is selected.
+    #[implements("FR-226-AC-9")]
+    pub fn field_identity(
+        &self,
+        field: &StateField,
+    ) -> Option<filament_semantic_value::declaration::FieldRef> {
+        let owner = match self
+            .field_owner_with_work(field, &mut |_| Ok::<_, std::convert::Infallible>(()))
+        {
+            Ok(owner) => owner?,
+            Err(never) => match never {},
+        };
+        Some(filament_semantic_value::declaration::FieldRef::new(
+            owner.clone(),
+            field.name.clone(),
+        ))
+    }
+
+    /// Copy that SAME native identity under the actual preparation owner.
+    /// Logical input admission and original physical copy errors remain distinct.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub fn field_identity_for_origins_with_budget<B>(
+        &self,
+        field: &StateField,
+        budget: &mut B,
+    ) -> Result<
+        Option<filament_semantic_value::declaration::FieldRef>,
+        crate::model::observation::ObservationPreparationError,
+    >
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
+    {
+        use crate::model::observation::ObservationPreparationError as Error;
+        let Some(owner) = self.field_owner_with_work(field, &mut |units| {
+            budget.work(units).map_err(|_| Error::Denied)
+        })?
+        else {
+            return Ok(None);
+        };
+        crate::model::object_environment::copy_field_identity_parts_with_budget(
+            owner,
+            &field.name,
+            budget,
+        )
+        .map(Some)
+    }
+
+    /// Prepare actual chosen-field rows through the SAME original address
+    /// and metadata-copy core used by native write shadows.
+    ///
+    /// # Errors
+    /// Original declaring-field invariant failure.
+    #[implements("FR-226-AC-9")]
+    pub fn field_origin_rows<'a>(
+        &self,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        fields: impl IntoIterator<
+            Item = (
+                &'a DeclarationKey,
+                &'a str,
+                &'a StateField,
+                &'a crate::model::object_environment::ReferenceOrigins,
+            ),
+        >,
+    ) -> Result<
+        Vec<(
+            filament_exact::NodeKey,
+            String,
+            filament_semantic_value::declaration::FieldRef,
+            crate::model::object_environment::ReferenceOrigins,
+        )>,
+        AdmissionFailure,
+    > {
+        crate::model::observation::field_origin_rows(self, indices, fields)
+    }
+
+    /// The SAME borrowed original rows, funded before each new owned field,
+    /// text, origin handle and initialized output slot. Shared input backing
+    /// is registered separately through the original same-owner ledger.
+    ///
+    /// # Errors
+    /// Original native/preparation failure and first denial unchanged.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub fn field_origin_rows_with_budget<'a, B>(
+        &self,
+        indices: &crate::model::object_environment::ReferenceOriginIndices,
+        fields: impl IntoIterator<
+            Item = (
+                &'a DeclarationKey,
+                &'a str,
+                &'a StateField,
+                &'a crate::model::object_environment::ReferenceOrigins,
+            ),
+        >,
+        budget: &mut B,
+    ) -> Result<
+        Vec<(
+            filament_exact::NodeKey,
+            String,
+            filament_semantic_value::declaration::FieldRef,
+            crate::model::object_environment::ReferenceOrigins,
+        )>,
+        crate::model::observation::ObservationPreparationError,
+    >
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget
+            + crate::source::footprint::FootprintBudget
+            + ?Sized,
+    {
+        crate::model::observation::field_origin_rows_with_budget(self, indices, fields, budget)
     }
 
     /// The reference to the object `object` of the type `type_key`, in the

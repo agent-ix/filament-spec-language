@@ -61,6 +61,7 @@ pub(crate) fn verdict(
 }
 
 /// The observations of an invariant over one object of the state.
+#[implements("FR-226-AC-13")]
 pub(super) fn invariant_observations(
     walk: &Walk<'_, '_>,
     clause: &ClauseInfo,
@@ -69,7 +70,7 @@ pub(super) fn invariant_observations(
     AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: clause.identity.clone(),
-        current: Some(walk.observation.clone()),
+        current: Some(walk.observation.as_ref().clone()),
         pre: None,
         post: None,
         self_object: walk.rows[row].reference.clone(),
@@ -304,7 +305,6 @@ fn bound_findings(
 
 /// The conjunction of a set of clauses of one kind (FR-120 "Contract
 /// clauses").
-#[derive(Clone)]
 pub(super) enum Conjunction {
     /// Every clause is `true`, or there are none.
     True,
@@ -313,15 +313,39 @@ pub(super) enum Conjunction {
     False(String),
     /// No clause is `false` and these did not decide, in name order.
     Undecided(Vec<(String, ClauseOutcome)>),
+    /// The original diagnostic result remains owned until the same complete
+    /// native conjunction reduction decides whether a later false dominates.
+    DiagnosticUndecided(
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+    ),
+}
+
+impl Conjunction {
+    /// Original ordinary cache copies remain available; the native owned
+    /// family result is NEVER cloned or converted into a catalog payload.
+    #[implements("FR-226-AC-16")]
+    pub(super) fn copy_ordinary(&self) -> Option<Self> {
+        match self {
+            Self::True => Some(Self::True),
+            Self::False(name) => Some(Self::False(name.clone())),
+            Self::Undecided(records) => Some(Self::Undecided(records.clone())),
+            Self::DiagnosticUndecided(_) => None,
+        }
+    }
 }
 
 /// Read imported operation clauses after the ordinary unit clause group,
 /// retaining authored positions and each clause's operation-scoped origin.
-pub(super) fn operation_conjunction(
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn operation_conjunction<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
     walk: &Walk<'_, '_>,
     clauses: &[&fsl_semantics::source::CheckedOperationClause],
-    observations: &fsl_semantics::model::observation::OperationContractObservations,
-    mut combined: Conjunction,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    combined: Conjunction,
 ) -> Result<Conjunction, ExpansionStop> {
     use filament_semantic_value::location::OperationClauseKind;
 
@@ -332,10 +356,67 @@ pub(super) fn operation_conjunction(
             Err(stop(BROKEN))
         };
     };
+    let (mut combined, mut diagnostic_undecided) = match combined {
+        Conjunction::DiagnosticUndecided(original) => (Conjunction::True, Some(original)),
+        other => (other, None),
+    };
     for clause in clauses {
         let precondition = clause.kind() == OperationClauseKind::Requires;
-        if precondition && !matches!(combined, Conjunction::True) {
+        if precondition
+            && (!matches!(combined, Conjunction::True) || diagnostic_undecided.is_some())
+        {
             break;
+        }
+        if walk.diagnostic_value_constructor.is_some() {
+            // Same authored operation order and requires short-circuit as
+            // below. A native non-Boolean/stop moves with its actual point;
+            // it is never reduced to a synthetic Boolean or scalar cause.
+            let evaluation = walk.operation_clause_diagnostic(package, clause, observations)?;
+            let points = walk.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
+            let selection = points.take_selection();
+            match &evaluation {
+                fsl_foundation::diagnostic::DiagnosticEvaluation::Completed {
+                    value: Value::Boolean(true),
+                    ..
+                } => {}
+                fsl_foundation::diagnostic::DiagnosticEvaluation::Completed {
+                    value: Value::Boolean(false),
+                    ..
+                } => {
+                    if !matches!(combined, Conjunction::False(_)) {
+                        let name = walk.prepare_native_values(&mut |values| {
+                            let name = values.formatted(format_args!(
+                                "{:?} {:?}",
+                                clause.operation(),
+                                clause.member()
+                            ));
+                            values.required(name)
+                        })?;
+                        combined = Conjunction::False(name);
+                    }
+                }
+                fsl_foundation::diagnostic::DiagnosticEvaluation::FamilyIncomplete { .. }
+                | fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                    cause:
+                        fsl_foundation::budget::DiagnosticStop::KernelAccounting { .. }
+                        | fsl_foundation::budget::DiagnosticStop::Budget(_),
+                    ..
+                } => {
+                    walk.discard_diagnostic_selection();
+                    walk.hold_diagnostic_selection(selection);
+                    return Err(walk.stop_diagnostic_clause(evaluation));
+                }
+                _ => {
+                    // As on the ordinary path, later postcondition false
+                    // dominates an undecided postcondition. Keep the actual
+                    // first native result until the original group closes.
+                    if diagnostic_undecided.is_none() {
+                        walk.hold_diagnostic_selection(selection);
+                        diagnostic_undecided = Some(evaluation);
+                    }
+                }
+            }
+            continue;
         }
         let evaluator_clause = clause.evaluator_view();
         let evaluation = crate::value::evaluate_operation_contract(
@@ -366,10 +447,17 @@ pub(super) fn operation_conjunction(
                     Conjunction::True => combined = Conjunction::Undecided(vec![(name(), outcome)]),
                     Conjunction::Undecided(undecided) => undecided.push((name(), outcome)),
                     Conjunction::False(_) => {}
+                    Conjunction::DiagnosticUndecided(_) => return Err(stop(BROKEN)),
                 }
             }
         }
     }
+    if !matches!(combined, Conjunction::False(_)) {
+        if let Some(original) = diagnostic_undecided {
+            return Ok(Conjunction::DiagnosticUndecided(original));
+        }
+    }
+    walk.discard_diagnostic_selection();
     Ok(combined)
 }
 
@@ -384,13 +472,18 @@ pub(super) fn operation_conjunction(
 pub(super) fn conjunction(
     walk: &Walk<'_, '_>,
     clauses: &[&ClauseInfo],
-    observe: impl Fn(&ClauseInfo) -> AdmittedObservations,
+    observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations, ExpansionStop>,
 ) -> Result<Conjunction, ExpansionStop> {
+    if walk.diagnostic_value_constructor.is_some() {
+        return super::diagnostic_frames::clause_set::conjunction(walk, clauses, &observe);
+    }
     if clauses.is_empty() {
         return Ok(Conjunction::True);
     }
-    let observations: Vec<AdmittedObservations> =
-        clauses.iter().map(|info| observe(info)).collect();
+    let observations: Vec<AdmittedObservations> = clauses
+        .iter()
+        .map(|info| observe(info))
+        .collect::<Result<_, _>>()?;
     let set: Vec<_> = clauses
         .iter()
         .zip(&observations)

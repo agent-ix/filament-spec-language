@@ -151,6 +151,11 @@ mod request;
 mod result;
 mod scalar;
 pub mod shared_wire;
+pub use shared_wire::{
+    DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+    DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
+    RecordedDiagnosticStream,
+};
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
@@ -527,19 +532,20 @@ pub use outcome::{
     graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_outcome_diagnostics, read_outcome_document,
-    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
-    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, test_trace_wire, ClauseRunNotAnItem,
-    ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceMessageBoundOutput,
-    ConformanceObligationOutput, ConformancePrefixOutput, ConformanceProjectionOutput,
-    ConformanceRecordingIdentity, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
-    ItemCause, ItemLabel, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
-    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
-    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
-    ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
-    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    read_outcome_document_with_diagnostics, read_task_temporal_counterexample,
+    read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
+    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
+    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
+    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire, test_trace_wire,
+    ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
+    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformancePrefixOutput,
+    ConformanceProjectionOutput, ConformanceRecordingIdentity, ConformanceReplayOutput,
+    CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel, OmittedWitness, Operation,
+    OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem,
+    OutcomeItemError, OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError,
+    ParityReason, ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire,
+    ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
     OUTCOME_FORMAT,
 };
@@ -627,6 +633,7 @@ pub use proof_result::{
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
     ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
     SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+ read_backend_provider_envelope_with_diagnostics,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
     ValueCheckUnsupported, ValueFault, WeakAccessFailure,

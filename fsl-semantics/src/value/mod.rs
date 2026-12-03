@@ -163,9 +163,9 @@ pub(crate) mod unit;
 // `filament_semantic_value::definition`'s (ADR-011 §6.1 layer SV); consumers
 // import them from there, not through a re-export here.
 pub use definition::{
-    admit_ieee_profile, admit_integer_division, admit_selection, always_roles, divide,
-    qualification_roles, AdmittedIeeeProfile, AdmittedSelection, DefinitionReference,
-    DefinitionRole, ModelRole, TemporalRole, Trigger,
+    admit_ieee_profile, admit_integer_division, admit_integer_division_with, admit_selection,
+    always_roles, divide, qualification_roles, AdmittedIeeeProfile, AdmittedSelection,
+    DefinitionReference, DefinitionRole, ModelRole, TemporalRole, Trigger,
 };
 pub use diagnostics_catalog::{native_diagnostics_catalog, NATIVE_DIAGNOSTICS_IDENTITY};
 pub use layer::{HeaderLayer, LayerForm, WitnessKind, WitnessRequest};

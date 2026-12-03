@@ -231,6 +231,7 @@ impl<'p> Reader<'p> {
     /// children, in the order they are walked.
     #[ix_trace_rs::string_edge]
     #[implements("FR-1048-AC-2")]
+    #[implements("FR-226-AC-7", "FR-940-AC-6")]
     fn visit(
         &mut self,
         id: &CheckedNodeId,
@@ -344,6 +345,7 @@ impl<'p> Reader<'p> {
             | ControlBody::Recommend { .. }
             | ControlBody::Effect { .. }
             | ControlBody::Event { .. }
+            | ControlBody::Commit { .. }
             | ControlBody::Check { .. }
             | ControlBody::Fence { .. } => {
                 let operation = control_operation(node)?;

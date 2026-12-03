@@ -29,13 +29,14 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
 use super::program::Program;
 use super::ProtocolRefusal;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
-use crate::simulation::model::encode::{reference_enc, Enc};
+use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem, OperationRef};
 
@@ -555,6 +556,59 @@ struct Footprinted {
     transition: ModelTransition,
     reads: BTreeSet<Location>,
     writes: BTreeSet<Location>,
+}
+
+/// Restrict the authored ordering to the actual access kind that takes it.
+#[implements("FR-220-AC-14")]
+pub(super) fn effective_ordering(
+    class: AccessClass,
+    ordering: Option<AccessOrdering>,
+) -> Option<AccessOrdering> {
+    match (class, ordering) {
+        (AccessClass::Load, Some(AccessOrdering::Release)) => Some(AccessOrdering::Relaxed),
+        (AccessClass::Load, Some(AccessOrdering::AcqRel)) => Some(AccessOrdering::Acquire),
+        (AccessClass::Store, Some(AccessOrdering::Acquire)) => Some(AccessOrdering::Relaxed),
+        (AccessClass::Store, Some(AccessOrdering::AcqRel)) => Some(AccessOrdering::Release),
+        _ => ordering,
+    }
+}
+
+/// The class and ordering of one actual application, before any identity
+/// deduplication. The comparison concerns only the shared cell: a local
+/// mutation elsewhere cannot turn its unchanged RMW into a shared write.
+/// A writing RMW retains its class and ordering for one atomic memory step.
+#[implements("FR-229-AC-3", "FR-220-AC-14")]
+pub(super) fn effective_access(
+    class: AccessClass,
+    ordering: Option<AccessOrdering>,
+    shared_cell_unchanged: bool,
+) -> (AccessClass, Option<AccessOrdering>) {
+    let class = if class == AccessClass::Rmw && shared_cell_unchanged {
+        AccessClass::Load
+    } else {
+        class
+    };
+    (class, effective_ordering(class, ordering))
+}
+
+/// Compare just the shared cell's canonical values, preserving native absence.
+/// This ordinary-runtime comparison creates value encodings. Diagnostic
+/// callers must admit that traversal and temporary storage, or compare the
+/// borrowed `ModelSimState::cell` values under their existing owner and pass
+/// the result directly to `effective_access`.
+#[implements("FR-229-AC-3")]
+pub(super) fn cell_unchanged(
+    model: &ModelSystem<'_>,
+    observed: &ModelSimState,
+    post: &ModelSimState,
+    cell: &Cell,
+) -> bool {
+    observed
+        .cell(cell)
+        .map(|value| value_enc(value, model.typing()))
+        == post
+            .cell(cell)
+            .map(|value| value_enc(value, model.typing()))
 }
 
 /// Which EN-1 footprint set to derive (ADR-025 MA-1).
@@ -1571,6 +1625,70 @@ mod tests {
     use super::*;
     use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::model::{BROKEN, EXHAUSTED};
+
+    /// A no-write RMW takes its read ordering; a writing RMW remains one atomic access.
+    #[trace("FR-229-AC-3", "FR-220-AC-14")]
+    #[test]
+    fn no_write_rmw_effects_use_load_ordering_without_splitting_writes() {
+        use AccessOrdering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+
+        for (written, read) in [
+            (None, None),
+            (Some(Relaxed), Some(Relaxed)),
+            (Some(Release), Some(Relaxed)),
+            (Some(Acquire), Some(Acquire)),
+            (Some(AcqRel), Some(Acquire)),
+            (Some(SeqCst), Some(SeqCst)),
+        ] {
+            assert_eq!(
+                effective_access(AccessClass::Rmw, written, true),
+                (AccessClass::Load, read),
+                "the unchanged shared cell supplies a load: {written:?}"
+            );
+            assert_eq!(
+                effective_access(AccessClass::Rmw, written, false),
+                (AccessClass::Rmw, written),
+                "the writing alternative stays indivisible: {written:?}"
+            );
+            assert_eq!(
+                effective_access(AccessClass::Rmw, written, true)
+                    .1
+                    .is_some(),
+                written.is_some(),
+                "restricting read ordering preserves atomicity: {written:?}"
+            );
+        }
+    }
+
+    /// Shared-cell equality does not reclassify a local, load-only or store-only effect.
+    #[trace("FR-220-AC-14")]
+    #[test]
+    fn effective_single_sided_accesses_restrict_only_their_own_ordering() {
+        use AccessOrdering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+
+        for shared_cell_unchanged in [false, true] {
+            for (written, load, store) in [
+                (None, None, None),
+                (Some(Relaxed), Some(Relaxed), Some(Relaxed)),
+                (Some(Release), Some(Relaxed), Some(Release)),
+                (Some(Acquire), Some(Acquire), Some(Relaxed)),
+                (Some(AcqRel), Some(Acquire), Some(Release)),
+                (Some(SeqCst), Some(SeqCst), Some(SeqCst)),
+            ] {
+                for (class, expected) in [
+                    (AccessClass::Local, written),
+                    (AccessClass::Load, load),
+                    (AccessClass::Store, store),
+                ] {
+                    assert_eq!(
+                        effective_access(class, written, shared_cell_unchanged),
+                        (class, expected),
+                        "{class:?}/{written:?}/unchanged={shared_cell_unchanged}"
+                    );
+                }
+            }
+        }
+    }
 
     /// A classification stop on a caller-raisable budget stops construction
     /// with that stop; one that broke an invariant stays a fault.

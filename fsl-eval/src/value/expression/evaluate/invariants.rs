@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_checked::node::{CheckedLiteral, RecordSlot};
-use filament_exact::IntegerInterval;
+use filament_exact::{IntegerInterval, ValueArc};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_semantics::source::CheckedBody;

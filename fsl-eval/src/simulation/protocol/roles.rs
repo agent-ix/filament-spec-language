@@ -24,7 +24,7 @@ use ix_trace_rs::implements;
 use super::compensation::Decided;
 use super::identity::{Actor, ProtocolTransition, StepKind, ThreadPath, WaitCause};
 use super::memory::MemoryModel;
-use super::program::{CaptureInitializer, Cursor, Lifetime};
+use super::program::{ActivationGuard, CaptureInitializer, Cursor, Lifetime};
 use super::settle::{SettleError, Settled};
 use super::steps::Gathered;
 use super::{
@@ -35,6 +35,27 @@ use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::value_enc;
 use crate::simulation::model::{ModelFinding, ModelSimState, Verdict};
 use crate::simulation::subject::Cut;
+
+/// The original least-free instance allocator with the caller's actual
+/// occupancy query. A diagnostic query can admit each lookup before it runs;
+/// ordinary execution reads the same live instance table as before.
+#[implements("FR-209-AC-3")]
+pub(super) fn free_instance_ordinal_using<E: From<ProtocolRefusal>>(
+    mut occupied: impl FnMut(u64) -> Result<bool, E>,
+) -> Result<u64, E> {
+    for candidate in 0u64..=u64::MAX {
+        if !occupied(candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Err(ProtocolRefusal::fault("an-instance-ordinal-is-free").into())
+}
+
+/// Original AE-4 bound comparison shared by ordinary and diagnostic starts.
+#[implements("FR-226-AC-9")]
+pub(super) fn live_instance_bound_reached(live: usize, bound: u64) -> bool {
+    u64::try_from(live).map_or(true, |live| live >= bound)
+}
 
 /// A protocol instance started, or the finding of a guard that stopped it.
 pub(super) enum Started {
@@ -67,6 +88,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `run`, started by `trigger` under `activation on each`.
     #[implements("FR-226-AC-13")]
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-226-AC-9")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -245,8 +267,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let Some(role) = self.program.replicated.get(index) else {
             return false;
         };
-        let known = instance.roles.get(&index);
-        u64::try_from(instance.live_of(index).count()).is_ok_and(|live| live < role.max)
+        let known = instance.lifecycle.roles.get(&index);
+        instance.lifecycle.below_role_max(index, role.max)
             && self
                 .universes
                 .get(index)
@@ -283,7 +305,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         gathered: &mut Gathered<M>,
     ) -> Result<(), ExpansionStop> {
         for (index, role) in self.program.replicated.iter().enumerate() {
-            let known = instance.roles.get(&index);
+            let known = instance.lifecycle.roles.get(&index);
             if self.spawn_possible(instance, index) {
                 for object in self.universes.get(index).into_iter().flatten() {
                     if known.is_some_and(|known| known.contains_key(object)) {
@@ -291,6 +313,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     }
                     let mut next = state.clone();
                     Self::instance_mut(&mut next, ordinal)?
+                        .lifecycle
                         .roles
                         .entry(index)
                         .or_default()
@@ -332,6 +355,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 let mut next = state.clone();
                 Self::instance_mut(&mut next, ordinal)?
+                    .lifecycle
                     .roles
                     .entry(index)
                     .or_default()
@@ -375,28 +399,27 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         || owned.iter().any(|template| {
                             self.program.reaches_any(thread.rest, &[template.effect])
                         }))
-            }) || instance.registrations.iter().any(|(key, registration)| {
-                matches!(registration.status, Status::Registered | Status::Activated)
-                    && self
-                        .program
-                        .template(key.template)
-                        .is_ok_and(|template| template.role == Some(index))
-            });
+            }) || instance.lifecycle.registrations.iter().any(
+                |(key, registration)| {
+                    matches!(registration.status, Status::Registered | Status::Activated)
+                        && self
+                            .program
+                            .template(key.template)
+                            .is_ok_and(|template| template.role == Some(index))
+                },
+            );
             if reachable {
                 continue;
             }
-            for status in instance.roles.entry(index).or_default().values_mut() {
-                *status = RoleStatus::Retired;
-            }
+            instance.lifecycle.retire_role(index);
         }
     }
 
     /// ADR-027 AE-2: the smallest ordinal no live instance of `state` holds,
     /// the ordinal an `activate` step starts its instance with.
+    #[implements("FR-209-AC-3")]
     pub(super) fn free_instance_ordinal(state: &ProtocolState<M>) -> Result<u64, ProtocolRefusal> {
-        (0u64..)
-            .find(|candidate| !state.instances.contains_key(candidate))
-            .ok_or_else(|| ProtocolRefusal::fault("an-instance-ordinal-is-free"))
+        free_instance_ordinal_using(|candidate| Ok(state.instances.contains_key(&candidate)))
     }
 
     /// ST-13: the `activate` steps of `state`, one per record of the trigger
@@ -405,6 +428,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// bound none is expanded (AE-4). Whether the state is instance-limited:
     /// at the bound, with some `activate` enabled.
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-226-AC-9", "FR-940-AC-6")]
     pub(super) fn activate_steps(
         &self,
         state: &ProtocolState<M>,
@@ -413,8 +437,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let Some(activation) = &self.program.activation else {
             return Ok(false);
         };
-        let at_bound = u64::try_from(state.instances.len())
-            .map_or(true, |live| live >= self.max_live_instances);
+        let at_bound = live_instance_bound_reached(state.instances.len(), self.max_live_instances);
         let ordinal = Self::free_instance_ordinal(state)?;
         let records = self
             .model
@@ -423,12 +446,21 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut enabled = false;
         for record in records {
             if let Some(guard) = &activation.guard {
-                let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                let evaluation = self.evaluate_expression(guard, frame, &state.model)?;
-                match crate::simulation::model::verdict(
-                    &evaluation.outcome,
-                    evaluation.location.as_ref(),
-                ) {
+                let verdict = match guard {
+                    ActivationGuard::Source(guard) => self.evaluate(
+                        guard,
+                        vec![Some(record.clone()), Some(state.over.clone())],
+                        &state.model,
+                    )?,
+                    ActivationGuard::Package(slot) => {
+                        let mut frame = vec![None; self.program.slots.len()];
+                        frame[0] = Some(state.over.clone());
+                        let position = self.program.activation_slot.ok_or_else(super::broken)?;
+                        frame[position] = Some(record.clone());
+                        self.evaluate_package_slot(slot, frame, &state.model)?
+                    }
+                };
+                match verdict {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {

@@ -31,6 +31,7 @@ mod conditioned_product_key;
 mod contract_state_read;
 mod declaration_only_unit;
 mod declared_domain_facade;
+mod diagnostic_stream;
 mod dispatch_link_compile;
 mod emit_admit_agreement;
 mod format_outcome_facade;

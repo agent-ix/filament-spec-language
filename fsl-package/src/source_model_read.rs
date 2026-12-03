@@ -346,6 +346,7 @@ impl BarePackage<'_> {
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
+            preparation: None,
         };
         let rows = supply.identities.source_objects();
         let member_facts = supply.identities.source_object_member_facts();
@@ -427,6 +428,7 @@ impl BarePackage<'_> {
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
+            preparation: None,
         };
         let source_type_keys = source_object_declaration_keys(&units);
         let operation_effect_rows = package.operation_effect_rows();
@@ -545,6 +547,9 @@ fn direct_fields(
             });
         };
         let checked_type = declared_value_type(types, type_node).map_err(|fault| match fault {
+            TypeError::Preparation => {
+                unreachable!("the ordinary source-model reader has no diagnostic caller")
+            }
             TypeError::Unsupported => SourceModelFault::UnreadField {
                 field: member.name.to_string(),
                 node: node.clone(),
@@ -703,6 +708,9 @@ fn row_parameter(
                 parameter.optional,
                 &declared,
             ))),
+            Err(TypeError::Preparation) => {
+                unreachable!("the ordinary source-model reader has no diagnostic caller")
+            }
             Err(TypeError::Unsupported) => Ok(None),
             Err(TypeError::Fault(fault)) => Err(fault),
         };

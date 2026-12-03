@@ -344,6 +344,7 @@ impl Serialize for WireNode {
 #[serde(deny_unknown_fields)]
 pub struct WireLocus {
     node: WireNode,
+    #[serde(deserialize_with = "fsl_foundation::serde_object::from_object")]
     occurrence: WireOccurrence,
 }
 
@@ -351,11 +352,31 @@ pub struct WireLocus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireOccurrence {
+    #[serde(deserialize_with = "read_occurrence_role")]
     role: String,
     ordinal: u64,
 }
 
+#[implements("FSpec-FR-331-AC-80")]
+fn read_occurrence_role<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
+    let role = String::deserialize(decoder)?;
+    if fsl_package::occurrence_role(&role).is_none() {
+        return Err(serde::de::Error::custom("unknown FR-322 occurrence role"));
+    }
+    Ok(role)
+}
+
 impl WireLocus {
+    #[implements("FR-069-AC-4")]
+    pub(crate) fn diagnostic_payload_bytes<E>(
+        &self,
+        node_bytes: &mut impl FnMut(&NodeKey) -> Result<u128, E>,
+    ) -> Result<u128, E> {
+        Ok(node_bytes(&self.node.0)?
+            .saturating_add(u128::try_from(self.occurrence.role.len()).unwrap_or(u128::MAX))
+            .saturating_add(u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX)))
+    }
+
     /// The occurrence this claim locus names, or `None` when its role is not
     /// `claim`. The one place the wire role spelling selects a claim.
     #[ix_trace_rs::string_edge]
@@ -1250,7 +1271,8 @@ impl StateGraphInstance {
 /// One requested item of a `prove`, `analyze` or `monitor` outcome: its
 /// terminal record and its category.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct OutcomeItem {
+#[serde(bound(serialize = "D: ProjectedDiagnosticEncoding"))]
+pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     request_index: usize,
     /// The record's `result`; absent on a record settled by an
     /// `invalid-request` disposition, which carries no result (FSpec
@@ -1280,6 +1302,9 @@ pub struct OutcomeItem {
     /// `warnings`): model-check warnings and FR-290's absent cross-check.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<RecordedWarning>,
+    /// Completion remains present even for an incomplete empty prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    load_buffering_diagnostics: Option<D>,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1356,6 +1381,152 @@ pub struct OutcomeItem {
     protocol_conformance: Option<ProtocolConformanceOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
+}
+
+mod diagnostic_encoding {
+    pub trait Sealed {}
+    impl Sealed for crate::RecordedDiagnosticStream {}
+}
+
+/// Diagnostic data whose original shared owner supplies the admitted outcome
+/// encoding. Native operational fields remain movable without acquiring this
+/// capability. Implementations are sealed to the owning result format.
+pub trait ProjectedDiagnosticEncoding: Serialize + diagnostic_encoding::Sealed {}
+
+impl ProjectedDiagnosticEncoding for crate::RecordedDiagnosticStream {}
+
+impl<D> OutcomeItem<D> {
+    /// Convert the independently owned diagnostic field while moving all verdict
+    /// and evidence fields unchanged. On refusal, return this original holder
+    /// and the converter's original failure; no pair, point or cause is copied.
+    /// The converter retains its own admission policy. This transfer allocates
+    /// nothing and supplies no diagnostic completion or provenance authority.
+    ///
+    /// # Errors
+    /// The converter returns the original diagnostic field and failure by move.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native holder by move without allocating after a diagnostic denial"
+    )]
+    pub fn try_map_load_buffering_diagnostics<E, F>(
+        self,
+        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+    ) -> Result<OutcomeItem<E>, (Self, F)> {
+        let Self {
+            request_index,
+            result,
+            label,
+            cause,
+            diagnostic,
+            basis,
+            certification,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            measured,
+            verdict,
+            notes,
+            method,
+            max_depth,
+            seed,
+            witness_samples,
+            limits,
+            limit_reached,
+            position,
+            counterexample,
+            decisive,
+            witness,
+            evidence,
+            certificate_document,
+            instance,
+            count,
+            min_count,
+            clause,
+            axes,
+            protocol_conformance,
+            category,
+        } = self;
+        match convert(load_buffering_diagnostics) {
+            Ok(load_buffering_diagnostics) => Ok(OutcomeItem {
+                request_index,
+                result,
+                label,
+                cause,
+                diagnostic,
+                basis,
+                certification,
+                cross_check,
+                warnings,
+                load_buffering_diagnostics,
+                measured,
+                verdict,
+                notes,
+                method,
+                max_depth,
+                seed,
+                witness_samples,
+                limits,
+                limit_reached,
+                position,
+                counterexample,
+                decisive,
+                witness,
+                evidence,
+                certificate_document,
+                instance,
+                count,
+                min_count,
+                clause,
+                axes,
+                protocol_conformance,
+                category,
+            }),
+            Err((load_buffering_diagnostics, original)) => Err((
+                Self {
+                    request_index,
+                    result,
+                    label,
+                    cause,
+                    diagnostic,
+                    basis,
+                    certification,
+                    cross_check,
+                    warnings,
+                    load_buffering_diagnostics,
+                    measured,
+                    verdict,
+                    notes,
+                    method,
+                    max_depth,
+                    seed,
+                    witness_samples,
+                    limits,
+                    limit_reached,
+                    position,
+                    counterexample,
+                    decisive,
+                    witness,
+                    evidence,
+                    certificate_document,
+                    instance,
+                    count,
+                    min_count,
+                    clause,
+                    axes,
+                    protocol_conformance,
+                    category,
+                },
+                original,
+            )),
+        }
+    }
+
+    /// Borrow this item's original diagnostic field without projecting it.
+    #[implements("FR-226-AC-6")]
+    pub fn load_buffering_diagnostics(&self) -> Option<&D> {
+        self.load_buffering_diagnostics.as_ref()
+    }
 }
 
 /// The extra FSpec FR-059 result members of a `global-conformance` item.
@@ -1558,6 +1729,7 @@ impl OutcomeItem {
     #[implements("FR-226-AC-6")]
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1850,6 +2022,7 @@ impl OutcomeItem {
                 .then(|| record.cross_check().cloned())
                 .flatten(),
             warnings: record.warnings().collect(),
+            load_buffering_diagnostics: record.load_buffering_diagnostics().cloned(),
             measured,
             verdict,
             notes,
@@ -1997,6 +2170,7 @@ impl OutcomeItem {
             certification: None,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -2079,6 +2253,7 @@ impl OutcomeItem {
             certification: None,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -2940,6 +3115,23 @@ impl OutcomeDiagnostic {
         }
     }
 
+    /// The original diagnostic of a refused selected snapshot admission,
+    /// located in its population-relative document spelling.
+    #[implements("FR-663-AC-3", "FR-663-AC-5")]
+    pub fn from_snapshot_admission(
+        record: &fsl_semantics::model::observation::AdmissionRecord,
+        document: &fsl_semantics::model::observation::DocumentRef,
+        path: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(
+            Some(record.catalog.cause()),
+            record.catalog.code(),
+            snapshot_admission_locus(record, document, path),
+            message,
+        )
+    }
+
     /// This diagnostic located at a caller-input position.
     #[must_use]
     pub fn with_locus(mut self, locus: Option<OutcomeLocus>) -> Self {
@@ -3463,6 +3655,9 @@ impl OutcomeDocumentRead {
 /// Why a complete `filament-outcome/1` document could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeReadError {
+    /// A new diagnostic stream lacks or contradicts actual caller context.
+    #[error(transparent)]
+    Diagnostics(#[from] crate::DiagnosticReadError),
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
     Canonical(#[from] quire_canonical::ReadError),
@@ -3502,8 +3697,32 @@ pub enum OutcomeReadError {
 /// pointer, or a typed member decoding error. No partial document is returned.
 #[implements("FR-267-AC-33")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-81")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
-    let _canonical = quire_canonical::read(bytes, u64::MAX)?;
+    read_outcome_document_in_context(bytes, None, None)
+}
+
+/// Read diagnostics against an explicit input bound and the actual caller route/grant.
+///
+/// # Errors
+/// Preserves canonical/schema/member refusals and diagnostic context failures.
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+pub fn read_outcome_document_with_diagnostics(
+    bytes: &[u8],
+    limits: crate::ReplayLimits,
+    context: &crate::DiagnosticReadContext<'_>,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    read_outcome_document_in_context(bytes, Some(limits), Some(context))
+}
+
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+fn read_outcome_document_in_context(
+    bytes: &[u8],
+    limits: Option<crate::ReplayLimits>,
+    context: Option<&crate::DiagnosticReadContext<'_>>,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    let _canonical =
+        quire_canonical::read(bytes, limits.map_or(u64::MAX, |limits| limits.input_bytes))?;
     let wire: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|source| OutcomeReadError::Member {
             path: String::new(),
@@ -3520,6 +3739,67 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
             pointer: error.instance_path.to_string(),
             message: error.to_string(),
         });
+    }
+
+    let items = wire
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .expect("the schema requires items");
+    fn record(item: &serde_json::Value) -> &serde_json::Value {
+        item.get("record").unwrap_or(item)
+    }
+    let has_stream = items
+        .iter()
+        .any(|item| record(item).get("load_buffering_diagnostics").is_some());
+    if context.is_none() && has_stream {
+        return Err(crate::DiagnosticReadError::ContextRequired.into());
+    }
+    if let Some(context) = context {
+        let mut streams = Vec::new();
+        for (position, item) in items.iter().enumerate() {
+            let index = item
+                .get("request_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .map(RequestIndex::new)
+                .ok_or_else(|| OutcomeReadError::Schema {
+                    pointer: format!("/items/{position}/request_index"),
+                    message: "request index is outside the native domain".into(),
+                })?;
+            if !context.items.iter().any(|item| item.request_index == index) {
+                return Err(crate::DiagnosticReadError::ItemContext(index).into());
+            }
+            let record = record(item);
+            if streams.iter().any(|(prior, _, _)| *prior == index) {
+                return Err(crate::DiagnosticReadError::ItemContext(index).into());
+            }
+            let stream = record
+                .get("load_buffering_diagnostics")
+                .map(|value| {
+                    serde_json::from_value::<crate::RecordedDiagnosticStream>(value.clone())
+                        .map_err(|source| OutcomeReadError::Member {
+                            path: format!("/items/{position}/load_buffering_diagnostics"),
+                            source,
+                        })
+                })
+                .transpose()?;
+            let legacy_pairs = record
+                .get("warnings")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|warnings| {
+                    warnings.iter().any(|warning| {
+                        warning.get("code").and_then(serde_json::Value::as_str)
+                            == Some("memory.load-buffering-shape")
+                    })
+                });
+            streams.push((index, stream, legacy_pairs));
+        }
+        crate::shared_wire::validate_diagnostic_context(context, |index| {
+            streams
+                .iter()
+                .find(|(candidate, _, _)| *candidate == index)
+                .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
+        })?;
     }
 
     serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {

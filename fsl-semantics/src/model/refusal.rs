@@ -12,6 +12,8 @@
 //! Rust's compiler rejects (#163 re-review ruling 3) — only a real cyclic
 //! type/const definition would be.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeSet;
 
 use crate::model::domain_package::{Multiplicity, ValueTypeRef};
@@ -1334,6 +1336,109 @@ impl ModelRefusalCause {
             | Self::UnresolvedName { .. }
             | Self::AmbiguousName { .. }
             | Self::ForeignAlias { .. } => None,
+        }
+    }
+
+    /// The original closed model cause supplies its native controlled fields.
+    /// # Errors
+    /// Native first stop, or typed unavailable for the original opaque NodeKey
+    /// display path. No copied payload or changed no-row classification.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    pub fn project_catalog_fields(
+        &self,
+        output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure> {
+        match self {
+            Self::AbsentKey { binding, key } => {
+                output.text("binding", binding)?;
+                output.field("key", &mut |out| out.identity(key))?;
+                Ok(Some(()))
+            }
+            Self::ForeignUniverse { .. } => {
+                Err(filament_semantic_value::catalog::projection::ProjectionUnavailable.into())
+            }
+            Self::AncestorSteps { .. }
+            | Self::FamilySteps { .. }
+            | Self::IntakeLimitExceeded { .. } => match self.denial() {
+                Some(original) => original.project_catalog_fields(output),
+                None => Ok(None),
+            },
+            Self::UnclosedMethodSet { .. }
+            | Self::UnknownOriginal { .. }
+            | Self::UnknownCandidate { .. }
+            | Self::NoApplicable { .. }
+            | Self::MultipleUndominated { .. }
+            | Self::UnsortedView { .. }
+            | Self::SpecializationCycle { .. }
+            | Self::UnknownOwner { .. }
+            | Self::UnknownGeneral { .. }
+            | Self::UnknownValueType { .. }
+            | Self::UnknownFieldWrite { .. }
+            | Self::UnknownEffectType { .. }
+            | Self::UnknownMember { .. }
+            | Self::DerivationConflict { .. }
+            | Self::UnsuppliedProducerRecord { .. }
+            | Self::VarianceResult { .. }
+            | Self::MultiplicityNarrowing { .. }
+            | Self::SubsettingType { .. }
+            | Self::TypeMismatch { .. }
+            | Self::VarianceParameter { .. }
+            | Self::EffectEscape { .. }
+            | Self::UnprovedRefinement { .. }
+            | Self::RedefinitionTarget { .. }
+            | Self::ForeignModelSelection { .. }
+            | Self::IncompleteScope { .. }
+            | Self::UnclosedSubtypes { .. }
+            | Self::ForeignType { .. }
+            | Self::AbstractInstance { .. }
+            | Self::UnknownPopulationMemberType { .. }
+            | Self::UnknownRelationshipEnd { .. }
+            | Self::ConflictingIdentity { .. }
+            | Self::OperatorIneligible { .. }
+            | Self::AboveMaximum { .. }
+            | Self::WrongExport { .. }
+            | Self::ConflictingBinding { .. }
+            | Self::UnknownRelationship { .. }
+            | Self::UnknownSourcePort { .. }
+            | Self::UnknownTargetPort { .. }
+            | Self::PortDirection { .. }
+            | Self::UnknownRedefining { .. }
+            | Self::UnknownRedefined { .. }
+            | Self::UnknownSubsetting { .. }
+            | Self::UnknownSubsetted { .. }
+            | Self::UnknownComponent { .. }
+            | Self::UnknownEndpoint { .. }
+            | Self::UnsortedDerivation { .. }
+            | Self::DuplicatePath { .. }
+            | Self::DuplicateParent { .. }
+            | Self::MisWiredLink { .. }
+            | Self::MalformedDeclaration { .. }
+            | Self::IntakeMalformedDeclaration { .. }
+            | Self::UnpreservedModelMeaning { .. }
+            | Self::IntakeMissingDeclaration { .. }
+            | Self::UnsupportedDeclarationForm { .. }
+            | Self::FrameEntryMissing { .. }
+            | Self::FrameEntryMalformed { .. }
+            | Self::MissingSelection { .. }
+            | Self::ConflictingPackage { .. }
+            | Self::AllocationFailed { .. }
+            | Self::NoncanonicalNumber { .. }
+            | Self::WrongModelSelection { .. }
+            | Self::ReservedPackageIdentity { .. }
+            | Self::DuplicateSelection { .. }
+            | Self::DuplicateMember { .. }
+            | Self::SubsettingViolation { .. }
+            | Self::FrameCreateOutsideGrant { .. }
+            | Self::FrameTypeChanged { .. }
+            | Self::FrameDeleteOutsideGrant { .. }
+            | Self::FrameFieldWriteOutsideGrant { .. }
+            | Self::DuplicateDeclaredIdentity { .. }
+            | Self::DeclaredCreateDeleteOverlap { .. }
+            | Self::DeclaredDeltaMismatch { .. }
+            | Self::UnresolvedName { .. }
+            | Self::AmbiguousName { .. }
+            | Self::ForeignAlias { .. } => Ok(None),
         }
     }
 

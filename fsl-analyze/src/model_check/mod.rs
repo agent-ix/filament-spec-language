@@ -48,13 +48,17 @@ pub use ample::{Atoms, Por};
 pub use check::check_model_with_probe_counters;
 #[cfg(feature = "test-support")]
 pub use check::choose_protocol_ample_for_test;
+pub(crate) use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, protocol_certificate_request, ModelCheckRefusal,
+    check_model, check_protocol, check_protocol_constrained, protocol_certificate_request, ModelCheckRefusal,
     ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
+    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_finalizing,
+    check_protocol_retaining,
 };
+#[cfg(feature = "test-support")]
+pub use check::{check_protocol_finalizing_published, ProtocolFinalizer};
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{

@@ -664,6 +664,58 @@ impl CheckedBody {
         self.data.nodes.len()
     }
 
+    /// Visit the original locations of this body's complete native arena.
+    /// Admission precedes iterator acquisition and every next node; no node,
+    /// location, path or child list is copied. Evaluator views preserve these
+    /// same arena positions and native locations.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn try_for_each_location_with_work<'a, E>(
+        &'a self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(&'a Location) -> Result<(), E>,
+    ) -> Result<(), E> {
+        work(1)?;
+        let mut nodes = self.data.nodes.iter();
+        loop {
+            work(1)?;
+            let Some(node) = nodes.next() else {
+                break;
+            };
+            visit(&node.location)?;
+        }
+        Ok(())
+    }
+
+    /// Visit the actual native evaluator-view nodes in their original arena
+    /// order. That view owns independently cloned scalar/text metadata as
+    /// well as shared native payloads; equal source nodes do not identify it.
+    /// No arena, node, datum, descriptor or child list is copied here.
+    ///
+    /// # Errors
+    /// Original caller error before iterator acquisition/each next, unchanged.
+    #[implements("FR-226-AC-13")]
+    pub fn try_for_each_evaluator_node_with_work<'a, E>(
+        &'a self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(filament_checked::CheckedNode<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        work(1)?;
+        let mut nodes = self.data.nodes.iter().enumerate();
+        loop {
+            work(1)?;
+            let Some((index, _)) = nodes.next() else {
+                return Ok(());
+            };
+            visit(
+                CheckedNode {
+                    body: self,
+                    id: NodeId(index),
+                }
+                .evaluator_node(),
+            )?;
+        }
+    }
+
     /// Whether the body stores no node: never, since it holds its root.
     pub fn is_empty(&self) -> bool {
         self.data.nodes.is_empty()
@@ -1679,9 +1731,22 @@ pub(crate) fn scalar_conversion_target<'t>(
     (target != operand).then_some(target)
 }
 
-fn try_for_each_node_child<E>(
-    kind: &NodeKind<NodeId>,
-    child: &mut impl FnMut(NodeId) -> Result<(), E>,
+pub(crate) fn node_children(kind: &NodeKind<NodeId>) -> Vec<NodeId> {
+    let mut children = Vec::new();
+    let result = try_for_each_node_child(kind, &mut |child| {
+        children.push(child);
+        Ok::<(), std::convert::Infallible>(())
+    });
+    match result {
+        Ok(()) => children,
+        Err(never) => match never {},
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(crate) fn try_for_each_node_child<C: Copy, L, E>(
+    kind: &NodeKind<C, L>,
+    child: &mut impl FnMut(C) -> Result<(), E>,
 ) -> Result<(), E> {
     match kind {
         NodeKind::Literal(_)

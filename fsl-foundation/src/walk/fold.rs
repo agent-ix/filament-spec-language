@@ -44,8 +44,12 @@
 //! ```
 
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::ops::ControlFlow;
+use filament_exact::{ReservationDenied, ValueFundingError, ValueFundingRequest};
 use filament_walk::{walk, Children, Walk};
+use filament_walk::{walk_reserved, Denied, Refusal, Reservation};
+use ix_trace_rs::implements;
 
 /// What [`Fold::enter`] decided about a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,23 +87,55 @@ pub struct Kids<'a, 'b, N> {
     children: &'a mut Children<'b, Slot<N>>,
     parent: usize,
     pushed: usize,
+    before: Option<&'a dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>>,
+    overflow: Option<&'a dyn Fn() -> ReservationDenied>,
 }
 
 impl<N> Kids<'_, '_, N> {
     /// Name `node` as the next child to enter.
     pub fn push(&mut self, node: N) {
-        self.pushed += 1;
-        self.children.push(Slot {
-            node,
-            parent: Some(self.parent),
-        });
+        let _ = self.try_push(node);
+    }
+
+    /// Name one actual ready child after the original caller's grants.
+    /// The first denied grant/native growth names no later child.
+    ///
+    /// # Errors
+    /// The marker for the original error retained by the funded runner.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn try_push(&mut self, node: N) -> Result<(), ReservationDenied> {
+        if self.children.refused() {
+            return Err(ReservationDenied);
+        }
+        let Some(next) = self.pushed.checked_add(1) else {
+            return Err(match self.overflow {
+                Some(overflow) => overflow(),
+                None => panic!("the ordinary named-child count overflowed"),
+            });
+        };
+        if let Some(before) = self.before {
+            before(ValueFundingRequest::Work { units: 1 })?;
+            before(ValueFundingRequest::InitializePayload {
+                initialized_bytes: core::mem::size_of::<Slot<N>>(),
+            })?;
+        }
+        self.children
+            .try_push(Slot {
+                node,
+                parent: Some(self.parent),
+            })
+            .map_err(|_| ReservationDenied)?;
+        self.pushed = next;
+        Ok(())
     }
 }
 
 impl<N> Extend<N> for Kids<'_, '_, N> {
     fn extend<I: IntoIterator<Item = N>>(&mut self, nodes: I) {
         for node in nodes {
-            self.push(node);
+            if self.try_push(node).is_err() {
+                break;
+            }
         }
     }
 }
@@ -174,22 +210,151 @@ pub trait Fold {
 ///
 /// The first error returned by a [`Fold`] callback.
 pub fn fold<F: Fold>(site: &mut F, root: F::Node) -> Result<F::Out, F::Err> {
+    fold_using(site, root, None, None, &|| false)
+        .unwrap_or_else(|_| unreachable!("the ordinary fold has no controlled funding policy"))
+}
+
+/// Run the SAME original fold with the actual caller's native event owner.
+/// Owned child/frame/result initialization is separate from physical capacity.
+/// The native walk's private task scheduling is not an initialized-LEN view.
+///
+/// # Errors
+/// Original caller/native storage failure, or the original Fold callback error
+/// in the inner result. No cause is cloned or relabelled.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn fold_with_funding<F: Fold, E>(
+    site: &mut F,
+    root: F::Node,
+    before: &dyn Fn(ValueFundingRequest) -> Result<(), E>,
+    overflow: &dyn Fn() -> E,
+) -> Result<Result<F::Out, F::Err>, ValueFundingError<E>> {
+    let original = RefCell::new(None);
+    let erased = |request| {
+        if original.borrow().is_some() {
+            return Err(ReservationDenied);
+        }
+        before(request).map_err(|error| {
+            *original.borrow_mut() = Some(error);
+            ReservationDenied
+        })
+    };
+    let size_overflow = || {
+        if original.borrow().is_none() {
+            *original.borrow_mut() = Some(overflow());
+        }
+        ReservationDenied
+    };
+    let result = fold_using(site, root, Some(&erased), Some(&size_overflow), &|| {
+        original.borrow().is_some()
+    });
+    if let Some(error) = original.into_inner() {
+        return Err(ValueFundingError::Policy(error));
+    }
+    match result {
+        Ok(result) => Ok(result),
+        Err(ValueFundingError::Allocation { requested }) => {
+            Err(ValueFundingError::Allocation { requested })
+        }
+        Err(ValueFundingError::Capacity { requested }) => {
+            Err(ValueFundingError::Capacity { requested })
+        }
+        Err(ValueFundingError::Policy(_)) => {
+            unreachable!("the erased caller error is retained before its marker")
+        }
+    }
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn fold_using<F: Fold>(
+    site: &mut F,
+    root: F::Node,
+    before: Option<&dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>>,
+    overflow: Option<&dyn Fn() -> ReservationDenied>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Result<F::Out, F::Err>, ValueFundingError<ReservationDenied>> {
     let mut adapter = Adapter {
         site,
         frames: Vec::new(),
         results: Vec::new(),
+        before,
+        overflow,
+        stopped,
     };
     let start = Slot {
         node: root,
         parent: None,
     };
-    match walk(&mut adapter, start) {
-        ControlFlow::Break(err) => Err(err),
-        ControlFlow::Continue(()) => Ok(adapter
+    if let Some(before) = before {
+        before(ValueFundingRequest::Work { units: 1 }).map_err(ValueFundingError::Policy)?;
+    }
+    let walked = match before {
+        None => Ok(walk(&mut adapter, start)),
+        Some(before) => {
+            let mut reservation = FundingReservation(before);
+            walk_reserved(&mut adapter, start, &mut reservation).map_err(
+                |original| match original {
+                    Refusal::Allocation { requested } => {
+                        ValueFundingError::Allocation { requested }
+                    }
+                    Refusal::Denied { .. } => ValueFundingError::Policy(ReservationDenied),
+                },
+            )
+        }
+    }?;
+    match walked {
+        ControlFlow::Break(Ok(error)) => Ok(Err(error)),
+        ControlFlow::Break(Err(error)) => Err(error),
+        ControlFlow::Continue(()) => Ok(Ok(adapter
             .results
             .pop()
-            .expect("a finished walk leaves the root's value on the result stack")),
+            .expect("a finished fold has its root result"))),
     }
+}
+
+struct FundingReservation<'a>(&'a dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>);
+impl Reservation for FundingReservation<'_> {
+    #[implements("FR-226-AC-13")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), Denied> {
+        (self.0)(ValueFundingRequest::Reserve { bytes }).map_err(|_| Denied)
+    }
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn push_ready<T>(
+    values: &mut Vec<T>,
+    ready: T,
+    before: Option<&dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>>,
+    overflow: Option<&dyn Fn() -> ReservationDenied>,
+) -> Result<(), ValueFundingError<ReservationDenied>> {
+    if let Some(before) = before {
+        before(ValueFundingRequest::Work { units: 1 }).map_err(ValueFundingError::Policy)?;
+        let required = values.len().checked_add(1).ok_or_else(|| {
+            ValueFundingError::Policy(overflow.expect("funded fold supplies size failure")())
+        })?;
+        if core::mem::size_of::<T>() != 0 {
+            before(ValueFundingRequest::InitializePayload {
+                initialized_bytes: core::mem::size_of::<T>(),
+            })
+            .map_err(ValueFundingError::Policy)?;
+        }
+        if required > values.capacity() {
+            let requested =
+                required
+                    .checked_mul(core::mem::size_of::<T>())
+                    .ok_or_else(|| {
+                        ValueFundingError::Policy(overflow
+                            .expect("funded fold supplies size failure")(
+                        ))
+                    })?;
+            before(ValueFundingRequest::Reserve { bytes: requested })
+                .map_err(ValueFundingError::Policy)?;
+            values
+                .try_reserve_exact(1)
+                .map_err(|_| ValueFundingError::Allocation { requested })?;
+        }
+    }
+    values.push(ready);
+    Ok(())
 }
 
 /// An open node: the caller's frame, where its children's values start on
@@ -220,12 +385,18 @@ struct Adapter<'s, F: Fold> {
     site: &'s mut F,
     frames: Vec<Open<F::Frame>>,
     results: Vec<F::Out>,
+    before: Option<&'s dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>>,
+    overflow: Option<&'s dyn Fn() -> ReservationDenied>,
+    stopped: &'s dyn Fn() -> bool,
 }
 
 impl<F: Fold> Adapter<'_, F> {
     /// A node finished with its value on top of the result stack: tell its
     /// parent.
-    fn finished(&mut self, parent: Option<usize>) -> ControlFlow<F::Err> {
+    fn finished(
+        &mut self,
+        parent: Option<usize>,
+    ) -> ControlFlow<Result<F::Err, ValueFundingError<ReservationDenied>>> {
         let Some(parent) = parent else {
             return ControlFlow::Continue(());
         };
@@ -238,7 +409,7 @@ impl<F: Fold> Adapter<'_, F> {
                 open.skip = true;
                 ControlFlow::Continue(())
             }
-            Err(err) => ControlFlow::Break(err),
+            Err(err) => ControlFlow::Break(Ok(err)),
         }
     }
 }
@@ -246,13 +417,13 @@ impl<F: Fold> Adapter<'_, F> {
 impl<F: Fold> Walk for Adapter<'_, F> {
     type Node = Slot<F::Node>;
     type Frame = Marker;
-    type Stop = F::Err;
+    type Stop = Result<F::Err, ValueFundingError<ReservationDenied>>;
 
     fn enter(
         &mut self,
         slot: Slot<F::Node>,
         children: &mut Children<'_, Slot<F::Node>>,
-    ) -> ControlFlow<F::Err, Marker> {
+    ) -> ControlFlow<Self::Stop, Marker> {
         let parent = slot.parent;
         if parent.is_some_and(|at| self.frames.get(at).is_some_and(|open| open.skip)) {
             return ControlFlow::Continue(Marker {
@@ -264,15 +435,28 @@ impl<F: Fold> Walk for Adapter<'_, F> {
             children,
             parent: self.frames.len(),
             pushed: 0,
+            before: self.before,
+            overflow: self.overflow,
         };
-        match self.site.enter(slot.node, &mut kids) {
-            Err(err) => ControlFlow::Break(err),
+        let entered = self.site.enter(slot.node, &mut kids);
+        if (self.stopped)() {
+            return ControlFlow::Break(Err(ValueFundingError::Policy(ReservationDenied)));
+        }
+        match entered {
+            Err(err) => ControlFlow::Break(Ok(err)),
             Ok(Entered::Open(frame)) => {
-                self.frames.push(Open {
-                    frame,
-                    base: self.results.len(),
-                    skip: false,
-                });
+                if let Err(error) = push_ready(
+                    &mut self.frames,
+                    Open {
+                        frame,
+                        base: self.results.len(),
+                        skip: false,
+                    },
+                    self.before,
+                    self.overflow,
+                ) {
+                    return ControlFlow::Break(Err(error));
+                }
                 ControlFlow::Continue(Marker {
                     kind: Kind::Open,
                     parent,
@@ -283,7 +467,9 @@ impl<F: Fold> Walk for Adapter<'_, F> {
                     kids.pushed, 0,
                     "Fold::enter returned Entered::Done after naming children; a leaf names none"
                 );
-                self.results.push(out);
+                if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
+                    return ControlFlow::Break(Err(error));
+                }
                 ControlFlow::Continue(Marker {
                     kind: Kind::Leaf,
                     parent,
@@ -292,7 +478,7 @@ impl<F: Fold> Walk for Adapter<'_, F> {
         }
     }
 
-    fn exit(&mut self, marker: Marker) -> ControlFlow<F::Err> {
+    fn exit(&mut self, marker: Marker) -> ControlFlow<Self::Stop> {
         match marker.kind {
             Kind::Skipped => ControlFlow::Continue(()),
             Kind::Leaf => self.finished(marker.parent),
@@ -303,15 +489,20 @@ impl<F: Fold> Walk for Adapter<'_, F> {
                     .expect("an exited node is the top open frame");
                 let out = match self.site.exit(open.frame, &mut self.results[open.base..]) {
                     Ok(out) => out,
-                    Err(err) => return ControlFlow::Break(err),
+                    Err(err) => return ControlFlow::Break(Ok(err)),
                 };
                 self.results.truncate(open.base);
-                self.results.push(out);
+                if let Err(error) = push_ready(&mut self.results, out, self.before, self.overflow) {
+                    return ControlFlow::Break(Err(error));
+                }
                 self.finished(marker.parent)
             }
         }
     }
 }
+
+#[cfg(test)]
+mod funding_tests;
 
 #[cfg(test)]
 mod tests {

@@ -518,6 +518,8 @@ pub fn settle_package_call(
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-1048-AC-4")]
+#[implements("FSpec-FR-520-AC-11")]
+#[implements("FSpec-FR-520-AC-12")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1224,7 +1226,14 @@ fn with_package_settlement<R>(
                 analyzed.push(work.item(route, item));
             }
         }
-        let records = super::super::analyze_items(engines, analyzed, cancel, certification);
+        let records = super::super::analyze_items_with_diagnostics(
+            engines,
+            analyzed,
+            cancel,
+            certification,
+            limits.diagnostics,
+        )
+        .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
         let details = records.iter().map(super::super::ItemDetail::of).collect();
         let protocol_conformance = records
             .iter()
@@ -4128,6 +4137,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-940-AC-54")]
     #[implements("FR-940-AC-55")]
     #[implements("FR-940-AC-64")]
+    #[implements("FSpec-FR-520-AC-11")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
@@ -4511,11 +4521,14 @@ impl<'a> WorkInputs<'_, 'a> {
             (expected, &negotiated.disposition)
         {
             if candidate.id().as_str() != expected {
-                built.work = Some(super::super::ItemWork::Engine(Box::new(move |_, _, _| {
-                    super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                    ))
-                })));
+                built.diagnostic_grant_required = false;
+                built.work = Some(super::super::ItemWork::Engine(Box::new(
+                    move |_, _, _, _| {
+                        super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
+                            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                        ))
+                    },
+                )));
             }
         }
         built.kind = item.kind;

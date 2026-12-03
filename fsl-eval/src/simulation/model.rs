@@ -27,9 +27,16 @@ pub use contract_state::{
     ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord, StateRecordShape,
 };
 mod contracts;
+mod diagnostic_frames;
 mod domain;
+#[cfg(test)]
+mod environment_owner_tests;
+#[cfg(test)]
+mod origin_custody_tests;
+pub(crate) use domain::values::metadata::NativeMetadataAdmission;
 pub(crate) mod encode;
 mod footprints;
+pub(crate) use footprints::{universe::UniverseError, FootprintBuildError};
 mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
@@ -97,6 +104,11 @@ mod task_product;
 mod terminal;
 mod timed;
 mod walk;
+pub(crate) use walk::{
+    DiagnosticClauseStop, DiagnosticNodeBuild, DiagnosticOutcome, DiagnosticReceiverOrigin,
+    DiagnosticRecommendation, DiagnosticRecommendationVisitor, DiagnosticValueAdmission,
+    DiagnosticValueBuild, DiagnosticValueConstructor,
+};
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,6 +187,35 @@ trait SelectedKeys<'k> {
     type Stop;
     /// Called before each initial state is inspected.
     fn inspect_state(&mut self) -> Result<(), Self::Stop>;
+    fn states<'state>(
+        &mut self,
+        states: &'state [ModelSimState],
+    ) -> Result<std::slice::Iter<'state, ModelSimState>, Self::Stop> {
+        Ok(states.iter())
+    }
+    fn next_state<'state>(
+        &mut self,
+        states: &mut std::slice::Iter<'state, ModelSimState>,
+    ) -> Result<Option<&'state ModelSimState>, Self::Stop> {
+        let state = states.next();
+        if state.is_some() {
+            self.inspect_state()?;
+        }
+        Ok(state)
+    }
+    /// The same initial-state member lookup. A caller-funded metadata
+    /// visitor overrides this hook before its native key comparisons.
+    fn contains(
+        &mut self,
+        state: &fsl_semantics::model::state::ModelState,
+        population: &DeclarationKey,
+        key: &str,
+    ) -> Result<bool, Self::Stop> {
+        Ok(state
+            .populations
+            .get(population)
+            .is_some_and(|objects| objects.contains_key(key)))
+    }
     /// Record `key`; `false` when it was already recorded.
     fn select(&mut self, key: &'k str) -> Result<bool, Self::Stop>;
 }
@@ -229,6 +270,7 @@ pub use encode::{
     typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey, RunValueBudget,
     RunValueContext, SingleOwnerRunBudget,
 };
+pub(crate) use footprints::DiagnosticFootprintError;
 pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
     operation_identity_text, AbstractApplication, Judged, Judgement, Rejection, ResolvedStep,
@@ -1171,6 +1213,25 @@ struct TransitionKeys {
     retained: Option<filament_exact::Meter>,
 }
 
+/// The exact original model owner of this native execution. The package arm
+/// retains the Bare factory's observation authority with its admitted model.
+enum AdmittedModel {
+    Source(StateModel),
+    Package(fsl_package::PreparedProtocolModel),
+}
+
+impl std::ops::Deref for AdmittedModel {
+    type Target = StateModel;
+
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Source(model) => model,
+            Self::Package(prepared) => prepared.model(),
+        }
+    }
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     identity: IdentityLimits,
@@ -1187,7 +1248,10 @@ pub struct ModelSystem<'a> {
     /// What the system reads of its package; its `terminal` declarations
     /// (FR-411) resolved when the system was built.
     input: ModelCheckInput<'a>,
-    model: StateModel,
+    model: AdmittedModel,
+    /// Original package input validated by the constructor's native ownership
+    /// check. Both the input and model remain private and immutable afterward.
+    original_package_owner: Option<&'a PackageModelInput<'a>>,
     universes: BTreeMap<DeclarationKey, Vec<String>>,
     /// The clock-reference candidates of this model universe, built on first
     /// use for each distinct set of exploration selector maxima.
@@ -1207,6 +1271,22 @@ pub struct ModelSystem<'a> {
     /// Serializes fallible cache construction; only complete states enter
     /// `initial_all`, so a native allocation failure can be retried.
     initial_generation: std::sync::Mutex<()>,
+    /// The ORIGINAL first state consumed by protocol access prechecks. Its
+    /// generator result moves here once; source/package classifiers borrow the
+    /// same admission and post-settlement diagnostics may retain that authority
+    /// on their own allowance. This field is not a runtime state/key component.
+    precheck_observation: std::sync::OnceLock<Option<ModelSimState>>,
+    /// Serializes the original fallible first pull; only success is published.
+    precheck_generation: std::sync::Mutex<()>,
+    /// The SAME first precheck state's native O, moved at its original first
+    /// walk synthesis and borrowed thereafter. Its admission failure remains
+    /// original too. This is prepared-owner storage, never a runtime/key field.
+    /// Exact original facts moved from a paid O construction. Ordinary O
+    /// keeps its original lower facts cache; no universe is reconstructed.
+    precheck_native_facts: std::sync::OnceLock<fsl_semantics::model::observation::ModelFacts>,
+    precheck_native_observation: std::sync::OnceLock<
+        Result<fsl_semantics::model::observation::Observation, AdmissionFailure>,
+    >,
     /// The checked finite scalar layout, or `None` when this model requires
     /// canonical-key fallback.
     packed_layout: std::sync::OnceLock<Option<std::sync::Arc<PackedLayout>>>,
@@ -1221,7 +1301,7 @@ pub struct ModelSystem<'a> {
     split_identities: SplitIdentities,
     clauses: Clauses,
     applications: BTreeMap<EffectiveId, Vec<Application>>,
-    fields: BTreeMap<DeclarationKey, Vec<StateField>>,
+    fields: BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
     meter: ScalarLimits,
@@ -1345,13 +1425,37 @@ impl ModelSystem<'_> {
     #[must_use]
     #[implements("FR-226-AC-13")]
     pub fn for_diagnostics(
-        mut self,
+        self,
         budget: &fsl_foundation::budget::DiagnosticBudget,
         expansion: ExpansionLimits,
     ) -> Self {
+        let original = self.for_diagnostics_using(
+            budget,
+            expansion,
+            &mut || Ok::<_, core::convert::Infallible>(()),
+            &mut || Ok::<_, core::convert::Infallible>(()),
+        );
+        match original {
+            Ok(system) => system,
+            Err(never) => match never {},
+        }
+    }
+
+    /// SAME original constructor order. Admission hooks precede the real
+    /// clone/holder steps and add no semantic policy to the legacy entry.
+    #[implements("FR-226-AC-13")]
+    fn for_diagnostics_using<E>(
+        mut self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+        before_meter: &mut impl FnMut() -> Result<(), E>,
+        before_holder: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
+        before_meter()?;
         let meter = filament_exact::Meter::clone(&budget.meter());
         self.meter = *meter.limits();
         self.limits = expansion;
+        before_holder()?;
         self.shared_meter = std::sync::Arc::new(std::sync::Mutex::new(meter));
         self.shared_limits = std::sync::Mutex::new(self.meter);
         self.shared_accounting = std::sync::atomic::AtomicBool::new(true);
@@ -1362,11 +1466,41 @@ impl ModelSystem<'_> {
         // Optional key storage and its local meter belong to the old phase.
         // Diagnostic key users recompute instead of inheriting that allowance.
         self.transition_keys = std::sync::Mutex::new(TransitionKeys::default());
+        let shared_budget = budget.clone();
+        before_holder()?;
         self.diagnostic_budget = Some(DiagnosticAccounting {
-            budget: budget.clone(),
+            budget: shared_budget,
             stopped: std::sync::Arc::new(std::sync::Mutex::new(None)),
         });
-        self
+        Ok(self)
+    }
+
+    /// Fund the actual new local accounting holders at their ORIGINAL
+    /// construction steps. The upstream admitted input/world/type tables
+    /// remain original borrows; this does not census or copy that parent.
+    ///
+    /// # Errors
+    /// The first original retained-data/work/cancellation refusal, before
+    /// that declined step. Native Arc::new/Clone keeps its physical contract.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn for_diagnostics_with_budget(
+        self,
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        expansion: ExpansionLimits,
+    ) -> Result<Self, fsl_foundation::budget::BudgetStop> {
+        let work = || {
+            budget.charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                    .work(filament_exact::Integer::from(1_u64)),
+            )
+        };
+        self.for_diagnostics_using(budget, expansion, &mut || work(), &mut || {
+            work()?;
+            // Fixed logical holder payload +actual first outgoing handle.
+            // Each grant immediately precedes its OWN Arc construction;
+            // the later holder is never initialized before this one exists.
+            budget.retain(256 + 8)
+        })
     }
 
     /// Move the first original charge stop out after terminating a diagnostic
@@ -1384,6 +1518,32 @@ impl ModelSystem<'_> {
                 .expect("diagnostic stop lock")
                 .take()
         })
+    }
+
+    /// The original native session policy of independent protocol expression
+    /// invocations on both routes. The ordinary Machine constructor consumes
+    /// the same owner accessor. This is separate from scalar limits and from
+    /// the request's cumulative diagnostic work/storage allowance.
+    #[must_use]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn native_protocol_session_policy(&self) -> filament_eval::SessionLimits {
+        self.input.native_protocol_session_policy()
+    }
+
+    /// Preserve the first original diagnostic cause by move. A caller without
+    /// the actual diagnostic owner receives its original cause back.
+    pub(crate) fn remember_diagnostic_stop(
+        &self,
+        cause: fsl_foundation::budget::DiagnosticStop,
+    ) -> Result<(), fsl_foundation::budget::DiagnosticStop> {
+        let Some(accounting) = &self.diagnostic_budget else {
+            return Err(cause);
+        };
+        let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
+        if first.is_none() {
+            *first = Some(cause);
+        }
+        Ok(())
     }
 
     /// Diagnostic work keeps its grant's token even when an ordinary native
@@ -1757,11 +1917,249 @@ impl<'a> ModelSystem<'a> {
         self.model.normalized_models().unwrap_or_default()
     }
 
+    /// Observe this execution's exact prepared package model without creating
+    /// another normalization owner or admitting a foreign Bare context.
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+    pub(super) fn package_protocol_observation(
+        &self,
+        selection: &filament_checked::model::domain_package::DomainPackageRef,
+        state: &ModelSimState,
+    ) -> Result<
+        filament_semantic_value::admission::ObservationAdmission<
+            fsl_package::AdmittedProtocolObservation<'static>,
+        >,
+        filament_semantic_value::catalog::InternalFault,
+    > {
+        let AdmittedModel::Package(prepared) = &self.model else {
+            return Err(filament_semantic_value::catalog::InternalFault::new(
+                "model-simulation",
+                "package-observation-has-its-original-prepared-model",
+            ));
+        };
+        let owner = self.input.package_owner().ok_or_else(|| {
+            filament_semantic_value::catalog::InternalFault::new(
+                "model-simulation",
+                "package-observation-input-belongs-to-its-original-owner",
+            )
+        })?;
+        Ok(owner.package().admit_prepared_protocol_state(
+            prepared,
+            selection,
+            state.state(),
+            state_document(),
+        ))
+    }
+
+    /// Run only this model's exact retained first-O environment. An equal
+    /// independent state or observation carries no authority to replace it.
+    /// The constructor already validated the original package input; this
+    /// immutable owner supplies its original world and declaration table.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    pub(crate) fn evaluate_precheck_package_frame_diagnostic(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+        selected: (
+            &fsl_package::BareSlot,
+            &fsl_package::ReaderProtocolProjection,
+        ),
+        frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        let prepared = self
+            .precheck_package_context(current)
+            .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault)?;
+        crate::value::evaluate_owned_package_protocol_frame_diagnostic(
+            prepared,
+            selected,
+            frame,
+            &current.1.environment,
+            invocation,
+            budget,
+        )
+    }
+
+    /// Same original first-O owner with mandatory prepared native points.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    pub(crate) fn evaluate_precheck_package_frame_with_points_diagnostic(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+        selected: (
+            &fsl_package::BareSlot,
+            &fsl_package::ReaderProtocolProjection,
+        ),
+        frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        budget: &fsl_foundation::budget::DiagnosticBudget,
+        points: (
+            &crate::value::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ),
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        points.0.clear_invocation();
+        let prepared = self
+            .precheck_package_context(current)
+            .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault)?;
+        crate::value::evaluate_owned_package_protocol_frame_with_points_diagnostic(
+            prepared,
+            selected,
+            frame,
+            &current.1.environment,
+            invocation,
+            budget,
+            points,
+        )
+    }
+
+    /// Lend the same model-owned package authorities to protocol expression,
+    /// clause and static-reader consumers. This cannot construct a new O or
+    /// accept a caller-supplied world or declaration table.
+    #[implements("FR-226-AC-13", "FR-533-AC-5")]
+    pub(crate) fn precheck_package_context(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+    ) -> Result<
+        (
+            &fsl_package::BareWorld,
+            &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        ),
+        filament_semantic_value::catalog::InternalFault,
+    > {
+        let invalid = || {
+            filament_semantic_value::catalog::InternalFault::new(
+                "model-simulation",
+                "package-native-frame-borrows-its-original-precheck-observation",
+            )
+        };
+        let (state, observation) = current;
+        let Some(original_state) = self.precheck_observation.get().and_then(Option::as_ref) else {
+            return Err(invalid());
+        };
+        let Some(Ok(original_observation)) = self.precheck_native_observation.get() else {
+            return Err(invalid());
+        };
+        if !std::ptr::eq(state, original_state) || !std::ptr::eq(observation, original_observation)
+        {
+            return Err(invalid());
+        }
+        let AdmittedModel::Package(prepared) = &self.model else {
+            return Err(invalid());
+        };
+        let owner = self.original_package_owner.ok_or_else(invalid)?;
+        Ok((owner.refinement_world(), prepared.clock_declarations()))
+    }
+
+    /// Lend the actual admitted BarePackage that owns this authenticated
+    /// original first-state/O context. Preparation borrows its existing world
+    /// through precheck_package_context; neither port creates an authority.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn precheck_package_owner(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+    ) -> Result<&'a fsl_package::BarePackage<'a>, filament_semantic_value::catalog::InternalFault>
+    {
+        self.precheck_package_context(current)?;
+        self.original_package_owner
+            .map(|owner| owner.package())
+            .ok_or_else(|| {
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-simulation",
+                    "the-authenticated-precheck-context-retains-its-original-package-owner",
+                )
+            })
+    }
+
+    /// Lend the original package clause rows only after authenticating both
+    /// retained first-state/O pointers and their PackageModelInput owner.
+    /// These are the declaration fields moved by the original input builder;
+    /// this getter does not list, select, copy or prepare package nodes.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn precheck_package_state_clauses(
+        &self,
+        current: (
+            &ModelSimState,
+            &fsl_semantics::model::observation::Observation,
+        ),
+    ) -> Result<&[input::StateClauseEntry], filament_semantic_value::catalog::InternalFault> {
+        self.precheck_package_context(current)?;
+        self.original_package_owner
+            .map(|owner| owner.state_clauses())
+            .ok_or_else(|| {
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-simulation",
+                    "the-authenticated-package-context-retains-its-original-clause-rows",
+                )
+            })
+    }
+
+    /// Lend every actual declared and derived field-vector backing retained by
+    /// this original model. Aliases are allowed; the request ledger owns
+    /// sharing recognition and admission, never this metadata visitor.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn try_for_each_prepared_field_product<E>(
+        &self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(&std::sync::Arc<Vec<StateField>>) -> Result<(), E>,
+        native: &mut impl FnMut(AdmissionFailure) -> E,
+    ) -> Result<(), E> {
+        self.model.try_for_each_prepared_field_product(
+            work,
+            &mut |_, fields| visit(fields),
+            native,
+        )?;
+        work(1)?;
+        let mut fields = self.fields.values();
+        loop {
+            work(1)?;
+            let Some(fields) = fields.next() else {
+                break;
+            };
+            visit(fields)?;
+        }
+        Ok(())
+    }
+
     /// Apply integer-range proof bounds to matching unbounded state-field
     /// roots in an EN-1 model check. The ordinary FR-120 simulation API
     /// remains unbounded unless a caller explicitly opts into this behavior.
     #[implements("FR-281-AC-22")]
+    #[implements("FR-226-AC-13")]
     pub fn with_proof_bounds(mut self, proof_bounds: &[ProofBound]) -> Self {
+        self.precheck_observation = std::sync::OnceLock::new();
+        self.precheck_native_observation = std::sync::OnceLock::new();
+        self.precheck_native_facts = std::sync::OnceLock::new();
         self.proof_integer_ranges = proof_bounds
             .iter()
             .filter_map(|proof| {
@@ -2311,6 +2709,7 @@ impl<'a> ModelSystem<'a> {
     /// universes name the populations of every model its aliases range over).
     /// A universe of no selected model's population is refused either way.
     #[implements("FR-940-AC-61")]
+    #[implements("FR-226-AC-9")]
     fn over_model_of(
         mut request: ModelSimulationRequest<'a>,
         model: &str,
@@ -2374,6 +2773,8 @@ impl<'a> ModelSystem<'a> {
 
     #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
     #[implements("FR-921-AC-29")]
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+    #[implements("FR-226-AC-13")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -2395,13 +2796,37 @@ impl<'a> ModelSystem<'a> {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,
         };
-        let model = StateModel::from_prepared_models(
-            selections,
-            types,
-            input
-                .normalized_models()
-                .ok_or_else(|| fault("missing-prepared-model-owners"))?,
-        )?;
+        let original_package_owner = input.package_owner();
+        let normalized_models = input
+            .normalized_models()
+            .ok_or_else(|| fault("missing-prepared-model-owners"))?;
+        let model = match original_package_owner {
+            Some(owner) => AdmittedModel::Package(
+                owner
+                    .package()
+                    .prepare_protocol_model_with_retained_normalized_models(
+                        owner.refinement_world_owner(),
+                        selections,
+                        normalized_models,
+                    )?,
+            ),
+            None => match input.source_package() {
+                Some(source) if std::ptr::eq(types, source.graph().scope().types()) => {
+                    AdmittedModel::Source(
+                        StateModel::from_prepared_models_with_type_environment_owner(
+                            selections,
+                            source.shared_graph(),
+                            normalized_models,
+                        )?,
+                    )
+                }
+                _ => AdmittedModel::Source(StateModel::from_prepared_models(
+                    selections,
+                    types,
+                    normalized_models,
+                )?),
+            },
+        };
         let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
@@ -2464,14 +2889,18 @@ impl<'a> ModelSystem<'a> {
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
         for document in &request.initial {
-            let (state, anchor) = match other_models {
-                Some(all_models) => model.admit_initial_scoped(
+            let (state, anchor, environment) = match other_models {
+                Some(all_models) => model.admit_initial_scoped_with_origins(
                     all_models,
                     request.snapshots,
                     document,
                     request.observation,
                 ),
-                None => model.admit_initial(request.snapshots, document, request.observation),
+                None => model.admit_initial_with_origins(
+                    request.snapshots,
+                    document,
+                    request.observation,
+                ),
             }?;
             for population in universes.keys() {
                 if !state.populations.contains_key(population) {
@@ -2500,7 +2929,7 @@ impl<'a> ModelSystem<'a> {
                     ));
                 }
             }
-            initial.push(ModelSimState::anchored(state, anchor));
+            initial.push(ModelSimState::anchored_admitted(state, anchor, environment));
         }
 
         if initial_domain {
@@ -2577,7 +3006,7 @@ impl<'a> ModelSystem<'a> {
                 continue;
             };
             let declared = model
-                .fields(&type_key)?
+                .fields_shared(&type_key)?
                 .ok_or_else(|| fault("type-fields"))?;
             fields.insert(type_key, declared);
             applications.insert(
@@ -2656,7 +3085,7 @@ impl<'a> ModelSystem<'a> {
         }
         for (type_key, field, _, _) in &counts {
             if let Some(declared) = fields.get_mut(type_key) {
-                declared.push(field.clone());
+                std::sync::Arc::make_mut(declared).push(field.clone());
             }
         }
         // FR-230 "Presence bit": an `Option<Clock>` field holds no data, so
@@ -2696,7 +3125,7 @@ impl<'a> ModelSystem<'a> {
         }
         for (type_key, field) in &bits {
             if let Some(declared) = fields.get_mut(type_key) {
-                declared.push(field.clone());
+                std::sync::Arc::make_mut(declared).push(field.clone());
             }
         }
         let mut initial_stages = clock_count_stages(&counts, types);
@@ -2745,6 +3174,7 @@ impl<'a> ModelSystem<'a> {
             input,
             clauses,
             model,
+            original_package_owner,
             universes,
             initial_base: initial,
             initial_domain,
@@ -2753,6 +3183,10 @@ impl<'a> ModelSystem<'a> {
             generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
             initial_generation: std::sync::Mutex::new(()),
+            precheck_observation: std::sync::OnceLock::new(),
+            precheck_generation: std::sync::Mutex::new(()),
+            precheck_native_facts: std::sync::OnceLock::new(),
+            precheck_native_observation: std::sync::OnceLock::new(),
             packed_layout: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
@@ -2898,6 +3332,11 @@ impl<'a> ModelSystem<'a> {
                     u128::MAX,
                 ),
             ),
+            ModelKeyError::Origins(_)
+            | ModelKeyError::Transition(_)
+            | ModelKeyError::TransitionIdentity(_) => {
+                unreachable!("raw state encoding does not construct origins or model transitions")
+            }
             ModelKeyError::Denied | ModelKeyError::Cancelled(_) => unreachable!(
                 "an unmetered state key has no caller admission or cancellation source"
             ),
@@ -3874,6 +4313,24 @@ impl<'a> ModelSystem<'a> {
                 .is_some())
     }
 
+    /// Pull only the first member through the ORIGINAL initial generator.
+    /// Metadata loans return no Value; native choices use the same constructor
+    /// after those loans end. A stopped operation is never native exhaustion.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn first_initial_with_constructor(
+        &self,
+        construct: &walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<Option<ModelSimState>, ExpansionStop> {
+        self.diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| walk::stop(BROKEN))?;
+        if self.initial_domain {
+            initial_domain::first_with_constructor(self, construct)
+        } else {
+            initial_domain::ranged::first_generated(self, construct)
+        }
+    }
+
     /// The active FR-190 bounded domain for one value type. Without a
     /// `max_value_bits` request, this is the ordinary FR-120 finite domain.
     pub(in crate::simulation::model) fn value_domain(
@@ -4156,7 +4613,7 @@ impl<'a> ModelSystem<'a> {
         let field_types: BTreeMap<&DeclarationKey, ValueType> = self
             .fields
             .values()
-            .flatten()
+            .flat_map(|fields| fields.iter())
             .map(|field| {
                 let declared = field.value_type.clone();
                 (
@@ -4185,7 +4642,7 @@ impl<'a> ModelSystem<'a> {
                 continue;
             };
             let attributes: Vec<_> = attributes.into_iter().collect();
-            for field in fields {
+            for field in fields.iter() {
                 // A field is found by name in the effective set: an eval-side
                 // member (a clock count or presence bit) is named for the
                 // clock field it stands for.
@@ -4304,22 +4761,24 @@ impl<'a> ModelSystem<'a> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        let members = self.universe_members(parameter)?;
-        if let Some(conflict) = self.identity_conflict(parameter) {
-            return Err(NotSimulated::ConflictingIdentity(Box::new(conflict)));
-        }
-        let mut seen = BTreeSet::new();
-        let mut instances = Vec::new();
-        for (population, key) in members {
-            let Ok(selected) = self.selects_instance(population, key, &mut seen);
-            if selected {
-                instances.push(ModelInstance {
-                    population: population.clone(),
-                    key: key.to_owned(),
-                });
-            }
-        }
-        Ok(instances)
+        footprints::universe::instances_legacy(self, parameter)
+    }
+
+    /// Original reference-only instance query under the SAME constructor's
+    /// metadata loan. Native/static failures remain the complete original enum;
+    /// the caller checks its real constructor first stop before unwind.
+    #[implements("FR-125-AC-19", "FR-125-AC-20", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn reference_instances_with_constructor(
+        &self,
+        parameter: &EffectiveId,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Result<Vec<ModelInstance>, UniverseError>, ExpansionStop> {
+        walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
+            Ok(footprints::universe::instances_with_values(
+                self, parameter, values, identity,
+            ))
+        })
     }
 
     /// FR-125 "Instancing", the one admission and de-duplication rule of
@@ -4328,6 +4787,7 @@ impl<'a> ModelSystem<'a> {
     /// key is an instance when some initial state holds it in `population`
     /// and it was not already selected from an earlier one.
     #[implements("FR-125-AC-10")]
+    #[implements("FR-226-AC-13")]
     fn selects_instance<'k, S: SelectedKeys<'k>>(
         &self,
         population: &DeclarationKey,
@@ -4336,14 +4796,9 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<bool, S::Stop> {
         // Generated stages change field values only. The base states
         // supply every initial object's type identity and population.
-        for state in &self.initial_base {
-            selected.inspect_state()?;
-            if state
-                .state()
-                .populations
-                .get(population)
-                .is_some_and(|objects| objects.contains_key(key))
-            {
+        let mut states = selected.states(&self.initial_base)?;
+        while let Some(state) = selected.next_state(&mut states)? {
+            if selected.contains(state.state(), population, key)? {
                 return selected.select(key);
             }
         }
@@ -4490,38 +4945,11 @@ impl<'a> ModelSystem<'a> {
         &'s self,
         admits: &dyn Fn(&fsl_semantics::model::state::StatePopulation) -> bool,
     ) -> Result<impl Iterator<Item = (&'s DeclarationKey, &'s str)> + 's, NotSimulated> {
-        let mut admitting = Vec::new();
-        for population in &self.populations {
-            if admits(population) {
-                let text = declaration_text(&population.key, CanonicalLimits::new(u64::MAX))
-                    .map_err(|_| {
-                        NotSimulated::Extent(ClassifyFailure::Fault(InternalFault::new(
-                            "model-simulation",
-                            "population-identity-text",
-                        )))
-                    })?;
-                admitting.push((text, &population.key));
-            }
-        }
-        let mut unbounded = Vec::new();
-        for (_, population) in &admitting {
-            if !self.universes.contains_key(*population) {
-                let node =
-                    fsl_semantics::model::key::population_node_key(population).map_err(|_| {
-                        NotSimulated::Extent(ClassifyFailure::Fault(InternalFault::new(
-                            "model-simulation",
-                            "population-root-node",
-                        )))
-                    })?;
-                unbounded.push((node, ValueType::Population(None)));
-            }
-        }
-        let roots: Vec<(NodeKey, &ValueType)> = unbounded
-            .iter()
-            .map(|(id, root)| (id.clone(), root))
-            .collect();
-        crate::simulation::not_simulated::check_requires_bound(&roots, self.types, u64::MAX)?;
-        admitting.sort_by(|left, right| left.0.cmp(&right.0));
+        let admitting = footprints::universe::admitting(
+            self,
+            &mut |population| Ok(admits(population)),
+            &footprints::universe::Legacy,
+        )?;
         Ok(admitting.into_iter().flat_map(move |(_, population)| {
             self.universes
                 .get(population)
@@ -4541,38 +4969,10 @@ impl<'a> ModelSystem<'a> {
     /// Returns the same bound and identity classification errors as
     /// [`Self::instances`].
     pub fn excluded_keys(&self, over: &ValueType) -> Result<Vec<String>, NotSimulated> {
-        let instances = self.instances(over)?;
-        let admitted: BTreeSet<&str> = instances
-            .iter()
-            .map(|instance| instance.key.as_str())
-            .collect();
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
-        let mut populations = Vec::new();
-        for population in &self.populations {
-            if self.overlaps(population, parameter.clone()) {
-                let text = declaration_text(&population.key, CanonicalLimits::new(u64::MAX))
-                    .map_err(|_| {
-                        NotSimulated::Extent(ClassifyFailure::Fault(InternalFault::new(
-                            "model-simulation",
-                            "population-identity-text",
-                        )))
-                    })?;
-                populations.push((text, &population.key));
-            }
-        }
-        populations.sort_by(|left, right| left.0.cmp(&right.0));
-        let mut seen = BTreeSet::new();
-        let mut excluded = Vec::new();
-        for (_, population) in populations {
-            for key in self.universes.get(population).into_iter().flatten() {
-                if !admitted.contains(key.as_str()) && seen.insert(key.as_str()) {
-                    excluded.push(key.clone());
-                }
-            }
-        }
-        Ok(excluded)
+        footprints::universe::excluded_legacy(self, parameter)
     }
 
     /// List policy instances in the existing deterministic order, charging
@@ -4773,18 +5173,34 @@ impl<'a> ModelSystem<'a> {
     ///
     /// An [`InternalFault`] when no selected model declares `over`, or the
     /// key, which [`ModelSystem::new`] admitted, has no reference.
+    #[implements("FR-125-AC-9")]
     pub fn bound_reference(
         &self,
         over: EffectiveId,
         instance: &ModelInstance,
     ) -> Result<ObjectReference, InternalFault> {
-        let type_key = self
-            .model
-            .type_key(over)
-            .ok_or_else(|| InternalFault::new("model-simulation", "over-type-declared"))?;
-        self.model
-            .object_reference(type_key, &instance.key)
-            .map_err(|_| InternalFault::new("model-simulation", "universe-key-references"))
+        match self.bound_reference_using(over, instance, &footprints::universe::Legacy) {
+            Ok(original) => original,
+            Err(never) => match never {},
+        }
+    }
+
+    #[implements("FR-125-AC-9", "FR-226-AC-13")]
+    fn bound_reference_using<Input, P: footprints::universe::ReferenceProvision<Input>>(
+        &self,
+        over: Input,
+        instance: &ModelInstance,
+        provision: &P,
+    ) -> Result<Result<ObjectReference, InternalFault>, P::Error> {
+        let Some(type_key) = provision.type_key(self, over)? else {
+            return Ok(Err(InternalFault::new(
+                "model-simulation",
+                "over-type-declared",
+            )));
+        };
+        Ok(provision
+            .reference(self, type_key, &instance.key)?
+            .ok_or_else(|| InternalFault::new("model-simulation", "universe-key-references")))
     }
 
     /// The reference a binding of `instance`, for a parameter of object type
@@ -4803,23 +5219,141 @@ impl<'a> ModelSystem<'a> {
         declared: EffectiveId,
         instance: &ModelInstance,
     ) -> Result<ObjectReference, InternalFault> {
-        let declared = self.bound_reference(declared, instance)?;
-        let identity = (declared.universe().clone(), instance.key.clone());
-        let held = self.split_identities.get(&identity).and_then(|records| {
-            records
-                .iter()
-                .find(|(population, _)| *population == instance.population)
-                .map(|(_, object_type)| object_type)
-        });
-        let Some(admitted) = held.or_else(|| self.admitted_types.get(&identity)) else {
-            if self.initial_base.is_empty() {
-                return Ok(declared);
-            }
-            return Err(InternalFault::new("model-simulation", "bound-key-admitted"));
+        match self.written_reference_using(declared, instance, &footprints::universe::Legacy) {
+            Ok(original) => original,
+            Err(never) => match never {},
+        }
+    }
+
+    #[implements("FR-125-AC-9", "FR-125-AC-19", "FR-226-AC-13")]
+    fn written_reference_using<Input, P: footprints::universe::ReferenceProvision<Input>>(
+        &self,
+        declared: Input,
+        instance: &ModelInstance,
+        provision: &P,
+    ) -> Result<Result<ObjectReference, InternalFault>, P::Error> {
+        let declared = match self.bound_reference_using(declared, instance, provision)? {
+            Ok(declared) => declared,
+            Err(original) => return Ok(Err(original)),
         };
-        self.model
-            .object_reference(admitted, &instance.key)
-            .map_err(|_| InternalFault::new("model-simulation", "admitted-key-references"))
+        // Legacy retains its original owned query and native logarithmic get.
+        // Paid borrows the exact universe/key and funds its actual iterator.
+        let query = provision.query(&declared, instance)?;
+        let mut held = None;
+        if let Some(records) = provision.lookup(&self.split_identities, &query)? {
+            provision.visit()?;
+            let mut records = records.iter();
+            loop {
+                provision.visit()?;
+                let Some((population, object_type)) = records.next() else {
+                    break;
+                };
+                if provision.population_equal(population, &instance.population)? {
+                    held = Some(object_type);
+                    break;
+                }
+            }
+        }
+        let admitted = match held {
+            Some(original) => Some(original),
+            None => provision.lookup(&self.admitted_types, &query)?,
+        };
+        let Some(admitted) = admitted else {
+            if self.initial_base.is_empty() {
+                drop(query);
+                return Ok(Ok(declared));
+            }
+            return Ok(Err(InternalFault::new(
+                "model-simulation",
+                "bound-key-admitted",
+            )));
+        };
+        let reference = provision.reference(self, admitted, &instance.key)?;
+        let result = reference
+            .ok_or_else(|| InternalFault::new("model-simulation", "admitted-key-references"));
+        // Keep Legacy's owned temporary alive through the original second
+        // construction/error classification. Paid's query owns no native identity.
+        drop(query);
+        Ok(result)
+    }
+
+    /// Produce the original declared reference through the SAME actual
+    /// controlled value constructor; the native semantic failure stays separate.
+    #[implements("FR-125-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn bound_reference_with_constructor(
+        &self,
+        over: &EffectiveId,
+        instance: &ModelInstance,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Result<ObjectReference, InternalFault>, ExpansionStop> {
+        self.reference_with_constructor(construct, &mut |values| {
+            self.bound_reference_using(over, instance, &std::cell::RefCell::new(values))
+        })
+    }
+
+    /// Same written-reference selection and original index authority, under
+    /// the mandatory actual constructor. No observation/member inference.
+    #[implements("FR-125-AC-9", "FR-125-AC-19", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn written_reference_with_constructor(
+        &self,
+        declared: &EffectiveId,
+        instance: &ModelInstance,
+        construct: &DiagnosticValueConstructor<'_>,
+    ) -> Result<Result<ObjectReference, InternalFault>, ExpansionStop> {
+        self.reference_with_constructor(construct, &mut |values| {
+            self.written_reference_using(declared, instance, &std::cell::RefCell::new(values))
+        })
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn reference_with_constructor(
+        &self,
+        construct: &DiagnosticValueConstructor<'_>,
+        build: &mut impl FnMut(
+            &mut domain::values::Values<'_>,
+        )
+            -> Result<Result<ObjectReference, InternalFault>, ModelKeyExpansionError>,
+    ) -> Result<Result<ObjectReference, InternalFault>, ExpansionStop> {
+        let accounting = self
+            .diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| walk::stop(BROKEN))?;
+        let record = |cause| {
+            let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
+            if first.is_none() {
+                *first = Some(cause);
+            }
+        };
+        let mut native = None;
+        let constructed = construct(&mut |meter, _session, budget| {
+            let mut values = domain::values::Values {
+                meter,
+                budget,
+                record: &record,
+                stopped: None,
+            };
+            let result = build(&mut values);
+            if let Some(original) = values.stopped.take() {
+                return Err(original);
+            }
+            let reference = match result? {
+                Ok(reference) => reference,
+                Err(original) => {
+                    native = Some(original);
+                    return Ok(None);
+                }
+            };
+            let header = values.payload();
+            values.required(header)?;
+            Ok(Some(Value::Reference(reference)))
+        })?;
+        if let Some(original) = native {
+            return Ok(Err(original));
+        }
+        match constructed {
+            Some(Value::Reference(reference)) => Ok(Ok(reference)),
+            Some(_) | None => Err(walk::stop(BROKEN)),
+        }
     }
 
     /// ADR-027 FT-3: every object of this subject's universe whose type
@@ -6447,11 +6981,22 @@ fn handler_anchor(operation: &str) -> SelectedAnchor {
 /// A synthesized state's observation document reference. The state key is
 /// retained by the enclosing finding, so the source label is stable and
 /// carries no duplicate content identity.
+#[implements("FR-101-AC-2")]
 fn state_document() -> DocumentRef {
-    DocumentRef {
-        authority: "filament".to_owned(),
-        identity: "filament.simulation.state".to_owned(),
+    match state_document_using(|text| Ok::<_, std::convert::Infallible>(text.to_owned())) {
+        Ok(document) => document,
+        Err(never) => match never {},
     }
+}
+
+#[implements("FR-226-AC-13")]
+fn state_document_using<E>(
+    mut text: impl FnMut(&str) -> Result<String, E>,
+) -> Result<DocumentRef, E> {
+    Ok(DocumentRef {
+        authority: text("filament")?,
+        identity: text("filament.simulation.state")?,
+    })
 }
 
 /// One range of the initial set: the member `field` of every object of type
@@ -6475,6 +7020,22 @@ impl BoundedDomain {
             domain: domain::Domain::Listed(vec![value]),
             cardinality: 1,
         }
+    }
+
+    /// Borrow ONLY the native datum retained by single(). This does not
+    /// evaluate nth(), copy a datum, enumerate a type or reconstruct origins.
+    #[implements("FR-125-AC-9")]
+    pub(super) fn stored_single(&self) -> Option<&filament_exact::Value> {
+        if self.cardinality != 1 {
+            return None;
+        }
+        let domain::Domain::Listed(values) = &self.domain else {
+            return None;
+        };
+        let [value] = values.as_slice() else {
+            return None;
+        };
+        Some(value)
     }
 
     pub(super) fn len(&self) -> u128 {
@@ -6520,53 +7081,12 @@ fn clock_count_stages(
 /// `state` under each of the combinations `stage` ranges over its holders, the
 /// first holder varying slowest, produced one at a time.
 #[implements("FR-126-AC-26")]
+#[implements("FR-226-AC-9")]
 fn ranged<'s>(
     state: ModelSimState,
     stage: &'s InitialStage,
 ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
-    let holders: Vec<(DeclarationKey, String)> = state
-        .state()
-        .populations
-        .iter()
-        .flat_map(|(population, objects)| {
-            objects
-                .iter()
-                .filter(|(_, object)| object.type_identity == stage.type_key)
-                .map(move |(key, _)| (population.clone(), key.to_string()))
-        })
-        .collect();
-    if holders.is_empty() {
-        return Box::new(std::iter::once(state));
-    }
-    let cardinality = stage.values.len();
-    if cardinality == 0 {
-        return Box::new(std::iter::empty());
-    }
-    // An odometer over the holders' value indices.
-    let mut digits = Some(vec![0_u128; holders.len()]);
-    Box::new(std::iter::from_fn(move || {
-        let current = digits.take()?;
-        let mut held = state.clone();
-        for ((population, key), digit) in holders.iter().zip(&current) {
-            if let Some(object) = held.state_mut().object_mut(population, key) {
-                object
-                    .fields
-                    .insert(stage.field.clone(), stage.values.nth(*digit)?);
-            }
-        }
-        let mut next = current;
-        let mut place = next.len();
-        while place > 0 {
-            place -= 1;
-            next[place] += 1;
-            if next[place] < cardinality {
-                digits = Some(next);
-                return Some(held);
-            }
-            next[place] = 0;
-        }
-        Some(held)
-    }))
+    Box::new(initial_domain::ranged::ordinary(state, stage))
 }
 
 /// Every state of `base` under every combination of `stages`, in `stages`

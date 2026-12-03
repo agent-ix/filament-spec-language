@@ -57,6 +57,7 @@ impl ModelSystem<'_> {
     /// meter when an evaluation exhausts it;
     /// `runtime_invariant`/`established-invariant-broken` when the state
     /// cannot be observed or the evaluator faults.
+    #[implements("FR-226-AC-13")]
     pub fn state_predicates<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -159,6 +160,7 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
         let mut walk = walk_of(self, state, None)?;
         walk.observation
+            .to_mut()
             .environment
             .set_place_presence(PlacePresences::default());
         let mut readings = Vec::with_capacity(predicates.len());
@@ -267,6 +269,7 @@ impl ModelSystem<'_> {
     }
 
     #[implements("FR-940-AC-39", "FR-204-AC-45")]
+    #[implements("FR-226-AC-13")]
     fn state_predicates_with_impl<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -283,7 +286,10 @@ impl ModelSystem<'_> {
         // Observation and row construction have their own admission owner;
         // local predicate-buffer admission does not account that interval.
         let mut walk = walk_of(self, state, None)?;
-        walk.observation.environment.set_place_presence(presence);
+        walk.observation
+            .to_mut()
+            .environment
+            .set_place_presence(presence);
         walk.key_policy = policy;
         for (predicate, over, further) in predicates {
             if let Some(policy) = policy {

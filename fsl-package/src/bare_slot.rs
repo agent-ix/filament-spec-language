@@ -31,13 +31,18 @@ use crate::protocol_view::{
     ControlOperation, ViewRefusal,
 };
 use crate::reader_protocol_projection::{
-    declared_value_type, node_value_type, BareWalker, FunctionSelector, ReaderProtocolProjection,
-    TypeError, TypeReader, UnsupportedView, WalkFailure,
+    declared_value_type, node_value_type, BareWalker, FunctionSelector, PreparationCaller,
+    ReaderProtocolProjection, ReaderProvision, ReaderVisitCounts, TypeError, TypeReader,
+    UnsupportedView, WalkFailure,
 };
 use crate::source_operation::SourceOperationClause;
 use crate::wire_form::{has_tag, WireTag};
 
 type Node = CheckedSemanticNodeV2;
+
+mod preparation;
+pub use preparation::BareProtocolPreparationError;
+pub(crate) use preparation::{SlotAdmission, SlotFailure};
 
 /// Whether a type contains a population under a value wrapper. FR-650 gives
 /// the top-level population form a native value, but no form to a population
@@ -313,15 +318,42 @@ fn names(node: &Node) -> Vec<&str> {
 /// registry the emitter writes them with.
 #[ix_trace_rs::string_edge]
 #[implements("FR-1048-AC-1")]
+#[implements("FR-226-AC-13")]
 fn slot_term<'n>(
     node: &'n Node,
     op: ControlOperation,
     descriptor: &ProtocolSlotDescriptor,
     package: &'n CheckedPackageV2,
 ) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
+    match slot_term_using(
+        node,
+        op,
+        descriptor,
+        package,
+        &preparation::SlotAdmission(None),
+    ) {
+        Ok(slot) => Ok(slot),
+        Err(preparation::SlotFailure::Selection(BareSelectionFailure::Slot(original))) => {
+            Err(original)
+        }
+        Err(_) => unreachable!(
+            "the ordinary slot-term reader has no preparation caller or type projection"
+        ),
+    }
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
+fn slot_term_using<'n>(
+    node: &'n Node,
+    op: ControlOperation,
+    descriptor: &ProtocolSlotDescriptor,
+    package: &'n CheckedPackageV2,
+    admission: &preparation::SlotAdmission<'_>,
+) -> Result<(&'n CheckedTerm, Site), preparation::SlotFailure> {
     use ControlOperation as Op;
     let (member, index) = (descriptor.member(), descriptor.index());
-    let no = || absent(descriptor);
+    let no = || admission.absent(descriptor);
     let indexed = matches!(
         (op, member),
         (Op::Protocol, "captures")
@@ -339,13 +371,13 @@ fn slot_term<'n>(
     if indexed != index.is_some() {
         return Err(no());
     }
-    let at = |term: &'n CheckedTerm| -> Result<&'n [CheckedTerm], SlotSelectionFailure> {
+    let at = |term: &'n CheckedTerm| -> Result<&'n [CheckedTerm], preparation::SlotFailure> {
         match term {
             CheckedTerm::Aggregate { members, .. } => Ok(members),
-            _ => Err(fault("selected-protocol-member-is-a-list")),
+            _ => Err(fault("selected-protocol-member-is-a-list").into()),
         }
     };
-    let declared = names(node);
+    let declared = admission.names(node)?;
     let p = declared
         .first()
         .copied()
@@ -357,64 +389,50 @@ fn slot_term<'n>(
             .copied()
             .ok_or_else(|| fault("selected-protocol-node-is-named"))
     };
-    let path: Vec<String> = if declared.get(1) == Some(&"run") {
-        control_site_path(package, p, &node.node_id).map_err(|refusal| match refusal {
-            ViewRefusal::MissingMember { member, .. } => SlotSelectionFailure::MissingMember {
-                name: member.to_owned(),
-                index: None,
-            },
-            ViewRefusal::UnknownProtocol { .. }
-            | ViewRefusal::NotAProtocolClause { .. }
-            | ViewRefusal::NotACompensation { .. }
-            | ViewRefusal::MalformedMember { .. }
-            | ViewRefusal::MissingSelection { .. } => {
-                SlotSelectionFailure::MalformedNode(descriptor.node().clone())
-            }
-        })?
-    } else {
-        declared.iter().skip(2).map(|s| (*s).to_owned()).collect()
-    };
-    let control = || protocol_site(p, ProtocolSite::Control(&path));
-    let arg = |name: &str| argument(node, name).ok_or_else(no);
-    let member_of = |term: &'n CheckedTerm, name: &str| group_member(term, name).ok_or_else(no);
+    let path: Vec<String> =
+        if declared.get(1).is_some() && admission.same_text(declared[1], "run")? {
+            admission.control_path(package, p, &node.node_id, descriptor)?
+        } else {
+            admission.path(declared.iter().skip(2).copied())?
+        };
+    let control = || admission.site(p, ProtocolSite::Control(&path));
+    let arg = |name: &str| admission.argument(node, name)?.ok_or_else(no);
+    let member_of = |term: &'n CheckedTerm, name: &str| admission.group(term, name)?.ok_or_else(no);
     // The Nth record of a tuple argument, as its Group.
-    let record = |name: &str| -> Result<&'n CheckedTerm, SlotSelectionFailure> {
+    let record = |name: &str| -> Result<&'n CheckedTerm, preparation::SlotFailure> {
         at(arg(name)?)?.get(index.ok_or_else(no)?).ok_or_else(no)
     };
-    let capture_name = |record: &'n CheckedTerm| -> Result<String, SlotSelectionFailure> {
+    let capture_name = |record: &'n CheckedTerm| -> Result<String, preparation::SlotFailure> {
         let binder = reference(member_of(record, "binder")?).ok_or_else(no)?;
-        let node = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|candidate| &candidate.node_id == binder)
-            .ok_or_else(no)?;
-        group_member(&node.body, "name")
+        let node = admission.lookup(package, binder)?.ok_or_else(no)?;
+        admission
+            .group(&node.body, "name")?
             .and_then(text)
-            .map(str::to_owned)
+            .map(|value| admission.text(value))
+            .transpose()?
             .ok_or_else(no)
     };
-    let exact = |site: ProtocolSite<'_>| Site::Exact(protocol_site(p, site));
+    let exact = |site: ProtocolSite<'_>| admission.site(p, site).map(Site::Exact);
     Ok(match (op, member) {
         (Op::Protocol, "activation.guard") => (
             member_of(arg("activation")?, "guard")?,
-            exact(ProtocolSite::ActivationGuard),
+            exact(ProtocolSite::ActivationGuard)?,
         ),
         (Op::Protocol, "captures") => {
             let record = record("captures")?;
             let name = capture_name(record)?;
             (
                 member_of(record, "initializer")?,
-                exact(ProtocolSite::CaptureInitializer(&name)),
+                exact(ProtocolSite::CaptureInitializer(&name))?,
             )
         }
         (Op::Role, "replication.until") => (
             member_of(arg("replication")?, "until")?,
-            exact(ProtocolSite::RoleUntil(own()?)),
+            exact(ProtocolSite::RoleUntil(own()?))?,
         ),
         (Op::Channel, "ordering.key") => (
             member_of(arg("ordering")?, "key")?,
-            exact(ProtocolSite::ChannelKey(own()?)),
+            exact(ProtocolSite::ChannelKey(own()?))?,
         ),
         (Op::Compensate, member) => {
             let name = own()?;
@@ -424,20 +442,20 @@ fn slot_term<'n>(
             match member {
                 "registration_captures" => (
                     member_of(record("registration_captures")?, "initializer")?,
-                    stage("registration-capture", index.ok_or_else(no)?),
+                    stage("registration-capture", index.ok_or_else(no)?)?,
                 ),
                 "activation_captures" => (
                     member_of(record("activation_captures")?, "initializer")?,
-                    stage("activation-capture", index.ok_or_else(no)?),
+                    stage("activation-capture", index.ok_or_else(no)?)?,
                 ),
                 "trigger.guard" => (
                     member_of(arg("trigger")?, "guard")?,
-                    stage("trigger-guard", 0),
+                    stage("trigger-guard", 0)?,
                 ),
-                "retry.relation" => (member_of(arg("retry")?, "relation")?, stage("retry", 0)),
+                "retry.relation" => (member_of(arg("retry")?, "relation")?, stage("retry", 0)?),
                 "recovery.predicate" => (
                     member_of(arg("recovery")?, "predicate")?,
-                    stage("recovery", 0),
+                    stage("recovery", 0)?,
                 ),
                 _ => return Err(no()),
             }
@@ -447,17 +465,17 @@ fn slot_term<'n>(
             let label = member_of(case, "label").and_then(|label| text(label).ok_or_else(no))?;
             (
                 member_of(case, "guard")?,
-                Site::Structural(protocol_site(p, ProtocolSite::CaseGuard(&path, label))),
+                Site::Structural(admission.site(p, ProtocolSite::CaseGuard(&path, label))?),
             )
         }
         (Op::Choice | Op::Repeat, "visible") => (
             at(arg("visible")?)?
                 .get(index.ok_or_else(no)?)
                 .ok_or_else(no)?,
-            Site::Spanned(control()),
+            Site::Spanned(control()?),
         ),
-        (Op::Repeat, "guard") => (arg("guard")?, Site::Spanned(control())),
-        (Op::Check, "condition") => (arg("condition")?, exact(ProtocolSite::ControlBody(&path))),
+        (Op::Repeat, "guard") => (arg("guard")?, Site::Spanned(control()?)),
+        (Op::Check, "condition") => (arg("condition")?, exact(ProtocolSite::ControlBody(&path))?),
         (
             Op::Send
             | Op::Receive
@@ -467,7 +485,7 @@ fn slot_term<'n>(
             | Op::Event
             | Op::Commit,
             "constraint",
-        ) => (arg("constraint")?, exact(ProtocolSite::ControlBody(&path))),
+        ) => (arg("constraint")?, exact(ProtocolSite::ControlBody(&path))?),
         (
             Op::Send | Op::Receive | Op::Attempt | Op::Recommend | Op::Effect | Op::Event,
             "related.from" | "related.to",
@@ -479,18 +497,20 @@ fn slot_term<'n>(
             };
             (
                 member_of(record("related")?, end)?,
-                Site::Structural(protocol_site(
+                Site::Structural(admission.site(
                     p,
                     ProtocolSite::RelatedEnd(&path, index.ok_or_else(no)?, side),
-                )),
+                )?),
             )
         }
-        (Op::Finish, "constraint") => (arg("constraint")?, exact(ProtocolSite::FinishBody(own()?))),
+        (Op::Finish, "constraint") => {
+            (arg("constraint")?, exact(ProtocolSite::FinishBody(own()?))?)
+        }
         (Op::Terminal, "condition") => {
             let [condition] = at(arg("condition")?)? else {
                 return Err(no());
             };
-            (condition, exact(ProtocolSite::TerminalBody))
+            (condition, exact(ProtocolSite::TerminalBody)?)
         }
         _ => return Err(no()),
     })
@@ -508,31 +528,55 @@ struct Resolved<'p> {
 /// guard.
 #[ix_trace_rs::string_edge]
 #[implements("FR-1048-AC-4")]
+#[implements("FR-226-AC-13")]
 fn tied_order<'n>(
     node: &'n Node,
     op: ControlOperation,
     key: &NodeKey,
     package: &'n CheckedPackageV2,
 ) -> Vec<ProtocolSlotDescriptor> {
+    tied_order_using(node, op, key, package, &preparation::SlotAdmission(None))
+        .unwrap_or_else(|_| unreachable!("ordinary sibling ordering has no caller admission"))
+}
+
+#[implements("FR-226-AC-13")]
+fn tied_order_using<'n>(
+    node: &'n Node,
+    op: ControlOperation,
+    key: &NodeKey,
+    package: &'n CheckedPackageV2,
+    admission: &preparation::SlotAdmission<'_>,
+) -> Result<Vec<ProtocolSlotDescriptor>, preparation::SlotFailure> {
     let mut slots = Vec::new();
-    for index in 0.. {
-        let descriptor = ProtocolSlotDescriptor::new(key.clone(), "visible", Some(index));
-        if slot_term(node, op, &descriptor, package).is_err() {
-            break;
+    let mut index = 0_usize;
+    loop {
+        admission.work(1)?;
+        let descriptor = admission.descriptor(key, "visible", Some(index))?;
+        match slot_term_using(node, op, &descriptor, package, admission) {
+            Ok(_) => admission.push(&mut slots, descriptor)?,
+            Err(preparation::SlotFailure::Selection(_)) => break,
+            Err(original @ preparation::SlotFailure::Admission(_)) => return Err(original),
         }
-        slots.push(descriptor);
+        index = index.checked_add(1).ok_or_else(|| match admission.0 {
+            Some(caller) => preparation::SlotFailure::Admission(caller.overflow()),
+            None => {
+                preparation::SlotFailure::Selection(fault("protocol-visible-index-fits").into())
+            }
+        })?;
     }
-    let guard = ProtocolSlotDescriptor::new(key.clone(), "guard", None);
-    if slot_term(node, op, &guard, package).is_ok() {
-        slots.push(guard);
+    let descriptor = admission.descriptor(key, "guard", None)?;
+    match slot_term_using(node, op, &descriptor, package, admission) {
+        Ok(_) => admission.push(&mut slots, descriptor)?,
+        Err(preparation::SlotFailure::Selection(_)) => {}
+        Err(original @ preparation::SlotFailure::Admission(_)) => return Err(original),
     }
     if op == ControlOperation::Repeat {
-        slots.extend(
-            [ProtocolProofKind::Invariant, ProtocolProofKind::Variant]
-                .map(|kind| ProtocolSlotDescriptor::new(key.clone(), kind.member(), None)),
-        );
+        for kind in [ProtocolProofKind::Invariant, ProtocolProofKind::Variant] {
+            let descriptor = admission.descriptor(key, kind.member(), None)?;
+            admission.push(&mut slots, descriptor)?;
+        }
     }
-    slots
+    Ok(slots)
 }
 
 #[implements("FR-1048-AC-4")]
@@ -739,6 +783,7 @@ impl<'p> BarePackage<'p> {
 
     /// The value type of one admitted protocol binder node (FR-531).
     #[implements("FR-940-AC-6")]
+    #[implements("FR-226-AC-13")]
     pub fn protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
@@ -781,6 +826,7 @@ impl<'p> BarePackage<'p> {
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: None,
+            preparation: None,
         };
         // A carrier's exact projection can be unavailable while its admitted
         // type declaration has a native reader (for example Text bounds or
@@ -803,6 +849,9 @@ impl<'p> BarePackage<'p> {
                 )))
             }
             Err(TypeError::Fault(failure)) => Err(SlotSelectionFailure::Fault(failure).into()),
+            Err(TypeError::Preparation) => {
+                unreachable!("the ordinary type reader has no diagnostic caller")
+            }
         }
     }
 
@@ -815,6 +864,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// [`BareSelectionFailure`].
     #[ix_trace_rs::string_edge]
+    #[implements("FR-226-AC-13")]
     pub fn select_protocol_slot(
         &self,
         descriptor: &ProtocolSlotDescriptor,
@@ -867,34 +917,17 @@ impl<'p> BarePackage<'p> {
         checker: bool,
     ) -> Result<BareSlot, BareSelectionFailure> {
         let package = self.package();
-        let (_supply, identities) = self.witness()?;
+        let (_, identities) = self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
-        let nodes: BTreeMap<&CheckedNodeId, &Node> = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .map(|node| (&node.node_id, node))
-            .collect();
-        let mut by_key: BTreeMap<NodeKey, &CheckedNodeId> = BTreeMap::new();
-        for id in nodes.keys() {
-            by_key.insert(
-                graph
-                    .key(id)
-                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
-                id,
-            );
-        }
-        let node = by_key
-            .get(descriptor.node())
-            .and_then(|id| nodes.get(id))
-            .copied()
-            .ok_or_else(|| SlotSelectionFailure::MissingNode(descriptor.node().clone()))?;
-        if !has_tag(node, WireTag::Protocol) {
-            return Err(SlotSelectionFailure::MalformedNode(descriptor.node().clone()).into());
-        }
-        // A protocol node outside the member table (a queue, a reference
-        // carrier, a sequence, a role without `until`) has no expression.
-        let op = control_operation(node).map_err(|_| absent(descriptor))?;
+        let admission = preparation::SlotAdmission(None);
+        let (node, operation) =
+            match self.select_protocol_node_using(descriptor, &graph, &admission) {
+                Ok(selected) => selected,
+                Err(preparation::SlotFailure::Selection(original)) => return Err(original),
+                Err(preparation::SlotFailure::Admission(_)) => {
+                    unreachable!("ordinary node selection has no preparation caller")
+                }
+            };
         let walker = BareWalker::new(
             package,
             identities,
@@ -903,167 +936,315 @@ impl<'p> BarePackage<'p> {
             self.dependency_views(),
         )
         .map_err(SlotSelectionFailure::Fault)?;
+        match self.select_protocol_slot_for_node_using(
+            descriptor, &walker, &graph, &admission, node, operation, checker,
+        ) {
+            Ok(slot) => Ok(slot),
+            Err(preparation::SlotFailure::Selection(original)) => Err(original),
+            Err(preparation::SlotFailure::Admission(_)) => {
+                unreachable!("ordinary slot selection has no preparation caller")
+            }
+        }
+    }
+    /// Prepare this owner's selected protocol slot under the actual diagnostic
+    /// invocation and original world. Both products are moved into the caller's
+    /// prepared cache; no world or allowance is constructed here.
+    ///
+    /// # Errors
+    /// Original selection/refusal, native preparation or caller admission error,
+    /// preserving the caller's first exact failure. A foreign world is refused
+    /// before any prepared product is built.
+    #[implements("FR-226-AC-13")]
+    pub fn prepare_protocol_slot_with(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        world: &crate::BareWorld,
+        meter: &mut filament_exact::Meter,
+        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ) -> Result<(BareSlot, ReaderProtocolProjection), BareProtocolPreparationError> {
+        if !world.belongs_to(self) {
+            return Err(BareProtocolPreparationError::ForeignWorld);
+        }
+        let (_, identities) = self.witness()?;
+        let walker = BareWalker::new_with(
+            self.package(),
+            identities,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            self.dependency_views(),
+            budget,
+        )?;
+        let caller = PreparationCaller::new(budget, meter);
+        let admission = preparation::SlotAdmission(Some(&caller));
+        let result = (|| {
+            let slot = self
+                .select_protocol_slot_using(descriptor, &walker, &admission)
+                .map_err(|original| admission.error(original))?;
+            let mut binders = Vec::new();
+            for source in slot.sources() {
+                let key = admission
+                    .key_copy(source.binder())
+                    .map_err(|original| admission.error(original))?;
+                admission
+                    .push(&mut binders, key)
+                    .map_err(|original| admission.error(original))?;
+            }
+            let mut projection =
+                walker.project_with(slot.root(), slot.origin(), &binders, &caller)?;
+            if projection
+                .has_unrepresented_types_with(world.types(), &caller)
+                .map_err(|_| caller.stopped())?
+            {
+                let key = admission
+                    .key_copy(slot.root())
+                    .map_err(|original| admission.error(original))?;
+                let refusal = admission
+                    .missing_type(self.package().name(), key)
+                    .map_err(|original| admission.error(original))?;
+                return Err(admission.error(refusal));
+            }
+            caller.work(1).map_err(|_| caller.stopped())?;
+            caller.storage(8).map_err(|_| caller.stopped())?;
+            projection.bind_prepared_owner(self.owner());
+            Ok((slot, projection))
+        })();
+        crate::reader_protocol_projection::preparation_finish(&caller, result)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn select_protocol_slot_using(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        walker: &BareWalker<'_>,
+        admission: &preparation::SlotAdmission<'_>,
+    ) -> Result<BareSlot, preparation::SlotFailure> {
+        let graph = walker.graph();
+        let (node, operation) = self.select_protocol_node_using(descriptor, graph, admission)?;
+        self.select_protocol_slot_for_node_using(
+            descriptor, walker, graph, admission, node, operation, false,
+        )
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn select_protocol_node_using(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        graph: &fsl_semantics::check::wire_id::WireGraph,
+        admission: &preparation::SlotAdmission<'_>,
+    ) -> Result<(&Node, ControlOperation), preparation::SlotFailure> {
+        let package = self.package();
+        let mut selected: Option<&Node> = None;
+        // The ordinary selector indexed raw IDs in ascending native order,
+        // then replaced equal structural keys. Preserve that last-ID choice
+        // while borrowing the original records on the paid path.
+        for node in &package.resolved_graph().nodes {
+            admission.work(1)?;
+            let key = match admission.0 {
+                Some(caller) => caller.key(graph, &node.node_id)?,
+                None => graph
+                    .key(&node.node_id)
+                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+            };
+            let matches = match admission.0 {
+                Some(caller) => caller.compare_keys(&key, descriptor.node())?.is_eq(),
+                None => key == *descriptor.node(),
+            };
+            if !matches {
+                continue;
+            }
+            let later = match selected {
+                None => true,
+                Some(previous) => match admission.0 {
+                    Some(caller) => caller
+                        .compare_ids(&previous.node_id, &node.node_id)?
+                        .is_lt(),
+                    None => previous.node_id < node.node_id,
+                },
+            };
+            if later {
+                selected = Some(node);
+            }
+        }
+        let node = match selected {
+            Some(node) => node,
+            None => {
+                return Err(SlotSelectionFailure::MissingNode(
+                    admission.key_copy(descriptor.node())?,
+                )
+                .into());
+            }
+        };
+        if !has_tag(node, WireTag::Protocol) {
+            return Err(admission.malformed(descriptor));
+        }
+        let op = control_operation(node).map_err(|_| admission.absent(descriptor))?;
+        Ok((node, op))
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn select_protocol_slot_for_node_using(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        walker: &BareWalker<'_>,
+        graph: &fsl_semantics::check::wire_id::WireGraph,
+        admission: &preparation::SlotAdmission<'_>,
+        node: &Node,
+        op: ControlOperation,
+        checker: bool,
+    ) -> Result<BareSlot, preparation::SlotFailure> {
+        let package = self.package();
+        let (_, identities) = self
+            .witness()
+            .map_err(preparation::SlotFailure::Selection)?;
+        let nodes = if admission.0.is_none() {
+            package
+                .resolved_graph()
+                .nodes
+                .iter()
+                .map(|node| (&node.node_id, node))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let reader = TypeReader {
             admitted: package,
             identities,
             nodes: &nodes,
-            graph: &graph,
+            graph,
             projections: self.exact_type_projections(),
             source_object_ids: None,
+            preparation: admission.0,
         };
-        let resolve =
-            |descriptor: &ProtocolSlotDescriptor| -> Result<Resolved<'_>, BareSelectionFailure> {
-                let (term, site) = expression_term(node, op, descriptor, package, checker)?;
-                let root = reference(term)
-                    .ok_or_else(|| fault("selected-protocol-expression-has-a-keyed-root"))?;
-                // The binders: `value`/`parameter` nodes of the root's
-                // dependency closure, stopping at a binder and at a function,
-                // less the binders the expression introduces itself
-                // (FR-390 rule 3).
-                let mut found: BTreeSet<&CheckedNodeId> = BTreeSet::new();
-                let lookup = |id: &CheckedNodeId| nodes.get(id).copied();
-                crate::introduced_binders::reach_term(
-                    &lookup,
-                    &CheckedTerm::Reference {
-                        target: root.clone(),
-                    },
-                    None,
-                    &mut |parameter| {
-                        found.insert(&parameter.node_id);
-                    },
-                );
-                check_equality(self.equality_decisions(), &reached(&nodes, root))?;
-                let mut sources = Vec::with_capacity(found.len());
-                for id in found {
-                    let binder = nodes
-                        .get(id)
-                        .copied()
-                        .ok_or_else(|| fault("bare-binder-is-held"))?;
-                    let key = graph
-                        .key(id)
-                        .map_err(|_| fault("bare-package-has-structural-keys"))?;
-                    let name = group_member(&binder.body, "name").and_then(text);
-                    let level = group_member(&binder.body, "level").and_then(integer);
-                    let (Some(name), Some(level)) = (name, level) else {
-                        return Err(fault("bare-binder-has-a-name-and-a-level").into());
-                    };
-                    let value_type = match node_value_type(&reader, id) {
-                        Ok(value_type) => value_type,
-                        Err(TypeError::Unsupported) => {
-                            return Err(BareSelectionFailure::Unsupported(Box::new(
-                                UnsupportedView::missing_type(package.name(), key),
-                            )));
-                        }
-                        Err(TypeError::Fault(failure)) => {
-                            return Err(SlotSelectionFailure::Fault(failure).into());
-                        }
-                    };
-                    sources.push(BareSource {
-                        index: 0,
-                        name: name.to_owned(),
-                        level: usize::try_from(level)
-                            .map_err(|_| fault("bare-binder-level-fits"))?,
-                        value_type,
-                        binder: key,
-                    });
-                }
-                sources.sort_by(|left, right| {
-                    (left.level, &left.binder).cmp(&(right.level, &right.binder))
-                });
-                for (index, source) in sources.iter_mut().enumerate() {
-                    source.index = index;
-                }
-                Ok(Resolved {
-                    root,
-                    site,
-                    sources,
-                })
-            };
+        let resolve = |descriptor: &ProtocolSlotDescriptor| {
+            self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)
+        };
         let slot = resolve(descriptor)?;
-        let root = graph
-            .key(slot.root)
-            .map_err(|_| fault("bare-package-has-structural-keys"))?;
-        let binders = |sources: &[BareSource]| -> Vec<NodeKey> {
-            sources.iter().map(|source| source.binder.clone()).collect()
+        let root = match admission.0 {
+            Some(caller) => caller.key(graph, slot.root)?,
+            None => graph
+                .key(slot.root)
+                .map_err(|_| fault("bare-package-has-structural-keys"))?,
         };
-        let visits = |root: &NodeKey, sources: &[BareSource]| {
-            walker
-                .visits(root, &binders(sources))
-                .map_err(|failure| match failure {
-                    WalkFailure::Unsupported(view) => {
-                        BareSelectionFailure::Unsupported(Box::new(view))
-                    }
-                    WalkFailure::FunctionParameterType { view, .. }
-                    | WalkFailure::FunctionResultType { view, .. } => {
-                        BareSelectionFailure::Unsupported(view)
-                    }
-                    WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
-                    WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
-                })
+        let visits = |root: &NodeKey,
+                      sources: &[BareSource]|
+         -> Result<ReaderVisitCounts, preparation::SlotFailure> {
+            let mut binders = Vec::new();
+            for source in sources {
+                admission.push(&mut binders, admission.key_copy(&source.binder)?)?;
+            }
+            match admission.0 {
+                Some(caller) => {
+                    admission.from_projection(walker.visits_with(root, &binders, caller))
+                }
+                None => walker
+                    .visits(root, &binders)
+                    .map(ReaderVisitCounts::Existing)
+                    .map_err(|original| {
+                        preparation::SlotFailure::Selection(walk_selection_failure(original))
+                    }),
+            }
         };
         let origin = match &slot.site {
-            Site::Exact(name) => Some(name.clone()),
+            Site::Exact(name) => Some(admission.text(name)?),
             Site::Structural(name) => {
-                (!visits(&root, &slot.sources)?.is_empty()).then(|| name.clone())
+                if !visits(&root, &slot.sources)?.is_empty() {
+                    Some(admission.text(name)?)
+                } else {
+                    None
+                }
             }
             Site::Spanned(control) => {
-                let prefix = format!("{control} decision ");
+                let prefix = admission.format(format_args!("{control} decision "))?;
                 let own = visits(&root, &slot.sources)?;
                 if own.is_empty() {
-                    // A leaf root: no application, no row, no origin.
                     None
                 } else {
-                    // Rule 2: the origins of the span family whose rows
-                    // name exactly the applications of this walk.
-                    let rows = walker.origin_rows();
-                    let candidates = ordered_candidates(
-                        rows.iter()
-                            .filter(|(_, held)| **held == own)
-                            .map(|(name, _)| *name),
-                        &prefix,
-                    );
-                    // Rule 4: this slot's rank among the control's slots
-                    // that share its walk.
-                    let mut rank = 0;
-                    for other in tied_order(node, op, descriptor.node(), package) {
-                        if other.member() == descriptor.member()
+                    let rows = match admission.0 {
+                        Some(caller) => {
+                            admission.from_projection(walker.origin_rows_with(caller))?
+                        }
+                        None => walker
+                            .origin_rows()
+                            .into_iter()
+                            .map(|(name, rows)| (name, ReaderVisitCounts::Existing(rows)))
+                            .collect(),
+                    };
+                    let mut same = Vec::new();
+                    for (name, rows) in &rows {
+                        if rows.same(&own, admission.0)? {
+                            admission.push(&mut same, *name)?;
+                        }
+                    }
+                    let candidates =
+                        ordered_candidates_using(same.into_iter(), &prefix, admission)?;
+                    let mut rank = 0_usize;
+                    for other in tied_order_using(node, op, descriptor.node(), package, admission)?
+                    {
+                        if admission.same_text(other.member(), descriptor.member())?
                             && other.index() == descriptor.index()
                         {
                             break;
                         }
-                        let Ok(sibling) = resolve(&other) else {
-                            continue;
+                        let sibling = match resolve(&other) {
+                            Ok(value) => value,
+                            Err(preparation::SlotFailure::Selection(_)) => continue,
+                            Err(original @ preparation::SlotFailure::Admission(_)) => {
+                                return Err(original);
+                            }
                         };
-                        let Ok(key) = graph.key(sibling.root) else {
-                            continue;
+                        let key = match admission.0 {
+                            Some(caller) => caller.key(graph, sibling.root)?,
+                            None => match graph.key(sibling.root) {
+                                Ok(key) => key,
+                                Err(_) => continue,
+                            },
                         };
-                        if matches!(&sibling.site, Site::Spanned(held) if held == control)
-                            && visits(&key, &sibling.sources)? == own
-                        {
-                            rank += 1;
+                        let same_site = match &sibling.site {
+                            Site::Spanned(held) => admission.same_text(held, control)?,
+                            _ => false,
+                        };
+                        if same_site && visits(&key, &sibling.sources)?.same(&own, admission.0)? {
+                            rank = rank.checked_add(1).ok_or_else(|| match admission.0 {
+                                Some(caller) => {
+                                    preparation::SlotFailure::Admission(caller.overflow())
+                                }
+                                None => preparation::SlotFailure::Selection(
+                                    fault("bare-slot-rank-fits").into(),
+                                ),
+                            })?;
                         }
                     }
                     match candidates.get(rank) {
-                        Some(name) => Some((*name).to_owned()),
+                        Some(name) => Some(admission.text(name)?),
                         None => {
-                            // Rule 5.
-                            let first = own
+                            let (application, count) = own
                                 .iter()
                                 .next()
-                                .map(|(application, count)| (application, *count));
-                            let (application, count) =
-                                first.ok_or_else(|| fault("bare-walk-holds-an-application"))?;
-                            let key = walker
-                                .key(application)
-                                .map_err(SlotSelectionFailure::Fault)?;
-                            return Err(BareSelectionFailure::Unsupported(Box::new(
-                                UnsupportedView::missing_origin(
-                                    package.name(),
-                                    &prefix,
-                                    key,
-                                    count,
-                                ),
-                            )));
+                                .ok_or_else(|| fault("bare-walk-holds-an-application"))?;
+                            let key = match admission.0 {
+                                Some(caller) => caller.key(graph, application)?,
+                                None => walker
+                                    .key(application)
+                                    .map_err(SlotSelectionFailure::Fault)?,
+                            };
+                            if let Some(caller) = admission.0 {
+                                caller.work(package.name().len())?;
+                                caller.storage(package.name().len())?;
+                                caller.work(prefix.len())?;
+                                caller.storage(prefix.trim_end().len())?;
+                                caller.storage(ROWS_POINTER_BYTES)?;
+                                caller.storage(256 + 256 + 8)?;
+                            }
+                            return Err(preparation::SlotFailure::Selection(
+                                BareSelectionFailure::Unsupported(Box::new(
+                                    UnsupportedView::missing_origin(
+                                        package.name(),
+                                        &prefix,
+                                        key,
+                                        count,
+                                    ),
+                                )),
+                            ));
                         }
                     }
                 }
@@ -1074,6 +1255,186 @@ impl<'p> BarePackage<'p> {
             origin,
             sources: slot.sources,
         })
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn resolve_protocol_slot_using<'node>(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        node: &'node Node,
+        op: ControlOperation,
+        reader: &TypeReader<'_>,
+        admission: &preparation::SlotAdmission<'_>,
+        checker: bool,
+    ) -> Result<Resolved<'node>, preparation::SlotFailure> {
+        let package = reader.admitted;
+        let graph = reader.graph;
+        let nodes = reader.nodes;
+
+        let (term, site) = if checker {
+            expression_term(node, op, descriptor, package, true)
+                .map_err(preparation::SlotFailure::Selection)?
+        } else {
+            slot_term_using(node, op, descriptor, package, admission)?
+        };
+        let root = reference(term)
+            .ok_or_else(|| fault("selected-protocol-expression-has-a-keyed-root"))?;
+        let mut found = Vec::new();
+        if let Some(caller) = admission.0 {
+            let scope = CheckedTerm::Reference {
+                target: caller.copy_id(root)?,
+            };
+            found = caller.binders(package, &scope, None)?;
+        } else {
+            let mut ordered = BTreeSet::new();
+            let lookup = |id: &CheckedNodeId| nodes.get(id).copied();
+            crate::introduced_binders::reach_term(
+                &lookup,
+                &CheckedTerm::Reference {
+                    target: root.clone(),
+                },
+                None,
+                &mut |parameter| {
+                    ordered.insert(&parameter.node_id);
+                },
+            );
+            for id in ordered {
+                found.push(*nodes.get(id).ok_or_else(|| fault("bare-binder-is-held"))?);
+            }
+        }
+        self.check_slot_equality_using(root, &nodes, admission)?;
+        let mut sources: Vec<BareSource> = Vec::new();
+        for binder in found {
+            let id = &binder.node_id;
+            let key = match admission.0 {
+                Some(caller) => caller.key(graph, id)?,
+                None => graph
+                    .key(id)
+                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+            };
+            let name = admission
+                .group(&binder.body, "name")?
+                .and_then(|term| text(term));
+            let level = match admission.group(&binder.body, "level")? {
+                Some(term) => match admission.literal(term)?.map(|literal| literal.value) {
+                    Some(filament_contract_model::CheckedLiteralValue::Integer(level)) => {
+                        match admission.0 {
+                            Some(caller) => caller.integer_u64(&level)?,
+                            None => level.to_u64(),
+                        }
+                    }
+                    _ => None,
+                },
+                None => None,
+            };
+            let (Some(name), Some(level)) = (name, level) else {
+                return Err(fault("bare-binder-has-a-name-and-a-level").into());
+            };
+            let value_type = match node_value_type(&reader, id) {
+                Ok(value) => value,
+                Err(TypeError::Unsupported) => {
+                    if let Some(caller) = admission.0 {
+                        caller.check()?;
+                    }
+                    return Err(admission.missing_type(package.name(), key)?);
+                }
+                Err(TypeError::Fault(original)) => {
+                    return Err(SlotSelectionFailure::Fault(original).into());
+                }
+                Err(TypeError::Preparation) => {
+                    return Err(preparation::SlotFailure::Admission(
+                        crate::reader_protocol_projection::AdmissionStopped,
+                    ));
+                }
+            };
+            let source = BareSource {
+                index: 0,
+                name: admission.text(name)?,
+                level: usize::try_from(level).map_err(|_| fault("bare-binder-level-fits"))?,
+                value_type,
+                binder: key,
+            };
+            let mut at = sources.len();
+            for (position, held) in sources.iter().enumerate() {
+                admission.work(1)?;
+                let order = match held.level.cmp(&source.level) {
+                    std::cmp::Ordering::Equal => match admission.0 {
+                        Some(caller) => caller.compare_keys(&held.binder, &source.binder)?,
+                        None => held.binder.cmp(&source.binder),
+                    },
+                    other => other,
+                };
+                if order.is_gt() {
+                    at = position;
+                    break;
+                }
+            }
+            admission.work(sources.len() - at)?;
+            admission.push(&mut sources, source)?;
+            let last = sources.len() - 1;
+            sources[at..=last].rotate_right(1);
+        }
+        for (index, source) in sources.iter_mut().enumerate() {
+            admission.work(1)?;
+            source.index = index;
+        }
+        Ok(Resolved {
+            root,
+            site,
+            sources,
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn check_slot_equality_using(
+        &self,
+        root: &CheckedNodeId,
+        nodes: &BTreeMap<&CheckedNodeId, &Node>,
+        admission: &preparation::SlotAdmission<'_>,
+    ) -> Result<(), preparation::SlotFailure> {
+        let Some(caller) = admission.0 else {
+            return check_equality(self.equality_decisions(), &reached(nodes, root))
+                .map_err(preparation::SlotFailure::Selection);
+        };
+        let mut pending = Vec::new();
+        admission.push(&mut pending, root)?;
+        let mut seen: Vec<&CheckedNodeId> = Vec::new();
+        while let Some(id) = pending.pop() {
+            let mut at = 0;
+            while at < seen.len() {
+                match caller.compare_ids(seen[at], id)? {
+                    std::cmp::Ordering::Less => at += 1,
+                    _ => break,
+                }
+            }
+            if let Some(held) = seen.get(at) {
+                if caller.compare_ids(held, id)?.is_eq() {
+                    continue;
+                }
+            }
+            admission.work(seen.len() - at)?;
+            admission.push(&mut seen, id)?;
+            let last = seen.len() - 1;
+            seen[at..=last].rotate_right(1);
+            if let Some(node) = admission.lookup(self.package(), id)? {
+                for target in caller.references(&node.body)? {
+                    admission.push(&mut pending, target)?;
+                }
+            }
+        }
+        for application in seen {
+            for (candidate, decision) in self.equality_decisions() {
+                if caller.compare_ids(candidate, application)?.is_eq() {
+                    if let Err(original) = decision {
+                        return Err(preparation::SlotFailure::Selection(
+                            BareSelectionFailure::Equality(*original),
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1297,16 +1658,71 @@ impl<'p> BarePackage<'p> {
     }
 }
 
+#[implements("FR-226-AC-13")]
+fn walk_selection_failure(original: WalkFailure) -> BareSelectionFailure {
+    match original {
+        WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
+        WalkFailure::FunctionParameterType { view, .. }
+        | WalkFailure::FunctionResultType { view, .. } => BareSelectionFailure::Unsupported(view),
+        WalkFailure::Equality(original) => BareSelectionFailure::Equality(original),
+        WalkFailure::Fault(original) => SlotSelectionFailure::Fault(original).into(),
+    }
+}
+const ROWS_POINTER_BYTES: usize = "/checked_term_data/protocol_locations".len();
+
 /// The origins among `names` that the control's `decision` family spells with
 /// `prefix` and a span, in ascending numeric `(start, end)` order, parsing
 /// both as decimal integers and not comparing the names' bytes (FR-533
 /// rule 4).
+#[implements("FR-226-AC-13")]
 fn ordered_candidates<'a>(names: impl Iterator<Item = &'a str>, prefix: &str) -> Vec<&'a str> {
-    let mut spanned: Vec<((u64, u64), &str)> = names
-        .filter_map(|name| Some((decision_span(name.strip_prefix(prefix)?)?, name)))
-        .collect();
-    spanned.sort();
-    spanned.into_iter().map(|(_, name)| name).collect()
+    ordered_candidates_using(names, prefix, &preparation::SlotAdmission(None))
+        .unwrap_or_else(|_| unreachable!("ordinary span ordering has no caller admission"))
+}
+
+#[implements("FR-226-AC-13")]
+fn ordered_candidates_using<'a>(
+    names: impl Iterator<Item = &'a str>,
+    prefix: &str,
+    admission: &preparation::SlotAdmission<'_>,
+) -> Result<Vec<&'a str>, preparation::SlotFailure> {
+    let mut spanned: Vec<((u64, u64), &str)> = Vec::new();
+    for name in names {
+        admission.work(name.len())?;
+        admission.work(prefix.len())?;
+        let Some(rest) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        admission.work(rest.len())?;
+        let Some(span) = decision_span(rest) else {
+            continue;
+        };
+        let mut at = spanned.len();
+        for (position, (held, held_name)) in spanned.iter().enumerate() {
+            admission.work(1)?;
+            let order = match held.cmp(&span) {
+                std::cmp::Ordering::Equal => {
+                    admission.work(held_name.len())?;
+                    admission.work(name.len())?;
+                    held_name.cmp(&name)
+                }
+                other => other,
+            };
+            if order.is_gt() {
+                at = position;
+                break;
+            }
+        }
+        admission.work(spanned.len() - at)?;
+        admission.push(&mut spanned, (span, name))?;
+        let last = spanned.len() - 1;
+        spanned[at..=last].rotate_right(1);
+    }
+    let mut names = Vec::new();
+    for (_, name) in spanned {
+        admission.push(&mut names, name)?;
+    }
+    Ok(names)
 }
 
 /// The nodes the slot's walk can visit from `root`: every node reachable by

@@ -73,6 +73,11 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.occurrence(self.index)
     }
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn reader_point(self) -> Option<(&'arena fsl_package::ReaderProtocolProjection, usize)> {
+        Some((self.projection, self.index))
+    }
+
     #[implements("NFR-141-AC-6")]
     fn children(self) -> Self::Children {
         NodeChildren::new(self)
@@ -360,6 +365,332 @@ pub(crate) fn package_node_reads(
         )?,
         literals: fsl_semantics::source::footprint::reference_literals_of(root),
     })
+}
+
+/// Original admitted ReaderNode static rules using borrowed native binder
+/// metadata and the caller's actual diagnostic admission.
+pub(crate) fn package_node_reads_diagnostic(
+    projection: &fsl_package::ReaderProtocolProjection,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    model: &fsl_semantics::model::state::StateModel,
+    name: &str,
+    parameters: &[(&str, &ValueType)],
+    receivers: &[usize],
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError> {
+    let root = ReaderNode::root(projection);
+    Ok(BodyReads {
+        reads: fsl_semantics::source::footprint::derive_node_reads_over_with_budget(
+            types, model, None, name, parameters, receivers, root, budget,
+        )?,
+        literals: fsl_semantics::source::footprint::reference_literals_of_with_budget(
+            root, budget,
+        )?,
+    })
+}
+
+/// One original package-operation static derivation over its actual prepared
+/// clause bodies and the retained native model field index.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "all original prepared derivation inputs remain explicit"
+)]
+#[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
+pub(crate) fn package_operation_footprint_diagnostic(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    model: &fsl_semantics::model::state::StateModel,
+    clauses: &[ProjectedClause],
+    fields: &std::collections::BTreeMap<
+        filament_checked::key::DeclarationKey,
+        std::sync::Arc<Vec<fsl_semantics::model::state::StateField>>,
+    >,
+    reference_literals: &fsl_semantics::source::footprint::ReferenceLiterals,
+    operation: fsl_semantics::source::footprint::PackageOperation<'_>,
+    selected: &std::collections::BTreeSet<filament_exact::NodeKey>,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<
+    fsl_semantics::source::footprint::SymbolicFootprint,
+    fsl_semantics::source::footprint::FootprintDerivationError,
+> {
+    package_operation_footprint_diagnostic_selecting(
+        types,
+        model,
+        clauses,
+        fields,
+        reference_literals,
+        operation,
+        Some(selected),
+        budget,
+    )
+}
+
+/// The original prepared ReaderNode footprint with optional exact selection.
+/// None retains every actual clause of this operation; Some(empty) retains none.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "all original prepared derivation inputs and optional selection stay explicit"
+)]
+#[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
+pub(crate) fn package_operation_footprint_diagnostic_selecting(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    model: &fsl_semantics::model::state::StateModel,
+    clauses: &[ProjectedClause],
+    fields: &std::collections::BTreeMap<
+        filament_checked::key::DeclarationKey,
+        std::sync::Arc<Vec<fsl_semantics::model::state::StateField>>,
+    >,
+    reference_literals: &fsl_semantics::source::footprint::ReferenceLiterals,
+    operation: fsl_semantics::source::footprint::PackageOperation<'_>,
+    selected: Option<&std::collections::BTreeSet<filament_exact::NodeKey>>,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<
+    fsl_semantics::source::footprint::SymbolicFootprint,
+    fsl_semantics::source::footprint::FootprintDerivationError,
+> {
+    use fsl_semantics::model::clause_observation::Observation;
+    use fsl_semantics::source::footprint::{
+        ClauseBody, FootprintDerivationError, FootprintRefusal,
+    };
+    let mut retained = Vec::new();
+    for clause in clauses {
+        budget
+            .work(1)
+            .map_err(|_| FootprintDerivationError::Denied)?;
+        let Some(owner) = &clause.declaration.operation else {
+            continue;
+        };
+        if !footprint_effective_equal(&owner.declaring, &operation.declaring, budget)? {
+            continue;
+        }
+        footprint_text_work(&owner.operation, budget)?;
+        footprint_text_work(operation.operation.name(), budget)?;
+        if owner.operation != operation.operation.name() {
+            continue;
+        }
+        let admitted = match selected {
+            None => true,
+            Some(selected) => {
+                let mut admitted = false;
+                for identity in selected {
+                    budget
+                        .work(1)
+                        .map_err(|_| FootprintDerivationError::Denied)?;
+                    budget
+                        .admit_node_comparisons(identity, &clause.declaration.identity, 1)
+                        .map_err(|_| FootprintDerivationError::Denied)?;
+                    if *identity == clause.declaration.identity {
+                        admitted = true;
+                        break;
+                    }
+                }
+                admitted
+            }
+        };
+        if admitted {
+            footprint_push(&mut retained, clause, budget)?;
+        }
+    }
+    // Complete this vector before borrowing self-type shells from it. Each
+    // effective identity copy is the native fallible copy, never a ValueType
+    // reparse or a caller's claim that a clone was already funded.
+    let mut self_types = Vec::new();
+    for clause in &retained {
+        let context = footprint_effective_copy(&clause.declaration.context, budget)?;
+        footprint_push(&mut self_types, ValueType::Reference(context), budget)?;
+    }
+    let mut bodies = Vec::new();
+    for (projected, self_type) in retained.iter().zip(&self_types) {
+        budget
+            .work(1)
+            .map_err(|_| FootprintDerivationError::Denied)?;
+        let declaration = &projected.declaration;
+        let result = if declaration.observation == Observation::Post {
+            operation.operation.result()
+        } else {
+            None
+        };
+        let declared = projected.clause.parameters();
+        let expected = 1usize
+            .checked_add(usize::from(result.is_some()))
+            .and_then(|n| n.checked_add(operation.operation.parameters().len()))
+            .ok_or(FootprintDerivationError::SizeOverflow)?;
+        if declared.len() != expected {
+            return Err(FootprintRefusal::Unresolved {
+                what: "state clause parameters in slot order",
+            }
+            .into());
+        }
+        let mut parameters = Vec::new();
+        for (position, (name, slot)) in declared.iter().enumerate() {
+            budget
+                .work(1)
+                .map_err(|_| FootprintDerivationError::Denied)?;
+            if position != *slot {
+                return Err(FootprintRefusal::Unresolved {
+                    what: "state clause parameters in slot order",
+                }
+                .into());
+            }
+            let value_type = match (position, result) {
+                (0, _) => self_type,
+                (1, Some(result)) => result,
+                (position, _) => {
+                    let parameter = position
+                        .checked_sub(1 + usize::from(result.is_some()))
+                        .ok_or(FootprintDerivationError::SizeOverflow)?;
+                    &operation
+                        .operation
+                        .parameters()
+                        .get(parameter)
+                        .ok_or(FootprintRefusal::Unresolved {
+                            what: "state clause parameters in slot order",
+                        })?
+                        .1
+                }
+            };
+            footprint_push(&mut parameters, (name.as_str(), value_type), budget)?;
+        }
+        let root = ReaderNode::root(projected.clause.projection());
+        let pre_reads = fsl_semantics::source::footprint::pre_observed_locations_with_budget(
+            root,
+            declaration.observation,
+            parameters.len(),
+            budget,
+        )?;
+        budget
+            .reserve(8)
+            .map_err(|_| FootprintDerivationError::Denied)?;
+        let identity = declaration.identity.clone();
+        let context = footprint_effective_copy(&declaration.context, budget)?;
+        let owner = match &declaration.operation {
+            Some(owner) => Some((
+                footprint_effective_copy(&owner.declaring, budget)?,
+                footprint_text(&owner.operation, budget)?,
+            )),
+            None => None,
+        };
+        footprint_push(
+            &mut bodies,
+            ClauseBody {
+                name: &declaration.name,
+                identity,
+                context,
+                operation: owner,
+                binds_result: result.is_some(),
+                parameters,
+                observation: declaration.observation,
+                pre_reads,
+                root,
+            },
+            budget,
+        )?;
+    }
+    fsl_semantics::source::footprint::derive_footprint_over_selecting_with_budget(
+        types,
+        model,
+        &bodies,
+        fields,
+        reference_literals,
+        operation,
+        selected,
+        budget,
+    )
+}
+
+fn footprint_push<T>(
+    values: &mut Vec<T>,
+    value: T,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+    use fsl_semantics::source::footprint::FootprintDerivationError;
+    budget
+        .work(1)
+        .map_err(|_| FootprintDerivationError::Denied)?;
+    let bytes = std::mem::size_of::<T>();
+    let requested = values
+        .len()
+        .checked_add(1)
+        .and_then(|n| n.checked_mul(bytes))
+        .ok_or(FootprintDerivationError::SizeOverflow)?;
+    budget
+        .reserve(bytes)
+        .map_err(|_| FootprintDerivationError::Denied)?;
+    values
+        .try_reserve_exact(1)
+        .map_err(|_| FootprintDerivationError::Allocation { requested })?;
+    values.push(value);
+    Ok(())
+}
+fn footprint_text_work(
+    text: &str,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<(), fsl_semantics::source::footprint::FootprintDerivationError> {
+    use fsl_semantics::source::footprint::FootprintDerivationError;
+    let units = u64::try_from(text.len()).map_err(|_| FootprintDerivationError::SizeOverflow)?;
+    budget
+        .work(units)
+        .map_err(|_| FootprintDerivationError::Denied)
+}
+fn footprint_text(
+    text: &str,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<String, fsl_semantics::source::footprint::FootprintDerivationError> {
+    use fsl_semantics::source::footprint::FootprintDerivationError;
+    footprint_text_work(text, budget)?;
+    budget
+        .reserve(text.len())
+        .map_err(|_| FootprintDerivationError::Denied)?;
+    let mut output = String::new();
+    output
+        .try_reserve_exact(text.len())
+        .map_err(|_| FootprintDerivationError::Allocation {
+            requested: text.len(),
+        })?;
+    output.push_str(text);
+    Ok(output)
+}
+fn footprint_effective_copy(
+    value: &filament_exact::EffectiveId,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<filament_exact::EffectiveId, fsl_semantics::source::footprint::FootprintDerivationError>
+{
+    use fsl_semantics::source::footprint::FootprintDerivationError;
+    for part in value.owner_chain() {
+        budget
+            .work(1)
+            .map_err(|_| FootprintDerivationError::Denied)?;
+        footprint_text_work(part.package(), budget)?;
+        footprint_text_work(part.node(), budget)?;
+    }
+    value
+        .try_clone_with(&mut |bytes| budget.reserve(bytes))
+        .map_err(|error| match error {
+            filament_exact::IdentityCopyError::Policy(_) => FootprintDerivationError::Denied,
+            filament_exact::IdentityCopyError::Allocation { requested }
+            | filament_exact::IdentityCopyError::Capacity { requested } => {
+                FootprintDerivationError::Allocation { requested }
+            }
+        })
+}
+fn footprint_effective_equal(
+    left: &filament_exact::EffectiveId,
+    right: &filament_exact::EffectiveId,
+    budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+) -> Result<bool, fsl_semantics::source::footprint::FootprintDerivationError> {
+    use fsl_semantics::source::footprint::FootprintDerivationError;
+    for value in [left, right] {
+        budget
+            .work(1)
+            .map_err(|_| FootprintDerivationError::Denied)?;
+        for part in value.owner_chain() {
+            budget
+                .work(1)
+                .map_err(|_| FootprintDerivationError::Denied)?;
+            footprint_text_work(part.package(), budget)?;
+            footprint_text_work(part.node(), budget)?;
+        }
+    }
+    Ok(left == right)
 }
 
 /// FR-216-AC-6: model reads of an admitted protocol predicate, with every

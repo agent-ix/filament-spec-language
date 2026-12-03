@@ -30,10 +30,15 @@ mod compensation;
 mod cycle;
 mod fairness;
 mod footprint;
+mod history;
+
+pub use history::{LoadBufferingDiagnostics, OwnedDiagnosticStream};
 mod identity;
 mod memory;
 mod package_program;
+mod preparation;
 mod program;
+pub use preparation::ProtocolPreparation;
 mod ra;
 mod race;
 mod reach;
@@ -512,17 +517,17 @@ struct Registered {
 /// captures, the registration captures then, once activated, the
 /// activation captures.
 #[derive(Clone, Debug)]
-struct Registration {
+struct Registration<Capture = Bound, Record = Enc> {
     status: Status,
-    captures: Vec<Bound>,
-    attempts: Vec<AttemptFact>,
+    captures: Vec<Capture>,
+    attempts: Vec<AttemptFact<Record>>,
 }
 
 /// One retained compensation attempt (FR-893): its own record and outcome,
 /// and the predecessor index when this is a retry.
 #[derive(Clone, Debug)]
-pub(super) struct AttemptFact {
-    pub(super) record: Enc,
+pub(super) struct AttemptFact<Record = Enc> {
+    pub(super) record: Record,
     pub(super) outcome: &'static str,
     pub(super) retry_of: Option<u64>,
 }
@@ -531,10 +536,10 @@ pub(super) struct AttemptFact {
 /// its attempt count and its attempt record (PS-8), which it holds only
 /// while the key keeps it.
 #[derive(Clone, Debug)]
-struct Compensating {
+struct Compensating<Capture = Bound> {
     registration: Registered,
     count: u64,
-    attempt: Option<Bound>,
+    attempt: Option<Capture>,
 }
 
 /// A bounded delivery interval send that filled a blocking queue before all
@@ -565,6 +570,179 @@ impl RoleStatus {
     }
 }
 
+/// Original instance lifecycle state. Native execution stores its actual
+/// references, bound values and encoded attempt facts. Fixed-observation H
+/// uses the SAME statuses/keys/maps with original-universe positions and
+/// producer roots, so retirement and compensation evidence stay live state.
+#[derive(Clone, Debug)]
+struct InstanceLifecycle<RoleObject = ObjectReference, Capture = Bound, Record = Enc> {
+    roles: BTreeMap<usize, BTreeMap<RoleObject, RoleStatus>>,
+    registrations: BTreeMap<Registered, Registration<Capture, Record>>,
+    compensating: BTreeMap<ThreadPath, Compensating<Capture>>,
+    committed: std::collections::BTreeSet<fsl_semantics::source::ProtocolNodeId>,
+}
+
+impl<RoleObject, Capture, Record> InstanceLifecycle<RoleObject, Capture, Record> {
+    /// Original role-object order and Live test (RR-3).
+    fn live_of(&self, index: usize) -> impl Iterator<Item = &RoleObject> {
+        self.roles
+            .get(&index)
+            .into_iter()
+            .flatten()
+            .filter(|(_, status)| **status == RoleStatus::Live)
+            .map(|(object, _)| object)
+    }
+
+    /// Original max-live premise; retired entries still prevent respawning.
+    fn below_role_max(&self, index: usize, maximum: u64) -> bool {
+        u64::try_from(self.live_of(index).count()).is_ok_and(|live| live < maximum)
+    }
+
+    /// A scope retirement preserves every known object's retired status.
+    fn retire_role(&mut self, index: usize) {
+        for status in self.roles.entry(index).or_default().values_mut() {
+            *status = RoleStatus::Retired;
+        }
+    }
+
+    /// CP-4's original commit fold. It precedes activation and registration:
+    /// the commit's own record cannot activate a registration it closes.
+    #[implements("FR-226-AC-11")]
+    fn close_at(
+        &mut self,
+        node: fsl_semantics::source::ProtocolNodeId,
+        templates: &[program::Template<'_>],
+    ) {
+        if !templates
+            .iter()
+            .any(|template| template.commit == Some(node))
+        {
+            return;
+        }
+        self.committed.insert(node);
+        for (key, registration) in &mut self.registrations {
+            if templates
+                .get(key.template)
+                .is_some_and(|template| template.commit == Some(node))
+                && registration.status == Status::Registered
+            {
+                registration.status = Status::Closed;
+            }
+        }
+        // PS-8: closing also releases the original held retry record.
+        for compensating in self.compensating.values_mut() {
+            if templates
+                .get(compensating.registration.template)
+                .is_some_and(|template| template.commit == Some(node))
+            {
+                compensating.attempt = None;
+            }
+        }
+    }
+
+    /// The original CP-1 least-free ordinal query. The caller admits each
+    /// actual key copy/comparison before it happens; ordinary execution has
+    /// the same query with an infallible callback and no additional counter.
+    #[implements("FR-226-AC-11")]
+    fn free_registration_ordinal_with<E>(
+        &self,
+        template: usize,
+        thread: &ThreadPath,
+        mut before_lookup: impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<u64>, E> {
+        for candidate in 0u64.. {
+            before_lookup(candidate)?;
+            if self
+                .registrations
+                .get(&Registered {
+                    template,
+                    thread: thread.clone(),
+                    ordinal: candidate,
+                })
+                .is_none_or(|registration| !registration.status.live())
+            {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    #[implements("FR-226-AC-11")]
+    fn template_closed(&self, template: &program::Template<'_>) -> bool {
+        template
+            .commit
+            .is_some_and(|node| self.committed.contains(&node))
+    }
+
+    /// Original ST-11/16/17 bookkeeping shared by every actual dispatched
+    /// attempt outcome. The held record is constructed only while a later
+    /// retry can read it (PS-8); the immutable attempt fact always remains.
+    #[implements("FR-226-AC-11")]
+    fn record_compensation_attempt(
+        &mut self,
+        path: &ThreadPath,
+        template: &program::Template<'_>,
+        capture: impl FnOnce() -> Capture,
+        record: impl FnOnce() -> Record,
+        outcome: &'static str,
+    ) {
+        if let Some(thread) = self.compensating.get_mut(path) {
+            let retry_of = (thread.count > 0).then_some(thread.count);
+            thread.count = thread.count.saturating_add(1);
+            thread.attempt =
+                (template.keeps_attempt && thread.count < template.attempts).then(capture);
+            if let Some(registration) = self.registrations.get_mut(&thread.registration) {
+                registration.attempts.push(AttemptFact {
+                    record: record(),
+                    outcome,
+                    retry_of,
+                });
+            }
+        }
+    }
+
+    /// Removing the original compensation owner also releases its held retry
+    /// record. The caller separately removes that native runtime thread.
+    #[implements("FR-226-AC-11")]
+    fn end_compensation(&mut self, path: &ThreadPath, status: Status) -> Option<Registered> {
+        let compensating = self.compensating.remove(path)?;
+        if let Some(registration) = self.registrations.get_mut(&compensating.registration) {
+            registration.status = status;
+        }
+        Some(compensating.registration)
+    }
+
+    /// Every still-owned original capture, including retained retry records.
+    fn captures(&self) -> impl Iterator<Item = &Capture> {
+        self.registrations
+            .values()
+            .flat_map(|registration| registration.captures.iter())
+            .chain(
+                self.compensating
+                    .values()
+                    .filter_map(|thread| thread.attempt.as_ref()),
+            )
+    }
+
+    /// Every retained original attempt record, including predecessor facts.
+    fn records(&self) -> impl Iterator<Item = &Record> {
+        self.registrations
+            .values()
+            .flat_map(|registration| registration.attempts.iter().map(|attempt| &attempt.record))
+    }
+}
+
+impl<RoleObject, Capture, Record> Default for InstanceLifecycle<RoleObject, Capture, Record> {
+    fn default() -> Self {
+        Self {
+            roles: BTreeMap::new(),
+            registrations: BTreeMap::new(),
+            compensating: BTreeMap::new(),
+            committed: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
 /// One live protocol instance (ADR-027 AE-2).
 #[derive(Clone, Debug)]
 struct Instance {
@@ -576,10 +754,8 @@ struct Instance {
     /// The protocol's captures in source order, evaluated once when the
     /// instance starts and frozen (ADR-027 ST-13).
     captures: Vec<Bound>,
-    /// The instances of each replicated role (an index into
-    /// [`Program::replicated`]), by object, with their status (RR-3). A
-    /// retired instance stays, so it is never spawned again.
-    roles: BTreeMap<usize, BTreeMap<ObjectReference, RoleStatus>>,
+    /// Actual role and compensation lifecycle, retained by the same owner.
+    lifecycle: InstanceLifecycle,
     threads: BTreeMap<ThreadPath, Thread>,
     parallels: BTreeMap<ParallelKey, Parallel>,
     /// Every live thread's binder environment (ADR-027 PS-5), by the thread
@@ -607,12 +783,6 @@ struct Instance {
     /// The unfinished count of each interval delivery send, keyed by its
     /// sending thread and static send node.
     pending_sends: BTreeMap<(ThreadPath, fsl_semantics::source::ProtocolNodeId), PendingSend>,
-    /// Each compensation registration (CP-1).
-    registrations: BTreeMap<Registered, Registration>,
-    /// Each compensation thread, by its path (CP-3).
-    compensating: BTreeMap<ThreadPath, Compensating>,
-    /// Each template commit node a step has occurred at (CP-4).
-    committed: std::collections::BTreeSet<fsl_semantics::source::ProtocolNodeId>,
 }
 
 impl Default for Instance {
@@ -621,7 +791,7 @@ impl Default for Instance {
             over: Value::Boolean(false),
             trigger: None,
             captures: Vec::new(),
-            roles: BTreeMap::new(),
+            lifecycle: InstanceLifecycle::default(),
             threads: BTreeMap::new(),
             parallels: BTreeMap::new(),
             environments: BTreeMap::new(),
@@ -633,9 +803,6 @@ impl Default for Instance {
             next_deliveries: BTreeMap::new(),
             queues: BTreeMap::new(),
             pending_sends: BTreeMap::new(),
-            registrations: BTreeMap::new(),
-            compensating: BTreeMap::new(),
-            committed: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -734,7 +901,7 @@ impl Instance {
             .saturating_add(tree_map_retained_bytes::<
                 usize,
                 BTreeMap<ObjectReference, RoleStatus>,
-            >(self.roles.len()))
+            >(self.lifecycle.roles.len()))
             .saturating_add(tree_map_retained_bytes::<ThreadPath, Thread>(
                 self.threads.len(),
             ))
@@ -772,17 +939,17 @@ impl Instance {
                 PendingSend,
             >(self.pending_sends.len()))
             .saturating_add(tree_map_retained_bytes::<Registered, Registration>(
-                self.registrations.len(),
+                self.lifecycle.registrations.len(),
             ))
             .saturating_add(tree_map_retained_bytes::<ThreadPath, Compensating>(
-                self.compensating.len(),
+                self.lifecycle.compensating.len(),
             ))
             .saturating_add(tree_set_retained_bytes::<
                 fsl_semantics::source::ProtocolNodeId,
-            >(self.committed.len()))
+            >(self.lifecycle.committed.len()))
             .saturating_add(std::mem::size_of_val(&self.loop_proof_violation));
 
-        for objects in self.roles.values() {
+        for objects in self.lifecycle.roles.values() {
             bytes = bytes.saturating_add(tree_map_retained_bytes::<ObjectReference, RoleStatus>(
                 objects.len(),
             ));
@@ -852,7 +1019,7 @@ impl Instance {
                 .saturating_add(send.payload.retained_bytes())
                 .saturating_add(message_occurrence_retained_bytes(&send.message));
         }
-        for (registered, registration) in &self.registrations {
+        for (registered, registration) in &self.lifecycle.registrations {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(&registered.thread))
                 .saturating_add(
@@ -867,22 +1034,16 @@ impl Instance {
                         .capacity()
                         .saturating_mul(std::mem::size_of::<AttemptFact>()),
                 );
-            for bound in &registration.captures {
-                bytes = bytes.saturating_add(bound_retained_bytes(bound));
-            }
         }
-        for (path, compensating) in &self.compensating {
+        for (path, compensating) in &self.lifecycle.compensating {
             bytes = bytes
                 .saturating_add(thread_path_retained_bytes(path))
                 .saturating_add(thread_path_retained_bytes(
                     &compensating.registration.thread,
-                ))
-                .saturating_add(
-                    compensating
-                        .attempt
-                        .as_ref()
-                        .map_or(0, bound_retained_bytes),
-                );
+                ));
+        }
+        for capture in self.lifecycle.captures() {
+            bytes = bytes.saturating_add(bound_retained_bytes(capture));
         }
         bytes
     }
@@ -892,7 +1053,7 @@ impl Instance {
         let mut successful = false;
         let mut unsuccessful = false;
         let mut pending = false;
-        for registration in self.registrations.values() {
+        for registration in self.lifecycle.registrations.values() {
             match registration.status {
                 Status::Activated => pending = true,
                 Status::Recovered => successful = true,
@@ -916,12 +1077,7 @@ impl Instance {
     /// The live instances of the replicated role `index` (ADR-027 RR-3), in
     /// object order.
     fn live_of(&self, index: usize) -> impl Iterator<Item = &ObjectReference> {
-        self.roles
-            .get(&index)
-            .into_iter()
-            .flatten()
-            .filter(|(_, status)| **status == RoleStatus::Live)
-            .map(|(object, _)| object)
+        self.lifecycle.live_of(index)
     }
 
     /// The value the thread `reader` reads for the binder of `node`: its own
@@ -1250,6 +1406,7 @@ pub fn check_protocol_bounds(
 /// # Errors
 /// Returns the same typed root and capacity refusals as [`check_protocol_bounds`].
 #[implements("FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-6")]
+#[implements("FR-226-AC-7", "FR-226-AC-9", "FR-940-AC-6")]
 pub fn check_package_protocol_bounds(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1279,6 +1436,13 @@ pub fn check_package_protocol_bounds(
                 super::model::root_classification_type(value_type),
             ));
         }
+    }
+    if let Some(activation) = &program.activation {
+        domains.push((
+            activation.key.clone(),
+            Vec::new(),
+            super::model::root_classification_type(&activation.value_type),
+        ));
     }
     domains.push((
         program.finish_binder_key.clone(),
@@ -1470,6 +1634,29 @@ fn over_values(
         .map_err(ProtocolRefusal::InitialStop)
 }
 
+/// Retain the actual declared population selected by the ORIGINAL admitted
+/// subject, while that native constructor still borrows it. Lookup uses only
+/// its explicit declaration key, never membership of an equal reference.
+/// The private index remains tied to this immutable original ModelSystem.
+#[implements("FR-125-AC-9")]
+fn selected_over_population(
+    model: &ModelSystem<'_>,
+    over_values: &BoundedDomain,
+    over: &ModelInstance,
+) -> Result<Option<usize>, ProtocolRefusal> {
+    if !matches!(over_values.stored_single(), Some(Value::Reference(_))) {
+        return Ok(None);
+    }
+    model
+        .populations()
+        .iter()
+        .position(|population| population.key == over.population)
+        .map(Some)
+        .ok_or_else(|| {
+            ProtocolRefusal::fault("a-validated-over-population-is-an-original-model-declaration")
+        })
+}
+
 /// FR-220 "Sharing and classification" (ADR-025 MA-1, MA-2): EN-1's
 /// sharing and classification of every attempt of each `parallel` `memory`
 /// resolves weak, over the initial states of `model`. It reads no memory
@@ -1484,6 +1671,7 @@ fn over_values(
 /// application has no footprint; and [`ProtocolRefusal::NodeFootprint`] when
 /// the constraint of an `event`, `effect`, `commit`, `send` or `receive`
 /// node of a weak `parallel` reads through a form with no footprint rule.
+#[implements("FR-220-AC-11", "FR-226-AC-13")]
 pub fn classify_accesses(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1501,14 +1689,14 @@ pub fn classify_accesses(
     if !governing.values().any(|model| model.is_weak()) {
         return Ok(accesses);
     }
-    let first_model = model.generated_initial().next().transpose()?;
+    let first_model = model.precheck_observation()?;
     for over in over_values.iter() {
         accesses.extend(access::classify(
             model,
             protocol,
             &program,
             &governing,
-            first_model.as_ref(),
+            first_model,
             &over,
             access::ClassificationMode::Enabled,
         )?);
@@ -1553,6 +1741,7 @@ pub fn load_buffering_shapes(
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`.
 #[implements("FR-1048-AC-5", "FR-1048-AC-8")]
+#[implements("FR-220-AC-11", "FR-226-AC-13")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1572,7 +1761,7 @@ pub fn classify_package_accesses(
         &runtime,
         program,
         &governing,
-        model.generated_initial().next().transpose()?.as_ref(),
+        model.precheck_observation()?,
         over,
         if potential {
             access::ClassificationMode::Potential
@@ -1585,6 +1774,7 @@ pub fn classify_package_accesses(
 /// FR-226, FR-940: load-buffering shapes of an admitted package protocol
 /// under `ra`, preserving the same access and program-order rules as source.
 #[implements("FR-882-AC-3")]
+#[implements("FR-226-AC-13")]
 pub fn package_load_buffering_shapes(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -1618,7 +1808,7 @@ pub fn package_load_buffering_shapes(
             &runtime,
             program,
             &governing,
-            model.generated_initial().next().transpose()?.as_ref(),
+            model.precheck_observation()?,
             over,
             access::ClassificationMode::Potential,
         )?);
@@ -1685,6 +1875,11 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     /// The finite domain of the `over` input. Object inputs have one bound
     /// value; finite scalar inputs have one entry for each value.
     over_values: BoundedDomain,
+    /// Actual declaration row selected from subject.over.population at the
+    /// ORIGINAL successful native constructor. No reference/type/value match
+    /// can recover this P after that explicit admitted selection is dropped.
+    /// This private retained-array index is never emitted as native identity.
+    selected_over_population: Option<usize>,
     /// Each static role's binding: role name, then model identity.
     roles: Vec<(String, String)>,
     /// The objects of each replicated role's population in the subject's
@@ -1852,6 +2047,21 @@ pub fn activates_on_each(protocol: &CheckedProtocol) -> bool {
     )
 }
 
+/// Whether the selected source or admitted protocol starts an instance for
+/// each trigger record, requiring the stated live-instance bound.
+#[implements("FR-226-AC-9")]
+pub fn definition_activates_on_each(
+    definition: &crate::simulation::model::ProtocolDefinition<'_>,
+) -> bool {
+    use crate::simulation::model::ProtocolDefinition;
+    match definition {
+        ProtocolDefinition::Source(protocol) => activates_on_each(protocol),
+        ProtocolDefinition::Package(form) => {
+            form.protocol.activation_kind() == fsl_package::protocol_view::ClauseActivation::Each
+        }
+    }
+}
+
 /// The `max_live_instances` a request that sets `requested` runs with
 /// (ADR-027 AE-4): the request's value, else the published default.
 pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
@@ -1960,171 +2170,249 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         memory: M,
         loop_proof_target: Option<ProtocolLoopProofTarget>,
     ) -> Result<Self, ProtocolRefusal> {
-        let evaluator = subject.model.simulation.input.evaluator;
-        let protocol = evaluator.protocol(&subject.protocol).ok_or_else(|| {
-            ProtocolRefusal::UnknownProtocol {
-                protocol: subject.protocol.clone(),
-            }
-        })?;
-        let mut roles = Vec::new();
-        for role in protocol.roles.iter().filter(|role| !role.replicated) {
-            if role.context.is_none() {
-                if subject
+        Self::new_with_model_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, _model| result,
+        )
+    }
+
+    /// Construct this native system while preserving the original admitted model
+    /// on every construction failure. The callback receives the actual model
+    /// only on failure; successful construction owns it in the system instead.
+    /// No model is cloned or normalized again, and the callback allocates nothing.
+    #[implements("FR-226-AC-13")]
+    #[implements("FR-125-AC-9")]
+    pub fn new_with_model_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ModelSystem<'a>>) -> R,
+    ) -> R {
+        Self::new_with_preparation_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, recovered| finish(result, recovered.map(ProtocolPreparation::into_model)),
+        )
+    }
+
+    /// The same native constructor, preserving its actual model and optional
+    /// execution products in one opaque owner after refusal. The callback
+    /// cannot pair those products with a different model. Early failure has
+    /// no invented Program or role-universe result.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    pub fn new_with_preparation_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ProtocolPreparation<'a>>) -> R,
+    ) -> R {
+        let mut owned_model = Some(model);
+        let mut owned_execution = None;
+        let result = (|| {
+            let model = owned_model
+                .as_ref()
+                .expect("construction retains its model until success");
+            let evaluator = subject.model.simulation.input.evaluator;
+            let protocol = evaluator.protocol(&subject.protocol).ok_or_else(|| {
+                ProtocolRefusal::UnknownProtocol {
+                    protocol: subject.protocol.clone(),
+                }
+            })?;
+            let mut roles = Vec::new();
+            for role in protocol.roles.iter().filter(|role| !role.replicated) {
+                if role.context.is_none() {
+                    if subject
+                        .roles
+                        .iter()
+                        .any(|binding| binding.role == role.name)
+                    {
+                        return Err(ProtocolRefusal::RoleMapping {
+                            role: role.name.clone(),
+                        });
+                    }
+                    let Some(model) = role.model_selection.as_ref() else {
+                        return Err(ProtocolRefusal::RoleMapping {
+                            role: role.name.clone(),
+                        });
+                    };
+                    roles.push((role.name.clone(), model.clone()));
+                    continue;
+                }
+                let binding = subject
                     .roles
                     .iter()
-                    .any(|binding| binding.role == role.name)
-                {
+                    .find(|binding| binding.role == role.name)
+                    .ok_or_else(|| ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    })?;
+                let admits = role
+                    .context
+                    .clone()
+                    .and_then(|context| model.declaring_package(context))
+                    .is_some_and(|declaring| declaring == binding.model);
+                if !admits {
                     return Err(ProtocolRefusal::RoleMapping {
                         role: role.name.clone(),
                     });
                 }
-                let Some(model) = role.model_selection.as_ref() else {
-                    return Err(ProtocolRefusal::RoleMapping {
-                        role: role.name.clone(),
-                    });
-                };
-                roles.push((role.name.clone(), model.clone()));
-                continue;
+                roles.push((role.name.clone(), binding.model.clone()));
             }
-            let binding = subject
+            // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
+            // the protocol admits.
+            if let Some(unknown) = subject
                 .roles
                 .iter()
-                .find(|binding| binding.role == role.name)
-                .ok_or_else(|| ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
-                })?;
-            let admits = role
-                .context
-                .clone()
-                .and_then(|context| model.declaring_package(context))
-                .is_some_and(|declaring| declaring == binding.model);
-            if !admits {
+                .find(|binding| !protocol.roles.iter().any(|role| role.name == binding.role))
+            {
                 return Err(ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
+                    role: unknown.role.clone(),
                 });
             }
-            roles.push((role.name.clone(), binding.model.clone()));
-        }
-        // FSL FR-1033-AC-5: a binding naming no role of the protocol is not one
-        // the protocol admits.
-        if let Some(unknown) = subject
-            .roles
-            .iter()
-            .find(|binding| !protocol.roles.iter().any(|role| role.name == binding.role))
-        {
-            return Err(ProtocolRefusal::RoleMapping {
-                role: unknown.role.clone(),
+            let over_values = over_values(model, protocol, &subject.over)?;
+            let selected_over_population =
+                selected_over_population(model, &over_values, &subject.over)?;
+            let governing = subject
+                .memory
+                .governing(protocol)
+                .map_err(ProtocolRefusal::Memory)?;
+            let implemented = memory.models();
+            if governing
+                .values()
+                .any(|resolved| !implemented.contains(resolved))
+            {
+                return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
+            }
+            let capacities = Capacities::admit(protocol, &subject.capacities)
+                .map_err(ProtocolRefusal::Capacity)?;
+            let program = Program::new(model, protocol, &capacities)?;
+            owned_execution = Some(preparation::Execution {
+                evaluator,
+                protocol: Some(protocol),
+                package_program: None,
+                package_subject: None,
+                program,
+                governing,
+                over_values,
+                selected_over_population,
+                roles,
             });
-        }
-        let over_values = over_values(&model, protocol, &subject.over)?;
-        let governing = subject
-            .memory
-            .governing(protocol)
-            .map_err(ProtocolRefusal::Memory)?;
-        let implemented = memory.models();
-        if governing
-            .values()
-            .any(|resolved| !implemented.contains(resolved))
-        {
-            return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
-        }
-        let capacities =
-            Capacities::admit(protocol, &subject.capacities).map_err(ProtocolRefusal::Capacity)?;
-        let program = Program::new(&model, protocol, &capacities)?;
-        let mut enabled = WeakAccesses::default();
-        let mut weak = WeakAccesses::default();
-        if governing.values().any(|model| model.is_weak()) {
-            let first_model = model.generated_initial().next().transpose()?;
-            for over in over_values.iter() {
-                enabled.extend(access::classify(
-                    &model,
-                    protocol,
-                    &program,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Enabled,
-                )?);
-                weak.extend(access::classify(
-                    &model,
-                    protocol,
-                    &program,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Potential,
-                )?);
+            let prepared = owned_execution
+                .as_ref()
+                .expect("construction retains its actual execution products");
+            let program = &prepared.program;
+            let governing = &prepared.governing;
+            let over_values = &prepared.over_values;
+            let mut enabled = WeakAccesses::default();
+            let mut weak = WeakAccesses::default();
+            if governing.values().any(|model| model.is_weak()) {
+                let first_model = model.precheck_observation()?;
+                for over in over_values.iter() {
+                    enabled.extend(access::classify(
+                        model,
+                        protocol,
+                        program,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Enabled,
+                    )?);
+                    weak.extend(access::classify(
+                        model,
+                        protocol,
+                        program,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Potential,
+                    )?);
+                }
             }
-        }
-        let weak_ancestors = access::weak_ancestors(&program, &governing)?;
-        let mut weak_parallel_paths = BTreeSet::new();
-        for (node, model) in &governing {
-            if model.is_weak()
-                && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
-            {
-                weak_parallel_paths.insert(program.text(*node)?.to_owned());
+            let weak_ancestors = access::weak_ancestors(program, governing)?;
+            let mut weak_parallel_paths = BTreeSet::new();
+            for (node, model) in governing {
+                if model.is_weak()
+                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                {
+                    weak_parallel_paths.insert(program.text(*node)?.to_owned());
+                }
             }
-        }
-        let mut attempts_by_weak_context = BTreeMap::new();
-        for node in program.attempts.keys() {
-            let Some(ancestors) = weak_ancestors.get(node) else {
-                return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+            let mut attempts_by_weak_context = BTreeMap::new();
+            for node in program.attempts.keys() {
+                let Some(ancestors) = weak_ancestors.get(node) else {
+                    return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+                };
+                let context = ancestors
+                    .iter()
+                    .rev()
+                    .filter(|ancestor| ancestor.is_branch_context)
+                    .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
+                    .collect::<Vec<_>>();
+                if !context.is_empty() {
+                    attempts_by_weak_context
+                        .entry(context)
+                        .or_insert_with(Vec::new)
+                        .push(*node);
+                }
+            }
+            if let Some(target) = loop_proof_target {
+                if !program
+                    .repeat(target.repeat)
+                    .is_ok_and(|repeat| repeat.proof.is_some())
+                {
+                    return Err(ProtocolRefusal::fault(
+                        "a-loop-proof-target-names-a-checked-loop-proof",
+                    ));
+                }
+            }
+            let universes = Self::role_universes(model, program)?;
+            let prepared = owned_execution
+                .take()
+                .expect("construction moves its actual execution products once");
+            let system = Self {
+                model: owned_model
+                    .take()
+                    .expect("construction moves its model once"),
+                evaluator: prepared.evaluator,
+                protocol: prepared.protocol,
+                protocol_name: protocol.name.clone(),
+                program: prepared.program,
+                package_program: prepared.package_program,
+                package_subject: prepared.package_subject,
+                loop_proof_target,
+                memory,
+                channel_message_bound: None,
+                delivery_reads: None,
+                message_reads: None,
+                governing: prepared.governing,
+                weak_ancestors,
+                weak_parallel_paths,
+                attempts_by_weak_context,
+                non_atomic: weak.non_atomic(),
+                potential: weak,
+                initial_enabled: enabled,
+                over_values: prepared.over_values,
+                selected_over_population: prepared.selected_over_population,
+                roles: prepared.roles,
+                universes,
+                max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
+                model_footprints: std::sync::Mutex::default(),
+                #[cfg(feature = "test-support")]
+                constructed_initial: std::sync::atomic::AtomicU64::new(0),
             };
-            let context = ancestors
-                .iter()
-                .rev()
-                .filter(|ancestor| ancestor.is_branch_context)
-                .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
-                .collect::<Vec<_>>();
-            if !context.is_empty() {
-                attempts_by_weak_context
-                    .entry(context)
-                    .or_insert_with(Vec::new)
-                    .push(*node);
-            }
-        }
-        let mut system = Self {
+            Ok(system)
+        })();
+        let recovered = owned_model.map(|model| ProtocolPreparation {
             model,
-            evaluator,
-            protocol: Some(protocol),
-            protocol_name: protocol.name.clone(),
-            program,
-            package_program: None,
-            package_subject: None,
-            loop_proof_target,
-            memory,
-            channel_message_bound: None,
-            delivery_reads: None,
-            message_reads: None,
-            effect_reads: BTreeSet::new(),
-            governing,
-            weak_ancestors,
-            weak_parallel_paths,
-            attempts_by_weak_context,
-            non_atomic: weak.non_atomic(),
-            potential: weak,
-            initial_enabled: enabled,
-            over_values,
-            roles,
-            universes: Vec::new(),
-            max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
-            model_footprints: std::sync::Mutex::default(),
-            #[cfg(feature = "test-support")]
-            constructed_initial: std::sync::atomic::AtomicU64::new(0),
-        };
-        if let Some(target) = system.loop_proof_target {
-            if !system
-                .program
-                .repeat(target.repeat)
-                .is_ok_and(|repeat| repeat.proof.is_some())
-            {
-                return Err(ProtocolRefusal::fault(
-                    "a-loop-proof-target-names-a-checked-loop-proof",
-                ));
-            }
-        }
-        system.universes = system.role_universes()?;
-        Ok(system)
+            execution: owned_execution,
+        });
+        finish(result, recovered)
     }
 
     /// FR-940: build the sequence, weak-parallel, attempt and finish
@@ -2152,199 +2440,284 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         memory: M,
         loop_proof_target: Option<ProtocolLoopProofTarget>,
     ) -> Result<Self, ProtocolRefusal> {
-        let input = &subject.model.simulation.input;
-        let form = input
-            .protocol_definition(&subject.protocol)
-            .and_then(|definition| match definition {
-                super::model::ProtocolDefinition::Package(form) => Some(form),
-                super::model::ProtocolDefinition::Source(_) => None,
-            })
-            .ok_or_else(|| ProtocolRefusal::UnknownProtocol {
-                protocol: subject.protocol.clone(),
-            })?;
-        let capacities = Capacities::admit_input(input, &subject.protocol, &subject.capacities)?;
-        let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-            .map_err(PackageProgramRefusal::into_protocol)?;
-        let mut roles = Vec::new();
-        for role in package.roles.iter().filter(|role| !role.replicated) {
-            if role.whole_model {
-                if subject
+        Self::new_package_with_model_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, _model| result,
+        )
+    }
+
+    /// Construct this native system while preserving the original admitted model
+    /// on every construction failure. The callback receives the actual model
+    /// only on failure; successful construction owns it in the system instead.
+    /// No model is cloned or normalized again, and the callback allocates nothing.
+    #[implements("FR-226-AC-13")]
+    #[implements("FR-125-AC-9")]
+    pub fn new_package_with_model_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &'a ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ModelSystem<'a>>) -> R,
+    ) -> R {
+        Self::new_package_with_preparation_recovery(
+            model,
+            subject,
+            memory,
+            loop_proof_target,
+            |result, recovered| finish(result, recovered.map(ProtocolPreparation::into_model)),
+        )
+    }
+
+    /// The same native constructor, preserving its actual model and optional
+    /// execution products in one opaque owner after refusal. The callback
+    /// cannot pair those products with a different model. Early failure has
+    /// no invented Program or role-universe result.
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
+    pub fn new_package_with_preparation_recovery<R>(
+        model: ModelSystem<'a>,
+        subject: &'a ProtocolSubject<'a>,
+        memory: M,
+        loop_proof_target: Option<ProtocolLoopProofTarget>,
+        finish: impl FnOnce(Result<Self, ProtocolRefusal>, Option<ProtocolPreparation<'a>>) -> R,
+    ) -> R {
+        let mut owned_model = Some(model);
+        let mut owned_execution = None;
+        let result = (|| {
+            let model = owned_model
+                .as_ref()
+                .expect("construction retains its model until success");
+            let input = &subject.model.simulation.input;
+            let form = input
+                .protocol_definition(&subject.protocol)
+                .and_then(|definition| match definition {
+                    super::model::ProtocolDefinition::Package(form) => Some(form),
+                    super::model::ProtocolDefinition::Source(_) => None,
+                })
+                .ok_or_else(|| ProtocolRefusal::UnknownProtocol {
+                    protocol: subject.protocol.clone(),
+                })?;
+            let capacities =
+                Capacities::admit_input(input, &subject.protocol, &subject.capacities)?;
+            let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
+                .map_err(PackageProgramRefusal::into_protocol)?;
+            let mut roles = Vec::new();
+            for role in package.roles.iter().filter(|role| !role.replicated) {
+                if role.whole_model {
+                    if subject
+                        .roles
+                        .iter()
+                        .any(|binding| binding.role == role.name)
+                    {
+                        return Err(ProtocolRefusal::RoleMapping {
+                            role: role.name.clone(),
+                        });
+                    }
+                    roles.push((role.name.clone(), role.model_package.clone()));
+                    continue;
+                }
+                let binding = subject
                     .roles
                     .iter()
-                    .any(|binding| binding.role == role.name)
-                {
+                    .find(|binding| binding.role == role.name)
+                    .ok_or_else(|| ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    })?;
+                let admits = role
+                    .model_identity
+                    .as_ref()
+                    .and_then(|identity| model.declaring_package(identity.clone()))
+                    .is_some_and(|declaring| declaring == binding.model);
+                if !admits {
                     return Err(ProtocolRefusal::RoleMapping {
                         role: role.name.clone(),
                     });
                 }
-                roles.push((role.name.clone(), role.model_package.clone()));
-                continue;
+                roles.push((role.name.clone(), binding.model.clone()));
             }
-            let binding = subject
+            if let Some(unknown) = subject
                 .roles
                 .iter()
-                .find(|binding| binding.role == role.name)
-                .ok_or_else(|| ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
-                })?;
-            let admits = role
-                .model_identity
-                .as_ref()
-                .and_then(|identity| model.declaring_package(identity.clone()))
-                .is_some_and(|declaring| declaring == binding.model);
-            if !admits {
+                .find(|binding| !package.roles.iter().any(|role| role.name == binding.role))
+            {
                 return Err(ProtocolRefusal::RoleMapping {
-                    role: role.name.clone(),
+                    role: unknown.role.clone(),
                 });
             }
-            roles.push((role.name.clone(), binding.model.clone()));
-        }
-        if let Some(unknown) = subject
-            .roles
-            .iter()
-            .find(|binding| !package.roles.iter().any(|role| role.name == binding.role))
-        {
-            return Err(ProtocolRefusal::RoleMapping {
-                role: unknown.role.clone(),
-            });
-        }
-        let over_values = match &package.over_type {
-            ValueType::Reference(object_type) => {
-                let instances = model.hyper_bindable(object_type).map_err(|_| {
-                    ProtocolRefusal::OverBinding {
-                        parameter: "over".to_owned(),
-                        object: subject.over.key.clone(),
+            let over_values = match &package.over_type {
+                ValueType::Reference(object_type) => {
+                    let instances = model.hyper_bindable(object_type).map_err(|_| {
+                        ProtocolRefusal::OverBinding {
+                            parameter: "over".to_owned(),
+                            object: subject.over.key.clone(),
+                        }
+                    })?;
+                    if !instances.contains(&subject.over) {
+                        return Err(ProtocolRefusal::OverBinding {
+                            parameter: "over".to_owned(),
+                            object: subject.over.key.clone(),
+                        });
                     }
-                })?;
-                if !instances.contains(&subject.over) {
-                    return Err(ProtocolRefusal::OverBinding {
-                        parameter: "over".to_owned(),
-                        object: subject.over.key.clone(),
-                    });
+                    BoundedDomain::single(Value::Reference(
+                        model
+                            .written_reference(object_type.clone(), &subject.over)
+                            .map_err(|_| {
+                                ProtocolRefusal::fault("a-package-over-reference-resolves")
+                            })?,
+                    ))
                 }
-                BoundedDomain::single(Value::Reference(
-                    model
-                        .written_reference(object_type.clone(), &subject.over)
-                        .map_err(|_| ProtocolRefusal::fault("a-package-over-reference-resolves"))?,
-                ))
-            }
-            _ if !model
-                .enumerates(&package.over_type)
-                .map_err(ProtocolRefusal::InitialStop)? =>
-            {
-                return Err(ProtocolRefusal::Unsupported(
-                    Unsupported::UnenumerableRecord,
-                ));
-            }
-            _ => model
-                .bounded_domain(&package.over_type, &[])
-                .map_err(ProtocolRefusal::InitialStop)?,
-        };
-        let governing = package
-            .governing_models()
-            .map_err(ProtocolRefusal::Memory)?;
-        let implemented = memory.models();
-        if governing
-            .values()
-            .any(|resolved| !implemented.contains(resolved))
-        {
-            return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
-        }
-        let program = Program::new_package(&model, &package, &capacities)?;
-        let mut enabled = WeakAccesses::default();
-        let mut weak = WeakAccesses::default();
-        if governing.values().any(|resolved| resolved.is_weak()) {
-            let first_model = model.generated_initial().next().transpose()?;
-            for over in over_values.iter() {
-                enabled.extend(access::classify_package(
-                    &model,
-                    &program,
-                    &package,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Enabled,
-                )?);
-                weak.extend(access::classify_package(
-                    &model,
-                    &program,
-                    &package,
-                    &governing,
-                    first_model.as_ref(),
-                    &over,
-                    access::ClassificationMode::Potential,
-                )?);
-            }
-        }
-        let weak_ancestors = access::weak_ancestors(&program, &governing)?;
-        let mut weak_parallel_paths = BTreeSet::new();
-        for (node, resolved) in &governing {
-            if resolved.is_weak()
-                && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
-            {
-                weak_parallel_paths.insert(program.text(*node)?.to_owned());
-            }
-        }
-        let mut attempts_by_weak_context = BTreeMap::new();
-        for node in program.attempts.keys() {
-            let Some(ancestors) = weak_ancestors.get(node) else {
-                return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+                _ if !model
+                    .enumerates(&package.over_type)
+                    .map_err(ProtocolRefusal::InitialStop)? =>
+                {
+                    return Err(ProtocolRefusal::Unsupported(
+                        Unsupported::UnenumerableRecord,
+                    ));
+                }
+                _ => model
+                    .bounded_domain(&package.over_type, &[])
+                    .map_err(ProtocolRefusal::InitialStop)?,
             };
-            let context = ancestors
-                .iter()
-                .rev()
-                .filter(|ancestor| ancestor.is_branch_context)
-                .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
-                .collect::<Vec<_>>();
-            if !context.is_empty() {
-                attempts_by_weak_context
-                    .entry(context)
-                    .or_insert_with(Vec::new)
-                    .push(*node);
-            }
-        }
-        let mut system = Self {
-            model,
-            evaluator: input.evaluator,
-            protocol: None,
-            protocol_name: subject.protocol.clone(),
-            program,
-            package_program: Some(package),
-            package_subject: Some(subject),
-            loop_proof_target,
-            memory,
-            channel_message_bound: None,
-            delivery_reads: None,
-            message_reads: None,
-            effect_reads: BTreeSet::new(),
-            governing,
-            weak_ancestors,
-            weak_parallel_paths,
-            attempts_by_weak_context,
-            non_atomic: weak.non_atomic(),
-            potential: weak,
-            initial_enabled: enabled,
-            over_values,
-            roles,
-            universes: Vec::new(),
-            max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
-            model_footprints: std::sync::Mutex::default(),
-            #[cfg(feature = "test-support")]
-            constructed_initial: std::sync::atomic::AtomicU64::new(0),
-        };
-        if let Some(target) = system.loop_proof_target {
-            if !system
-                .program
-                .repeat(target.repeat)
-                .is_ok_and(|repeat| repeat.proof.is_some())
+            let selected_over_population =
+                selected_over_population(model, &over_values, &subject.over)?;
+            let governing = package
+                .governing_models()
+                .map_err(ProtocolRefusal::Memory)?;
+            let implemented = memory.models();
+            if governing
+                .values()
+                .any(|resolved| !implemented.contains(resolved))
             {
-                return Err(ProtocolRefusal::fault(
-                    "a-loop-proof-target-names-an-admitted-loop-proof",
-                ));
+                return Err(ProtocolRefusal::Unsupported(Unsupported::WeakMemory));
             }
-        }
-        system.universes = system.role_universes()?;
-        Ok(system)
+            let program = Program::new_package(model, &package, &capacities)?;
+            owned_execution = Some(preparation::Execution {
+                evaluator: input.evaluator,
+                protocol: None,
+                package_program: Some(package),
+                package_subject: Some(subject),
+                program,
+                governing,
+                over_values,
+                selected_over_population,
+                roles,
+            });
+            let prepared = owned_execution
+                .as_ref()
+                .expect("construction retains its actual execution products");
+            let package = prepared
+                .package_program
+                .as_ref()
+                .expect("the original package constructor retains its package program");
+            let program = &prepared.program;
+            let governing = &prepared.governing;
+            let over_values = &prepared.over_values;
+            let mut enabled = WeakAccesses::default();
+            let mut weak = WeakAccesses::default();
+            if governing.values().any(|resolved| resolved.is_weak()) {
+                let first_model = model.precheck_observation()?;
+                for over in over_values.iter() {
+                    enabled.extend(access::classify_package(
+                        model,
+                        program,
+                        package,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Enabled,
+                    )?);
+                    weak.extend(access::classify_package(
+                        model,
+                        program,
+                        package,
+                        governing,
+                        first_model,
+                        &over,
+                        access::ClassificationMode::Potential,
+                    )?);
+                }
+            }
+            let weak_ancestors = access::weak_ancestors(program, governing)?;
+            let mut weak_parallel_paths = BTreeSet::new();
+            for (node, resolved) in governing {
+                if resolved.is_weak()
+                    && program.control(*node)?.step == fsl_semantics::source::ControlStep::Parallel
+                {
+                    weak_parallel_paths.insert(program.text(*node)?.to_owned());
+                }
+            }
+            let mut attempts_by_weak_context = BTreeMap::new();
+            for node in program.attempts.keys() {
+                let Some(ancestors) = weak_ancestors.get(node) else {
+                    return Err(ProtocolRefusal::fault("an-attempt-has-weak-ancestors"));
+                };
+                let context = ancestors
+                    .iter()
+                    .rev()
+                    .filter(|ancestor| ancestor.is_branch_context)
+                    .map(|ancestor| (ancestor.path.clone(), ancestor.branch.clone()))
+                    .collect::<Vec<_>>();
+                if !context.is_empty() {
+                    attempts_by_weak_context
+                        .entry(context)
+                        .or_insert_with(Vec::new)
+                        .push(*node);
+                }
+            }
+            if let Some(target) = loop_proof_target {
+                if !program
+                    .repeat(target.repeat)
+                    .is_ok_and(|repeat| repeat.proof.is_some())
+                {
+                    return Err(ProtocolRefusal::fault(
+                        "a-loop-proof-target-names-an-admitted-loop-proof",
+                    ));
+                }
+            }
+            let universes = Self::role_universes(model, program)?;
+            let prepared = owned_execution
+                .take()
+                .expect("construction moves its actual execution products once");
+            let system = Self {
+                model: owned_model
+                    .take()
+                    .expect("construction moves its model once"),
+                evaluator: prepared.evaluator,
+                protocol: prepared.protocol,
+                protocol_name: subject.protocol.clone(),
+                program: prepared.program,
+                package_program: prepared.package_program,
+                package_subject: prepared.package_subject,
+                loop_proof_target,
+                memory,
+                channel_message_bound: None,
+                delivery_reads: None,
+                message_reads: None,
+                governing: prepared.governing,
+                weak_ancestors,
+                weak_parallel_paths,
+                attempts_by_weak_context,
+                non_atomic: weak.non_atomic(),
+                potential: weak,
+                initial_enabled: enabled,
+                over_values: prepared.over_values,
+                selected_over_population: prepared.selected_over_population,
+                roles: prepared.roles,
+                universes,
+                max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
+                model_footprints: std::sync::Mutex::default(),
+                #[cfg(feature = "test-support")]
+                constructed_initial: std::sync::atomic::AtomicU64::new(0),
+            };
+            Ok(system)
+        })();
+        let recovered = owned_model.map(|model| ProtocolPreparation {
+            model,
+            execution: owned_execution,
+        });
+        finish(result, recovered)
     }
 
     /// This system with `bound` as `max_live_instances` (ADR-027 AE-4), a
@@ -2413,28 +2786,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// The objects of each replicated role's population (ADR-027 RR-1): the
     /// objects of its object type in the subject's universe, in reference
     /// order.
-    fn role_universes(&self) -> Result<Vec<Vec<ObjectReference>>, ProtocolRefusal> {
-        self.program
-            .replicated
-            .iter()
-            .map(|role| {
-                let refused = || ProtocolRefusal::RolePopulation {
-                    role: role.name.clone(),
-                };
-                let instances = self
-                    .model
-                    .instances(&ValueType::Reference(role.object.clone()))
-                    .map_err(|_| refused())?;
-                let mut objects = instances
-                    .iter()
-                    .map(|instance| self.model.written_reference(role.object.clone(), instance))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| refused())?;
-                objects.sort();
-                objects.dedup();
-                Ok(objects)
-            })
-            .collect()
+    #[implements("FR-125-AC-9")]
+    fn role_universes(
+        model: &ModelSystem<'_>,
+        program: &Program<'_>,
+    ) -> Result<Vec<Vec<ObjectReference>>, ProtocolRefusal> {
+        preparation::role_universes_using(model, program, &preparation::LegacyRoleUniverses)
     }
 
     /// FO-3: for each initial model state, instance 0 with its root thread
@@ -2502,6 +2859,35 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// The subject's admitted model system.
     pub fn model(&self) -> &ModelSystem<'a> {
         &self.model
+    }
+
+    /// The reference already admitted for this subject's `over` binder.
+    /// Finite scalar inputs have no reference-valued subject metadata.
+    /// This does not construct another model or re-enumerate its populations.
+    #[implements("FR-125-AC-9")]
+    pub fn selected_over_reference(&self) -> Option<ObjectReference> {
+        if self.over_values.len() != 1 {
+            return None;
+        }
+        match self.over_values.iter().next()? {
+            Value::Reference(reference) => Some(reference),
+            _ => None,
+        }
+    }
+
+    /// Borrow the actual native selected-over reference and its ORIGINAL P.
+    /// No legacy iterator/nth, clone, type/name lookup, reference equality or
+    /// observed-population membership inference occurs on this consumer path.
+    #[implements("FR-125-AC-9")]
+    pub(crate) fn selected_diagnostic_over(
+        &self,
+    ) -> Result<Option<(&filament_checked::key::DeclarationKey, &ObjectReference)>, ProtocolRefusal>
+    {
+        preparation::selected_diagnostic_over(
+            &self.model,
+            &self.over_values,
+            self.selected_over_population,
+        )
     }
 
     /// The checked protocol clause.
@@ -2925,7 +3311,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 }
                 // A compensation thread's registration decides its steps,
                 // so its thread state names it (see `key_members`).
-                if let Some(compensating) = instance.compensating.get(path) {
+                if let Some(compensating) = instance.lifecycle.compensating.get(path) {
                     members.push((
                         "registration",
                         self.registration_key(&compensating.registration)
@@ -3137,7 +3523,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     trigger.enc.clone(),
                 ));
             }
-            for (key, registration) in &instance.registrations {
+            for (key, registration) in &instance.lifecycle.registrations {
                 let entry = self
                     .registration_key(key)
                     .and_then(|named| Ok((named, self.program.template(key.template)?)));
@@ -3188,7 +3574,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     Enc::tagged("registration-state", registration_members),
                 ));
             }
-            for node in &instance.committed {
+            for node in &instance.lifecycle.committed {
                 let node = self
                     .program
                     .text(*node)
@@ -3201,7 +3587,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     Enc::tagged("commit-state", vec![("occurred", Enc::Bool(true))]),
                 ));
             }
-            for (thread, compensating) in &instance.compensating {
+            for (thread, compensating) in &instance.lifecycle.compensating {
                 if let Some(attempt) = &compensating.attempt {
                     observations.push((
                         Enc::tagged("attempt-record", vec![("thread", thread.enc())]),
@@ -3260,6 +3646,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
             for (index, replicated) in self.program.replicated.iter().enumerate() {
                 let instances = instance
+                    .lifecycle
                     .roles
                     .get(&index)
                     .into_iter()
@@ -3624,6 +4011,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     #[implements("FR-882-AC-3")]
+    #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     fn package_observation(
         &self,
         state: &ModelSimState,
@@ -3660,14 +4048,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
         }
         .ok_or_else(broken)?;
-        self.evaluator
-            .package_protocol_observation(
-                selection,
-                request.packages,
-                request.normalization,
-                state.state(),
-                self.model.observation_of(state)?.identity,
-            )
+        self.model
+            .package_protocol_observation(selection, state)
             .map_err(|_| broken())
     }
 

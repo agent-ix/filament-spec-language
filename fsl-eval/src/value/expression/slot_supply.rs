@@ -101,13 +101,8 @@ pub(super) trait SlotHost {
 }
 
 /// The frame a slot's supply admits to.
-pub(super) struct AdmittedSupply {
-    pub(super) frame: Vec<Option<Value>>,
-    pub(super) reference_origins: Vec<super::evaluate::ReferenceOrigins>,
-    pub(super) unavailable:
-        std::collections::BTreeMap<usize, (NodeKey, filament_semantic_value::catalog::CatalogCode)>,
-    pub(super) binder_slots: std::collections::BTreeMap<usize, NodeKey>,
-}
+pub(super) type AdmittedSupply =
+    fsl_foundation::diagnostic::ProtocolFrame<super::evaluate::ReferenceOrigins>;
 
 /// FR-390 supply admission, in the order it states: duplicates, unknown and
 /// missing binders, then each value's membership and reference provenance.

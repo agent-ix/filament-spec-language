@@ -296,6 +296,10 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             file: "fsl-eval/src/simulation/protocol.rs".to_owned(),
             item: "value_outcome".to_owned(),
         },
+        SeamLocation {
+            file: "fsl-eval/src/value/expression/diagnostic.rs".to_owned(),
+            item: "evaluation".to_owned(),
+        },
         // FR-357: `replay_value_parity`'s own seam over `FamilyOutcome`,
         // mirroring `execute::replay`'s above.
         SeamLocation {

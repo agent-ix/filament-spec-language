@@ -1967,6 +1967,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Every initial pure-clock count and the original one-past-max sentinel.
     #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    #[implements("FR-226-AC-9")]
     fn unbounded_counts_in_scope(
         &self,
         state: &ModelSimState,
@@ -2041,12 +2042,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         )?;
                         policy.admit(bytes)?;
                     }
-                    let Some(object) = next.state_mut().object_mut(population, key) else {
-                        continue;
-                    };
-                    object
-                        .fields
-                        .insert((*field).clone(), filament_exact::Value::Integer(count));
+                    next.write_field(
+                        population,
+                        key,
+                        field,
+                        Some(filament_exact::Value::Integer(count)),
+                    );
                 }
                 super::key_budget::reserve(policy, &mut level, 1)?;
                 level.push(next);
@@ -2937,6 +2938,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// As [`Self::guarded_steps`], except for an undefined finding.
     #[implements("FR-249-AC-8")]
+    #[implements("FR-226-AC-9")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state)?;
         let Some(memo) = self.task_guarded.as_ref().filter(|_| {
@@ -2950,7 +2952,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let Some((key, _)) = self.system.optional_source_key(state) else {
             return self.compute_guarded_expansion(state, None, None);
         };
-        if let Some(found) = memo.find(key, state.anchor()) {
+        if let Some(found) = memo.find(key, state.anchor(), state) {
             let mut budget = self.system.budget();
             for _ in 0..found.candidates {
                 self.poll_source_cancel()?;
@@ -2961,7 +2963,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let candidates = std::cell::Cell::new(0);
         let steps = self.compute_guarded_expansion(state, Some(&candidates), None)?;
         if steps.undefined.is_none() && steps.refused.is_none() {
-            memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
+            memo.retain(
+                self.system,
+                key,
+                state.anchor(),
+                state,
+                &steps,
+                candidates.get(),
+            );
         }
         Ok(steps)
     }
@@ -3014,11 +3023,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The actual candidate count attached to a retained source expansion.
     #[cfg(feature = "test-support")]
+    #[implements("FR-226-AC-9")]
     pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
         let key = self.system.canonical_state_key_ref(state).ok()?;
         self.task_guarded
             .as_ref()?
-            .find(key, state.anchor())
+            .find(key, state.anchor(), state)
             .map(|entry| entry.candidates)
     }
 

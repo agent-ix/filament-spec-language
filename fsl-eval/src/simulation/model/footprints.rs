@@ -37,6 +37,9 @@ use super::{Application, BodyReads, ModelSimState, ModelSystem, ReferenceBinding
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::footprint::{Footprint, Location};
 
+mod diagnostic;
+pub(super) mod universe;
+
 /// Why a transition has no footprint.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum FootprintError {
@@ -51,6 +54,81 @@ pub enum FootprintError {
     /// The package declares no state clause of the name.
     #[error("the package declares no state constraint of that name")]
     UnknownConstraint,
+}
+
+/// A native static-footprint failure or the original diagnostic expansion stop.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum DiagnosticFootprintError {
+    Footprint(FootprintError),
+    Expansion(ExpansionStop),
+    Fault(filament_semantic_value::catalog::InternalFault),
+}
+
+impl ModelSystem<'_> {
+    /// Compare the original native locations after funding that comparison
+    /// from the actual controlled constructor. No footprint identity is
+    /// encoded, reconstructed or substituted.
+    #[implements("FR-155-AC-1", "FR-226-AC-13")]
+    pub(crate) fn diagnostic_locations_equal(
+        &self,
+        left: &Location,
+        right: &Location,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<bool, DiagnosticFootprintError> {
+        self.diagnostic_location_comparison(left, right, construct, &|left, right| left == right)
+    }
+
+    /// Preserve the native affects policy after independently funding this
+    /// comparison; an earlier equality check grants no ordering/read work.
+    #[implements("FR-155-AC-5", "FR-226-AC-13")]
+    pub(crate) fn diagnostic_location_affects(
+        &self,
+        left: &Location,
+        right: &Location,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<bool, DiagnosticFootprintError> {
+        self.diagnostic_location_comparison(left, right, construct, &Location::affects)
+    }
+
+    #[implements("FR-155-AC-1", "FR-226-AC-13")]
+    fn diagnostic_location_comparison(
+        &self,
+        left: &Location,
+        right: &Location,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+        compare: &dyn Fn(&Location, &Location) -> bool,
+    ) -> Result<bool, DiagnosticFootprintError> {
+        use fsl_semantics::source::footprint::FootprintDerivationError;
+        let mut refusal = None;
+        let found = super::walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
+            match left.admit_comparisons(right, 1, values.budget) {
+                Ok(()) => Ok(compare(left, right)),
+                // Admission carries the original semantic/native distinction
+                // even though this component visitor never produces Refused.
+                Err(FootprintDerivationError::Refused(original)) => {
+                    refusal = Some(original);
+                    Ok(false)
+                }
+                Err(FootprintDerivationError::Denied) => Err(super::ModelKeyError::Denied.into()),
+                Err(FootprintDerivationError::Allocation { requested }) => {
+                    Err(super::ModelKeyError::Encoding(
+                        crate::simulation::EncodingRefusal::Allocation { requested },
+                    )
+                    .into())
+                }
+                Err(FootprintDerivationError::SizeOverflow) => {
+                    Err(super::ModelKeyError::SizeOverflow.into())
+                }
+            }
+        })
+        .map_err(DiagnosticFootprintError::Expansion)?;
+        match refusal {
+            Some(original) => Err(DiagnosticFootprintError::Footprint(
+                FootprintError::Refused(original),
+            )),
+            None => Ok(found),
+        }
+    }
 }
 
 /// A step read a location outside its footprint (FR-155 "Read
@@ -301,17 +379,47 @@ fn instantiate(
             .find(|(parameter, _)| parameter == name)
             .and_then(|(_, bound)| bound.clone()),
     };
-    let locations = |symbolic: &BTreeSet<SymbolicLocation>| -> BTreeSet<Location> {
-        symbolic
-            .iter()
-            .filter_map(|location| lower(location, &bind))
-            .collect()
-    };
-    Footprint {
-        reads: locations(&symbolic.reads),
-        writes: locations(&symbolic.writes),
-        enabling: locations(&symbolic.enabling),
+    match instantiate_using(
+        symbolic,
+        &mut (),
+        &mut |_, location| Ok::<_, std::convert::Infallible>(lower(location, &bind)),
+        &mut |_, locations, location| {
+            locations.insert(location);
+            Ok(())
+        },
+    ) {
+        Ok(footprint) => footprint,
+        Err(never) => match never {},
     }
+}
+
+/// One original instantiation order, independent of allocation admission.
+/// A missing bound object is omitted by the same native lowering rule.
+fn instantiate_using<C, E>(
+    symbolic: &SymbolicFootprint,
+    context: &mut C,
+    lower: &mut impl FnMut(&mut C, &SymbolicLocation) -> Result<Option<Location>, E>,
+    insert: &mut impl FnMut(&mut C, &mut BTreeSet<Location>, Location) -> Result<(), E>,
+) -> Result<Footprint, E> {
+    let mut reads = BTreeSet::new();
+    let mut writes = BTreeSet::new();
+    let mut enabling = BTreeSet::new();
+    for (symbolic, locations) in [
+        (&symbolic.reads, &mut reads),
+        (&symbolic.writes, &mut writes),
+        (&symbolic.enabling, &mut enabling),
+    ] {
+        for location in symbolic {
+            if let Some(location) = lower(context, location)? {
+                insert(context, locations, location)?;
+            }
+        }
+    }
+    Ok(Footprint {
+        reads,
+        writes,
+        enabling,
+    })
 }
 
 /// `location` with the object it names replaced by `bind`'s object; `None`
@@ -320,24 +428,175 @@ fn lower(
     location: &SymbolicLocation,
     bind: &dyn Fn(&FootprintObject) -> Option<ObjectReference>,
 ) -> Option<Location> {
-    match location {
-        SymbolicLocation::Field { object, field } => bind(object).map(|object| Location::Field {
-            object,
-            field: field.clone(),
-        }),
+    match lower_using(
+        location,
+        &mut (),
+        &mut |_, object| Ok::<_, std::convert::Infallible>(bind(object)),
+        &mut |_, key| Ok(key.clone()),
+    ) {
+        Ok(location) => location,
+        Err(never) => match never {},
+    }
+}
+
+fn lower_using<C, E>(
+    location: &SymbolicLocation,
+    context: &mut C,
+    bind: &mut impl FnMut(&mut C, &FootprintObject) -> Result<Option<ObjectReference>, E>,
+    declaration: &mut impl FnMut(&mut C, &DeclarationKey) -> Result<DeclarationKey, E>,
+) -> Result<Option<Location>, E> {
+    Ok(match location {
+        SymbolicLocation::Field { object, field } => {
+            let Some(object) = bind(context, object)? else {
+                return Ok(None);
+            };
+            Some(Location::Field {
+                object,
+                field: declaration(context, field)?,
+            })
+        }
         SymbolicLocation::AnyField { field } => Some(Location::AnyField {
-            field: field.clone(),
+            field: declaration(context, field)?,
         }),
         SymbolicLocation::Membership { population, object } => {
-            bind(object).map(|object| Location::Membership {
-                population: population.clone(),
+            let Some(object) = bind(context, object)? else {
+                return Ok(None);
+            };
+            Some(Location::Membership {
+                population: declaration(context, population)?,
                 object,
             })
         }
         SymbolicLocation::AnyMembership { population } => Some(Location::AnyMembership {
-            population: population.clone(),
+            population: declaration(context, population)?,
         }),
+    })
+}
+
+/// Local construction unwinding keeps native key/resource and static
+/// derivation failures distinct until the controlled caller owns settlement.
+#[derive(Debug)]
+pub(crate) enum FootprintBuildError {
+    Footprint(FootprintError),
+    Derivation(fsl_semantics::source::footprint::FootprintDerivationError),
+    Key(super::ModelKeyExpansionError),
+    Fault(filament_semantic_value::catalog::InternalFault),
+}
+impl From<FootprintError> for FootprintBuildError {
+    fn from(original: FootprintError) -> Self {
+        Self::Footprint(original)
     }
+}
+impl From<super::ModelKeyExpansionError> for FootprintBuildError {
+    fn from(error: super::ModelKeyExpansionError) -> Self {
+        Self::Key(error)
+    }
+}
+impl From<super::ModelKeyError> for FootprintBuildError {
+    fn from(error: super::ModelKeyError) -> Self {
+        Self::Key(error.into())
+    }
+}
+impl From<fsl_semantics::source::footprint::FootprintDerivationError> for FootprintBuildError {
+    fn from(error: fsl_semantics::source::footprint::FootprintDerivationError) -> Self {
+        Self::Derivation(error)
+    }
+}
+
+fn declaration_diagnostic(
+    values: &mut super::domain::values::Values<'_>,
+    key: &DeclarationKey,
+) -> Result<DeclarationKey, FootprintBuildError> {
+    let package = values.text(&key.package);
+    let package = values.required(package)?;
+    let node = values.text(&key.node);
+    let node = values.required(node)?;
+    Ok(DeclarationKey { package, node })
+}
+
+fn insert_diagnostic(
+    values: &mut super::domain::values::Values<'_>,
+    set: &mut BTreeSet<Location>,
+    location: Location,
+) -> Result<(), FootprintBuildError> {
+    for previous in set.iter() {
+        previous.admit_comparisons(&location, 1, values.budget)?;
+        if *previous == location {
+            return Ok(());
+        }
+    }
+    // Each subsequent ordering comparison owns its own prior admission.
+    for previous in set.iter() {
+        previous.admit_comparisons(&location, 1, values.budget)?;
+    }
+    let admitted = values.storage(256);
+    values.required(admitted)?;
+    set.insert(location);
+    Ok(())
+}
+
+fn object_order_admission(
+    left: &ObjectReference,
+    right: &ObjectReference,
+    values: &mut super::domain::values::Values<'_>,
+) -> Result<(), FootprintBuildError> {
+    crate::simulation::footprint::admit_object_comparisons(left, right, 1, values.budget)?;
+    Ok(())
+}
+
+fn instantiate_diagnostic(
+    symbolic: &SymbolicFootprint,
+    receiver: &ObjectReference,
+    arguments: &[(String, Value)],
+    values: &mut super::domain::values::Values<'_>,
+) -> Result<Footprint, FootprintBuildError> {
+    instantiate_using(
+        symbolic,
+        values,
+        &mut |values, location| {
+            let work = values.work(1);
+            values.required(work)?;
+            lower_using(
+                location,
+                values,
+                &mut |values, object| {
+                    let reference = match object {
+                        FootprintObject::Receiver => Some(receiver),
+                        FootprintObject::Param(name) => {
+                            let mut found = None;
+                            for (candidate, value) in arguments {
+                                let bytes = candidate
+                                    .len()
+                                    .checked_add(name.len())
+                                    .and_then(|n| u64::try_from(n).ok())
+                                    .ok_or(super::ModelKeyError::SizeOverflow)?;
+                                let work = values.work(bytes);
+                                values.required(work)?;
+                                if candidate == name {
+                                    // Preserve the original single optional-reference
+                                    // binding rule; no reconstruction from equal data.
+                                    let work = values.work(1);
+                                    values.required(work)?;
+                                    found = referenced(value);
+                                    break;
+                                }
+                            }
+                            found
+                        }
+                    };
+                    match reference {
+                        Some(reference) => {
+                            let copied = values.reference_copy(reference);
+                            Ok(Some(values.required(copied)?))
+                        }
+                        None => Ok(None),
+                    }
+                },
+                &mut |values, key| declaration_diagnostic(values, key),
+            )
+        },
+        &mut |values, set, location| insert_diagnostic(values, set, location),
+    )
 }
 
 /// The object type a reference or optional-reference parameter binds.

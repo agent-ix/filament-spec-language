@@ -415,6 +415,7 @@ pub(crate) fn package_global_recording_item<'a>(
     "FR-896-AC-9",
     "FR-990-AC-11"
 )]
+#[implements("FSpec-FR-520-AC-11")]
 pub(crate) fn package_global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
@@ -424,6 +425,13 @@ pub(crate) fn package_global_behavior_item<'a>(
     form: crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
     let temporal = form.clone();
+    let selected = form.protocol.as_ref();
+    let diagnostics = selected.is_none_or(|selected| selected.protocol == protocol)
+        && crate::analyze::diagnostics::requires_grant(
+            &input,
+            &protocol,
+            selected.map_or(&[][..], |selected| selected.memory.as_slice()),
+        );
     crate::analyze::AnalyzeItem::new(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
@@ -570,6 +578,7 @@ pub(crate) fn package_global_behavior_item<'a>(
             select_global_report(reports)
         },
     )
+    .with_diagnostic_grant_requirement(diagnostics)
 }
 
 #[allow(
@@ -658,6 +667,7 @@ fn missing_role_report(
     "FR-896-AC-9",
     "FR-990-AC-11"
 )]
+#[implements("FSpec-FR-520-AC-11")]
 pub(crate) fn global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
@@ -669,6 +679,13 @@ pub(crate) fn global_behavior_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let form = form.clone();
     let input = input.clone();
+    let selected = form.protocol.as_ref();
+    let diagnostics = selected.is_none_or(|selected| selected.protocol == protocol.name)
+        && crate::analyze::diagnostics::requires_grant(
+            &input,
+            &protocol.name,
+            selected.map_or(&[][..], |selected| selected.memory.as_slice()),
+        );
     crate::analyze::AnalyzeItem::new(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
@@ -798,6 +815,7 @@ pub(crate) fn global_behavior_item<'a>(
             select_global_report(reports)
         },
     )
+    .with_diagnostic_grant_requirement(diagnostics)
 }
 
 #[implements("FR-125-AC-13")]
@@ -1455,6 +1473,7 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
 }
 
 #[implements("FR-896-AC-11", "FR-255-AC-49")]
+#[implements("FR-226-AC-9")]
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
@@ -1473,9 +1492,10 @@ fn every_behavior_result(
     let wire_simulation = subject.model.simulation.clone();
     let on_each = wire_simulation
         .input
-        .evaluator
-        .protocol(&subject.protocol)
-        .is_some_and(fsl_eval::simulation::protocol::activates_on_each);
+        .protocol_definition(&subject.protocol)
+        .is_some_and(|definition| {
+            fsl_eval::simulation::protocol::definition_activates_on_each(&definition)
+        });
     let wire_protocol = subject.protocol.clone();
     let wire_over = subject.over.clone();
     let wire_roles: Vec<_> = subject

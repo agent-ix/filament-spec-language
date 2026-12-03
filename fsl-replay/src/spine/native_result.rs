@@ -710,6 +710,18 @@ fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// Reuse the native kernel diagnostic owner's closed cause rows.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_pair(code: &str, cause: &str) -> bool {
+    kernel_causes(code).is_some_and(|causes| causes.contains(&cause))
+}
+
+/// Required catalog-owned kernel payload names, shared by both native readers.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
+    kernel_fields(code)
+}
+
 fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError> {
     let Outcome::Refused {
         code,

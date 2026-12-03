@@ -16,6 +16,7 @@ use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use fsl_semantics::model::object_environment::ReferenceOrigins;
 use fsl_semantics::source::{ClockId, Written};
 use fsl_semantics::CheckedGraph;
 use fsl_semantics::CheckedNode;
@@ -53,6 +54,8 @@ pub enum WrittenCollection {
     Computed {
         /// The written value.
         value: Value,
+        /// Original reference-choice metadata of the computed right side.
+        origins: ReferenceOrigins,
         /// Each occurrence of the written expression, in FR-145's visiting
         /// order: its value and provenance.
         occurrences: Vec<(Value, Provenance)>,
@@ -96,9 +99,9 @@ pub(super) fn evaluate(
         carried: Vec::new(),
     };
     let result = walk
-        .value(right)
-        .and_then(|value| Ok((value, walk.occurrences(written, right)?)));
-    let (value, occurrences) = match result {
+        .value_preserving::<true>(right)
+        .and_then(|(value, origins)| Ok((value, origins, walk.occurrences(written, right)?)));
+    let (value, origins, occurrences) = match result {
         Ok(found) => found,
         Err(Short::PostState) => return Ok(Some(WrittenCollection::ReadsPostState)),
         Err(Short::Undecided(outcome)) => return Ok(Some(WrittenCollection::Undecided(outcome))),
@@ -106,7 +109,11 @@ pub(super) fn evaluate(
             return Err(CallFailure::Fault(InternalFault::new("S6a", what)));
         }
     };
-    Ok(Some(WrittenCollection::Computed { value, occurrences }))
+    Ok(Some(WrittenCollection::Computed {
+        value,
+        origins,
+        occurrences,
+    }))
 }
 
 /// The right side of the top-level conjunct `self.field = E` of `body`.
@@ -153,6 +160,13 @@ struct Walk<'w, 'a, 'm> {
 impl Walk<'_, '_, '_> {
     /// `node`'s value on the current frame.
     fn value(&mut self, node: CheckedNode<'_>) -> Result<Value, Short> {
+        self.value_preserving::<false>(node).map(|(value, _)| value)
+    }
+
+    fn value_preserving<const PRESERVE: bool>(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<(Value, ReferenceOrigins), Short> {
         #[cfg(feature = "test-support")]
         oracle::note(&node, &self.frame);
         let graph = self.graph;
@@ -162,7 +176,7 @@ impl Walk<'_, '_, '_> {
             .reads()
             .map(|(location, observation)| (location.clone(), observation))
             .collect();
-        let evaluation = Machine::with_pre(
+        let (evaluation, origins, _) = Machine::with_pre(
             graph.evaluator_scope(),
             graph,
             self.setup.current,
@@ -172,10 +186,10 @@ impl Walk<'_, '_, '_> {
             graph.evaluator_dispatch_tables(),
         )
         .with_reference_origins(self.setup.reference_origins.clone())
-        .run_frame(node.evaluator_node(), self.frame.clone())
+        .run_frame_preserving::<PRESERVE>(node.evaluator_node(), self.frame.clone())
         .map_err(|_| Short::Fault("collection-write-evaluation-fault"))?;
         match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok((value, origins)),
             other => Err(Short::Undecided(Box::new(other))),
         }
     }

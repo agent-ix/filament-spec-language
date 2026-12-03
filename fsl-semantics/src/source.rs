@@ -231,3 +231,5 @@ pub fn hyper_match_site(
         _ => format!("hyper match {conjunct}"),
     })
 }
+
+pub use crate::check::observation::admit_location_match_with_work;

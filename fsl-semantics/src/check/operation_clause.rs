@@ -204,6 +204,18 @@ impl CheckedOperationClause {
         self.observations.iter()
     }
 
+    /// The original checked operation's read authority. A native diagnostic
+    /// invocation borrows this table instead of constructing another evaluator
+    /// view or copying expression locations. Lookup policy stays with its caller.
+    pub fn read_observations(
+        &self,
+    ) -> &std::collections::BTreeMap<
+        filament_semantic_value::location::ExpressionLocation,
+        crate::model::clause_observation::Observation,
+    > {
+        self.observations.as_map()
+    }
+
     /// Project the evaluator data while leaving this clause's authored
     /// origin, member path, and source location on the FSL record.
     pub fn evaluator_view(

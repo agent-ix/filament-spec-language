@@ -36,6 +36,7 @@ mod model_enum;
 mod model_tuple;
 mod model_union;
 mod observation;
+pub use observation::PreparedProtocolModel;
 mod source_enum;
 #[cfg(test)]
 mod world_agreement_tests;
@@ -264,6 +265,13 @@ impl<'p> BarePackage<'p> {
         &self.identity
     }
 
+    /// Borrow the ORIGINAL observation-owner token without a new reference.
+    /// This is authority comparison only, never payload storage identity.
+    #[implements("FR-226-AC-16")]
+    pub(crate) fn owner_ref(&self) -> &std::sync::Arc<()> {
+        &self.owner
+    }
+
     /// The identity of this value as an observation owner.
     pub(crate) fn owner(&self) -> std::sync::Arc<()> {
         std::sync::Arc::clone(&self.owner)
@@ -291,6 +299,29 @@ impl<'p> BarePackage<'p> {
     ) -> Option<(&filament_checked::key::DeclarationKey, &[EffectiveId])> {
         let (declaration, members) = self.populations.as_ref().ok()?.get(node)?;
         Some((declaration, members.as_slice()))
+    }
+
+    /// Borrow the same original population catalog while admitting each
+    /// actual native-key comparison through this preparation's caller.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn population_types_with(
+        &self,
+        node: &NodeKey,
+        caller: &dyn crate::reader_protocol_projection::ReaderProvision,
+    ) -> Result<
+        Option<(&filament_checked::key::DeclarationKey, &[EffectiveId])>,
+        crate::reader_protocol_projection::AdmissionStopped,
+    > {
+        let Ok(populations) = self.populations.as_ref() else {
+            return Ok(None);
+        };
+        for (key, (declaration, members)) in populations {
+            caller.work(1)?;
+            if caller.compare_keys(key, node)?.is_eq() {
+                return Ok(Some((declaration, members.as_slice())));
+            }
+        }
+        Ok(None)
     }
 
     /// The identity of the model selection whose population has `object` as a

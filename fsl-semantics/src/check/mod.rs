@@ -86,6 +86,7 @@ pub mod footprint;
 mod guarantee;
 mod numeric_conversion;
 mod rust_syntax;
+mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
     CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
@@ -147,7 +148,9 @@ mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
 pub(crate) use lowering::record_node_key;
-pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
+pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
+mod diagnostic_join;
+mod diagnostic_points;
 mod extension;
 mod hybrid;
 mod hybrid_locus;
@@ -374,6 +377,9 @@ pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
     filament_exact::ValueType::ClockReference
 }
 
+pub(crate) const CLOCK_REFERENCE_PACKAGE: &str = "filament/native";
+pub(crate) const CLOCK_REFERENCE_NODE: &str = "Clock";
+
 /// Effective object type identity carried by a canonical clock-place reference.
 ///
 /// Model evaluators use this identity when translating a retained
@@ -382,7 +388,7 @@ pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
 pub fn clock_reference_target() -> filament_exact::EffectiveId {
     filament_exact::EffectiveId::new(
         None,
-        filament_exact::OriginalDeclarationKey::new("filament/native", "Clock"),
+        filament_exact::OriginalDeclarationKey::new(CLOCK_REFERENCE_PACKAGE, CLOCK_REFERENCE_NODE),
     )
 }
 
