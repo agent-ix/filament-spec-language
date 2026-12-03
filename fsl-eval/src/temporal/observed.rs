@@ -2037,7 +2037,7 @@ fn package_reading(
 }
 
 struct PackageLetters<'a> {
-    aggregates: Option<&'a BTreeMap<usize, source::CheckedAggregate>>,
+    aggregates: Option<(&'a BTreeMap<usize, source::CheckedAggregate>, u64)>,
     context: Option<PackageUseContext<'a>>,
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
     clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
@@ -2145,9 +2145,11 @@ impl PackageLetters<'_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
         let fault = |name| LetterStop::Fault(InternalFault::new("temporal.observed", name));
-        let checked = self
+        let (aggregates, max_window_values) = self
             .aggregates
-            .and_then(|aggregates| aggregates.get(&atom.index()))
+            .ok_or_else(|| fault("aggregate-facts-retained"))?;
+        let checked = aggregates
+            .get(&atom.index())
             .ok_or_else(|| fault("aggregate-facts-retained"))?;
         let formula_ordinal =
             u64::try_from(atom.index()).map_err(|_| fault("raw-formula-position-fits"))?;
@@ -2175,7 +2177,7 @@ impl PackageLetters<'_> {
                 letters: self,
                 formula_ordinal,
             },
-            DEFAULT_MAX_WINDOW_VALUES,
+            max_window_values,
             position,
             meter,
         )?;
@@ -2830,6 +2832,7 @@ pub fn evaluate_package_positions_with_aggregates(
     trace: TemporalTrace,
     meter: &mut Meter,
     aggregates: &BTreeMap<usize, source::CheckedAggregate>,
+    max_window_values: u64,
     consuming: Option<(
         &filament_semantic_value::provenance::OccurrenceKey,
         &std::sync::Mutex<fsl_package::NativeJoinBudget>,
@@ -2843,7 +2846,7 @@ pub fn evaluate_package_positions_with_aggregates(
         false,
         meter,
         consuming.map(|(claim, budget)| PackageUseContext { claim, budget }),
-        Some(aggregates),
+        Some((aggregates, max_window_values)),
     )
 }
 
@@ -2972,6 +2975,7 @@ fn evaluate_package_positions_decisive_with_context(
 
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
 #[implements("FR-531-AC-76")]
+#[allow(clippy::too_many_arguments)]
 fn package_positions_run(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     subject: PackageClause<'_>,
@@ -2980,7 +2984,7 @@ fn package_positions_run(
     seek: bool,
     meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
-    aggregates: Option<&BTreeMap<usize, source::CheckedAggregate>>,
+    aggregates: Option<(&BTreeMap<usize, source::CheckedAggregate>, u64)>,
 ) -> ObservedRun {
     let PackageClause { clause, key } = subject;
     let mut letters = PackageLetters {

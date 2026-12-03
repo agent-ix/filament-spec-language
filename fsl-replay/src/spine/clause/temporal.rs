@@ -1921,6 +1921,7 @@ fn evaluate_sampled(
             shape,
             &mut meter,
             clause.aggregates(),
+            fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             context
                 .native_join_budget
                 .as_ref()
