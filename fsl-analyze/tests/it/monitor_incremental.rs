@@ -1267,7 +1267,7 @@ fn never_settles_at_the_bad_prefix_and_reaches_at_its_good_prefix() {
 /// settlement naming the reading that decided it. A `finish` over 0, 1
 /// settles it at the end.
 #[test]
-#[trace("TC-2321", "FR-643-AC-7")]
+#[trace("TC-2321", "FR-643-AC-7", "FR-644-AC-7")]
 fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
     use filament_semantic_value::catalog::Category;
     let world = world();
@@ -1298,6 +1298,24 @@ fn a_closed_trace_clause_settles_on_b_s_and_records_its_deciding_reading() {
             let observed = text(*level);
             let step = session.step(sample(&observed), &cancel).expect("steps");
             let status = &step.statuses[0].1;
+            assert_eq!(
+                step.changed,
+                vec!["E".to_owned()],
+                "each public B(k) prefix or settlement changes"
+            );
+            if index < 2 {
+                let bytes =
+                    fsl_replay::write_clause_run_result(step.statuses[0].1.record().report())
+                        .expect("public B(k) disposition");
+                let public: serde_json::Value =
+                    serde_json::from_slice(&bytes).expect("clause result JSON");
+                assert_eq!(
+                    public["disposition"]["temporal"]["counterexample"]["prefix"]
+                        .as_array()
+                        .map(Vec::len),
+                    Some(index + 1)
+                );
+            }
             if index < 2 {
                 assert!(!status.is_settled(), "pending at step {}", index + 1);
                 assert_eq!(

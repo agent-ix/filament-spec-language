@@ -673,11 +673,11 @@ pub use spine::{
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{
-    read_native_run_result_bounded, temporal_disposition_json, write_clause_run_result,
-    CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition, ClauseRunRecord, ClauseRunReport,
-    ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits, NativeRunOutcome,
-    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunBinding, RunSpan,
-    SourceRef, TemporalRecord,
+    read_native_run_result_bounded, same_clause_run_disposition, temporal_disposition_json,
+    write_clause_run_result, CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition,
+    ClauseRunRecord, ClauseRunReport, ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents,
+    NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
+    RefusalLocus, RunBinding, RunSpan, SourceRef, TemporalRecord,
 };
 // The input refusal a `ReplayRefusal::Input` and a value-parity
 // `ValueParityResult::RefusedInput` carry.

@@ -321,10 +321,10 @@ pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
-    read_outcome_diagnostics, read_route_result, temporal_disposition_json,
-    write_clause_run_result, write_clause_run_result_for, CallLocation, CallLocusRecord,
-    CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
-    DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
+    read_outcome_diagnostics, read_route_result, same_clause_run_disposition,
+    temporal_disposition_json, write_clause_run_result, write_clause_run_result_for, CallLocation,
+    CallLocusRecord, CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord,
+    CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
     Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits,
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,

@@ -81,7 +81,8 @@ impl MonitorTraceKind {
         }
     }
 
-    fn carries_progress(self) -> bool {
+    /// Whether this kind carries the progress ledger in its monitor summary.
+    pub const fn carries_progress(self) -> bool {
         matches!(self, Self::Progressed | Self::Timestamped)
     }
 
@@ -442,14 +443,10 @@ fn clause_failure(refusal: ClauseRefusal) -> Failure {
     }
 }
 
-/// Whether two reports give the same disposition: temporal verdicts by
-/// value, any other disposition by category.
-fn same_disposition(before: &ClauseRunReport, after: &ClauseRunReport) -> bool {
-    match (&before.disposition, &after.disposition) {
-        (ClauseDisposition::Temporal(a), ClauseDisposition::Temporal(b)) => a == b,
-        (ClauseDisposition::Temporal(_), _) | (_, ClauseDisposition::Temporal(_)) => false,
-        (a, b) => a.category() == b.category(),
-    }
+/// Compare only the native writer's public disposition and basis, including its witness payload.
+fn same_disposition(before: &ClauseRunReport, after: &ClauseRunReport) -> Result<bool, Failure> {
+    fsl_replay::same_clause_run_disposition(before, after, None)
+        .map_err(|_| state_fault("clause-disposition-has-its-wire-form"))
 }
 
 impl<'a> MonitorSession<'a> {
@@ -897,7 +894,7 @@ impl<'a> MonitorSession<'a> {
         };
         self.seen = seen;
         self.newest = Some(self.newest.map_or(stamp, |newest| newest.max(stamp)));
-        Ok(self.commit(priors, ledger))
+        self.commit(priors, ledger)
     }
 
     /// Take a timed completeness boundary without adding an observation.
@@ -952,7 +949,7 @@ impl<'a> MonitorSession<'a> {
         match self.advance(self.seen, None, false, None, cancel, |state, cancel| {
             state.assert_through(through, cancel)
         }) {
-            Ok((priors, ledger)) => Ok(self.commit(priors, ledger)),
+            Ok((priors, ledger)) => self.commit(priors, ledger),
             Err(failure) => {
                 self.through = previous;
                 Err(failure)
@@ -989,7 +986,7 @@ impl<'a> MonitorSession<'a> {
             |state, cancel| state.assert_progress(&progress, cancel),
         )?;
         self.assertion = Some(progress);
-        Ok(self.commit(priors, ledger))
+        self.commit(priors, ledger)
     }
 
     /// Advance every unsettled clause's state by `call`, settling each clause
@@ -1350,33 +1347,38 @@ impl<'a> MonitorSession<'a> {
         None
     }
 
-    fn commit(&mut self, priors: Vec<Prior<'a>>, ledger: Option<ProgressLedger>) -> MonitorStep {
+    fn commit(
+        &mut self,
+        priors: Vec<Prior<'a>>,
+        ledger: Option<ProgressLedger>,
+    ) -> Result<MonitorStep, Failure> {
         let mut changed = Vec::new();
-        for (index, slot) in self.slots.iter_mut().enumerate() {
-            let before = priors.get(index);
-            let same = before.is_some_and(|before| {
-                slot.announced
-                    && before.settlement.is_some() == slot.settlement.is_some()
-                    && before.record.verdict == slot.record.verdict
-                    && same_disposition(before.record.report(), slot.record.report())
-            });
+        for (index, slot) in self.slots.iter().enumerate() {
+            let same = match priors.get(index) {
+                Some(before) if slot.announced && before.settlement == slot.settlement => {
+                    same_disposition(before.record.report(), slot.record.report())?
+                }
+                _ => false,
+            };
             if !same {
                 changed.push(slot.record.clause.clone());
             }
+        }
+        for slot in &mut self.slots {
             slot.announced = true;
         }
         if ledger.is_some() {
             self.ledger = ledger;
         }
         self.calls += 1;
-        MonitorStep {
+        Ok(MonitorStep {
             statuses: self
                 .slots
                 .iter()
                 .map(|slot| (slot.record.clause.clone(), Self::status_of(slot)))
                 .collect(),
             changed,
-        }
+        })
     }
 
     fn status_of(slot: &Slot<'_>) -> ClauseStatus {
