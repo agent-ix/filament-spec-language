@@ -3827,6 +3827,7 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
 /// lasso's loop is unfair under. A `each` constraint is one constraint per
 /// transition identity of its operation that the loop takes or enables; a
 /// `whole` constraint is one over all of them.
+#[implements("FR-131-AC-1", "FR-131-AC-2")]
 pub(super) fn unfair_constraint(
     system: &ModelSystem<'_>,
     states: &[LoopState],
@@ -3891,6 +3892,7 @@ pub(super) fn unfair_constraint(
 
 /// FR-217: the first member of a protocol fairness set that the lasso's
 /// loop is unfair under, over FR-212's classes (ADR-027 PA-1, PA-2).
+#[implements("FR-217-AC-4", "FR-217-AC-7")]
 fn unfair_member<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     states: &[LoopState<ProtocolTransition>],

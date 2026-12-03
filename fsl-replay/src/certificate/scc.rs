@@ -396,6 +396,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
 
     /// `BackwardEdge` at the source of the first computed edge, between two
     /// states of the scope, that goes to an earlier component.
+    #[implements("FR-339-AC-2", "FR-339-AC-3")]
     fn edges(
         &self,
         level: &Level<'_, K>,
@@ -423,6 +424,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
     /// partition check found nonempty, in `level`'s subgraph: the level its
     /// `UnfairVisibility` or `UnfairStrong` refinement must pass, if it has
     /// one.
+    #[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-3", "FR-339-AC-7")]
     fn witness<'c>(
         &self,
         component: &'c Component<K>,
@@ -527,6 +529,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
         index(at).and_then(|at| self.constraints.get(at))
     }
 
+    #[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-7")]
     fn enabled_everywhere(&self, inside: &BTreeSet<Vertex>, constraint: &Constraint) -> Step<bool> {
         for vertex in inside {
             self.poll()?;
@@ -540,6 +543,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
 
     /// Whether an edge of the level's subgraph (taking no identity in
     /// `removed`) with both ends in `inside` has a label `takes` admits.
+    #[implements("FR-339-AC-2", "FR-339-AC-3", "FR-339-AC-7")]
     fn taken_inside(
         &self,
         inside: &BTreeSet<Vertex>,

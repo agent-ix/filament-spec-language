@@ -9,14 +9,17 @@ use fsl_eval::fairness::{
     Constraint, Edge, EdgeLabel, FairnessError, Identity, LassoFairness, LoopStep, Obligation,
     Strength,
 };
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 /// Membership in the constraint's actual stored transition set.
+#[implements("FR-339-AC-1", "FR-339-AC-2")]
 pub(crate) fn covers(constraint: &Constraint, identity: Identity) -> bool {
     constraint.members.contains(&identity)
 }
 
 /// Terminal stutter never discharges a fairness constraint.
+#[implements("FR-339-AC-1", "FR-339-AC-2")]
 pub(crate) fn is_taken_by(constraint: &Constraint, label: EdgeLabel) -> bool {
     match label {
         EdgeLabel::Transition(identity) => covers(constraint, identity),
@@ -26,6 +29,7 @@ pub(crate) fn is_taken_by(constraint: &Constraint, label: EdgeLabel) -> bool {
 
 /// A visibility pair is owed by a load at any depth. Enablement fairness
 /// derives its obligation from vertices, so no edge alone owes it.
+#[implements("FR-339-AC-3")]
 pub(crate) fn is_owed_by(constraint: &Constraint, label: EdgeLabel) -> bool {
     match (&constraint.obligation, label) {
         (Obligation::Visibility { loads }, EdgeLabel::Transition(identity)) => {
@@ -39,6 +43,7 @@ pub(crate) fn is_owed_by(constraint: &Constraint, label: EdgeLabel) -> bool {
 
 /// Whole constraints are enabled by any of their members; each constraints
 /// carry their one selected member. Visibility has no enablement predicate.
+#[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-7")]
 pub(crate) fn is_enabled_in(constraint: &Constraint, enabled: &BTreeSet<Identity>) -> Option<bool> {
     match &constraint.obligation {
         Obligation::Enablement(_) => {
@@ -55,6 +60,7 @@ pub(crate) fn is_enabled_in(constraint: &Constraint, enabled: &BTreeSet<Identity
 
 /// Preserve stutter edges and remove exactly the selected transition labels
 /// from a visibility refinement's graph.
+#[implements("FR-339-AC-3")]
 pub(crate) fn edge_is_live(edge: &Edge, removed: &BTreeSet<Identity>) -> bool {
     match edge.label {
         EdgeLabel::Stutter => true,
@@ -67,6 +73,7 @@ pub(crate) fn edge_is_live(edge: &Edge, removed: &BTreeSet<Identity>) -> bool {
 /// anywhere must be taken. A visibility pair loaded anywhere must take a
 /// fresh load somewhere. The caller retains any loop-closure and settlement
 /// checks; this leaf derives neither a graph nor a proof.
+#[implements("FR-131-AC-1", "FR-131-AC-2")]
 pub(crate) fn check_loop(
     steps: &[LoopStep],
     constraints: &[Constraint],
