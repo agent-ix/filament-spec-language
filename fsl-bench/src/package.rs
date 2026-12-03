@@ -25,6 +25,7 @@ pub struct Fixture {
 }
 
 /// Compile one timed-model workload and prepare its read input.
+#[implements("NFR-141-AC-1", "NFR-141-AC-2", "NFR-141-AC-3")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();
@@ -66,7 +67,7 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let emission = fsl_package::emit_package(
         checked_package,
         |location| checked_package.graph().region(location),
-        fsl_package::EmitLimits::new(1 << 32),
+        emit_limits(),
     )
     .map_err(|error| format!("package emission: {error:?}"))?;
     Ok(Fixture {
@@ -86,6 +87,19 @@ pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
 // Fixed benchmark phase policy: strict admission measures completed reads.
 // I2 work is independent of the scalar evaluation work in world::AMPLE.
 const I2_WORK_UNITS: u64 = 1 << 30;
+
+// A separate finite phase allowance, fixed across sizes and comparison sides.
+// Completed emissions are measured, rather than the production work ceiling.
+const EMIT_WORK_UNITS: u64 = 1 << 30;
+
+/// Emission limits shared by preparation, timed package axes and probes:
+/// 2^32 output bytes and 2^30 producer work units, retaining default storage.
+#[must_use]
+#[implements("NFR-141-AC-1", "NFR-141-AC-2")]
+pub fn emit_limits() -> fsl_package::EmitLimits {
+    let limits = fsl_package::EmitLimits::new(1 << 32);
+    limits.with_use_location_limits(EMIT_WORK_UNITS, limits.use_location_storage)
+}
 
 /// Strict-read limits shared by the timed package/read axis and its probes:
 /// 2^30 I2 work units, with all byte, storage and structural bounds unchanged.
@@ -611,6 +625,58 @@ mod tests {
         assert!(!fixture.emission.package().bytes().is_empty());
     }
 
+    #[trace("NFR-141-AC-1", "FR-255-AC-50")]
+    #[test]
+    fn package_emission_profile_preserves_default_storage_and_independent_output() {
+        let default = fsl_package::EmitLimits::new(1 << 32);
+        let ample = super::emit_limits();
+        assert_eq!(ample.output_bytes, default.output_bytes);
+        assert_eq!(ample.use_location_storage, default.use_location_storage);
+        assert_eq!(ample.use_location_work_units, 1 << 30);
+        assert_ne!(ample.use_location_work_units, u64::MAX);
+        assert_eq!(fsl_package::EmitLimits::new(1 << 32), default);
+        let output_only = ample.with_output_bytes(0);
+        assert_eq!(
+            output_only.use_location_work_units,
+            ample.use_location_work_units
+        );
+        assert_eq!(output_only.use_location_storage, ample.use_location_storage);
+    }
+
+    #[trace("NFR-141-AC-1", "FR-255-AC-50")]
+    #[test]
+    fn package_emission_profile_preserves_each_typed_zero_denial() {
+        let fixture = super::fixture(1).expect("timed package fixture compiles");
+        let package = fixture.checked.package();
+        let ample = super::emit_limits();
+        for (limits, setting) in [
+            (
+                ample.with_use_location_limits(0, ample.use_location_storage),
+                fsl_foundation::Setting::EmitUseLocationWorkUnits,
+            ),
+            (
+                ample.with_use_location_limits(ample.use_location_work_units, 0),
+                fsl_foundation::Setting::EmitUseLocationStorage,
+            ),
+            (
+                ample.with_output_bytes(0),
+                fsl_foundation::Setting::EmitOutputBytes,
+            ),
+        ] {
+            let Err(error) = fsl_package::emit_package(
+                package,
+                |location| package.graph().region(location),
+                limits,
+            ) else {
+                panic!("zero {setting} must deny the emission");
+            };
+            let limit = error.limit().expect("the original typed emission limit");
+            assert_eq!(limit.setting(), setting);
+            assert_eq!(limit.configured_bound(), 0);
+            assert!(limit.actual() > 0, "the first positive charge is refused");
+        }
+    }
+
     #[trace("NFR-141-AC-2")]
     #[test]
     fn every_timed_package_size_reads_its_emission() {
@@ -623,7 +689,7 @@ mod tests {
                     .expect("benchmark library identity"),
                 &fixture.packages,
                 super::read_limits(),
-                fsl_package::EmitLimits::new(1 << 32),
+                super::emit_limits(),
                 fsl_package::SourceWitnessSupplier::new(&fixture.emission),
             );
             if let Err(error) = result {
@@ -662,7 +728,7 @@ mod tests {
                 .expect("benchmark library identity"),
             &fixture.packages,
             super::read_limits().with_work(0),
-            fsl_package::EmitLimits::new(1 << 32),
+            super::emit_limits(),
             fsl_package::SourceWitnessSupplier::new(&fixture.emission),
         );
         let Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) = result else {

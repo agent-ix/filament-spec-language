@@ -281,7 +281,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
         PackageAxis::Emit => fsl_package::emit_package(
             checked_package,
             |location| checked_package.graph().region(location),
-            fsl_package::EmitLimits::new(1 << 32),
+            package::emit_limits(),
         )
         .is_ok(),
         PackageAxis::Read => fsl_package::read_evaluation_emission(
@@ -290,7 +290,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
             read_identity,
             &fixture.packages,
             read_limits,
-            fsl_package::EmitLimits::new(1 << 32),
+            package::emit_limits(),
             witness_supplier,
         )
         .is_ok(),
