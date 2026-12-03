@@ -551,6 +551,8 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
     on_small_stack(|| {
         let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
         let mut chain = leaf.clone();
+        let mut expected = Vec::with_capacity(DEPTH + 1);
+        expected.push(leaf.clone());
         for _ in 0..DEPTH {
             chain = operand_key(
                 vec![
@@ -560,6 +562,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
                 ],
                 0,
             );
+            expected.push(chain.clone());
         }
         let root = operand_key(
             vec![
@@ -575,6 +578,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
         let mut operands = BTreeMap::from([(chain.clone(), Box::<str>::from("existing"))]);
         super::super::add_key_operands(&root, "component", &mut operands);
         assert_eq!(operands.len(), DEPTH + 1);
+        assert!(expected.iter().all(|key| operands.contains_key(key)));
         assert_eq!(operands.get(&chain).map(AsRef::as_ref), Some("existing"));
         assert_eq!(operands.get(&leaf).map(AsRef::as_ref), Some("component"));
         assert_eq!(
@@ -588,10 +592,11 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
         let mut again = BTreeMap::new();
         super::super::add_key_operands(&cloned, "surviving-owner", &mut again);
         assert_eq!(again.len(), DEPTH + 1);
+        assert!(expected.iter().all(|key| again.contains_key(key)));
         assert!(again
             .values()
             .all(|package| &**package == "surviving-owner"));
-        drop((operands, again, cloned, chain, leaf));
+        drop((operands, again, cloned, chain, leaf, expected));
     });
 }
 
