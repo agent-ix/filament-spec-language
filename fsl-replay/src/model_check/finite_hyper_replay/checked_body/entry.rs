@@ -17,7 +17,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::{CheckedExpression, CheckedGraph};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn evaluate(
+pub(in super::super) fn evaluate(
     package: &CheckedPackage,
     expression: &CheckedExpression,
     arguments: Vec<Value>,
