@@ -234,7 +234,10 @@ pub(crate) use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
-pub use letters::{ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal};
+pub use letters::{
+    ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal,
+    PreparedClauseLetters,
+};
 pub use probabilistic::{
     draw_weights, same_rewards, same_values, Action, Draw, NotMarkov, ScheduledIdentity,
     TransitionId, UndecidedSuccessor, Unsteppable, WeightedStep,

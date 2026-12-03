@@ -3752,6 +3752,542 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
     }
 }
 
+const _: fn() = || {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<fsl_eval::simulation::model::PreparedClauseLetters<'static, 'static>>();
+    send_sync::<fsl_analyze::plan_source::SourcePlan<'static>>();
+};
+
+fn preparation_totals(system: &ModelSystem<'_>) -> (u64, u64) {
+    use filament_exact::LimitKind;
+    let meter = system.evaluation_meter();
+    (
+        meter.consumed(LimitKind::WorkUnits),
+        meter.consumed(LimitKind::ResultUnits),
+    )
+}
+
+/// Prepared identities survive reuse, but observations never survive a read scope.
+#[test]
+#[trace("FSpec-FR-803-AC-1")]
+fn prepared_policy_readers_release_observations_and_read_changed_states() {
+    use filament_exact::Meter;
+    use fsl_eval::automaton::StepPolicy;
+    use fsl_eval::model_subject::ModelLetters;
+    use fsl_eval::temporal::AtomReading;
+    let world = positive_policy_world("always holds(c.number != 4)");
+    let system = world_system(&world);
+    let initial = system.initial().remove(0);
+    let mut violating = initial.clone();
+    for _ in 0..3 {
+        violating = system
+            .successors(&violating)
+            .unwrap()
+            .successors
+            .remove(0)
+            .1;
+    }
+    assert_eq!(world.domain.integer(&violating, "c", "number"), 4);
+    let node = &world.package.graph().temporal_clauses()[0];
+    let instance = system.instances(&node.clause().over().1).unwrap().remove(0);
+    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let mut meter = Meter::new(UNLIMITED);
+    let prepared = system
+        .prepare_clause_letters_with_meter(node, &mut meter)
+        .unwrap();
+    for (state, expected) in [
+        (&initial, AtomReading::True),
+        (&initial, AtomReading::True),
+        (&violating, AtomReading::False),
+    ] {
+        let letters = prepared.reader();
+        assert_eq!(letters.observations(), 0);
+        assert!(letters.take_call_failure().is_none());
+        assert!(letters.take_use_failure().is_none());
+        let actual = letters
+            .atom(policy.atom(), &instance, state, &mut meter)
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            letters.observations(),
+            1,
+            "even the same state is observed afresh"
+        );
+        assert!(letters.take_call_failure().is_none());
+        assert!(letters.take_use_failure().is_none());
+    }
+    let mut rules = fsl_analyze::plan_source::SourcePlan::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        &system,
+        vec![node],
+        UNLIMITED,
+    )
+    .unwrap();
+    let MonitorStep::Continue(before) = rules.policy_start(0, &initial).unwrap() else {
+        panic!("initial safety")
+    };
+    assert_eq!(
+        rules.policy_advance(0, &before, &violating).unwrap(),
+        MonitorStep::Reject
+    );
+    assert!(matches!(
+        rules.policy_advance(0, &before, &initial).unwrap(),
+        MonitorStep::Continue(_)
+    ));
+}
+
+/// Identical native advances save only actual preparation and its retained storage.
+#[test]
+#[trace("FR-1011-AC-2", "NFR-009-AC-1")]
+fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
+    use filament_exact::{ChargeAdmission, ChargePoint, LimitKind, Meter};
+    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_eval::automaton::StepPolicy;
+    use fsl_eval::simulation::model::PreparedClauseLetters;
+    let world = positive_policy_world("always holds(c.number >= 0)");
+    let system = world_system(&world);
+    let node = &world.package.graph().temporal_clauses()[0];
+    let state = system.initial().remove(0);
+    let mut rules = SourcePlan::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        &system,
+        vec![node],
+        UNLIMITED,
+    )
+    .unwrap();
+    let MonitorStep::Continue(before) = rules.policy_start(0, &state).unwrap() else {
+        panic!("initial safety")
+    };
+    let prep_before = preparation_totals(&system);
+    let prepared = system
+        .clause_letters_with_meter(node, &mut system.evaluation_meter())
+        .unwrap();
+    let prep_after = preparation_totals(&system);
+    drop(prepared);
+    let preparation = (prep_after.0 - prep_before.0, prep_after.1 - prep_before.1);
+    rules.begin_replay();
+    assert_eq!(preparation_totals(&system), (0, 0));
+    let mut intervals = Vec::new();
+    for _ in 0..2 {
+        let start = preparation_totals(&system);
+        system
+            .evaluation_meter()
+            .enable_charge_capture(10_000, 10_000);
+        assert_eq!(
+            rules.policy_advance(0, &before, &state).unwrap(),
+            MonitorStep::Continue(before.clone())
+        );
+        let end = preparation_totals(&system);
+        let capture = system
+            .evaluation_meter()
+            .disable_charge_capture()
+            .unwrap()
+            .expect("bounded native advance capture complete");
+        assert!(capture
+            .events()
+            .iter()
+            .all(|event| event.admission == ChargeAdmission::Admitted));
+        assert_eq!(
+            capture
+                .events()
+                .iter()
+                .filter(|event| event.point == ChargePoint::TemporalVisit)
+                .count(),
+            1,
+            "both cold and warm advances execute the actual automaton update"
+        );
+        intervals.push((end.0 - start.0, end.1 - start.1));
+    }
+    assert_eq!(
+        intervals[0].0 - intervals[1].0,
+        preparation.0 + 1,
+        "the cold call also initializes its newly admitted cache slot"
+    );
+    assert_eq!(
+        intervals[0].1 - intervals[1].1,
+        preparation.1
+            + u64::try_from(std::mem::size_of::<Option<PreparedClauseLetters<'_, '_>>>()).unwrap()
+    );
+    assert!(intervals[1].0 > 0, "warm reads still pay atom/monitor work");
+    let end = preparation_totals(&system);
+    assert!(rules.policy_accepts(0, &before, &state).unwrap());
+    let closed = preparation_totals(&system);
+    assert!(closed.0 > end.0, "terminal/admission visits are paid");
+    assert!(
+        closed.0 - end.0 < preparation.0,
+        "warm atom-free close omits construction"
+    );
+    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let mut admission = Meter::new(UNLIMITED);
+    policy
+        .admit_source_monitor(1, &before, &mut admission)
+        .unwrap();
+    for _ in 0..2 {
+        let start = preparation_totals(&system);
+        assert_eq!(
+            rules.policy_start(0, &state).unwrap(),
+            MonitorStep::Continue(before.clone())
+        );
+        let end = preparation_totals(&system);
+        assert_eq!(
+            (end.0 - start.0, end.1 - start.1),
+            (
+                intervals[1].0 + preparation.0 - admission.consumed(LimitKind::WorkUnits),
+                intervals[1].1 + preparation.1 - admission.consumed(LimitKind::ResultUnits),
+            ),
+            "each new trace prepares afresh, omits previous-monitor admission, and retains paid capacity"
+        );
+    }
+}
+
+/// Exact limits admit the actual native result; a one-short charge is never spent.
+#[test]
+#[trace("FR-1011-AC-2", "NFR-009-AC-1")]
+fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
+    use filament_exact::{ChargeAdmission, LimitKind, Meter};
+    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_eval::automaton::{PolicyState, SafetyState, StepPolicy};
+    let world = positive_policy_world("always holds(c.number >= 0)");
+    let node = &world.package.graph().temporal_clauses()[0];
+    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let before = policy
+        .encode_source_monitor(
+            1,
+            &[PolicyState::Safety(SafetyState::Carried)],
+            &mut Meter::new(UNLIMITED),
+        )
+        .unwrap();
+    let system = world_system(&world);
+    let mut rules = SourcePlan::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        &system,
+        vec![node],
+        UNLIMITED,
+    )
+    .unwrap();
+    assert_eq!(
+        rules
+            .policy_advance(0, &before, &system.initial()[0])
+            .unwrap(),
+        MonitorStep::Continue(before.clone())
+    );
+    let exact = preparation_totals(&system);
+    for (kind, bound, succeeds) in [
+        (LimitKind::WorkUnits, exact.0, true),
+        (LimitKind::WorkUnits, exact.0 - 1, false),
+        (LimitKind::ResultUnits, exact.1, true),
+        (LimitKind::ResultUnits, exact.1 - 1, false),
+    ] {
+        let system = world_system(&world);
+        let limits = match kind {
+            LimitKind::WorkUnits => ScalarLimits {
+                work_units: bound,
+                ..UNLIMITED
+            },
+            _ => ScalarLimits {
+                result_units: bound,
+                ..UNLIMITED
+            },
+        };
+        let mut rules = SourcePlan::new(
+            &world.package,
+            &world.package.graph().syntheses()[0],
+            &system,
+            vec![node],
+            limits,
+        )
+        .unwrap();
+        system
+            .evaluation_meter()
+            .enable_charge_capture(10_000, 10_000);
+        let result = rules.policy_advance(0, &before, &system.initial()[0]);
+        let totals = preparation_totals(&system);
+        let captured = system
+            .evaluation_meter()
+            .disable_charge_capture()
+            .unwrap()
+            .expect("bounded native capture complete");
+        let paid = captured
+            .events()
+            .iter()
+            .filter(|event| event.admission == ChargeAdmission::Admitted)
+            .fold((0_u64, 0_u64), |sum, event| {
+                (
+                    sum.0 + event.work_units.to_u64().unwrap(),
+                    sum.1 + event.result_units.to_u64().unwrap(),
+                )
+            });
+        assert_eq!(
+            paid, totals,
+            "denied charge is not part of the original prefix"
+        );
+        if succeeds {
+            assert_eq!(result.unwrap(), MonitorStep::Continue(before.clone()));
+            assert_eq!(totals, exact);
+            assert!(captured
+                .events()
+                .iter()
+                .all(|event| event.admission == ChargeAdmission::Admitted));
+        } else {
+            assert!(
+                matches!(result, Err(RuleStop::Accounting {counter, value}) if counter == kind.as_str() && value == bound)
+            );
+            let denied = captured
+                .events()
+                .iter()
+                .find(|event| event.admission != ChargeAdmission::Admitted)
+                .expect("first unpaid event");
+            assert_eq!(
+                captured.events().last(),
+                Some(denied),
+                "the native call stops at its first unpaid event"
+            );
+            let (used, requested) = if kind == LimitKind::WorkUnits {
+                (totals.0, denied.work_units.to_u64().unwrap())
+            } else {
+                (totals.1, denied.result_units.to_u64().unwrap())
+            };
+            assert!(used <= bound && used + requested > bound);
+            assert!(
+                matches!(rules.policy_advance(0, &before, &system.initial()[0]),
+                    Err(RuleStop::Accounting { counter, value })
+                    if counter == kind.as_str() && value == bound),
+                "retry cannot acquire a fresh allowance or publish a partial monitor"
+            );
+            let retried = preparation_totals(&system);
+            assert!(retried.0 >= totals.0 && retried.1 >= totals.1);
+            assert!(if kind == LimitKind::WorkUnits {
+                retried.0 <= bound
+            } else {
+                retried.1 <= bound
+            });
+        }
+    }
+}
+
+/// Replay discards preparation without changing ordinary or diagnostic meter ownership.
+#[test]
+#[trace("FR-1011-AC-2", "NFR-009-AC-1", "FSpec-FR-801-AC-3")]
+fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
+    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_eval::simulation::model::ExpansionLimits;
+    use fsl_foundation::budget::DiagnosticBudget;
+    let world = positive_policy_world("always holds(c.number >= 0)");
+    let node = &world.package.graph().temporal_clauses()[0];
+    for diagnostic in [false, true] {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let diagnostic_limits = ScalarLimits {
+                work_units: 1_000_000,
+                ..UNLIMITED
+            };
+            let budget = DiagnosticBudget::new(1 << 20, diagnostic_limits, &cancel);
+            let system = world_system(&world);
+            let system = if diagnostic {
+                system.for_diagnostics(&budget, ExpansionLimits { max_candidates: 0 })
+            } else {
+                system
+            };
+            let state = system.initial().remove(0);
+            let mut rules = SourcePlan::new(
+                &world.package,
+                &world.package.graph().syntheses()[0],
+                &system,
+                vec![node],
+                UNLIMITED,
+            )
+            .unwrap();
+            let MonitorStep::Continue(before) = rules.policy_start(0, &state).unwrap() else {
+                panic!("initial safety")
+            };
+            let paid = preparation_totals(&system);
+            rules.begin_replay();
+            assert_eq!(
+                *system.evaluation_meter().limits(),
+                if diagnostic {
+                    diagnostic_limits
+                } else {
+                    UNLIMITED
+                },
+                "replay preserves the effective owner's grant"
+            );
+            assert_eq!(
+                preparation_totals(&system),
+                if diagnostic { paid } else { (0, 0) }
+            );
+            assert_eq!(
+                rules.policy_advance(0, &before, &state).unwrap(),
+                MonitorStep::Continue(before.clone())
+            );
+            let after = preparation_totals(&system);
+            assert!(after.0 > if diagnostic { paid.0 } else { 0 });
+            if diagnostic {
+                budget.cancel(cause);
+            } else {
+                system.cancel_plan_with(&cancel);
+                cancel.cancel(cause);
+            }
+            assert_eq!(
+                rules.policy_advance(0, &before, &state),
+                Err(RuleStop::Cancelled(cause))
+            );
+            assert_eq!(
+                rules.policy_accepts(0, &before, &state),
+                Err(RuleStop::Cancelled(cause))
+            );
+            assert_eq!(preparation_totals(&system), after);
+            rules.begin_replay();
+            if diagnostic {
+                assert_eq!(preparation_totals(&system), after);
+                assert_eq!(
+                    rules.policy_advance(0, &before, &state),
+                    Err(RuleStop::Cancelled(cause))
+                );
+            } else {
+                assert_eq!(preparation_totals(&system), (0, 0));
+                assert!(matches!(
+                    rules.policy_advance(0, &before, &state),
+                    Ok(MonitorStep::Continue(_))
+                ));
+            }
+        }
+    }
+    let cancel = Cancel::new();
+    let limits = ScalarLimits {
+        work_units: 1,
+        ..UNLIMITED
+    };
+    let budget = DiagnosticBudget::new(1 << 20, limits, &cancel);
+    let system =
+        world_system(&world).for_diagnostics(&budget, ExpansionLimits { max_candidates: 0 });
+    let mut rules = SourcePlan::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        &system,
+        vec![node],
+        UNLIMITED,
+    )
+    .unwrap();
+    let stop = Err(RuleStop::Accounting {
+        counter: "work_units",
+        value: 1,
+    });
+    assert_eq!(rules.policy_start(0, &system.initial()[0]), stop);
+    let paid = preparation_totals(&system);
+    assert_eq!(paid.0, 1);
+    rules.begin_replay();
+    assert_eq!(preparation_totals(&system), paid);
+    assert_eq!(rules.policy_start(0, &system.initial()[0]), stop);
+    assert_eq!(preparation_totals(&system), paid);
+}
+
+/// Empty-instance close still prepares, and malformed monitors refuse before preparation.
+#[test]
+#[trace("FR-1012-AC-11")]
+fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
+    use filament_exact::{LimitKind, Meter};
+    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_eval::automaton::StepPolicy;
+    let clauses = [model_world::Clause {
+        activation: "on origin",
+        formula: "always holds(c.number >= 0)",
+    }];
+    let world = native_plan_world_with_clauses(
+        POLICY_DIAMOND_MODEL,
+        "type Lengths = Int[0,0]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };",
+        &clauses,
+        &[],
+    );
+    let system = ModelSystem::new(world.subject(&[], UNLIMITED).simulation).unwrap();
+    let node = &world.package.graph().temporal_clauses()[0];
+    let mut rules = SourcePlan::new(
+        &world.package,
+        &world.package.graph().syntheses()[0],
+        &system,
+        vec![node],
+        UNLIMITED,
+    )
+    .unwrap();
+    let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
+    let before = policy
+        .encode_source_monitor(0, &[], &mut Meter::new(UNLIMITED))
+        .unwrap();
+    let state = system.initial().remove(0);
+    assert!(rules.has_empty_policy_instance().unwrap());
+    let mut malformed = Meter::new(UNLIMITED);
+    assert!(policy
+        .admit_source_monitor(0, &[0], &mut malformed)
+        .is_err());
+    for _ in 0..2 {
+        let start = preparation_totals(&system);
+        assert!(rules.policy_advance(0, &[0], &state).is_err());
+        let end = preparation_totals(&system);
+        assert_eq!(
+            end.0 - start.0,
+            malformed.consumed(LimitKind::WorkUnits),
+            "a malformed monitor refuses before preparation even on a cold cache"
+        );
+    }
+    assert!(system
+        .clause_letters_with_meter(node, &mut Meter::new(UNLIMITED))
+        .is_ok());
+    let mut close_work = Vec::new();
+    for _ in 0..2 {
+        let start = preparation_totals(&system);
+        assert!(
+            rules.policy_accepts(0, &before, &state).unwrap(),
+            "valid empty close retains its checked preparation"
+        );
+        close_work.push(preparation_totals(&system).0 - start.0);
+    }
+    assert!(
+        close_work[0] > close_work[1],
+        "valid empty close prepares once"
+    );
+    for policies in [vec![node], vec![]] {
+        let no_policy = policies.is_empty();
+        let mut rules = SourcePlan::new(
+            &world.package,
+            &world.package.graph().syntheses()[0],
+            &system,
+            policies,
+            UNLIMITED,
+        )
+        .unwrap();
+        let result = search(
+            &system,
+            &mut rules,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 0).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        if no_policy {
+            assert_eq!(result.status, PlanStatus::Optimal);
+            assert!(result.plan.unwrap().steps.is_empty());
+            assert!(result.certified);
+        } else {
+            assert_eq!(result.status, PlanStatus::Inconclusive);
+            assert_eq!(result.explored, Default::default());
+            assert_eq!(
+                result.cause,
+                Some(PlanStopCause::Inconclusive(Box::new(
+                    fsl_replay::InconclusiveCause::NoInstance
+                )))
+            );
+            assert!(result.plan.is_none());
+            assert!(result.certificate.is_none());
+            assert!(!result.certified);
+        }
+    }
+}
+
 fn undefined_guard_world() -> World {
     let document =
         filament_specification::published_file(&format!("{FIXTURE}model.semantic-ir.json"))
