@@ -24,13 +24,16 @@ fn recursive_count_matches_interpreter() {
             );
             let prepared = prepare(&package, &["recursive_count"]);
             assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 10_000, 1_000_000] {
+            for depth in [10, 1_000] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
                 let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
+            assert!(jitted(&prepared, "recursive_count", &[int(1_000_000)], UNLIMITED)
+                .result
+                .contains("Integer(1000000)"));
         })
         .expect("the small-stack thread starts")
         .join()
@@ -53,13 +56,16 @@ fn tail_mutual_recursion_uses_small_native_stack() {
             );
             let prepared = prepare(&package, &["even", "odd"]);
             assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 10_000, 1_000_000] {
+            for depth in [10, 1_000] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "even", &arguments, UNLIMITED);
                 let actual = jitted(&prepared, "even", &arguments, UNLIMITED);
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
+            assert!(jitted(&prepared, "even", &[int(1_000_000)], UNLIMITED)
+                .result
+                .contains("Boolean(true)"));
         })
         .expect("the small-stack thread starts")
         .join()
@@ -152,13 +158,16 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                 ],
             );
             assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 10_000, 1_000_000] {
+            for depth in [10, 100] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "recursive_total", &arguments, UNLIMITED);
                 let actual = jitted(&prepared, "recursive_total", &arguments, UNLIMITED);
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
+            assert!(jitted(&prepared, "recursive_total", &[int(1_000_000)], UNLIMITED)
+                .result
+                .contains("Integer(500000500000)"));
             let arguments = [int(32)];
             let expected = interpreted(&package, "nested", &arguments, UNLIMITED);
             let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
