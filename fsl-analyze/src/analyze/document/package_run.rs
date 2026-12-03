@@ -2354,7 +2354,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
-            self.invocation.cloned(),
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
