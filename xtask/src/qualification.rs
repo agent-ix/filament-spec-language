@@ -363,6 +363,7 @@ struct VectorOutcomeCounts {
 }
 
 impl ClassVectorCounts {
+    #[implements("FR-352-AC-4", "FR-352-AC-6")]
     fn record(&mut self, outcome: VectorOutcome) {
         self.selected += 1;
         match outcome {
@@ -390,6 +391,7 @@ impl ClassVectorCounts {
     }
 }
 
+#[implements("FR-352-AC-4", "FR-352-AC-5")]
 fn empty_vector_counts() -> BTreeMap<String, ClassVectorCounts> {
     [
         "positive",
@@ -629,6 +631,7 @@ pub(crate) type ParityRunner<'a> = &'a dyn Fn(&Path) -> Result<crate::qualify::P
 
 /// Execute with an optional test-only parity runner. Production callers pass
 /// `None`; test-support substitution does not enter the command-line parser.
+#[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
 pub(crate) fn execute_with_parts_and_parity(
     fspec: &Path,
     operands: &[OsString],
@@ -1126,6 +1129,7 @@ fn count_outcomes(capabilities: &[CapabilityReport]) -> Counts {
     counts
 }
 
+#[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
 fn render_text(report: &Report) -> String {
     let label = if report.default_scope {
         "complete-v1"
