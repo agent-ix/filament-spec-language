@@ -1380,7 +1380,7 @@ impl<'a> PackageFiniteReplay<'a> {
                         fsl_eval::simulation::model::PendingClauseForm::Read(
                             fsl_package::BareClauseRefusal::Pending {
                                 fact: "required-temporal-occurrence",
-                                node: key.clone(),
+                                node: node.clone(),
                             },
                         ),
                     ))
