@@ -27,36 +27,10 @@ const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
 static NEXT_OUTPUT_STAGE: AtomicU64 = AtomicU64::new(0);
 
-/// One supported generation target in FSpec FR-834.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GenerateTarget {
-    /// A proof-harness target.
-    ProofHarness,
-    /// An ahead-of-time crate target.
-    AotCrate,
-    /// A runtime monitor target.
-    RuntimeMonitor,
-}
-
-impl GenerateTarget {
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "proof-harness" => Some(Self::ProofHarness),
-            "aot-crate" => Some(Self::AotCrate),
-            "runtime-monitor" => Some(Self::RuntimeMonitor),
-            _ => None,
-        }
-    }
-
-    /// The wire spelling of this target.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ProofHarness => "proof-harness",
-            Self::AotCrate => "aot-crate",
-            Self::RuntimeMonitor => "runtime-monitor",
-        }
-    }
-}
+pub use fsl_replay::outcome::{
+    GenerateArtifactData as GenerateArtifact, GenerateItemResult, GenerateSourceMapEntry,
+    GenerateTarget,
+};
 
 /// One native-generate request item after FSL has admitted its shape.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -91,11 +65,11 @@ pub struct GenerateKaniContext {
 }
 
 /// An admitted native-generate/1 request.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct GenerateRequest {
     /// The original closed request object, retained only by the FSL lifecycle
     /// while it admits the selected files.
-    document: Value,
+    document: crate::unique_json::Deep,
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
@@ -1673,12 +1647,10 @@ impl GenerateRequest {
                 message: cause.to_string(),
             },
         )?;
-        let document: Value =
-            serde_json::from_slice(bytes).map_err(|error| GenerateAdmissionError {
-                pointer: String::new(),
-                message: error.to_string(),
-            })?;
-        Self::admit(document)
+        let document = crate::unique_json::read(bytes).map_err(|message| GenerateAdmissionError {
+            pointer: String::new(), message,
+        })?;
+        Self::admit(document.into_inner())
     }
 
     /// Admit the outer format and generation-specific members of a request.
@@ -1686,6 +1658,7 @@ impl GenerateRequest {
     /// driver's normal FSL admission and lowering path.
     #[implements("FR-280-AC-12")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
+        let document = crate::unique_json::Deep::new(document);
         let invalid = |pointer: &str, message: &str| GenerateAdmissionError {
             pointer: pointer.to_owned(),
             message: message.to_owned(),
@@ -1801,6 +1774,9 @@ impl GenerateRequest {
                     "kind must be a nonempty string",
                 ));
             };
+            if fsl_semantics::check::Capability::from_wire(kind).is_err() {
+                return Err(invalid(&format!("{pointer}/kind"), "unknown FR-290 kind"));
+            }
             let Some(target) = string_member("target").and_then(GenerateTarget::parse) else {
                 return Err(invalid(
                     &format!("{pointer}/target"),
@@ -1881,7 +1857,7 @@ impl GenerateRequest {
         })
     }
 
-    pub(super) fn admission_document(&self) -> Value {
+    pub(super) fn admission_document(&self) -> crate::unique_json::Deep {
         let mut document = self.document.clone();
         if let Some(envelope) = document.as_object_mut() {
             envelope.insert(
@@ -2111,23 +2087,6 @@ pub enum GenerateTerminal {
     /// The request or admitted input is refused.
     Refusal,
     /// No selected backend supports this item.
-    Unsupported,
-    /// A resource or cancellation stop prevented completion.
-    Incomplete,
-    /// An internal or output failure prevented completion.
-    InternalFailure,
-}
-
-/// Typed terminal result for one generated item.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GenerateItemResult {
-    /// The selected backend generated its requested artifacts.
-    Generated,
-    /// The request's claim could not be resolved in the admitted package.
-    InvalidRequest,
-    /// FSL refused the item or request.
-    Refusal,
-    /// No supported backend was available.
     Unsupported,
     /// A resource or cancellation stop prevented completion.
     Incomplete,
@@ -2399,45 +2358,6 @@ fn profile_closure_diagnostic(
     ]);
     fsl_replay::outcome::OutcomeDiagnostic::new(Some(cause), code, None, message)
         .with_details(Some(details))
-}
-
-/// One FR-331 artifact produced for a selected item.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GenerateArtifact {
-    /// FR-331 artifact kind.
-    pub kind: String,
-    /// FR-331 artifact identity.
-    pub identity: String,
-    /// Exact generated bytes.
-    pub bytes: Vec<u8>,
-    /// FR-331 source map entries.
-    pub source_map: Vec<GenerateSourceMapEntry>,
-}
-
-/// A typed byte span attributed to one authenticated checked claim occurrence.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GenerateSourceMapEntry {
-    /// Canonical checked node identity.
-    pub node: String,
-    /// Canonical checked occurrence identity.
-    pub occurrence: String,
-    /// Inclusive start offset in UTF-8 bytes.
-    pub start: u64,
-    /// Exclusive end offset in UTF-8 bytes.
-    pub end: u64,
-}
-
-impl GenerateSourceMapEntry {
-    /// Attribute the complete artifact to the selected claim when the driver
-    /// has established that the artifact is exclusively owned by this item.
-    pub fn whole_artifact(claim: &GenerateClaimContext, byte_len: usize) -> Self {
-        Self {
-            node: claim.occurrence.node().to_string(),
-            occurrence: claim.occurrence.to_string(),
-            start: 0,
-            end: u64::try_from(byte_len).unwrap_or(u64::MAX),
-        }
-    }
 }
 
 /// Successful or typed unsuccessful result of one selected item-target call.
@@ -2796,7 +2716,7 @@ pub fn generate_bytes<E: GenerateExecutor>(
         }
     });
     generate(
-        request.document,
+        request.document.into_inner(),
         inputs,
         executor,
         limits,
@@ -2915,24 +2835,7 @@ fn outcome_item(
     settlement: &GenerateSettlement,
     artifacts: &[GenerateArtifact],
 ) -> fsl_replay::outcome::GenerateOutcomeItem {
-    use fsl_replay::outcome::{
-        GenerateArtifact as OutcomeArtifact, GenerateItemRecord,
-        GenerateItemResult as OutcomeResult, GenerateOutcomeItem,
-        GenerateSourceMapEntry as OutcomeSourceMap, GenerateTarget as OutcomeTarget,
-    };
-    let target = match item.target {
-        GenerateTarget::ProofHarness => OutcomeTarget::ProofHarness,
-        GenerateTarget::AotCrate => OutcomeTarget::AotCrate,
-        GenerateTarget::RuntimeMonitor => OutcomeTarget::RuntimeMonitor,
-    };
-    let result = match settlement.result() {
-        GenerateItemResult::Generated => OutcomeResult::Generated,
-        GenerateItemResult::InvalidRequest => OutcomeResult::InvalidRequest,
-        GenerateItemResult::Refusal => OutcomeResult::Refusal,
-        GenerateItemResult::Unsupported => OutcomeResult::Unsupported,
-        GenerateItemResult::Incomplete => OutcomeResult::Incomplete,
-        GenerateItemResult::InternalFailure => OutcomeResult::InternalFailure,
-    };
+    use fsl_replay::outcome::{GenerateArtifact as OutcomeArtifact, GenerateItemRecord, GenerateOutcomeItem};
     let record = match &settlement.record {
         GenerateRecord::Backend { backend } => GenerateItemRecord::Backend {
             backend: backend.clone(),
@@ -2944,34 +2847,12 @@ fn outcome_item(
             diagnostic: first.clone(),
         },
     };
-    let artifacts = artifacts
-        .iter()
-        .map(|artifact| {
-            OutcomeArtifact::new(
-                index,
-                artifact.kind.clone(),
-                artifact.identity.clone(),
-                artifact.bytes.clone(),
-                artifact
-                    .source_map
-                    .iter()
-                    .map(|entry| {
-                        OutcomeSourceMap::new(
-                            entry.node.clone(),
-                            entry.occurrence.clone(),
-                            entry.start,
-                            entry.end,
-                        )
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
+    let artifacts = artifacts.iter().cloned().map(|artifact| OutcomeArtifact::from_data(index, artifact)).collect();
     GenerateOutcomeItem::new(
         index,
-        target,
+        item.target,
         item.required,
-        result,
+        settlement.result(),
         record,
         settlement.diagnostics.clone(),
         artifacts,
@@ -3360,7 +3241,7 @@ mod tests {
                     identity: format!("sq/{:?}", item.target),
                     bytes: b"generated bytes".to_vec(),
                     source_map: vec![GenerateSourceMapEntry::whole_artifact(
-                        claim,
+                        claim.occurrence(),
                         b"generated bytes".len(),
                     )],
                 }],

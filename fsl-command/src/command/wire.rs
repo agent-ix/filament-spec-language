@@ -814,6 +814,8 @@ pub(super) struct GenerateRequestWire {
     pub require_certified: Option<serde_json::Value>,
     #[serde(default)]
     pub diagnostics: Option<serde_json::Value>,
+    #[serde(default)]
+    pub kani: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]

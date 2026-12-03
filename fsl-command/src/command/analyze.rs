@@ -1135,7 +1135,7 @@ pub(super) fn admit_generate_inputs(
     caller: &CommandLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<super::generate::GenerateAdmittedInputs> {
-    let mut analyze_document = document.clone();
+    let mut analyze_document = crate::unique_json::Deep::copy(document);
     let Some(envelope) = analyze_document.as_object_mut() else {
         return Err(invalid("request", "request document must be an object"));
     };
@@ -1154,7 +1154,7 @@ pub(super) fn admit_generate_inputs(
         return Err(invalid("request", "request must be an object"));
     };
     request.remove("items");
-    let bytes = serde_json::to_vec(&analyze_document)?;
+    let bytes = crate::unique_json::Deep::text_of(&analyze_document)?;
     let readout = read(
         directory,
         &bytes,
