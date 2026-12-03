@@ -690,7 +690,7 @@ impl<'p> BarePackage<'p> {
                     )
                 })?,
             },
-            ClauseTerm::Aggregate(ref slot) => slot.clone(),
+            ClauseTerm::Aggregate(slot) => slot,
         };
         let root = self.temporal_use_root(claim, slot, budget)?;
         let Some(mut projected) =

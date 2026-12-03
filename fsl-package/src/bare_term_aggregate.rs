@@ -160,7 +160,7 @@ impl BarePackage<'_> {
         if component(slot).is_none() {
             return Err(fault("aggregate-consuming-slot-is-selected"));
         }
-        self.project_clause_term(clause, ClauseTerm::Aggregate(slot.clone()), false)
+        self.project_clause_term(clause, ClauseTerm::Aggregate(*slot), false)
     }
 
     /// Project an aggregate component at its exact consuming use and original ledger.
@@ -178,6 +178,6 @@ impl BarePackage<'_> {
         if component(slot).is_none() {
             return Err(fault("aggregate-consuming-slot-is-selected").into());
         }
-        self.project_clause_term_for_use(claim, ClauseTerm::Aggregate(slot.clone()), budget)
+        self.project_clause_term_for_use(claim, ClauseTerm::Aggregate(*slot), budget)
     }
 }
