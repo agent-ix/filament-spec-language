@@ -255,7 +255,7 @@ pub enum LogicOp {
 
 /// A checked expression of a hybrid declaration or claim, over the reals and
 /// Booleans. S3 folds no constant and expands no call.
-#[derive(Eq, PartialEq)]
+#[derive(Eq)]
 pub enum HybridTerm {
     /// A continuous variable at the current position; in a reset, its
     /// pre-jump value.
@@ -406,7 +406,7 @@ pub enum HybridHorizon {
 }
 
 /// A hybrid claim's formula.
-#[derive(Eq, PartialEq)]
+#[derive(Eq)]
 pub enum HybridFormula {
     /// `holds(e)`, and `true` and `false`.
     Holds(HybridTerm),
@@ -582,6 +582,122 @@ enum Shown<'a> {
     Term(&'a HybridTerm),
     Formula(&'a HybridFormula),
 }
+
+impl PartialEq for HybridTerm {
+    #[implements("FR-356-AC-14")]
+    fn eq(&self, other: &Self) -> bool {
+        hybrid_equal(Shown::Term(self), Shown::Term(other))
+    }
+}
+
+impl PartialEq for HybridFormula {
+    #[implements("FR-356-AC-14")]
+    fn eq(&self, other: &Self) -> bool {
+        hybrid_equal(Shown::Formula(self), Shown::Formula(other))
+    }
+}
+
+/// Compare formula and term children in one ordered walk, including Holds.
+#[implements("FR-356-AC-14")]
+fn hybrid_equal(left: Shown<'_>, right: Shown<'_>) -> bool {
+    let mut pending = vec![(left, right)];
+    while let Some((left, right)) = pending.pop() {
+        match (left, right) {
+            (Shown::Term(left), Shown::Term(right)) => {
+                use HybridTerm as T;
+                let mut pair = |left, right| pending.push((Shown::Term(left), Shown::Term(right)));
+                match (left, right) {
+                    (T::Variable(left), T::Variable(right))
+                    | (T::ActivationVariable(left), T::ActivationVariable(right))
+                        if left == right => {}
+                    (T::Capture(left), T::Capture(right)) if left == right => {}
+                    (T::Constant(left), T::Constant(right)) if left == right => {}
+                    (T::Boolean(left), T::Boolean(right)) if left == right => {}
+                    (T::Negate(left), T::Negate(right)) | (T::Not(left), T::Not(right)) => {
+                        pair(left, right)
+                    }
+                    (
+                        T::Arithmetic(left_op, left_a, left_b),
+                        T::Arithmetic(right_op, right_a, right_b),
+                    ) if left_op == right_op => {
+                        pair(left_b, right_b);
+                        pair(left_a, right_a);
+                    }
+                    (
+                        T::Compare(left_op, left_a, left_b),
+                        T::Compare(right_op, right_a, right_b),
+                    ) if left_op == right_op => {
+                        pair(left_b, right_b);
+                        pair(left_a, right_a);
+                    }
+                    (T::Logic(left_op, left_a, left_b), T::Logic(right_op, right_a, right_b))
+                        if left_op == right_op =>
+                    {
+                        pair(left_b, right_b);
+                        pair(left_a, right_a);
+                    }
+                    (
+                        T::Conditional(left_a, left_b, left_c),
+                        T::Conditional(right_a, right_b, right_c),
+                    ) => {
+                        pair(left_c, right_c);
+                        pair(left_b, right_b);
+                        pair(left_a, right_a);
+                    }
+                    (T::Call(left_function, left), T::Call(right_function, right))
+                        if left_function == right_function && left.len() == right.len() =>
+                    {
+                        for (left, right) in left.iter().zip(right).rev() {
+                            pair(left, right);
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            (Shown::Formula(left), Shown::Formula(right)) => {
+                use HybridFormula as F;
+                let mut pair =
+                    |left, right| pending.push((Shown::Formula(left), Shown::Formula(right)));
+                match (left, right) {
+                    (F::Holds(left), F::Holds(right)) => {
+                        pending.push((Shown::Term(left), Shown::Term(right)))
+                    }
+                    (F::Not(left), F::Not(right)) => pair(left, right),
+                    (F::Logic(left_op, left_a, left_b), F::Logic(right_op, right_a, right_b))
+                        if left_op == right_op =>
+                    {
+                        pair(left_b, right_b);
+                        pair(left_a, right_a);
+                    }
+                    (F::Always(left_i, left), F::Always(right_i, right))
+                    | (F::Eventually(left_i, left), F::Eventually(right_i, right))
+                    | (F::Historically(left_i, left), F::Historically(right_i, right))
+                    | (F::Once(left_i, left), F::Once(right_i, right))
+                        if left_i == right_i =>
+                    {
+                        pair(left, right)
+                    }
+                    (F::Until(left_i, left_a, left_b), F::Until(right_i, right_a, right_b))
+                    | (F::Release(left_i, left_a, left_b), F::Release(right_i, right_a, right_b))
+                    | (F::Since(left_i, left_a, left_b), F::Since(right_i, right_a, right_b))
+                    | (
+                        F::Triggered(left_i, left_a, left_b),
+                        F::Triggered(right_i, right_a, right_b),
+                    ) if left_i == right_i => {
+                        pair(left_b, right_b);
+                        pair(left_a, right_a);
+                    }
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod owned_equality_tests;
 
 impl core::fmt::Debug for HybridTerm {
     /// The derived form, written from a heap stack.

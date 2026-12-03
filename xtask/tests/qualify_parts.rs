@@ -1002,3 +1002,255 @@ fn a_location_named_by_function_survives_a_line_shift() {
         "a blank line ends the search"
     );
 }
+
+#[cfg(feature = "test-support")]
+#[trace("FR-563-AC-11", "FR-563-AC-15", "FR-563-AC-17")]
+#[test]
+fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_inputs() {
+    use filament_eval::ExecutionBackendChoice;
+    use filament_exact::{Cancel, Value};
+    use fsl_conformance::{
+        run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember,
+        UnbuildableCause,
+    };
+    use serde_json::{json, Value as Json};
+    use std::fs;
+    let corpus = decimal_parity_fixture();
+    fs::write(corpus.path().join("unit.native"), "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(x: Int[0,9], y: Int[0,9]): Decimal[-100, 100; 0, 2; nearest-even] pure { if x * 10 + y = 12 then 1.5 else 2.5 }\n").unwrap();
+    let function = json!({"format":"native-run/1", "request":{
+        "models":[], "program":{"source":{"file":"unit.native", "authority":"agent-ix", "identity":"parity/native", "document":"unit", "formal_revision":1}},
+        "call":{"function":"digits", "arguments":[{"parameter":"y", "value":{"type":"integer", "value":"2"}}, {"parameter":"x", "value":{"type":"integer", "value":"1"}}]}
+    }});
+    let mut clause = function.clone();
+    clause["request"].as_object_mut().unwrap().remove("call");
+    clause["request"]["clause"] = json!({"selection":{"clause":{"name":"Cycle", "observation":"current", "self":{"population":"ix://parity/items", "key":"a"}, "anchor":{"kind":"handler","name":"validate"}}}, "observations":{"current":"current.json"}});
+    fs::write(corpus.path().join("current.json"), b"{}").unwrap();
+    let path = corpus.path().join("complete-v1.json");
+    let mut document: Json = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    document["vectors"][0]["input"]["files"][1] = json!({"kind":"input", "path":"run.json"});
+    fs::write(
+        corpus.path().join("definition.json"),
+        br#"{"definition":"auxiliary"}"#,
+    )
+    .unwrap();
+    document["vectors"][0]["input"]["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"input", "path":"definition.json"}));
+    let mut vector = document["vectors"][0].clone();
+    vector["id"] = json!("native-clause");
+    vector["input"]["files"] = json!([{"kind":"input", "path":"clause.json"}, {"kind":"source", "path":"unit.native"}, {"kind":"object-context", "path":"current.json"}]);
+    document["vectors"].as_array_mut().unwrap().push(vector);
+    for operation in ["compile", "format"] {
+        let mut vector = document["vectors"][0].clone();
+        vector["id"] = json!(operation);
+        vector["subject"]["operation"] = json!(operation);
+        document["vectors"].as_array_mut().unwrap().push(vector);
+    }
+    let mut legacy = document["vectors"][0].clone();
+    legacy["id"] = json!("legacy-clause");
+    legacy["input"]["files"] = json!([{"kind":"call", "path":"legacy-clause.json"}, {"kind":"source"}, {"kind":"input", "path":"excluded-missing.json"}]);
+    fs::write(
+        corpus.path().join("legacy-clause.json"),
+        br#"{"kind":"clause"}"#,
+    )
+    .unwrap();
+    document["vectors"].as_array_mut().unwrap().push(legacy);
+
+    fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+    let write = |name: &str, value: &Json| {
+        fs::write(corpus.path().join(name), serde_json::to_vec(value).unwrap()).unwrap()
+    };
+    write("run.json", &function);
+    write("clause.json", &clause);
+    let wrong = RoundingBackend;
+    let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &wrong, None)];
+    let mut inputs = ParityInputs::new(corpus.path());
+    inputs.count = 0;
+    let run = || run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new()).unwrap();
+    let report = run();
+    assert_eq!(report.not_selected, 4);
+    assert!(report.unbuildable.is_empty(), "{report:?}");
+    assert_eq!(report.backends[0].findings.len(), 1);
+    let finding = &report.backends[0].findings[0];
+    assert_eq!(
+        finding.kind,
+        FindingKind::Difference(ParityMember::CompletedValue)
+    );
+    assert_eq!(finding.unit, "rounding-run");
+    assert_eq!(finding.entry, "digits");
+    let arguments = finding
+        .arguments
+        .iter()
+        .map(|value| match value {
+            Value::Integer(integer) => integer.to_string(),
+            other => panic!("expected admitted Integer argument, got {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(arguments, ["1", "2"]);
+    for native in [true, false] {
+        let mut prefix = function.clone();
+        prefix["request"]["call"]["arguments"] =
+            json!([{"parameter":"x", "value":{"type":"integer", "value":"1"}}]);
+        write("run.json", &prefix);
+        let mut selected = document.clone();
+        if !native {
+            write(
+                "prefix.json",
+                &json!({"function":"digits", "arguments":[{"kind":"integer","decimal":"1"}], "accounting":{}}),
+            );
+            selected["vectors"][0]["input"]["files"] = json!([{"kind":"source", "path":"unit.native"}, {"kind":"call", "path":"prefix.json"}]);
+        }
+        fs::write(
+            corpus.path().join("complete-v1.json"),
+            serde_json::to_vec(&selected).unwrap(),
+        )
+        .unwrap();
+        let report = run();
+        assert!(report.unbuildable.is_empty(), "{report:?}");
+        assert_eq!(report.backends[0].compared, 1, "{report:?}");
+        assert!(report.backends[0].findings.is_empty(), "{report:?}");
+    }
+    fs::write(
+        corpus.path().join("malformed-native.json"),
+        br#"{"format":"native-run/1","request":{},"request":{}}"#,
+    )
+    .unwrap();
+    for native in [true, false] {
+        let mut mixed = document.clone();
+        if !native {
+            mixed["vectors"][0]["input"]["files"] = json!([{"kind":"source", "path":"unit.native"}, {"kind":"call", "path":"prefix.json"}]);
+        }
+        mixed["vectors"][0]["input"]["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"input", "path":"malformed-native.json"}));
+        fs::write(
+            corpus.path().join("complete-v1.json"),
+            serde_json::to_vec(&mixed).unwrap(),
+        )
+        .unwrap();
+        let report = run();
+        assert_eq!(report.unbuildable.len(), 1, "{report:?}");
+        assert_eq!(
+            report.unbuildable[0].cause,
+            UnbuildableCause::InvalidCall("malformed-native.json".to_owned())
+        );
+    }
+    let mut ordered = document.clone();
+    ordered["vectors"][0]["input"]["files"] = json!([
+        {"kind":"source", "path":"missing-first.native"},
+        {"kind":"input", "path":"missing-second.json"},
+        {"kind":"call", "path":"prefix.json"}
+    ]);
+    fs::write(
+        corpus.path().join("complete-v1.json"),
+        serde_json::to_vec(&ordered).unwrap(),
+    )
+    .unwrap();
+    let report = run();
+    assert_eq!(report.unbuildable.len(), 1, "{report:?}");
+    assert_eq!(
+        report.unbuildable[0].cause,
+        UnbuildableCause::UnreadableFile("missing-first.native".to_owned())
+    );
+    write("run.json", &function);
+    fs::write(
+        corpus.path().join("complete-v1.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    for (member, value) in [
+        ("/request/clause", Json::Null),
+        ("/request/program/source/file", json!("unlisted.native")),
+        (
+            "/request/clause/observations/current",
+            json!("unlisted.json"),
+        ),
+    ] {
+        let mut changed = clause.clone();
+        *changed.pointer_mut(member).unwrap() = value;
+        write("clause.json", &changed);
+        let report = run();
+        assert_eq!(report.not_selected, 3, "{report:?}");
+        assert_eq!(report.unbuildable.len(), 1, "{report:?}");
+        assert_eq!(report.unbuildable[0].id, "native-clause");
+    }
+    write("clause.json", &clause);
+    for changed in [
+        {
+            let mut request = function.clone();
+            request["request"]["models"] =
+                json!([{"format":"native-model-unit/1", "source":{"file":"unit.native"}}]);
+            request
+        },
+        {
+            let mut request = function.clone();
+            request["request"]["program"]["extraction"] = json!({});
+            request
+        },
+        {
+            let mut request = function.clone();
+            request["request"]["integer_division"] = json!("floor");
+            request
+        },
+        {
+            let mut request = function.clone();
+            request["request"]["libraries"] =
+                json!([{"identity":"lib", "source":{"file":"unlisted.native"}}]);
+            request
+        },
+        {
+            let mut request = function.clone();
+            request["request"]["extensions"] = json!([{"file":"unlisted.json"}]);
+            request
+        },
+        {
+            let mut request = function.clone();
+            request["request"]["call"]["arguments"][0]["value"] =
+                json!({"type":"rational", "numerator":"1", "denominator":"2"});
+            request
+        },
+    ] {
+        write("run.json", &changed);
+        let report = run();
+        assert_eq!(report.not_selected, 4, "{report:?}");
+        assert_eq!(report.unbuildable.len(), 1, "{report:?}");
+        assert_eq!(report.unbuildable[0].id, "rounding-run");
+    }
+    let written = serde_json::to_string(&function).unwrap();
+    let deep = format!("{}false{}", "[".repeat(4096), "]".repeat(4096));
+    let malformed = written.replace("\"value\":\"1\"", &format!("\"value\":{deep}"));
+    assert_ne!(malformed, written);
+    fs::write(corpus.path().join("run.json"), malformed).unwrap();
+    let report = run();
+    assert_eq!(
+        report.unbuildable[0].cause,
+        UnbuildableCause::UndecodableArgument(0)
+    );
+    #[cfg(unix)]
+    {
+        write("run.json", &function);
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(
+            outside.path().join("outside.native"),
+            fs::read(corpus.path().join("unit.native")).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(corpus.path().join("unit.native")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("outside.native"),
+            corpus.path().join("unit.native"),
+        )
+        .unwrap();
+        let report = run();
+        assert_eq!(report.unbuildable.len(), 2, "{report:?}");
+        assert!(
+            report
+                .unbuildable
+                .iter()
+                .all(|case| case.cause == UnbuildableCause::UnsafePath("unit.native".to_owned())),
+            "{report:?}"
+        );
+    }
+}

@@ -24,6 +24,7 @@ const REFINEMENTS: [i64; 7] = [1, 2, 4, 8, 16, 32, 64];
 
 /// What the search found.
 pub(super) enum Search {
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// A chain whose solved value crosses the threshold.
     Found(TimedChain),
     /// No refinement tried gave a crossing value, or the model is outside what
@@ -56,6 +57,7 @@ struct Grid {
 
 /// Why an exploration stopped before it completed.
 enum Stop {
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     Declined,
     Limit(ModelCheckLimit, u64),
     Cancelled(CancelCause),
@@ -218,7 +220,7 @@ impl Query<'_, '_, '_> {
     /// delay of the grid `1/refinement`, charging `work`.
     #[implements("FR-922-AC-6")]
     fn explore(&self, refinement: i64, work: &mut SearchWork<'_>) -> Result<Grid, Stop> {
-        let mut starts = self.timed.initial();
+        let mut starts = self.timed.initial().map_err(Stop::NativeConstruction)?;
         let (Some(start), None) = (starts.pop(), starts.pop()) else {
             return Err(Stop::Declined);
         };
@@ -634,6 +636,7 @@ fn value_of(
 /// The search's result for a stopped exploration or solve.
 fn stopped(stop: Stop) -> Search {
     match stop {
+        Stop::NativeConstruction(stop) => Search::NativeConstruction(stop),
         Stop::Declined => Search::NotFound,
         Stop::Limit(limit, value) => Search::Limit(limit, value),
         Stop::Cancelled(cause) => Search::Cancelled(cause),
@@ -722,6 +725,11 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
                 tamper(&mut chain);
             }
             chain
+        }
+        Search::NativeConstruction(stop) => {
+            return Some(EngineReport::Refused(
+                crate::analyze::items::native_construction(stop),
+            ))
         }
         Search::NotFound => return None,
         Search::Limit(limit, value) => {

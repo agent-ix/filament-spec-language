@@ -212,6 +212,17 @@ pub enum ObjectiveKind {
     General,
 }
 
+/// The result of evaluating a general objective on a completed plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ObjectiveEvaluation {
+    /// A comparable exact projection of the typed objective value.
+    Value(Rational),
+    /// The objective is undefined for this plan.
+    Undefined,
+    /// A floating-point NaN excludes this plan under FR-802.
+    NaN,
+}
+
 /// A policy monitor's verdict after reading one position.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MonitorStep {
@@ -477,6 +488,8 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuleStop {
+    /// The original native model constructor stopped before a state existed.
+    NativeConstruction(ExpansionStop),
     /// The evaluation meter denied a charge (`accounting.<counter>`).
     Accounting {
         /// The counter, e.g. `work_units`.
@@ -767,6 +780,19 @@ pub trait PlanRules {
     /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop>;
 
+    /// Evaluate a general objective while retaining the distinction between
+    /// undefined values and NaNs. Existing exact adapters keep their
+    /// `objective` implementation and use this default.
+    #[implements("FSpec-FR-802-AC-5")]
+    fn objective_evaluation(
+        &mut self,
+        plan: &PlanView<'_>,
+    ) -> Result<ObjectiveEvaluation, RuleStop> {
+        Ok(self
+            .objective(plan)?
+            .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value))
+    }
+
     /// Called before the native replay of a reported plan. The replay runs
     /// under its own allowance (FSpec FR-801, FR-650): an implementation
     /// whose evaluation meter or cancellation stopped the search restores a
@@ -848,6 +874,8 @@ pub enum PlanStatus {
 /// Why a search ended `incomplete` or `inconclusive` (FSpec FR-801, FR-650).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlanStopCause {
+    /// An original native failure prevented the next evaluation or model state.
+    NativeFailure(PlanSearchError),
     /// The requested policy set contains a policy with no admitted instance.
     Inconclusive(Box<fsl_replay::InconclusiveCause>),
     /// A planner limit or an evaluation-meter counter denied a charge.
@@ -1011,6 +1039,9 @@ pub struct PlanSearchRequest<'r> {
 /// A plan search that could not produce a result.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlanSearchError {
+    /// The original native clause failed, retaining its request and point.
+    #[error("native clause evaluation failed: {0:?}")]
+    NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
     /// The model has not exactly one initial state.
     #[error("a plan starts from exactly one bound initial state; the model has {0}")]
     InitialStates(usize),
@@ -1158,6 +1189,7 @@ pub(crate) fn admission(
                         evaluation
                     {
                         return Err(ExpansionStop {
+                            allocation_requested: None,
                             cause: filament_semantic_value::catalog::CatalogCode::new(
                                 "resource_exhausted",
                                 "insufficient-next-charge",
@@ -1197,8 +1229,12 @@ impl From<RuleStop> for Stop {
 }
 
 /// The `incomplete` cause of a stopped rule evaluation.
+#[implements("FR-262-AC-14")]
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::NativeConstruction(stop) => {
+            PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop))
+        }
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
             value,
@@ -1234,7 +1270,7 @@ pub fn search<R: PlanRules>(
     rules: &mut R,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult, PlanSearchError> {
-    let initial = system.initial();
+    let initial = system.try_initial().map_err(PlanSearchError::Expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
     }
@@ -1373,7 +1409,13 @@ impl<R: PlanRules> Search<'_, '_, R> {
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-10")]
     fn explore(&mut self) -> Result<(), Stop> {
-        let Some(start) = self.system.initial().into_iter().next() else {
+        let Some(start) = self
+            .system
+            .try_initial()
+            .map_err(|stop| Stop::Error(PlanSearchError::Expansion(stop)))?
+            .into_iter()
+            .next()
+        else {
             return Err(Stop::Error(PlanSearchError::InitialStates(0)));
         };
         // FSpec FR-801 "Charge order" step 4: the initial node's admission
@@ -1547,6 +1589,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-262-AC-14")]
     fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
         if self.rules.probabilistic() {
             return self.expand_probabilistic(parent, next);
@@ -1609,7 +1652,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match &outcome {
+                    } => match outcome {
                         fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(_) => {
                             // A contract with no value is no disabled
@@ -1634,6 +1677,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 "family-incomplete outcome maps to a semantic stop",
                             )))
                         }
+                        original @ fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                            ..
+                        } => Err(Stop::Error(PlanSearchError::NativeEvaluation(original))),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean
@@ -1769,6 +1815,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-262-AC-14")]
     fn actions_at(&mut self, state: &ModelSimState) -> Result<Option<Vec<Action>>, Stop> {
         use fsl_eval::simulation::model::{
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -1808,7 +1855,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match &outcome {
+                    } => match outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             if self.undefined.is_none() {
                                 self.state_key(state).map(|key| {
@@ -1829,6 +1876,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             family_incomplete_stop(&outcome)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
+                        original @ ClauseOutcome::Allocation { .. } => {
+                            Err(Stop::Error(PlanSearchError::NativeEvaluation(original)))
+                        }
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean
@@ -2193,20 +2243,22 @@ impl<R: PlanRules> Search<'_, '_, R> {
             ObjectiveKind::StepSum => {
                 let (states, steps) = self.prefix_of(index);
                 let scenarios = self.nodes[index].scenarios.clone();
-                self.rules.step_sum_objective(
-                    &PlanView {
-                        states: &states,
-                        steps: &steps,
-                        scenarios: &scenarios,
-                        probability: None,
-                    },
-                    &self.nodes[index].accumulated.value,
-                )?
+                self.rules
+                    .step_sum_objective(
+                        &PlanView {
+                            states: &states,
+                            steps: &steps,
+                            scenarios: &scenarios,
+                            probability: None,
+                        },
+                        &self.nodes[index].accumulated.value,
+                    )?
+                    .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value)
             }
             ObjectiveKind::General => {
                 let (states, steps) = self.prefix_of(index);
                 let scenarios = self.nodes[index].scenarios.clone();
-                self.rules.objective(&PlanView {
+                self.rules.objective_evaluation(&PlanView {
                     states: &states,
                     steps: &steps,
                     scenarios: &scenarios,
@@ -2215,8 +2267,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
             }
         };
         match value {
-            Some(value) => self.nodes[index].goal = Some(value),
-            None => self.explored.undefined_objectives += 1,
+            ObjectiveEvaluation::Value(value) => self.nodes[index].goal = Some(value),
+            ObjectiveEvaluation::Undefined => self.explored.undefined_objectives += 1,
+            ObjectiveEvaluation::NaN => self.explored.nan_objectives += 1,
         }
         Ok(())
     }

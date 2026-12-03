@@ -7,7 +7,7 @@
 
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
 use fsl_source::{
-    extract, extract_quire_fences, Cause, Limits, PreflightFailure, Selection, SemanticContext,
+    extract, extract_filament_fences, Cause, Limits, PreflightFailure, Selection, SemanticContext,
     CONTRACT_VERSION, MAX_LINES, MAX_SOURCE_BYTES,
 };
 use ix_trace_rs::trace;
@@ -30,9 +30,9 @@ fn source(text: &str) -> Source {
 
 #[test]
 #[trace("TC-901", "FR-355-AC-5")]
-fn non_quire_only_artifact_has_an_empty_quire_fence_list() {
+fn non_filament_only_artifact_has_an_empty_filament_fence_list() {
     let original = source("# Spec\n\n## Notes\n\n```text\nplain text\n```\n");
-    let fences = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+    let fences = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
         .expect("a text-only fence is a valid empty Quire extraction");
     assert!(fences.is_empty());
 }
@@ -41,12 +41,99 @@ fn non_quire_only_artifact_has_an_empty_quire_fence_list() {
 #[trace("TC-901", "FR-355-AC-7")]
 fn unavailable_quire_extraction_is_not_a_successful_empty_list() {
     let original = source(
-        "# Spec\n\n## Invariants\n\n### duplicate\n\n```quire\nx\n```\n\n### duplicate\n\n```quire\ny\n```\n",
+        "# Spec\n\n## Invariants\n\n### duplicate\n\n```filament\nx\n```\n\n### duplicate\n\n```filament\ny\n```\n",
     );
-    let error = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
+    let error = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
         .expect_err("an unavailable Quire extraction must fail as whole-input intake");
     assert_eq!(error.code(), Code::InvalidModelBinding);
     assert!(error.extraction().is_some());
+}
+
+#[test]
+#[trace("FR-030-AC-6", "FR-355-AC-10")]
+#[trace("FSpec-FR-154-AC-55")]
+fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
+    let prefix = "# Ω original\n\n## Invariants\n\n";
+    let valid = "### authored\n\n```filament\n  true\n```\n";
+    let original = source(&format!("{prefix}{valid}"));
+    let fences = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
+        .expect("exact Filament clause selected");
+    assert_eq!(fences.len(), 1);
+    let fence = &fences[0];
+    assert_eq!(fence.clause, "authored");
+    assert_eq!(fence.map.body().text(), "  true");
+    assert_eq!(
+        fence.map.body().identity().identity,
+        "ix://example/runtime-rules/spec#authored"
+    );
+    assert_eq!(fence.first_line, 8);
+    for language in [
+        "quire",
+        "fsl",
+        "Filament",
+        "QUIRE",
+        "",
+        "unknown",
+        "acme:",
+        ":tla",
+        "acme:tla:extra",
+    ] {
+        let obsolete = format!("### obsolete\n\n```{language}\nfalse\n```\n");
+        for text in [
+            format!("{prefix}{obsolete}"),
+            format!("{prefix}{valid}\n{obsolete}"),
+        ] {
+            let original = source(&text);
+            let error = extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
+                .expect_err(
+                    "invalid-only and mixed tags must not produce an empty/partial success",
+                );
+            assert_eq!(error.code(), Code::InvalidModelBinding, "{language:?}");
+            let extraction = error.extraction().expect("real Quire refusal retained");
+            if language == "quire" {
+                assert!(extraction
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code == "semantic.clause-language-invalid"));
+            }
+            assert!(matches!(
+                extraction.availability.state,
+                fsl_source::AvailabilityState::Unavailable
+            ));
+            assert!(
+                extraction
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.code.starts_with("semantic.clause-language-")),
+                "{language:?}: {:?}",
+                extraction.diagnostics
+            );
+            assert_eq!(
+                error.selection().body.identity,
+                "ix://example/runtime-rules/spec#filament"
+            );
+        }
+    }
+    for language in ["ocl", "sysml", "fretish", "acme:tla", "ix:native"] {
+        let original = source(&format!(
+            "{prefix}### carried\n\n```{language}\nnot an expression (((\n```\n"
+        ));
+        assert!(
+            extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
+                .expect("admitted foreign clauses remain opaque")
+                .is_empty()
+        );
+    }
+    for language in ["text", "quire", "fsl", "Filament", "QUIRE", "", "unknown"] {
+        let original = source(&format!(
+            "# Original\n\n## Notes\n\n```{language}\nnonsemantic bytes\n```\n"
+        ));
+        assert!(
+            extract_filament_fences(&original, &context(), PACKAGE, Limits::default())
+                .expect("Notes is outside semantic clause scope")
+                .is_empty()
+        );
+    }
 }
 
 fn context() -> SemanticContext {
@@ -83,14 +170,8 @@ fn document(expression: &str, crlf: bool) -> Source {
 }
 
 #[test]
-#[trace(
-    "TC-108",
-    "FR-030-AC-3",
-    "FR-030-AC-4",
-    "FR-030-AC-2",
-    "FR-031-AC-2",
-    "FR-011-AC-3"
-)]
+#[trace("TC-108", "FR-030-AC-3", "FR-030-AC-4", "FR-030-AC-2", "FR-031-AC-2")]
+
 fn stale_foreign_unavailable_and_inconsistent_source_selections_refuse() {
     let original = document("true", false);
     let ctx = context();
@@ -258,7 +339,7 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
 }
 
 #[test]
-#[trace("TC-108", "FR-030-AC-3", "FR-011-AC-3")]
+#[trace("TC-108", "FR-030-AC-3")]
 fn each_foreign_context_refuses_with_its_own_typed_preflight_cause() {
     #[derive(Debug)]
     enum Foreign {

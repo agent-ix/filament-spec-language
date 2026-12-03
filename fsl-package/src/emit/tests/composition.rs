@@ -1407,6 +1407,52 @@ fn dependency_wire_graph_cache_respects_aggregate_source_byte_budget() {
     assert!(foreign.graphs.contains_key(&first));
 }
 
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[test]
+fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling() {
+    let world = World::new();
+    let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
+    let identity = &world.producer.identity;
+    let linked = package.dependency_emission(identity).expect("linked bytes");
+    let key = world
+        .producer
+        .package
+        .graph()
+        .semantic_graph()
+        .nodes()
+        .next()
+        .expect("a real dependency node")
+        .key();
+    let expected = WireGraph::of_package_bytes(linked.package().bytes())
+        .expect("the linked graph")
+        .wire_id(&key)
+        .expect("the node belongs to the dependency");
+    assert!(ForeignNodes::of(&package, crate::EmitLimits::fixture())
+        .expect("the composition's dependency positions")
+        .holds(&key));
+    assert!(matches!(
+        ForeignNodes::of(&package, crate::EmitLimits::new(0)),
+        Err(EmitRefusal::OutputLimit(_))
+    ));
+
+    // Declining parsed-graph retention must still reuse the link snapshot
+    // on every lookup, and must check each call's independent byte ceiling.
+    let mut foreign = ForeignNodes::default();
+    for _ in 0..2 {
+        assert_eq!(
+            foreign
+                .wire_id(&package, identity, crate::EmitLimits::fixture(), &key)
+                .expect("the linked node id"),
+            expected
+        );
+        assert!(foreign.graphs.is_empty());
+        assert!(matches!(
+            foreign.wire_id(&package, identity, crate::EmitLimits::new(0), &key),
+            Err(EmitRefusal::OutputLimit(_))
+        ));
+    }
+}
+
 /// A component clause's structural key can contain a type operand reached
 /// through its owner's transitive dependency closure. The composing graph
 /// interns that operand locally while leaving the imported call dependency-

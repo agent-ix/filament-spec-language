@@ -110,7 +110,12 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "BFp").expect("checked task product");
-    let mut state = product.initial().into_iter().next().expect("initial state");
+    let mut state = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
 
     for task in ["t1", "t2", "t3"] {
         state = product
@@ -885,7 +890,7 @@ fn a_release_does_not_make_a_response_claim_release_backed() {
 
 /// A caller registering only EN-6 still resolves an unnamed release-backed
 /// claim in that provider's bounded mode, including default request items.
-#[trace("TC-3009", "FR-246-AC-5", "FR-075-AC-23", "FR-633")]
+#[trace("TC-3009", "FR-246-AC-5", "FR-075-AC-23")]
 #[test]
 fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     use fsl_analyze::analyze::document::{
@@ -1210,7 +1215,7 @@ fn a_closed_search_without_a_certificate_settles_certificate_unchecked() {
 /// product closes) has no certificate the checker can check: it settles
 /// `incomplete` / `certificate-unchecked`, never `proved`, with no
 /// certificate member.
-#[trace("TC-371", "FR-418-AC-21")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-21")]
 #[test]
 fn a_dual_wcet_mode_switch_set_settles_certificate_unchecked() {
     let declarations = format!(
@@ -1238,7 +1243,7 @@ fn a_dual_wcet_mode_switch_set_settles_certificate_unchecked() {
 /// FR-418: the fixed-work single task that the dual-WCET set above shares its
 /// shape with proves through an accepted certificate, and the item carries
 /// FR-621's `certificate` members with the `task_product` part beside them.
-#[trace("TC-371", "FR-418-AC-20")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
 #[test]
 fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
     let declarations = format!(
@@ -1268,7 +1273,7 @@ fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
 /// FR-418-AC-20: with `zone_check.max_check_work` below the work the check
 /// needs the item settles `incomplete` / `limit-reached` naming `max_check_work`
 /// and its setting, never `proved`.
-#[trace("TC-371", "FR-418-AC-20")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
 #[test]
 fn a_small_max_check_work_settles_limit_reached() {
     let declarations = format!(
@@ -1297,7 +1302,7 @@ fn a_small_max_check_work_settles_limit_reached() {
 
 /// FR-418: a concrete refutation bypasses the symbolic pass and carries its
 /// replayed counterexample.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_refutable_set_refutes_before_the_symbolic_pass() {
     let run = run(

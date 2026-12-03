@@ -8,6 +8,7 @@
 //! `finish` node's own name.
 
 use filament_exact::ObjectReference;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
@@ -858,6 +859,17 @@ impl CarriedComponent {
         String::from_utf8(super::steps::jcs(component)?)
             .map(Self)
             .map_err(|_| super::ProtocolRefusal::fault("jcs-is-utf-8"))
+    }
+
+    /// The canonical memory component under the operation's identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(crate) fn of_with_identity(
+        component: &impl Encode,
+        identity: IdentityLimits,
+    ) -> Result<Self, crate::simulation::EncodingRefusal> {
+        String::from_utf8(super::steps::jcs_with_identity(component, identity)?)
+            .map(Self)
+            .map_err(|_| crate::simulation::EncodingRefusal::NoEncoding("jcs-is-utf-8".to_owned()))
     }
 
     /// A component given as its canonical text, as a counterexample from
@@ -2156,8 +2168,42 @@ pub struct BlockedThread {
 
 #[cfg(test)]
 mod occurrence_identity_tests {
-    use super::{BusinessEffectOccurrence, MessageOccurrence, ThreadPath};
+    use super::{BusinessEffectOccurrence, CarriedComponent, MessageOccurrence, ThreadPath};
+    use crate::simulation::model::encode::Enc;
+    use crate::simulation::EncodingRefusal;
+    use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    fn carried_memory_component_uses_the_exact_identity_allowance() {
+        let component = Enc::text("payload");
+        let expected = "\"payload\"";
+        let size = u64::try_from(expected.len()).expect("small literal size");
+        for bound in [size, u64::MAX, IdentityLimits::default().input_bytes] {
+            let written = CarriedComponent::of_with_identity(
+                &component,
+                IdentityLimits::default().with_input_bytes(bound),
+            )
+            .expect("the complete component fits");
+            assert_eq!(written.as_str(), expected);
+        }
+        for bound in [0, size - 1] {
+            let result = CarriedComponent::of_with_identity(
+                &component,
+                IdentityLimits::default().with_input_bytes(bound),
+            );
+            let Err(EncodingRefusal::Limit(limit)) = result else {
+                panic!("a component byte denial retains its typed limit");
+            };
+            assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
+            if bound == size - 1 {
+                assert_eq!(limit.actual(), u128::from(size));
+            }
+        }
+    }
 
     #[test]
     #[trace("FR-1048-AC-2", "FR-894-AC-1")]

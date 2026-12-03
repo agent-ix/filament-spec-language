@@ -140,6 +140,7 @@ fn settle(subject: &Subject<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
         &Cancel::new(),
         |payload| replay(subject, payload),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 fn certified<'w>(subject: &Subject<'w>) -> SimulationCertificateRequest<'w> {
@@ -476,6 +477,7 @@ fn settle_item(subject: &Subject<'_>, outcome: &RefinementOutcome) -> Refinement
         &Cancel::new(),
         |payload| replay(subject, payload),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// The lasso the liveness half of `outcome` refutes with.
@@ -611,7 +613,10 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample {
         .state_key_of(&world.concrete_state(&[("value", int(1))]))
         .expect("a key")
         .0;
-    let mut state = system.initial_states()[0].clone();
+    let mut state = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut prefix = Vec::new();
     for _ in 0..2 {
         let expansion = system.successors(&state).expect("the state expands");
@@ -867,7 +872,10 @@ fn tuple_reference_refinement_settles_with_its_mapped_components() {
                 (concrete, RING, "rings", "Ring/pair", concrete_pair),
                 (abstract_, RING_QUEUE, "queues", "Queue/pair", abstract_pair),
             ] {
-                let state = system.initial_states()[0].state();
+                let state = system
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+                    .state();
                 assert!(matches!(
                     filament_exact::planned_equality(
                         &state.populations[&ring_key(package, population)]["a"].fields
@@ -929,7 +937,10 @@ fn payload_union_refinement_settles_with_its_mapped_member() {
                     abstract_holder,
                 ),
             ] {
-                let state = system.initial_states()[0].state();
+                let state = system
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+                    .state();
                 assert!(matches!(
                     filament_exact::planned_equality(
                         &state.populations[&ring_key(package, population)]["a"].fields
@@ -1065,7 +1076,10 @@ fn a_single_initial_valuation_names_fire2_as_the_first_violated_constraint() {
 /// The steps of `operations`, each the first successor of the state before
 /// it whose transition is of that operation's text.
 fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep> {
-    let mut state = system.initial_states()[0].clone();
+    let mut state = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut steps = Vec::new();
     for operation in operations {
         let (transition, next) = system

@@ -14,12 +14,12 @@ use fsl_foundation::source::Source;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace, run_package_temporal,
+    authenticate_emission, authenticate_package_trace, run_package_temporal_bounded,
     run_package_trace_subject, AuthenticationFailure, ClauseDisposition, ClauseRunReport,
     ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
     TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
-    TraceInput,
+    TraceInput, TraceRefusal,
 };
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
@@ -31,6 +31,7 @@ use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, AdmissionRecord, DocumentProvision, DocumentRef,
     ObservationLimits,
 };
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 
 /// The format member of a trace document.
@@ -80,8 +81,8 @@ pub struct MonitorRequest<'a> {
     /// a refused condition's locus and a named atom are rendered from them.
     pub sources: &'a [Source],
     /// The FR-050 clock configurations the package is emitted with to
-    /// authenticate a `Progressed` or `Timestamped` trace's binding; empty
-    /// for a request with no such trace.
+    /// authenticate a clock-bearing trace's binding; empty for a request
+    /// with no such trace.
     pub temporal_selections: &'a [TemporalClockSelection],
 }
 
@@ -96,7 +97,7 @@ pub struct MonitorLimits {
     /// The evaluator's accounting limits.
     pub accounting: ScalarLimits,
     /// FR-194's window limit, `monitor.max_window_values`, of every window
-    /// aggregate a `Samples` run reads.
+    /// aggregate the run reads.
     pub max_window_values: u64,
     /// FR-643's `monitor.retained_positions`: the most positions a stepping
     /// session keeps at once for one clause.
@@ -310,9 +311,11 @@ pub struct DecidingReading {
     /// The FSpec FR-243 basis of the deciding reading.
     pub basis: fsl_replay::SettlementBasis,
     /// The seen horizon of the deciding reading.
-    pub horizon: u64,
+    pub horizon: crate::monitor_session::MonitorStamp,
     /// The position at which the reading reports its verdict, if it names one.
     pub position: Option<u64>,
+    /// The timed completeness boundary that decided this reading, if any.
+    pub through: Option<fsl_package::number::ExactRational>,
 }
 
 /// How a settled clause settled (FR-643 "Settlement"): the report stays
@@ -359,6 +362,8 @@ impl MonitorOutcome {
 /// Why a whole `monitor` request was refused; it holds no clause record.
 #[derive(Debug)]
 pub enum MonitorRefusal {
+    /// Original native failure data, including any checked expression point.
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The trace document is defective.
     TraceDocument {
         /// The catalog record of the first defect.
@@ -412,6 +417,8 @@ pub enum MonitorRefusal {
     /// FR-643 "Order": an observation or progress assertion that contradicts
     /// the progress ledger (FR-502).
     Contradiction(Box<ProgressRefusal>),
+    /// A malformed timed trace, with its typed reason and original clause locus.
+    Trace(Box<TraceRefusal>),
     /// FR-643 "Checkpoint": a state that does not fit its package and request,
     /// at stage `admit`.
     State {
@@ -434,6 +441,7 @@ impl MonitorRefusal {
         self.unstaged_document().with_last_stage(stage)
     }
 
+    #[implements("FR-643-AC-10")]
     fn unstaged_document(&self) -> OutcomeDocument {
         let refused = |catalog: CatalogCode, message: String| {
             let category =
@@ -443,6 +451,40 @@ impl MonitorRefusal {
             ])
         };
         match self {
+            Self::NativeConstruction(fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            }) => OutcomeDocument::native_allocation(
+                Operation::Monitor,
+                *requested,
+                location.as_ref(),
+            ),
+            Self::NativeConstruction(_) => {
+                OutcomeDocument::new(Operation::Monitor, None, Category::InternalFailure)
+            }
+            Self::Trace(refusal) => {
+                let locus = refusal.locus.as_ref().map(|region| {
+                    fsl_replay::outcome::OutcomeLocus::Region {
+                        source: region.source().clone(),
+                        start: region.start(),
+                        end: region.end(),
+                    }
+                });
+                let details = refusal
+                    .record_fields()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                    .collect();
+                OutcomeDocument::new(Operation::Monitor, None, Category::Refusal).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some("invalid-value"),
+                        Code::InvalidRuntimeInput.as_str(),
+                        locus,
+                        refusal.message.clone(),
+                    )
+                    .with_details(Some(details))],
+                )
+            }
             Self::TraceDocument { record, pointer } => refused(
                 record.catalog,
                 format!("trace document defect at `{pointer}`"),
@@ -500,21 +542,29 @@ pub(crate) type Failure = StageFailure<MonitorRefusal>;
 /// a source the request does not supply; [`StageFailure::Cancelled`] when
 /// `cancel` is cancelled; [`StageFailure::Fault`] when admission or the
 /// evaluator faults.
+#[implements("FR-194-AC-3")]
 pub fn monitor(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
     limits: &MonitorLimits,
     cancel: &Cancel,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
+    monitor_with_evaluator(
+        run_package_temporal_bounded,
+        package,
+        request,
+        limits,
+        cancel,
+    )
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
-/// `Document` or `Typed` trace.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
+/// `Document` or `Typed` trace, with the covered-position capacity and the
+/// maximum values per aggregate window, in that order.
+pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>, u64, u64) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
-/// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
+/// routes supplied by the caller; [`monitor`] passes `run_package_temporal_bounded`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
 pub fn monitor_with_evaluator(
@@ -701,6 +751,7 @@ impl Runs<'_> {
     /// FR-283 Behavior: every position of a `Document` or `Typed` trace is
     /// admitted, in position order, before any clause is evaluated, so an
     /// earlier clause's verdict never hides an admission failure.
+    #[implements("FR-641-AC-9")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
         let graph = self.package.graph();
         for clause in &self.request.clauses {
@@ -712,7 +763,7 @@ impl Runs<'_> {
             let named = node.named_populations();
             for (position, document) in input.documents().enumerate() {
                 self.cancelled()?;
-                if matches!(input, TraceInput::Timed { .. })
+                if matches!(&node.clause().over().1, ValueType::Composite(_))
                     && document.authority == fsl_replay::spine::SAMPLE_AUTHORITY
                 {
                     continue;
@@ -771,6 +822,7 @@ impl Runs<'_> {
     }
 
     /// One clause over a `Document` or `Typed` trace.
+    #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
     fn trace_run(
         &self,
         clause: &MonitorClause,
@@ -778,12 +830,14 @@ impl Runs<'_> {
         authentication: Option<&PackageAuthentication>,
     ) -> Result<ClauseRunReport, Failure> {
         self.cancelled()?;
-        let timed_samples = matches!(input, TraceInput::Timed { .. })
+        let sampled = self
+            .node(&clause.name)
+            .is_some_and(|node| matches!(&node.clause().over().1, ValueType::Composite(_)))
             && input
                 .documents()
                 .all(|document| document.authority == fsl_replay::spine::SAMPLE_AUTHORITY);
-        self.subject_check(clause, timed_samples)?;
-        let over = if timed_samples {
+        self.subject_check(clause, sampled)?;
+        let over = if sampled {
             None
         } else {
             Some(clause.over.as_ref().ok_or_else(|| {
@@ -793,21 +847,25 @@ impl Runs<'_> {
                 ))
             })?)
         };
-        let report = (self.evaluator)(&PackageTemporalRequest {
-            package: self.package,
-            packages: self.request.packages,
-            model_limits: self.limits.normalization,
-            snapshots: self.request.snapshots,
-            observation_limits: self.limits.observation,
-            accounting: self.limits.accounting,
-            name: &clause.name,
-            trace: input,
-            over,
-            ledger: None,
-            sources: self.request.sources,
-            authentication: authentication.map(PackageAuthentication::temporal),
-            cancel: self.cancel,
-        });
+        let report = (self.evaluator)(
+            &PackageTemporalRequest {
+                package: self.package,
+                packages: self.request.packages,
+                model_limits: self.limits.normalization,
+                snapshots: self.request.snapshots,
+                observation_limits: self.limits.observation,
+                accounting: self.limits.accounting,
+                name: &clause.name,
+                trace: input,
+                over,
+                ledger: None,
+                sources: self.request.sources,
+                authentication: authentication.map(PackageAuthentication::temporal),
+                cancel: self.cancel,
+            },
+            fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            self.limits.max_window_values,
+        );
         self.cancelled()?;
         Ok(report)
     }
@@ -947,6 +1005,9 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             }
             _ => return None,
         },
+        D::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
+            StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome.clone()))
+        }
         D::TemporalRefusal(TemporalTraceRefusal::Fault(fault)) => {
             StageFailure::Fault(fault.clone())
         }

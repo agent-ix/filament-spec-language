@@ -358,7 +358,10 @@ fn decided(world: &World, claim: &CheckedProbabilisticClaim) -> (Option<Rational
 pub(super) fn after_go(world: &World) -> StateKey {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let delayed = timed
         .delay(&initial, &ms(1))
         .expect("the delay reads")

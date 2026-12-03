@@ -18,8 +18,9 @@ pub struct NativeResult(Value);
 
 impl NativeResult {
     /// The native result document's canonical RFC 8785 bytes.
+    #[implements("FR-286-AC-26", "FR-286-AC-32")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-        fsl_foundation::canonical_json::encode(&self.0)
+        fsl_foundation::canonical_json::encode_value(&self.0)
     }
 
     /// The FR-661 build inventory emitted by `version`.
@@ -37,15 +38,15 @@ impl NativeResult {
         Self(document)
     }
 
-    /// A lifecycle capability refusal with no semantic result or export package.
-    pub(super) fn capability_document(document: Value) -> Self {
-        Self(document)
-    }
-
     /// The FR-1038 plan run result: FSpec FR-824's outcome as the
     /// `verification_plan` member.
+    #[implements("FR-1038-AC-1")]
     pub(super) fn plan_document(document: Value) -> Self {
-        Self(serde_json::json!({"verification_plan": document}))
+        Self(Value::Object(
+            [("verification_plan".to_owned(), document)]
+                .into_iter()
+                .collect(),
+        ))
     }
 
     /// The FR-621 `analyze` document, written by `fsl-analyze`.
@@ -162,6 +163,19 @@ impl NativeResult {
     pub fn as_value(&self) -> &Value {
         &self.0
     }
+
+    /// Mutable access for a sibling outcome adapter that adds typed fields
+    /// after the shared result document has been constructed.
+    pub(super) fn as_value_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
+}
+
+impl Drop for NativeResult {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+    }
 }
 
 impl std::fmt::Display for NativeResult {
@@ -179,6 +193,9 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
         path: &value.path,
         span: value.span,
         upstream: None,
+        feature: None,
+        declaration: None,
+        profile: None,
         identity: value
             .identity_cause()
             .and_then(SourceReadCause::identity_fields),
@@ -190,6 +207,8 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-267-AC-35")]
 #[implements("FR-267-AC-36")]
 #[implements("FR-267-AC-37")]
+#[implements("FSpec-FR-806-AC-9")]
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     let (stage, details) = match &error.cause {
@@ -199,6 +218,16 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 path: path.to_string_lossy(),
                 os_code: error.raw_os_error(),
             },
+        ),
+        RunCause::NativeConstruction {
+            requested,
+            location,
+        } => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            types::Details::Object(fsl_replay::outcome::native_allocation_details(
+                *requested,
+                location.as_ref(),
+            )),
         ),
         RunCause::Json(error) => (
             types::Stage::Request,
@@ -349,7 +378,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 serde_json::json!(actual),
             )])),
         ),
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         RunCause::InvalidQuireContext { diagnostics } => (
             types::Stage::QuireContext,
             types::Details::Object(serde_json::Map::from_iter([(
@@ -357,7 +386,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 serde_json::json!(diagnostics),
             )])),
         ),
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         RunCause::ExtractionFailure { stage, details, .. } => (
             match stage {
                 super::ExtractionFailureStage::Quire => types::Stage::Quire,
@@ -418,11 +447,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             )
         }
         RunCause::SynthesisUnsupported {
-            diagnostic: native, ..
-        } => (
-            types::Stage::Native(native.phase),
-            types::Details::Native(diagnostic(native)),
-        ),
+            diagnostic: native,
+            feature,
+            declaration,
+            profile,
+        } => {
+            let mut projected = diagnostic(native);
+            projected.feature = feature.as_deref();
+            projected.declaration = declaration.as_deref();
+            projected.profile = profile.as_deref();
+            (
+                types::Stage::Native(native.phase),
+                types::Details::Native(projected),
+            )
+        }
         RunCause::Native(error) => (
             types::Stage::Native(error.phase),
             types::Details::Native(diagnostic(error)),
@@ -540,11 +578,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     path: &failure.path,
                     span: failure.span,
                 },
-                None => match failure.refusal.unbounded_parameter_origin() {
-                    Some(Some(origin)) => types::Details::ImportedSpine {
-                        path: &origin.path,
-                        span: origin.span,
-                        source_identity: &origin.artifact,
+                None => match failure.refusal.imported_check_origin() {
+                    Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
+                        path,
+                        span,
+                        source_identity,
                     },
                     Some(None) => types::Details::Empty {},
                     None => types::Details::Spine {
@@ -585,6 +623,19 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             match refusal.as_ref() {
                 // FR-049-AC-2: the object and the attribute the call's entry
                 // refused; no member of FR-286's closed `details` vocabulary.
+                fsl_replay::spine::RunRefusal::ObjectEnvironment(record)
+                    if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
+                {
+                    types::Details::Object(
+                        record
+                            .fields
+                            .iter()
+                            .map(|(name, value)| {
+                                ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                            })
+                            .collect(),
+                    )
+                }
                 fsl_replay::spine::RunRefusal::ObjectEnvironment(record) => {
                     types::Details::ObjectEnvironment {
                         object: record.fields.get("object").map(String::as_str),
@@ -659,6 +710,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             | RunCause::PlanRequest { cause, .. }
             | RunCause::SynthesisRequest { cause, .. }
             | RunCause::ModelBasedTestRequest { cause, .. } => Some(*cause),
+            RunCause::NativeConstruction { .. } => Some("allocation-failed"),
             RunCause::SynthesisUnsupported { .. } => Some("not-yet-implemented"),
             RunCause::ExportOutput { .. } => Some("output-failure"),
             RunCause::TransferSelection { cause, .. } => Some(cause),
@@ -734,7 +786,7 @@ pub(super) fn clause_report(
     clause_result(&report, selection, &bytes)
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 pub(super) fn clause_report_with_extraction(
     mut report: fsl_replay::spine::ClauseRunReport,
@@ -784,7 +836,7 @@ fn clause_result(
     })
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn extraction_original_regions(
     report: &fsl_replay::spine::ClauseRunReport,
     selection: &fsl_replay::spine::ClauseRunSelection,
@@ -800,7 +852,7 @@ fn extraction_original_regions(
     extraction_regions_for_locus(locus, record, map)
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 fn extraction_regions_for_locus(
     locus: Value,
@@ -861,7 +913,7 @@ fn extraction_regions_for_locus(
     }
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 fn invalid_extraction_source_map(
     record: &fsl_replay::spine::ExtractionRecord,
@@ -961,7 +1013,7 @@ fn spine_origin(origin: &filament_semantic_value::location::ExpressionOwner) -> 
     }
 }
 
-#[cfg(all(test, feature = "quire-extraction"))]
+#[cfg(all(test, feature = "filament-extraction"))]
 mod extraction_tests {
     use super::{extraction_regions_for_locus, RunCause};
     use crate::command::ExtractionFailureStage;
@@ -1323,6 +1375,29 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::CallOutcome;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1038-AC-1", "FR-286-AC-26", "FR-356-AC-14")]
+    fn plan_output_wraps_encodes_and_releases_deep_owned_json() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut document = Value::Null;
+                for _ in 0..100_000 {
+                    document = Value::Array(vec![document]);
+                }
+                let result = NativeResult::plan_document(document);
+                let bytes = result
+                    .to_bytes()
+                    .expect("native output encodes its borrowed JSON");
+                assert!(bytes.starts_with(b"{\"verification_plan\":[[["));
+                assert_eq!(bytes.len(), 200_026);
+                assert!(result.as_value().get("verification_plan").is_some());
+            })
+            .expect("small-stack worker starts")
+            .join()
+            .expect("wrapping, native encoding and normal cleanup complete");
+    }
 
     fn formal_source() -> FormalSource {
         let source = fsl_foundation::Source::read(

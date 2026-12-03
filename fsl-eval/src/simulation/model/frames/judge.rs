@@ -184,7 +184,7 @@ impl ModelSystem<'_> {
             let domains = parameters
                 .iter()
                 .map(|(_, value_type)| self.value_domain(value_type, &references))
-                .collect::<Option<Vec<_>>>()
+                .collect::<Result<Option<Vec<_>>, _>>()?
                 .ok_or_else(|| stop(BROKEN))?;
             let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
             while let Some(digits) = arguments.next_digits() {
@@ -231,7 +231,7 @@ impl ModelSystem<'_> {
             .map(|row| row.reference)
             .collect();
         let domain = self
-            .value_domain(result_type, &references)
+            .value_domain(result_type, &references)?
             .ok_or_else(|| stop(BROKEN))?;
         if domain.len() > super::RESULT_ORDER_LIMIT {
             return Err(stop(crate::simulation::model::EXHAUSTED));
@@ -328,7 +328,7 @@ impl ModelSystem<'_> {
             .map(|((_, value_type), supplied)| match supplied {
                 Some(_) => Ok(None),
                 None => self
-                    .value_domain(value_type, &references)
+                    .value_domain(value_type, &references)?
                     .map(Some)
                     .ok_or_else(|| stop(BROKEN)),
             })
@@ -422,10 +422,7 @@ impl Run<'_, '_, '_> {
             Some(bound) => vec![Some(bound.clone())],
             None => match self.result_order(&post_references)? {
                 None => vec![None],
-                Some((domain, order)) => order
-                    .into_iter()
-                    .map(|index| domain.nth(index).map(Some).ok_or_else(|| stop(BROKEN)))
-                    .collect::<Result<_, _>>()?,
+                Some(values) => values.into_iter().map(Some).collect(),
             },
         };
         let mut evidence = None;

@@ -9,6 +9,97 @@ fn lifecycle_state(owner: &str, name: &str) -> Value {
     json!({"identity": id(&node), "name": name, "origin": origin(&node)})
 }
 
+#[trace("FSpec-FR-154-AC-54")]
+#[test]
+fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreign_guards() {
+    use fsl_semantics::model::normalize::normalize;
+    let original = json!({"source": {
+        "sourceIdentity": "ix://test/orders/language-source", "path": "orders.md",
+        "startLine": 7, "startColumn": 3,
+    }});
+    let valid = mutate_k2(|document| {
+        type_named_mut(document, "OrderLifecycle")["clauses"][0]["origin"] = original.clone();
+        type_named_mut(document, "OrderLifecycle")["clauses"][0]["sourceSpan"] = json!({
+            "sourceIdentity": "ix://test/orders/language-source", "path": "orders.md",
+            "startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 20,
+        });
+    });
+    let package = read_k2(&valid).expect("filament guard is admitted");
+    let NormalizeOutcome::Completed(view) =
+        normalize(&package, ModelNormalizationLimits::default())
+    else {
+        panic!("filament guard normalizes");
+    };
+    assert_eq!(
+        view.type_clause_roles()
+            .role(&package_key("OrderLifecycle/NotYetPlaced")),
+        Some(fsl_semantics::model::type_invariant::ClauseRole::Guard)
+    );
+    assert_eq!(
+        package
+            .original(&package_key("OrderLifecycle/NotYetPlaced"))
+            .unwrap()
+            .origin,
+        original
+    );
+    for language in ["quire", "fsl", "Filament", "QUIRE", "", "unknown"] {
+        let mut invalid = valid.clone();
+        type_named_mut(&mut invalid, "OrderLifecycle")["clauses"][0]["language"] = json!(language);
+        let errors = read_k2(&invalid)
+            .expect_err("strict language admission must refuse before normalization");
+        let refusal = errors.iter().find(|error| matches!(&error.cause, ModelRefusalCause::IntakeMalformedDeclaration { member, .. } if member.to_string().ends_with(".language"))).expect("typed refusal at the language member");
+        assert_eq!(refusal.code, Code::InvalidModelBinding);
+        let ModelRefusalCause::IntakeMalformedDeclaration {
+            node,
+            artifact,
+            span,
+            member,
+        } = &refusal.cause
+        else {
+            unreachable!()
+        };
+        assert_eq!(node, &id("OrderLifecycle/NotYetPlaced"));
+        assert_eq!(
+            artifact.as_deref(),
+            Some("ix://test/orders/language-source")
+        );
+        assert_eq!(span.unwrap().start.line, 7);
+        assert_eq!(span.unwrap().start.column, 3);
+        assert_eq!(member.to_string(), "TypeDefinition.clauses[0].language");
+    }
+    for language in ["ocl", "sysml", "fretish", "acme:tla"] {
+        let mut foreign = valid.clone();
+        let machine = type_named_mut(&mut foreign, "OrderLifecycle");
+        machine["clauses"][0]["language"] = json!(language);
+        let package = read_k2(&foreign).expect("foreign language passes schema admission");
+        let NormalizeOutcome::Refused(errors) =
+            normalize(&package, ModelNormalizationLimits::default())
+        else {
+            panic!("foreign transition guard must refuse");
+        };
+        assert!(errors.iter().any(|error| error.code == Code::InvalidModelBinding && matches!(&error.cause, ModelRefusalCause::IntakeMalformedDeclaration { member, .. } if member.to_string() == "TypeDefinition.transitions[0].guard")));
+        type_named_mut(&mut foreign, "OrderLifecycle")["transitions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("guard");
+        let package = read_k2(&foreign).expect("non-guard foreign clause is retained");
+        let NormalizeOutcome::Completed(view) =
+            normalize(&package, ModelNormalizationLimits::default())
+        else {
+            panic!("non-guard foreign clause must normalize");
+        };
+        let key = package_key("OrderLifecycle/NotYetPlaced");
+        assert_eq!(
+            view.type_clause_roles().role(&key),
+            Some(fsl_semantics::model::type_invariant::ClauseRole::Unevaluated)
+        );
+        assert_eq!(
+            view.domain_package().original(&key).unwrap().origin,
+            original
+        );
+    }
+}
+
 fn lifecycle_transition(
     owner: &str,
     name: &str,
@@ -291,7 +382,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
         .filter_map(|record| match record {
             DomainPackageRecord::Clause(clause)
                 if clause.owner == machine.key
-                    && clause.language == "quire"
+                    && clause.language == "filament"
                     && !guards.contains(&clause.key.node) =>
             {
                 Some(clause.key.node.clone())
@@ -347,7 +438,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
 
 /// M06 run 7 (FR-103-AC-7): `self.placed` is kept and bound as the
 /// postcondition of `place`, with its source identity.
-#[trace("FR-103-AC-7", "FR-103-AC-13", "TC-993")]
+#[trace("FR-103-AC-7", "FR-103-AC-13", "TC-993", "FSpec-FR-154-AC-54")]
 #[test]
 fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let document = mutate_k2(|document| {
@@ -355,7 +446,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
             clause("OrderLifecycle", "NotYetPlaced", "not self.placed"),
             {
             "identity": id("OrderLifecycle/PlacedPostcondition"),
-            "language": "quire",
+            "language": "filament",
             "clauseId": "PlacedPostcondition",
             "text": "self.placed",
             "sourceSpan": {
@@ -394,7 +485,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let ensures = &place.ensures[0];
     assert_eq!(ensures.operation, place.key);
     assert_eq!(ensures.position, 0);
-    assert_eq!(ensures.language, "quire");
+    assert_eq!(ensures.language, "filament");
     assert_eq!(ensures.text, "self.placed");
     assert!(
         ensures.artifact.is_some(),
@@ -444,7 +535,10 @@ fn operation_pre_is_kept_as_requires_in_order() {
         .collect();
     assert_eq!(
         kept,
-        [(0, "quire", "not self.placed"), (1, "quire", "self.placed")]
+        [
+            (0, "filament", "not self.placed"),
+            (1, "filament", "self.placed")
+        ]
     );
     assert!(place.ensures.is_empty());
 }
@@ -511,7 +605,7 @@ fn operation_clause_language_is_copied_from_declared_clause() {
         let declared = clause("OrderLifecycle", "External", "ocl expression");
         type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
             "identity": id("OrderLifecycle/NotYetPlaced"),
-            "language": "quire",
+            "language": "filament",
             "clauseId": "NotYetPlaced",
             "text": "not self.placed",
             "origin": origin("OrderLifecycle/NotYetPlaced"),

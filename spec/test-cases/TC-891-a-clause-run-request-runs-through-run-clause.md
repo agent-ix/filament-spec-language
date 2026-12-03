@@ -53,7 +53,7 @@ Scope: FR-312-AC-1 to AC-6 and AC-12 to AC-17, AC-19 to AC-20.
    record array. Separately include two of `call`, `clause` and `items`, then
    none of them. Try an empty selection, a selection with two variants and a
    variant with an extra member.
-9. Build extraction requests with `quire-extraction` enabled and disabled.
+9. Build extraction requests with `filament-extraction` enabled and disabled.
    Check a missing required selection member and a role-forbidden member.
 10. Instrument observation reads and `run_clause`: run one valid request
     whose referenced files are in a sibling directory relative to the request;

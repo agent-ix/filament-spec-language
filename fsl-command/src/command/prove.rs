@@ -90,6 +90,33 @@ pub fn prove_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
+    prove_with_providers_and_limits_and_certification(
+        path, limits, caller, negotiate, providers, options, None, cancel,
+    )
+}
+
+/// [`prove_with_providers_and_limits`] with a caller-selected
+/// `require_certified` override. `None` preserves the request member and
+/// assurance-profile default; `Some` has the same precedence as the native
+/// request's explicit member.
+#[implements("FSpec-FR-833-AC-14")]
+pub fn prove_with_providers_and_limits_and_certification(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    require_certified: Option<bool>,
+    cancel: &Cancel,
+) -> Result<ProveResult, Box<RunError>> {
+    let certification = require_certified.map(|required| {
+        if required {
+            fsl_replay::CertificationPolicy::RequireCertified
+        } else {
+            fsl_replay::CertificationPolicy::AdmitAny
+        }
+    });
     let run = super::analyze::run_with_operation(
         path,
         limits,
@@ -99,6 +126,7 @@ pub fn prove_with_providers_and_limits(
         options,
         cancel,
         fsl_replay::Operation::Prove,
+        certification,
     )?;
     let bytes = run.value.to_bytes().map_err(|_| {
         Box::new(RunError {
@@ -221,5 +249,19 @@ mod tests {
             .expect("a result-settled prove item retains its FR-331 record");
         assert_eq!(read.items()[0]["result"], "proved");
         assert_eq!(read.items()[0]["record"]["settled_by"], "result");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-14")]
+    fn caller_false_overrides_a_true_request_member() {
+        use fsl_replay::CertificationPolicy::{AdmitAny, RequireCertified};
+
+        assert_eq!(
+            super::super::analyze::apply_certification_override(
+                Some(AdmitAny),
+                Some(RequireCertified)
+            ),
+            Some(AdmitAny)
+        );
     }
 }

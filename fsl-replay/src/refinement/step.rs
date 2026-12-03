@@ -316,7 +316,11 @@ pub fn check_initial(
         return fault("mapped-state-encodes");
     };
     let mut matching = Vec::new();
-    for initial in abstract_system.initial_states() {
+    let initial = match abstract_system.initial_states() {
+        Ok(initial) => initial,
+        Err(stop) => return stop_verdict(abstract_system, stop),
+    };
+    for initial in initial {
         let visible = visible_part(refinement, initial.state());
         let Ok((key, _)) = abstract_system.state_key_of(&visible) else {
             return fault("initial-state-encodes");
@@ -1645,6 +1649,9 @@ impl Soft {
 /// too large to order counts against the candidate bound), a broken
 /// invariant a fault.
 pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
+    if stop.allocation_requested.is_some() {
+        return StepVerdict::NativeConstruction(stop);
+    }
     if stop.is_internal_failure() {
         return fault("system-invariant");
     }

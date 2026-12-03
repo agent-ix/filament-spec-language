@@ -479,7 +479,10 @@ fn declared_packages<'a>(
             continue;
         };
         for (identity, document) in one {
-            declared.entry(identity).or_default().insert(document);
+            declared
+                .entry(identity)
+                .or_default()
+                .insert(document.as_ref().clone());
         }
     }
     declared
@@ -789,7 +792,10 @@ fn try_compile_plan_root(
     let mut evidence = emission.evidence().clone();
     for (identity, document) in inputs {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.clone())
+            .insert_domain_package_document(
+                identity.as_str(),
+                document.as_ref().clone().into_boxed_slice(),
+            )
             .map_err(|error| Refusal::new("select", error))?;
     }
     let limits = CheckedPackageReadLimits {
@@ -1271,6 +1277,15 @@ macro_rules! float_composite_equality {
 /// without the item; entries with `Expect::Unprobed` have none and are guarded
 /// by the corpus sweep only.
 const UNPRODUCED: &[Unproduced] = &[
+    Unproduced {
+        id: "value/map_value",
+        keys: &["QSL-2806"],
+        probe: Probe {
+            source: "",
+            detect: Detect::Form("value/map_value"),
+            expect: Expect::Unprobed,
+        },
+    },
     Unproduced {
         id: "filament.op.collection.index",
         keys: &["IR-1491"],
@@ -1767,7 +1782,7 @@ fn corpus_packages() -> &'static [(String, Value)] {
 
 /// A wrong expected operation is rejected after compiling real source.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn a_wrong_expected_operation_names_the_source_case_and_identity() {
     let case = Case {
         name: "altered-boolean-expectation",
@@ -1854,7 +1869,7 @@ fn excluded_forms_remain_in_the_reader_vocabulary_but_outside_coverage() {
 }
 
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn emitted_packages_are_admitted() {
     for case in CASES {
         try_compile_case(case).unwrap_or_else(|refusal| {
@@ -1866,7 +1881,7 @@ fn emitted_packages_are_admitted() {
 /// A fake catalog entry in a test copy of the catalog fails the real check,
 /// and the failure names the entry.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn a_fake_catalog_entry_makes_the_catalog_check_fail_naming_it() {
     let mut catalog = catalog_identities();
     let fake = "filament.op.conformance.nonexistent".to_owned();
@@ -1883,7 +1898,7 @@ fn a_fake_catalog_entry_makes_the_catalog_check_fail_naming_it() {
 /// Operation bodies are emitted from source, so QSL-1899 is not an unproduced
 /// entry.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn operation_bodies_are_emitted_from_source() {
     let (_, package) = compiled_cases()
         .iter()
@@ -1907,7 +1922,7 @@ fn operation_bodies_are_emitted_from_source() {
 /// admission is unchanged, and it does not emit the item. A change fails the
 /// entry by id.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn listed_entries_are_still_unproduced() {
     let changed: Vec<_> = UNPRODUCED
         .iter()
@@ -1922,7 +1937,6 @@ fn listed_entries_are_still_unproduced() {
 /// An unprobed entry carries no source, and every other entry has the source
 /// its expectation is judged on.
 #[test]
-#[trace("FR-350")]
 fn a_probe_has_a_source_exactly_when_it_is_judged() {
     for entry in UNPRODUCED {
         match &entry.probe.expect {
@@ -1944,7 +1958,7 @@ fn a_probe_has_a_source_exactly_when_it_is_judged() {
 /// `corpus_packages` admits emits a listed operation or form, whether or not it
 /// is one of the cases.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn no_source_emits_a_listed_id() {
     let hits: Vec<_> = corpus_packages()
         .iter()
@@ -2091,12 +2105,13 @@ fn the_unproduced_list_shrinks_only_by_a_covering_case() {
 #[trace("TC-3218", "FR-350-AC-25")]
 fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
     const OPERATION: &str = "filament.op.collection.index";
+    const MAP_VALUE: &str = "value/map_value";
     let published = published();
     let produced = produced();
     let failures = |list: &[Unproduced]| run_list(list, &published, &produced, false).failures;
 
     assert_eq!(failures(UNPRODUCED), []);
-    for removed in [OPERATION].iter().chain(FEATURES) {
+    for removed in [OPERATION, MAP_VALUE].iter().chain(FEATURES) {
         assert_eq!(
             failures(&list_without(removed)),
             [ListFailure::Unlisted((*removed).to_owned())]
@@ -2176,7 +2191,6 @@ fn a_listed_entry_is_summarised_and_fails_only_full_qualification() {
 /// Two different documents declaring one identity leave it unsupplied, in
 /// either order; a repeated document supplies it once.
 #[test]
-#[trace("FR-350")]
 fn an_identity_two_documents_declare_is_not_pooled() {
     let plain: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
     let related: &[u8] =
@@ -2186,7 +2200,7 @@ fn an_identity_two_documents_declare_is_not_pooled() {
     for alone in [plain, related] {
         let pool = pool_of([alone, alone]);
         assert_eq!(pool.keys().collect::<Vec<_>>(), ["acme/orders"]);
-        assert_eq!(pool["acme/orders"], alone);
+        assert_eq!(pool["acme/orders"].as_slice(), alone);
     }
     assert!(pool_of([plain, related]).is_empty());
     assert!(pool_of([related, plain, plain]).is_empty());
@@ -2195,7 +2209,6 @@ fn an_identity_two_documents_declare_is_not_pooled() {
 
 /// The named unproduced owners are all listed with their keys.
 #[test]
-#[trace("FR-350")]
 fn the_named_unproduced_owners_are_listed_with_their_keys() {
     let keyed = |id: &str| {
         UNPRODUCED
@@ -2213,7 +2226,7 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
 #[trace("FR-350-AC-25")]
 fn listed_keys_are_among_the_filed_set() {
     const FILED: &[&str] = &[
-        "IR-1320", "IR-1491", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054", "STD-654",
+        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054", "STD-654",
     ];
     let outside: Vec<_> = UNPRODUCED
         .iter()

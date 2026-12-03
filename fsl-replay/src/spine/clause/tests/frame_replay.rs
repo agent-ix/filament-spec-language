@@ -296,6 +296,7 @@ pub(super) fn request_from_package(
     documents: &[(DocumentRef, Vec<u8>)],
     target: ReplayTarget,
 ) -> ReplayRequestWire {
+    let function_target = target.member() == crate::TargetMember::Function;
     let byte_provision = vec![(
         AUTHORITY.to_owned(),
         IDENTITY.to_owned(),
@@ -305,7 +306,7 @@ pub(super) fn request_from_package(
     for (_, bytes) in documents {
         provided.push(bytes.clone());
     }
-    ReplayRequestWire {
+    let mut wire = ReplayRequestWire {
         certificate: None,
         package: crate::ReplayPackage::read(
             package_bytes,
@@ -314,7 +315,9 @@ pub(super) fn request_from_package(
         .unwrap(),
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
-        replay_target: target.into(),
+        replay_target: target
+            .try_into()
+            .expect("the fixture replay target is external"),
         source: witness_source(),
         invocation: None,
         source_invocation: None,
@@ -328,7 +331,12 @@ pub(super) fn request_from_package(
         declared_domains: Vec::new(),
         byte_provision,
         documents: provided,
+    };
+    if function_target {
+        wire.invocation = Some(crate::test_invocation_ref());
+        wire.source_invocation = Some(crate::test_invocation_ref());
     }
+    wire
 }
 
 /// The envelope carrying `payload`, from `source_bytes`,
@@ -382,7 +390,9 @@ pub(super) fn packet<P: FamilyPayload>(
         )),
         occurrence_key: Some(occurrence_key),
         clause_node: Some(clause_node),
-        replay_target: target.into(),
+        replay_target: target
+            .try_into()
+            .expect("the fixture replay target is external"),
         profile_selections: Some(vec![ProfileSelection::new(
             "filament.profile.v1".to_owned(),
             "finite-state".to_owned(),
@@ -408,6 +418,9 @@ pub(super) fn packet<P: FamilyPayload>(
             }
             ReplaySource::Hybrid(_) => {
                 panic!("a counterexample envelope cannot carry a hybrid source")
+            }
+            ReplaySource::ModelTrace => {
+                panic!("a frame envelope cannot carry a model-trace source")
             }
         }),
         family_payload: Some(payload),
@@ -479,7 +492,9 @@ fn case_in(
     );
     adjust(&mut wire, &mut payload);
     let envelope = envelope_with(&unit.bytes, witness_source(), payload, |packet| {
-        packet.replay_target = envelope_target.into()
+        packet.replay_target = envelope_target
+            .try_into()
+            .expect("the fixture replay target is external");
     });
     Case {
         unit,

@@ -43,19 +43,19 @@ const LIMITS: ScalarLimits = ScalarLimits {
 
 /// FR-829-AC-9: Rust hash identity for a foreign clock reference is its place
 /// text, matching equality and collection-key identity.
-#[trace("FR-829-AC-9")]
+#[trace("FSpec-FR-829-AC-9")]
 #[test]
 fn foreign_clock_reference_hash_identity_uses_place_text() {
     use std::collections::HashSet;
     use std::hash::{Hash, Hasher};
 
     let place = expected_place("c1", "x");
-    let left = filament_exact::ClockPlaceReference::new(
+    let left = clock_input_reference(
         crate::support::ids::universe_id(b"hash-identity-left"),
         &place,
     )
     .expect("canonical left clock-place reference");
-    let right = filament_exact::ClockPlaceReference::new(
+    let right = clock_input_reference(
         crate::support::ids::universe_id(b"hash-identity-right"),
         &place,
     )
@@ -397,6 +397,19 @@ struct RestoreBudget {
     used: usize,
 }
 
+/// Prepare one raw fixture input on the existing finite restoration policy,
+/// before the separately measured VM or arena receives it.
+fn clock_input_reference(
+    universe: filament_exact::UniverseId,
+    text: &str,
+) -> Result<ClockPlaceReference, filament_exact::ClockPlaceReferenceError> {
+    let mut input = RestoreBudget {
+        meter: Meter::new(LIMITS),
+        used: 0,
+    };
+    ClockPlaceReference::new(universe, text, &mut input)
+}
+
 impl filament_exact::Reservation for RestoreBudget {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
         self.used = self
@@ -468,7 +481,9 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
         meter: LIMITS,
     })
     .expect("the Source ModelSystem admits ordinary owners");
-    let original = &system.initial_states()[0];
+    let original = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
     let (initial_bytes, _) = system
         .state_key(
             original,
@@ -789,7 +804,7 @@ fn assert_supplied_clock_data(
         )],
         observation: Some(observation),
     };
-    let forged = ClockPlaceReference::new(
+    let forged = clock_input_reference(
         reference.universe().clone(),
         &expected_place("c1", "undeclared"),
     )
@@ -1019,7 +1034,7 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
         member: "captures".to_owned(),
         index: Some(4),
     };
-    let forged = ClockPlaceReference::new(
+    let forged = clock_input_reference(
         reference.universe().clone(),
         &expected_place("c1", "undeclared"),
     )
@@ -1591,7 +1606,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
         reference.universe(),
         "the negative uses a distinct real catalog universe"
     );
-    let hostile = ClockPlaceReference::new(foreign_universe, reference.text())
+    let hostile = clock_input_reference(foreign_universe, reference.text())
         .expect("canonical clock place in a foreign universe");
     let keys = package
         .graph()
@@ -1931,8 +1946,8 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
 #[trace(
     "FR-230-AC-71",
     "TC-3084",
-    "FR-829-AC-8",
-    "FR-829-AC-9",
+    "FSpec-FR-829-AC-8",
+    "FSpec-FR-829-AC-9",
     "FR-1040-AC-10",
     "FR-1040-AC-11"
 )]
@@ -2000,11 +2015,8 @@ fn source_uses_place_text_clock_reference_equality() {
     let universe = crate::support::ids::universe_id(b"clock-reference-test");
     let clock = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("canonical place reference"),
+            clock_input_reference(universe.clone(), &expected_place(owner, field))
+                .expect("canonical place reference"),
         )
     };
     let compare = |left: Value, right: Value| {
@@ -2036,11 +2048,8 @@ fn source_uses_place_text_clock_reference_equality() {
     let foreign_universe = crate::support::ids::universe_id(b"foreign-clock-reference-test");
     let foreign = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                foreign_universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("place reference in another universe"),
+            clock_input_reference(foreign_universe.clone(), &expected_place(owner, field))
+                .expect("place reference in another universe"),
         )
     };
     assert!(matches!(
@@ -2189,7 +2198,7 @@ fn source_uses_place_text_clock_reference_equality() {
 
 /// Native clock references are eligible map keys and use place-text identity
 /// on the in-process Source route (FR-829-AC-9, FR-1040-AC-11).
-#[trace("FR-829-AC-9", "FR-1040-AC-11")]
+#[trace("FSpec-FR-829-AC-9", "FR-1040-AC-11")]
 #[test]
 fn source_compares_clock_reference_map_keys_by_place_text() {
     let body = format!(
@@ -2254,20 +2263,14 @@ fn source_compares_clock_reference_map_keys_by_place_text() {
     let foreign_universe = crate::support::ids::universe_id(b"clock-map-key-foreign");
     let clock = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("canonical place reference"),
+            clock_input_reference(universe.clone(), &expected_place(owner, field))
+                .expect("canonical place reference"),
         )
     };
     let foreign = |owner: &str, field: &str| {
         Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(
-                foreign_universe.clone(),
-                &expected_place(owner, field),
-            )
-            .expect("place reference in another universe"),
+            clock_input_reference(foreign_universe.clone(), &expected_place(owner, field))
+                .expect("place reference in another universe"),
         )
     };
     let map_type =
@@ -2335,7 +2338,9 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
         meter: LIMITS,
     })
     .expect("the Source ModelSystem admits ordinary owners");
-    let initial_state = &system.initial_states()[0];
+    let initial_state = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
     let visible = initial_state.state();
     let call = &visible.populations[&population]["c1"];
     let field = system

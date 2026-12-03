@@ -17,9 +17,13 @@
 //! ([`Lock::Frozen`]), and a temporal claim does not admit it
 //! ([`Lock::Excluded`]), since its stamps do not diverge.
 
-use filament_exact::{Integer, Meter, Rational};
+use std::cell::RefCell;
+
+use filament_exact::{Identifier, Integer, Meter, Rational, Value};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedState, TimedSystem};
+use fsl_eval::simulation::model::{
+    step_rewards, ModelSimState, ModelSystem, TimedState, TimedSystem,
+};
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, MeasureReading, TemporalLetters, TemporalOutcome,
     TemporalPosition, TimedTrace,
@@ -105,6 +109,8 @@ const CLOSED_AFTER: i64 = 1000;
 pub(super) struct Behaviour {
     pub(super) states: Vec<ModelSimState>,
     pub(super) stamps: Vec<Rational>,
+    /// Declared rewards of each actual discrete step, in traversal order.
+    pub(super) rewards: Vec<Vec<(Identifier, Value)>>,
     idle: Option<Rational>,
 }
 
@@ -174,6 +180,7 @@ struct Walk<'w, 's, 'a, 'p> {
     space: &'w Space,
     grid: Vec<Rational>,
     payoff: &'w Payoff<'p>,
+    rewards: RefCell<Vec<Vec<(Identifier, Value)>>>,
 }
 
 impl Walk<'_, '_, '_, '_> {
@@ -186,6 +193,7 @@ impl Walk<'_, '_, '_, '_> {
         Extrema::one((self.payoff)(&Behaviour {
             states: states.to_vec(),
             stamps: stamps.to_vec(),
+            rewards: self.rewards.borrow().clone(),
             idle,
         }))
     }
@@ -224,7 +232,7 @@ impl Walk<'_, '_, '_, '_> {
                 break;
             };
             let steps = self.timed.steps(&delayed).expect("decided steps");
-            let mut by_operation: Vec<(String, Vec<TimedState>)> = Vec::new();
+            let mut by_operation: Vec<(String, Vec<_>)> = Vec::new();
             for (step, reached) in steps {
                 stepped = true;
                 let operation = step.operation().to_owned();
@@ -235,25 +243,20 @@ impl Walk<'_, '_, '_, '_> {
                     }
                 }
                 let drawn = self.space.drawn.iter().any(|n| named(&operation, n));
+                let rewards = step_rewards(self.timed, &delayed, step.transition())
+                    .expect("the concrete step's declared rewards");
                 match by_operation
                     .iter_mut()
                     .find(|(o, _)| drawn && *o == operation)
                 {
-                    Some((_, outcomes)) => outcomes.push(reached),
-                    None => by_operation.push((operation, vec![reached])),
+                    Some((_, outcomes)) => outcomes.push((reached, rewards)),
+                    None => by_operation.push((operation, vec![(reached, rewards)])),
                 }
             }
             for (_, outcomes) in by_operation {
                 let values: Vec<Option<Extrema>> = outcomes
                     .iter()
-                    .map(|reached| {
-                        states.push(reached.discrete().clone());
-                        stamps.push(stamps.last().expect("a position").add(delay));
-                        let value = self.from(reached, states, stamps);
-                        states.pop();
-                        stamps.pop();
-                        value
-                    })
+                    .map(|(reached, rewards)| self.after(reached, delay, rewards, states, stamps))
                     .collect();
                 if let Some(values) = values.into_iter().collect::<Option<Vec<_>>>() {
                     choices.push(Extrema::mean(&values));
@@ -300,12 +303,15 @@ impl Walk<'_, '_, '_, '_> {
         &self,
         reached: &TimedState,
         delay: &Rational,
+        rewards: &[(Identifier, Value)],
         states: &mut Vec<ModelSimState>,
         stamps: &mut Vec<Rational>,
     ) -> Option<Extrema> {
         states.push(reached.discrete().clone());
         stamps.push(stamps.last().expect("a position").add(delay));
+        self.rewards.borrow_mut().push(rewards.to_vec());
         let value = self.from(reached, states, stamps);
+        self.rewards.borrow_mut().pop();
         states.pop();
         stamps.pop();
         value
@@ -321,20 +327,24 @@ impl Walk<'_, '_, '_, '_> {
     ) -> Option<Extrema> {
         // Each given operation's conditioned support: its points at which it
         // is enabled, with the states it reaches there.
-        let mut racers: Vec<Vec<(Rational, Vec<(String, TimedState)>)>> = Vec::new();
+        let mut racers = Vec::new();
         for (name, support) in &self.space.given {
             let mut window = Vec::new();
             for point in support {
                 let Some(delayed) = self.timed.delay(state, point).expect("a decided delay") else {
                     continue;
                 };
-                let reached: Vec<(String, TimedState)> = self
+                let reached: Vec<_> = self
                     .timed
                     .steps(&delayed)
                     .expect("decided steps")
                     .into_iter()
                     .filter(|(step, _)| named(step.operation(), name))
-                    .map(|(step, reached)| (step.operation().to_owned(), reached))
+                    .map(|(step, reached)| {
+                        let rewards = step_rewards(self.timed, &delayed, step.transition())
+                            .expect("the concrete given step's declared rewards");
+                        (reached, rewards)
+                    })
                     .collect();
                 if !reached.is_empty() {
                     window.push((point.clone(), reached));
@@ -358,7 +368,7 @@ impl Walk<'_, '_, '_, '_> {
                 let Some(delayed) = self.timed.delay(state, delay).expect("a decided delay") else {
                     break;
                 };
-                let mut by_operation: Vec<(String, Vec<TimedState>)> = Vec::new();
+                let mut by_operation: Vec<(String, Vec<_>)> = Vec::new();
                 for (step, reached) in self.timed.steps(&delayed).expect("decided steps") {
                     let operation = step.operation().to_owned();
                     if self.is_given(&operation) {
@@ -366,18 +376,22 @@ impl Walk<'_, '_, '_, '_> {
                     }
                     stepped = true;
                     let drawn = self.space.drawn.iter().any(|n| named(&operation, n));
+                    let rewards = step_rewards(self.timed, &delayed, step.transition())
+                        .expect("the concrete free step's declared rewards");
                     match by_operation
                         .iter_mut()
                         .find(|(o, _)| drawn && *o == operation)
                     {
-                        Some((_, outcomes)) => outcomes.push(reached),
-                        None => by_operation.push((operation, vec![reached])),
+                        Some((_, outcomes)) => outcomes.push((reached, rewards)),
+                        None => by_operation.push((operation, vec![(reached, rewards)])),
                     }
                 }
                 for (_, outcomes) in by_operation {
                     let values: Vec<Option<Extrema>> = outcomes
                         .iter()
-                        .map(|reached| self.after(reached, delay, states, stamps))
+                        .map(|(reached, rewards)| {
+                            self.after(reached, delay, rewards, states, stamps)
+                        })
                         .collect();
                     choices.push(
                         values
@@ -436,8 +450,8 @@ impl Walk<'_, '_, '_, '_> {
             for (window, at) in racers.iter().zip(&index) {
                 let (point, reached) = &window[*at];
                 if *point == least {
-                    for (_, reached) in reached {
-                        choices.push(self.after(reached, point, states, stamps));
+                    for (reached, rewards) in reached {
+                        choices.push(self.after(reached, point, rewards, states, stamps));
                     }
                 }
             }
@@ -473,14 +487,21 @@ pub(super) fn extrema(
                 .clone()
                 .unwrap_or_else(|| (0..=space.bound * n).map(|k| ratio(k, n)).collect()),
             payoff,
+            rewards: RefCell::new(Vec::new()),
         };
-        Extrema::or(timed.initial().iter().filter_map(|initial| {
-            walk.from(
-                initial,
-                &mut vec![initial.discrete().clone()],
-                &mut vec![whole(0)],
-            )
-        }))
+        Extrema::or(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .iter()
+                .filter_map(|initial| {
+                    walk.from(
+                        initial,
+                        &mut vec![initial.discrete().clone()],
+                        &mut vec![whole(0)],
+                    )
+                }),
+        )
     }))
 }
 

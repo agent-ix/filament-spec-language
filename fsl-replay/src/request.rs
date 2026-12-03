@@ -20,7 +20,8 @@ use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
 use crate::object_environment::ObjectEnvironmentRef;
 use crate::target::{
-    ReplayOverBinding, ReplayTarget, RequestTargetWire, TargetMember, TargetSelectionRefusal,
+    ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
+    RequestTargetWire, TargetMember, TargetSelectionRefusal,
 };
 use crate::witness::ReplaySource;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
@@ -450,6 +451,7 @@ pub struct ReplayRequest {
     refinement_internals: Option<Vec<CheckedRefinementInternal>>,
     dependencies: Vec<DependencyEntry>,
     replay_target: Option<ReplayTarget>,
+    model_subject_target: Option<ModelSubjectTarget>,
     over: Option<ReplayOverBinding>,
     source: ReplaySource,
     source_invocation: Option<InvocationDocumentRef>,
@@ -538,6 +540,11 @@ impl ReplayRequest {
     /// implicitly.
     pub fn replay_target(&self) -> Option<&ReplayTarget> {
         self.replay_target.as_ref()
+    }
+
+    /// The typed internal model selector, absent for external FR-323 replay.
+    pub(crate) fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
+        self.model_subject_target.as_ref()
     }
     /// The object selected for a temporal clause's `over` parameter, when
     /// this is an observed temporal replay request (FR-331).
@@ -945,7 +952,7 @@ fn decode_target(wire: RequestTargetWire) -> Result<ReplayTarget, ReplayRequestR
                 owner,
                 occurrence_key: Some(key),
             },
-            other @ ReplayTarget::FrameOperation(_) => other,
+            other @ (ReplayTarget::FrameOperation(_) | ReplayTarget::ModelSubject(_)) => other,
         });
     }
     if arguments {
@@ -1135,12 +1142,51 @@ impl ReplayRequest {
         Self::decode_with(wire, limits, Provision::Documents)
     }
 
+    /// Decode the shared request members for an internal typed model replay.
+    /// This path is constructed in process and never decodes FR-323 JSON.
+    #[implements("FR-071-AC-34")]
+    pub(crate) fn decode_model_subject(
+        wire: ReplayRequestWire,
+        target: ModelSubjectTarget,
+        limits: ReplayLimits,
+        package_route: bool,
+    ) -> Result<Self, ReplayRequestRefusal> {
+        let expected_model =
+            fsl_package::ModelIdentity::new(target.model_root().package().to_owned());
+        if wire.obligation_identity.node() != target.model_root()
+            || wire.obligation_identity.model() != Some(&expected_model)
+            || wire.obligation_identity.ordinal() != 0
+        {
+            return Err(ReplayRequestRefusal::MissingReplayTarget);
+        }
+        Self::decode_with_target(
+            wire,
+            limits,
+            if package_route {
+                Provision::Documents
+            } else {
+                Provision::Sources
+            },
+            Some(target),
+        )
+    }
+
     #[ix_trace_rs::string_edge]
     #[implements("FR-071-AC-33")]
     fn decode_with(
+        wire: ReplayRequestWire,
+        limits: ReplayLimits,
+        provision: Provision,
+    ) -> Result<Self, ReplayRequestRefusal> {
+        Self::decode_with_target(wire, limits, provision, None)
+    }
+
+    #[implements("FR-071-AC-33", "FR-071-AC-34")]
+    fn decode_with_target(
         mut wire: ReplayRequestWire,
         limits: ReplayLimits,
         provision: Provision,
+        model_subject_target: Option<ModelSubjectTarget>,
     ) -> Result<Self, ReplayRequestRefusal> {
         let encoded_input_bytes = measured_encoded_bytes(&wire);
         BoundExceeded::check(encoded_input_bytes, limits)?;
@@ -1157,7 +1203,18 @@ impl ReplayRequest {
             }
         }
         // FSpec FR-323 decode rule 1: before any byte-provision rule.
-        let (replay_target, over) = if matches!(
+        let (replay_target, over) = if model_subject_target.is_some() {
+            if wire.replay_target != RequestTargetWire::default()
+                || wire.invocation.is_some()
+                || wire.source_invocation.is_some()
+                || !matches!(&wire.source, ReplaySource::ModelTrace)
+            {
+                return Err(ReplayRequestRefusal::MissingReplayTarget);
+            }
+            (None, None)
+        } else if matches!(&wire.source, ReplaySource::ModelTrace) {
+            return Err(ReplayRequestRefusal::MissingReplayTarget);
+        } else if matches!(
             wire.source,
             ReplaySource::ModelGraph(_) | ReplaySource::ProtocolAnalysis(_)
         ) {
@@ -1339,6 +1396,7 @@ impl ReplayRequest {
             refinement_internals,
             dependencies,
             replay_target,
+            model_subject_target,
             over,
             source: wire.source,
             source_invocation: wire.source_invocation,
@@ -1361,13 +1419,22 @@ impl ReplayRequest {
     /// This request's members, in wire-packet shape, for round-tripping
     /// through [`Self::decode`] (FR-071-AC-1's construct -> serialize ->
     /// read round trip).
-    pub fn to_wire(&self) -> ReplayRequestWire {
-        let mut replay_target: RequestTargetWire = self
-            .replay_target
-            .clone()
-            .map_or_else(RequestTargetWire::default, Into::into);
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplayTargetConversionRefusal::ModelSubject`] for an
+    /// internal typed model request, which has no FR-323 wire target.
+    #[implements("FR-071-AC-1", "FR-071-AC-34")]
+    pub fn to_wire(&self) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
+        if self.model_subject_target.is_some() {
+            return Err(ReplayTargetConversionRefusal::ModelSubject);
+        }
+        let mut replay_target = match self.replay_target.clone() {
+            Some(target) => RequestTargetWire::try_from(target)?,
+            None => RequestTargetWire::default(),
+        };
         replay_target.over = self.over.clone();
-        ReplayRequestWire {
+        Ok(ReplayRequestWire {
             package: self.package.clone(),
             profile_selections: self.profile_selections.clone(),
             dependencies: self
@@ -1410,7 +1477,7 @@ impl ReplayRequest {
                     (authority.clone(), identity.clone(), bytes.clone())
                 })
                 .collect(),
-        }
+        })
     }
 }
 
@@ -1547,7 +1614,7 @@ mod tests {
             valid.source_invocation(),
             Some(&crate::test_invocation_ref())
         );
-        let round_trip = valid.to_wire();
+        let round_trip = valid.to_wire().expect("external request target converts");
         assert_eq!(round_trip.invocation, Some(crate::test_invocation_ref()));
         assert_eq!(
             round_trip.source_invocation,
@@ -1670,8 +1737,11 @@ mod tests {
             )]
         );
 
-        let round_tripped =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let round_tripped = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(request, round_tripped);
         assert_eq!(
             round_tripped.profile_selections(),
@@ -1783,7 +1853,7 @@ mod tests {
             .map(|entry| entry.identity().as_str())
             .collect();
         assert_eq!(identities, ["test/b", "test/a"]);
-        let wire = request.to_wire();
+        let wire = request.to_wire().expect("external request target converts");
         assert_eq!(
             wire.dependencies,
             entries
@@ -2050,8 +2120,11 @@ mod tests {
             panic!("the wire's target is a function");
         };
         assert_eq!(function.segments().len(), 2);
-        let round_tripped =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let round_tripped = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(round_tripped.replay_target(), request.replay_target());
     }
 
@@ -2072,8 +2145,11 @@ mod tests {
         let target = request.replay_target().unwrap();
         assert_eq!(target.function_owner(), Some(&owner));
         assert_eq!(target.as_function(), Some(&function));
-        let again =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let again = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(again.replay_target(), request.replay_target());
         assert_eq!(
             again.replay_target().and_then(ReplayTarget::function_owner),
@@ -2130,11 +2206,16 @@ mod tests {
         };
         let mut wire = wire(1);
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
+        wire.invocation = None;
+        wire.source_invocation = None;
         let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.over(), Some(&binding));
 
-        let round_tripped =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let round_tripped = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(round_tripped.over(), Some(&binding));
     }
 
@@ -2197,11 +2278,21 @@ mod tests {
         ];
         for target in targets {
             let mut wire = wire(1);
-            wire.replay_target = target.clone().into();
+            if target.member() != TargetMember::Function {
+                wire.invocation = None;
+                wire.source_invocation = None;
+            }
+            wire.replay_target = target
+                .clone()
+                .try_into()
+                .expect("the fixture replay target is external");
             let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
             assert_eq!(request.replay_target(), Some(&target));
-            let again =
-                ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+            let again = ReplayRequest::decode(
+                request.to_wire().expect("external request target converts"),
+                crate::ReplayLimits::default(),
+            )
+            .unwrap();
             assert_eq!(again.replay_target(), Some(&target));
         }
     }
@@ -2234,8 +2325,11 @@ mod tests {
                     .and_then(ReplayTarget::occurrence_key),
                 Some(&key)
             );
-            let again =
-                ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+            let again = ReplayRequest::decode(
+                request.to_wire().expect("external request target converts"),
+                crate::ReplayLimits::default(),
+            )
+            .unwrap();
             assert_eq!(
                 again.replay_target().and_then(ReplayTarget::occurrence_key),
                 Some(&key)
@@ -2250,6 +2344,8 @@ mod tests {
         let mut request_wire = wire(1);
         request_wire.replay_target = RequestTargetWire::default();
         request_wire.source = model_graph_source();
+        request_wire.invocation = None;
+        request_wire.source_invocation = None;
         let request = ReplayRequest::decode(request_wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), None);
         assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
@@ -2265,6 +2361,8 @@ mod tests {
 
         let mut ordinary_without_target = wire(1);
         ordinary_without_target.replay_target = RequestTargetWire::default();
+        ordinary_without_target.invocation = None;
+        ordinary_without_target.source_invocation = None;
         assert_eq!(
             ReplayRequest::decode(ordinary_without_target, crate::ReplayLimits::default())
                 .unwrap_err(),
@@ -2498,6 +2596,108 @@ mod tests {
             ReplaySource::ModelGraph(_) => panic!("expected the Input arm"),
             ReplaySource::ProtocolAnalysis(_) => panic!("expected the Input arm"),
             ReplaySource::Hybrid(_) => panic!("expected the Input arm"),
+            ReplaySource::ModelTrace => panic!("expected the Input arm"),
         }
+    }
+
+    /// FSpec TC-523's direct typed route preserves the actual model-owned
+    /// obligation and occurrence; the external decoder still requires FR-323.
+    #[trace("FSpec-TC-523", "FR-071-AC-34", "FR-128-AC-19")]
+    #[test]
+    fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
+        let root = filament_exact::NodeKey::new(
+            "test/counter",
+            vec![
+                filament_exact::PathSegment::Text("model".to_owned()),
+                filament_exact::PathSegment::Text("model_root".to_owned()),
+            ],
+            0,
+        )
+        .expect("a model root");
+        let occurrence = OccurrenceKeyForTest::new(
+            root.clone(),
+            filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
+        );
+        let target = ModelSubjectTarget::from_occurrence(&occurrence)
+            .expect("generated model root occurrence selects a model subject");
+        let identity = ObligationIdentity::new(
+            root.clone(),
+            Some(fsl_package::ModelIdentity::new("test/counter")),
+            0,
+        );
+        let mut request_wire = wire(1);
+        request_wire.replay_target = RequestTargetWire::default();
+        request_wire.source = ReplaySource::ModelTrace;
+        request_wire.invocation = None;
+        request_wire.source_invocation = None;
+        request_wire.obligation_identity = identity.clone();
+
+        assert_eq!(
+            ReplayRequest::decode(request_wire.clone(), crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::MissingReplayTarget),
+            "external FR-323 decoding must not accept the internal source"
+        );
+        let request = ReplayRequest::decode_model_subject(
+            request_wire,
+            target.clone(),
+            crate::ReplayLimits::default(),
+            false,
+        )
+        .expect("the typed internal request accepts no FR-323 target");
+        assert_eq!(request.model_subject_target(), Some(&target));
+        assert_eq!(request.obligation_identity(), identity);
+        assert!(matches!(
+            request.to_wire(),
+            Err(ReplayTargetConversionRefusal::ModelSubject)
+        ));
+
+        let mut packet = crate::WitnessPacket::<crate::NoPayload>::default();
+        packet.obligation_identity = Some(identity.clone());
+        packet.occurrence_key = Some(occurrence.clone());
+        packet.clause_node = Some(root);
+        packet.profile_selections = Some(Vec::new());
+        packet.source = Some(crate::EnvelopeSource::ModelTrace);
+        packet.trace_position = Some(None);
+        packet.backend = Some("en-1".to_owned());
+        packet.run_limits = Some(ScalarLimits {
+            integer_bits: 0,
+            decimal_digits: 0,
+            scale_expansion: 0,
+            text_input_bytes: 0,
+            text_scalars: 0,
+            normalized_scalars: 0,
+            unit_edges: 0,
+            value_occurrences: 0,
+            work_units: 0,
+            result_units: 0,
+        });
+        packet.declared_domains = Some(Vec::new());
+        packet.family_payload = Some(crate::NoPayload);
+        let envelope = crate::WitnessEnvelope::reconstruct_model_subject(
+            packet,
+            crate::ReplayLimits::default(),
+            target.clone(),
+        )
+        .expect("the typed model envelope has no FR-323 target");
+        assert_eq!(envelope.obligation_identity(), identity);
+        assert_eq!(envelope.occurrence_key(), &occurrence);
+        assert_eq!(envelope.model_subject_target(), Some(&target));
+        assert!(matches!(
+            envelope.replay_target(),
+            ReplayTarget::ModelSubject(actual) if actual == &target
+        ));
+        let (packet, packet_target) = envelope
+            .to_model_subject_packet()
+            .expect("typed model packet retains its selector");
+        assert_eq!(packet_target, target);
+        let round_trip = crate::WitnessEnvelope::reconstruct_model_subject(
+            packet,
+            crate::ReplayLimits::default(),
+            packet_target,
+        )
+        .expect("the typed packet round-trips with its selector");
+        assert_eq!(round_trip.obligation_identity(), identity);
+        assert_eq!(round_trip.occurrence_key(), &occurrence);
+        assert_eq!(round_trip.model_subject_target(), Some(&target));
     }
 }

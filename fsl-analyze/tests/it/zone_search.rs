@@ -367,7 +367,12 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // delays.
     let system = three.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let [initial] = <[_; 1]>::try_from(timed.initial()).expect("one initial state");
+    let [initial] = <[_; 1]>::try_from(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial state");
     let mut behaviour = TimedBehaviour::new(initial);
     for step in &counterexample.prefix {
         behaviour
@@ -1743,14 +1748,14 @@ fn going_late_with_pings(deadline: u32, body: &str) -> World {
     )
 }
 
-/// FR-242's bounded copies on the zone product: the negation of
+/// the requirement's bounded copies on the zone product: the negation of
 /// `eventually[0 ms, 1 ms] always[1 ms, 2 ms] holds(c.late)` starts
 /// `eventually[1 ms, 2 ms]` at every position in its first millisecond,
 /// read by blocks of two clocks each. With `go` forced by 2 ms and nothing
 /// else, it holds, and the core accepts the certificate, rebuilding the
 /// blocks; with a free `ping` and `go` allowed until 4 ms, a `ping` before
 /// `go` within `[1 ms, 2 ms]` refutes it, and the counterexample replays.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn a_repeated_interval_is_read_by_bounded_copies() {
     let body = "eventually[0 ms, 1 ms] always[1 ms, 2 ms] holds(c.late)";

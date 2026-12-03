@@ -17,9 +17,7 @@ use filament_exact::{Cancel, Meter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::model_check::{
-    check_protocol, check_protocol_constrained, ModelCheckRefusal, ProtocolCheckRequest,
-};
+use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_eval::fairness::{check_loop, EdgeLabel, Identity, LassoFairness, LoopStep};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -157,7 +155,7 @@ impl Unit {
         max_store_buffer: Option<u64>,
         max_messages: Option<u64>,
     ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-        check_protocol_constrained(
+        check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -165,6 +163,7 @@ impl Unit {
                 temporal_clock_selections: &[],
                 subject: self.subject(selection),
                 item: self.item(),
+                constraint,
                 max_depth: None,
                 max_store_buffer,
                 max_messages,
@@ -172,7 +171,6 @@ impl Unit {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            constraint,
             &Cancel::new(),
         )
     }
@@ -191,6 +189,7 @@ impl Unit {
                 temporal_clock_selections: &[],
                 subject: self.subject(selection),
                 item: self.item(),
+                constraint: None,
                 max_depth: None,
                 max_store_buffer,
                 max_messages: None,
@@ -640,7 +639,8 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
         &unit.certificate_request(&unit.tso(), unit.item()),
         &Cancel::new(),
         |_| panic!("a diagnostic lasso must not enter standard replay"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         record.value,
         fsl_replay::TerminalValue::Inconclusive(
@@ -1484,6 +1484,7 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
             temporal_clock_selections: &[],
             subject: unit.subject(&tso),
             item: unit.item(),
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,

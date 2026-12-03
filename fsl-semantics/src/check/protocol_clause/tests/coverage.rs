@@ -301,13 +301,13 @@ fn a_missing_protocol_profile_alias_keeps_missing_profile() {
 }
 
 /// SR-770 FND-001, now that every node kind and body is checked: a
-/// protocol whose anchors (FR-113) and attempt bindings (FR-114) all resolve
+/// protocol whose anchors and attempt bindings (FR-114) all resolve
 /// and that holds an `effect`, an `event` and a `commit` checks, and a body
 /// that reads its node's own binder checks too, while the same protocol
 /// with a `related by` clause naming no relationship refuses
 /// `missing_declaration`/`missing-name` at the name (FR-218
 /// "Relationships") rather than compiling with the clause unchecked.
-#[trace("TC-511", "FR-113", "FR-884-AC-5")]
+#[trace("TC-511", "FR-884-AC-5")]
 #[test]
 fn a_resolving_protocol_with_unchecked_content_still_refuses() {
     let source = recovery_flow("Main::Committed", "");
@@ -337,7 +337,7 @@ fn a_resolving_protocol_with_unchecked_content_still_refuses() {
 /// (a role, a `sequence`, an `attempt` and a `finish`, each body a bare
 /// Boolean literal) checks through the whole pipeline, and its checked
 /// attempt names the resolved operation's own anchor and frame nodes.
-#[trace("TC-513", "FR-114", "FR-884-AC-5")]
+#[trace("TC-513", "FR-884-AC-5")]
 #[test]
 fn a_fully_covered_attempt_protocol_checks() {
     let graph = checks(&attempt_flow("Flow", ""));
@@ -354,7 +354,7 @@ fn a_fully_covered_attempt_protocol_checks() {
 /// One `content` refusal per unchecked or ill-formed part of an
 /// otherwise fully covered protocol (SR-770 FND-001), each checked
 /// against its own catalog code, tag and cause.
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn each_unchecked_part_of_an_attempt_protocol_refuses() {
     let base = attempt_flow("Flow", "");

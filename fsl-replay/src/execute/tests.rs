@@ -674,7 +674,12 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
         (clause, "/replay/state_clause"),
     ] {
         let mut wire = small(7);
-        wire.replay_target = target.clone().into();
+        wire.replay_target = target
+            .clone()
+            .try_into()
+            .expect("the fixture replay target is external");
+        wire.invocation = None;
+        wire.source_invocation = None;
         let refusal = replay(wire.clone(), ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::WrongReplayTarget {
             target: named,
@@ -702,7 +707,12 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
             name(&["small"]),
             ReplaySource::Input(Vec::new()),
         );
-        uncompilable.replay_target = target.clone().into();
+        uncompilable.replay_target = target
+            .clone()
+            .try_into()
+            .expect("the fixture replay target is external");
+        uncompilable.invocation = None;
+        uncompilable.source_invocation = None;
         let refusal = replay(uncompilable, ReplayLimits::default()).unwrap_err();
         assert!(
             matches!(refusal, ReplayRefusal::WrongReplayTarget { .. }),
@@ -2584,7 +2594,11 @@ fn non_function_targets() -> [(crate::ReplayTarget, &'static str); 2] {
 fn tc_904_the_value_entry_refuses_a_non_function_target() {
     for (target, pointer) in non_function_targets() {
         let mut wire = parity("inc", 3);
-        wire.replay_target = target.into();
+        wire.replay_target = target
+            .try_into()
+            .expect("the fixture replay target is external");
+        wire.invocation = None;
+        wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         let ValueParityResult::Refused(refusal) = report.result() else {
             panic!("expected a refusal: {:?}", report.result());
@@ -3092,7 +3106,11 @@ mod operator_arm {
             let claim = claim(add(41, 1), completed(42));
             let (_, function) = site(&claim.operation);
             let mut wire = wire_for(function, &claim);
-            wire.replay_target = target.into();
+            wire.replay_target = target
+                .try_into()
+                .expect("the fixture replay target is external");
+            wire.invocation = None;
+            wire.source_invocation = None;
             let report = crate::replay_operator_parity(wire, claim, ReplayLimits::default());
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 panic!("expected a refusal: {:?}", report.result());

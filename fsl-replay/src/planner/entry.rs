@@ -26,6 +26,7 @@ use crate::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
 use fsl_foundation::{BackendId, Code, RequestIndex};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -422,6 +423,150 @@ pub fn read_result_entry(
         pointer: defect.pointer,
         cause: defect.cause,
     })
+}
+
+/// Read an analyze item's nested accounting record through the native FR-331 reader.
+///
+/// Analyze carries the request index and kind at the item/request level and
+/// counterexample evidence beside its record. This adapter preserves the native
+/// record reader, while the caller must validate that evidence and bind the
+/// returned identity to its admitted operation. Only proved, refuted,
+/// inconclusive and incomplete terminal families are represented here;
+/// other native families refuse without coarsening their typed facts.
+///
+/// # Errors
+/// Returns the original native record refusal, including unsupported native forms.
+#[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34")]
+pub fn read_analyze_record(
+    record: &Value,
+    request_index: u64,
+    kind: &str,
+    origin: EntryOrigin,
+    counterexample: bool,
+) -> Result<ResultEntry, ResultEntryRefusal> {
+    let index = usize::try_from(request_index).map_err(|_| ResultEntryRefusal {
+        item_index: usize::MAX,
+        pointer: "/request_index".to_owned(),
+        cause: EntryCause::InvalidValue,
+    })?;
+    let fault = |pointer: &str, cause| ResultEntryRefusal {
+        item_index: index,
+        pointer: pointer.to_owned(),
+        cause,
+    };
+    let Value::Object(record) = record else {
+        return Err(fault("", EntryCause::WrongValueKind));
+    };
+    if record.get("settled_by").and_then(Value::as_str) != Some("result") {
+        return Err(fault(
+            "/settled_by",
+            EntryCause::UnsupportedFeature {
+                feature: "disposition accounting record".to_owned(),
+            },
+        ));
+    }
+    for name in ["request_index", "kind", "counterexample"] {
+        if record.contains_key(name) {
+            return Err(fault(&format!("/{name}"), EntryCause::UnknownMember));
+        }
+    }
+    match record
+        .get("result")
+        .and_then(Value::as_str)
+        .and_then(ResultValue::parse)
+    {
+        Some(
+            ResultValue::Proved
+            | ResultValue::Refuted
+            | ResultValue::Inconclusive
+            | ResultValue::Incomplete,
+        )
+        | None => {}
+        Some(_) => {
+            return Err(fault(
+                "/result",
+                EntryCause::UnsupportedFeature {
+                    feature: "native analyze terminal family".to_owned(),
+                },
+            ))
+        }
+    }
+    let mut entry = record.clone();
+    entry.remove("settled_by");
+    if let Some(cause) = entry.remove("cause") {
+        match cause {
+            Value::Null
+                if matches!(
+                    entry.get("result").and_then(Value::as_str),
+                    Some("proved" | "refuted")
+                ) => {}
+            Value::Object(mut cause) => {
+                if cause.contains_key("type") {
+                    return Err(fault("/cause/type", EntryCause::UnknownMember));
+                }
+                let kind = cause
+                    .remove("kind")
+                    .ok_or_else(|| fault("/cause/kind", EntryCause::MissingMember))?;
+                cause.insert("type".to_owned(), kind);
+                entry.insert("cause".to_owned(), Value::Object(cause));
+            }
+            other => {
+                entry.insert("cause".to_owned(), other);
+            }
+        }
+    } else {
+        return Err(fault("/cause", EntryCause::MissingMember));
+    }
+    entry.insert("request_index".to_owned(), request_index.into());
+    entry.insert("kind".to_owned(), kind.into());
+    if counterexample {
+        entry.insert("counterexample".to_owned(), 1.into());
+    }
+    let mut result =
+        read_result_entry(&Value::Object(entry), index, origin).map_err(|mut refusal| {
+            if refusal.pointer == "/cause/type" {
+                refusal.pointer = "/cause/kind".to_owned();
+            }
+            refusal
+        })?;
+    if let Some(reached) = &result.limit_reached {
+        use crate::ModelCheckLimit;
+        if reached.required.is_some() {
+            return Err(fault(
+                "/cause/required",
+                EntryCause::UnsupportedFeature {
+                    feature: "statistical prerequisite limits".to_owned(),
+                },
+            ));
+        }
+        let limit = [
+            ModelCheckLimit::ValueCheckMaxCases,
+            ModelCheckLimit::MaxStates,
+            ModelCheckLimit::MaxTransitions,
+            ModelCheckLimit::MaxAutomatonStates,
+        ]
+        .into_iter()
+        .find(|limit| limit.as_str() == reached.limit && limit.setting() == reached.setting)
+        .ok_or_else(|| {
+            fault(
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: reached.setting.clone(),
+                },
+            )
+        })?;
+        result.record = TerminalRecord::incomplete(
+            fsl_foundation::RequestIndex::new(index),
+            result.backend.clone(),
+            crate::IncompleteCause::LimitReached {
+                limit,
+                value: reached.value,
+                required: None,
+            },
+        );
+    }
+    Ok(result)
 }
 
 #[ix_trace_rs::string_edge]

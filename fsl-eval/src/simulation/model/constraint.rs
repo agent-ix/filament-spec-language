@@ -89,10 +89,16 @@ impl ModelSystem<'_> {
                     &mut self.evaluation_meter(),
                 )
                 .map_err(|_| stop(BROKEN))?;
-            match verdict(&evaluation.evaluation.outcome) {
+            match verdict(
+                &evaluation.evaluation.outcome,
+                evaluation.evaluation.location.as_ref(),
+            ) {
                 Verdict::True => {}
                 Verdict::False => boundary = true,
                 Verdict::Undecided(outcome) => {
+                    if let Some(stop) = outcome.allocation_stop() {
+                        return Err(stop);
+                    }
                     if let Some(cause) = outcome.undefined_cause() {
                         return Ok(ConstraintValue::Undefined {
                             object: reference.clone(),
@@ -108,6 +114,9 @@ impl ModelSystem<'_> {
                         }
                         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
                             stop(code)
+                        }
+                        ClauseOutcome::Allocation { requested, .. } => {
+                            ExpansionStop::allocation(requested)
                         }
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::NotBoolean

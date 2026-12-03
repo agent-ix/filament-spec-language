@@ -219,7 +219,12 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
             .push_str("\npre Fixed using v on M::Node::tick { left and not right }\n");
         let world = World::new(&model);
         let system = ModelSystem::new(world.subject().simulation).expect("the source model admits");
-        let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+        let [initial] = <[_; 1]>::try_from(
+            system
+                .try_initial()
+                .expect("the fixture native initial domain constructs"),
+        )
+        .expect("one initial state");
         let workload = world
             .package
             .graph()
@@ -1093,7 +1098,8 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let conditional = &proof["conditional"];
     assert_eq!(conditional["mode"], "ratio", "{proof}");
 
-    let initial = fsl_eval::simulation::TransitionSystem::initial(&system)
+    let initial = fsl_eval::simulation::TransitionSystem::try_initial(&system)
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
@@ -1916,7 +1922,10 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let system =
         ModelSystem::new_with_work_scope(subject.simulation, scope.clone(), &Cancel::new())
             .unwrap();
-    let start = system.initial().remove(0);
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload = world
         .package
         .graph()
@@ -1958,6 +1967,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
                 result,
                 Err(ProductRefusal::Expansion(
                     fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
                         limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                             filament_exact::LimitKind::WorkUnits
                         )),
@@ -2092,6 +2102,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
                 raw,
                 Err(fsl_analyze::exact_probabilistic::ProductRefusal::Expansion(
                     fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
                         limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                             filament_exact::LimitKind::WorkUnits
                         )),
@@ -2788,7 +2799,8 @@ fn an_item_notes_each_witness_its_verdict_omits() {
                 expansion: subject.simulation.expansion,
                 meter: &subject.simulation.meter,
             },
-        );
+        )
+        .expect("the sampled outcome settles without a native construction failure");
         let category = settled.category();
         let terminal =
             settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
@@ -3082,12 +3094,11 @@ fn on_each_profile_control_is_proved_with_its_ratio_certificate() {
     settles_no_instance("control", &none);
 }
 
-/// FR-875 "Instances": an empty instance set settles `no-instance` before
+/// "Instances": an empty instance set settles `no-instance` before
 /// the profile is admitted, so each out-of-profile form of TC-3211 over an
 /// empty `msgs` population is `no-instance`, not `unsupported`. No
 /// acceptance criterion states this precedence yet; the test is traced to
 /// the requirement.
-#[trace("FR-875")]
 #[test]
 fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     let exact = json!({"claim": "E", "probabilistic": {"evidence": "exact"}});
@@ -3307,11 +3318,11 @@ const ON_EACH_SAMPLED: &str = "probabilistic Sampled using ev on M under Even \
      with alpha 0.01, beta 0.01, indifference 0.05 \
      { probability >= 0.9 [ eventually[0,2] holds(k.delivered) ] }";
 
-/// FR-875 with FR-203: a model-admission stop while an on-each item reads
+/// with FR-203: a model-admission stop while an on-each item reads
 /// its instances is classified like any product-admission refusal, naming
 /// the exhausted resource, for statistical and exact evidence alike, and is
 /// never `failed`.
-#[trace("FR-875", "FR-203-AC-13")]
+#[trace("FR-203-AC-13")]
 #[test]
 fn on_each_admission_stop_is_not_an_internal_failure() {
     let claims = format!("{ON_EACH_SAMPLED}\n{}", on_each("rational(9, 10)"));
@@ -3350,9 +3361,9 @@ fn on_each_admission_stop_is_not_an_internal_failure() {
     }
 }
 
-/// FR-875 with FR-203: cancellation while a statistical on-each item reads
+/// with FR-203: cancellation while a statistical on-each item reads
 /// its instances keeps its cause and draws no sample.
-#[trace("FR-875", "FR-203-AC-13")]
+#[trace("FR-203-AC-13")]
 #[test]
 fn on_each_statistical_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;

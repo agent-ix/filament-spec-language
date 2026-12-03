@@ -237,7 +237,6 @@ fn at_charge(charge: u32, cause: CancelCause) -> ChargeCancellation {
 }
 
 #[test]
-#[trace("FR-276")]
 fn parse_cancellation_at_a_real_charge_never_returns_recovered_or_partial_forms() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         for charge in [1, 4, 8] {
@@ -258,7 +257,6 @@ fn parse_cancellation_at_a_real_charge_never_returns_recovered_or_partial_forms(
 }
 
 #[test]
-#[trace("FR-276")]
 fn checking_cancellation_at_a_real_charge_never_returns_a_checked_unit() {
     let parsed = parse(UNIT, SpineLimits::default(), &Cancel::new()).expect("source parses");
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -280,7 +278,6 @@ fn checking_cancellation_at_a_real_charge_never_returns_a_checked_unit() {
 }
 
 #[test]
-#[trace("FR-276")]
 fn emission_cancellation_at_its_first_charge_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {

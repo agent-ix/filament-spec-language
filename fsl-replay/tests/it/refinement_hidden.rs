@@ -114,7 +114,10 @@ fn initial(world: &World<'_>) -> RefinementPosition {
         &system,
         &world.abstract_system(UNLIMITED),
         0,
-        system.initial_states()[0].state(),
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .state(),
     ));
     assert_eq!(taken, Taken::Stutter);
     position
@@ -213,9 +216,16 @@ fn three_initial_states_and_a_toss_judge_the_hidden_side_both_ways() {
     let world = unit.world(&coin_refines(""));
     let system = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
-    assert_eq!(system.initial_states().len(), 3);
+    assert_eq!(
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .len(),
+        3
+    );
     let verdicts: Vec<StepVerdict> = system
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .enumerate()
         .map(|(index, state)| {
@@ -502,12 +512,12 @@ fn an_undecided_successor_elsewhere_does_not_make_an_any_step_undetermined() {
     assert_eq!(sides(&world, &revealed), ["0"]);
 }
 
-/// FR-141 (TC-546): in an `any` row an undecided successor whose visible part
+/// (TC-546): in an `any` row an undecided successor whose visible part
 /// is the mapped one, beside an accepted one, leaves the set unknown. The
 /// abstract `show` postcondition `refused(1 - 2 * self.side) = 1 and ..` holds
 /// for the `side` 0 candidate and is refused (not undefined, ADR-018 UE-6) for
 /// `side` 1, and both complete the mapped `reveal` to `face` 0.
-#[trace("TC-546", "FR-141")]
+#[trace("TC-546")]
 #[test]
 fn an_undecided_matching_successor_beside_an_accepted_one_is_undetermined() {
     let unit = Unit::coin_with_contracts(

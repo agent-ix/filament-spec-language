@@ -321,7 +321,11 @@ impl Handoff {
 
 /// The class of every state `system` reaches, breadth first.
 fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen: Vec<Vec<u8>> = Vec::new();
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
@@ -1176,7 +1180,12 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     let package_system =
         ModelSystem::new(world.simulation(input.input())).expect("the package admits");
     let classify = |system: &ModelSystem<'_>| {
-        let state = system.initial().into_iter().next().expect("initial state");
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let expansion = system.successors(&state).expect("expands");
         system
             .terminal_class(&state, !expansion.successors.is_empty())
@@ -1752,7 +1761,7 @@ fn another_identitys_terminal_any_does_not_opt_the_read_identity_out() {
 /// FSpec FR-368-AC-22: a subject that reads both identities has no anchor for
 /// a derived item, so the item the request names settles `unsupported` and
 /// FR-620's default items write no derived deadlock item.
-#[trace("TC-431", "FR-368-AC-22")]
+#[trace("FSpec-FR-368-AC-22")]
 #[test]
 fn a_subject_reading_both_identities_has_no_derived_item() {
     let world = two_models("");

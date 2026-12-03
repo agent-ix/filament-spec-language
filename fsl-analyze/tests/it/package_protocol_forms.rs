@@ -637,6 +637,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                         temporal_clock_selections,
                         subject,
                         item: ModelCheckItem::DeadlockFreedom,
+                        constraint: None,
                         max_depth: None,
                         fingerprint: None,
                         spill_memory_ceiling_bytes: None,
@@ -677,7 +678,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                     "test",
                     "compensation-replay-port",
                 )))
-            });
+            })
+            .expect("the fixture native construction succeeds");
             assert_eq!(failed.label, ResultLabel::Failed);
 
             let mut sibling = copied_subject(route);
@@ -694,7 +696,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             let normal =
                 settle_protocol_check(&safe, &limits, &sibling_certificate, &cancel, |_| {
                     panic!("the proved sibling does not replay a counterexample")
-                });
+                })
+                .expect("the fixture native construction succeeds");
             assert_eq!(normal.label, ResultLabel::Proved);
             let backend = BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID);
             let records = [
@@ -953,6 +956,7 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                         temporal_clock_selections: &[],
                         subject,
                         item,
+                        constraint: None,
                         max_depth: None,
                         fingerprint: None,
                         spill_memory_ceiling_bytes: None,

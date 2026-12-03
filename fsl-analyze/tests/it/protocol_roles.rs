@@ -17,7 +17,8 @@ use filament_semantic_value::location::ExpressionOwner;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
-    check_protocol, ProtocolCheckRequest, SubjectContext, SubjectIdentity,
+    check_protocol, FingerprintBits, FingerprintOptions, FingerprintSeed, ProtocolCheckRequest,
+    SubjectContext, SubjectIdentity,
 };
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ProtocolSubject, RoleBinding,
@@ -203,6 +204,7 @@ impl World {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject,
                 item,
+                constraint: None,
                 max_depth,
                 max_store_buffer: None,
                 max_messages: None,
@@ -240,18 +242,27 @@ impl World {
             &Cancel::new(),
             |payload| self.replay(payload.clone(), letters, max_live_instances),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// EN-1's deadlock-freedom outcome over protocol `R`.
     fn deadlock(&self) -> ModelCheckOutcome<ProtocolTransition> {
+        self.deadlock_with_fingerprint(None)
+    }
+
+    fn deadlock_with_fingerprint(
+        &self,
+        fingerprint: Option<FingerprintOptions>,
+    ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
-                fingerprint: None,
+                fingerprint,
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -323,6 +334,7 @@ impl World {
                 )
             },
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// FR-217's replay of `payload`, a counterexample to the claim.
@@ -972,8 +984,10 @@ fn an_on_each_protocol_starts_with_no_instance() {
 /// `max_live_instances` 2: the state with one live instance, where only
 /// `activate` is enabled, is a deadlock with blocked thread `(0)` at the
 /// attempt, cause `Precondition`; the state with two live instances is
-/// instance-limited and no deadlock; the initial state is no deadlock.
-#[trace("TC-656", "FR-211-AC-4")]
+/// instance-limited and no deadlock; the initial state is no deadlock. The
+/// protocol-route deadlock refutation also preserves its exact post-state key
+/// when the retained index uses fingerprints (FR-126-AC-33).
+#[trace("TC-656", "FR-211-AC-4", "FR-126-AC-33")]
 #[test]
 fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
     let world = World::new(&stuck(), &["c"], &[0]);
@@ -1012,6 +1026,27 @@ fn an_on_each_state_that_can_only_activate_is_a_deadlock() {
         .instance_limited(&reached[one].state)
         .expect("limited"));
     assert_eq!(class(two), TerminalClass::NotTerminal);
+
+    let fingerprint = FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"ef".repeat(32)).expect("valid seed"),
+    };
+    let exact = world.deadlock();
+    let fingerprinted = world.deadlock_with_fingerprint(Some(fingerprint));
+    let post_state_keys = |outcome: &ModelCheckOutcome<ProtocolTransition>| {
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the stuck protocol must refute deadlock freedom: {outcome:?}");
+        };
+        counterexample
+            .prefix
+            .iter()
+            .map(|step| step.post_state.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let exact_keys = post_state_keys(&exact);
+    let fingerprinted_keys = post_state_keys(&fingerprinted);
+    assert_eq!(fingerprinted_keys, exact_keys);
+    assert!(!fingerprinted_keys.is_empty());
 }
 
 /// FR-209-AC-3 (TC-654): with `max_live_instances` 2, after two `activate`
@@ -1215,6 +1250,31 @@ fn protocol_liveness_worker_modes_preserve_the_result() {
             expected = Some(outcome);
         }
     }
+}
+
+/// TC-3303 exercises the protocol liveness SCC path with a source-backed
+/// checked package, which supplies the temporal source forms required by
+/// liveness classification.
+#[trace("TC-3303")]
+#[test]
+fn source_backed_protocol_liveness_reaches_the_scc_decision() {
+    let run = format!(
+        "sequence Main {{ {} }}",
+        attempt("T", "setTwo", "TwoPre, TwoPost", "t", "true")
+    );
+    let claim = "temporal Live using t0 over (k: M::Cell) clock \"model-steps\" \
+                 on origin { always eventually holds(k.v = 2) }\n";
+    let world = World::new(&(unit(ORIGIN, "", "", &run) + claim), &["c"], &[0]);
+    let letters = CellV {
+        holds: |value| value == 2,
+    };
+    let item = world.claim(&letters);
+
+    assert!(world.subject().model.simulation.source_package().is_some());
+    assert!(matches!(
+        world.check(item, None, None),
+        ModelCheckOutcome::Holds { .. }
+    ));
 }
 
 /// FR-255-AC-42: retained protocol successors include their memory component
@@ -1585,6 +1645,7 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
             temporal_clock_selections: &temporal_clock_selections,
             subject,
             item,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -1847,6 +1908,7 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         temporal_clock_selections: &temporal_clock_selections,
         subject: world.subject(),
         item: world.claim(&letters),
+        constraint: None,
         max_depth: None,
         max_store_buffer: None,
         max_messages: None,
@@ -1966,6 +2028,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: Some(1),
                 max_store_buffer: None,
                 max_messages: None,
@@ -2359,9 +2422,9 @@ fn a_retire_predicate_reads_a_named_population() {
 }
 
 /// A protocol capture calls a Kernel-checked function whose `mod` divisor is
-/// zero. Under `on each`, FR-882 requires an undefined-evaluation violation
+/// zero. Under `on each`, the requirement requires an undefined-evaluation violation
 /// whose counterexample prefix contains the activation step.
-#[trace("TC-654", "FR-209-AC-9", "FR-882")]
+#[trace("TC-654", "FR-209-AC-9")]
 #[test]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";

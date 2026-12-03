@@ -23,7 +23,7 @@ use crate::check::refusal::TemporalCause;
 /// What a clock collection write writes (FR-230 `Provenance`, read over
 /// the written expression): each occurrence carried from its pre-state
 /// slot or fresh.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub enum Written {
     /// `pre(self.g)`, or `self.g`: each element carried from its slot of
     /// the collection `g`. Under FR-104 a bare `self.g` on the right reads
@@ -67,6 +67,176 @@ pub enum Written {
         body: Box<Written>,
     },
 }
+
+struct CopyWritten<'a>(std::marker::PhantomData<&'a Written>);
+
+impl<'a> Fold for CopyWritten<'a> {
+    type Node = &'a Written;
+    type Frame = &'a Written;
+    type Out = Written;
+    type Err = std::convert::Infallible;
+
+    #[implements("FR-356-AC-14")]
+    fn enter(
+        &mut self,
+        written: &'a Written,
+        kids: &mut Kids<'_, '_, &'a Written>,
+    ) -> Result<Entered<Self::Frame, Written>, Self::Err> {
+        Ok(match written {
+            Written::Field { field, pre } => Entered::Done(Written::Field {
+                field: field.clone(),
+                pre: *pre,
+            }),
+            Written::Element(name) => Entered::Done(Written::Element(name.clone())),
+            Written::Fresh(clocks) => Entered::Done(Written::Fresh(clocks.clone())),
+            Written::Literal { occurrences, .. } => {
+                kids.extend(occurrences);
+                Entered::Open(written)
+            }
+            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+                kids.push(source);
+                Entered::Open(written)
+            }
+            Written::Map { source, body } => {
+                kids.push(source);
+                kids.push(body);
+                Entered::Open(written)
+            }
+        })
+    }
+
+    #[implements("FR-356-AC-14")]
+    fn exit(&mut self, written: Self::Frame, kids: &mut [Written]) -> Result<Written, Self::Err> {
+        let mut children = kids
+            .iter_mut()
+            .map(|child| std::mem::replace(child, Written::Element(String::new())));
+        let mut child = || Box::new(children.next().expect("each written child was copied"));
+        Ok(match written {
+            Written::Literal { kind, .. } => Written::Literal {
+                kind: *kind,
+                occurrences: children.collect(),
+            },
+            Written::Filter(_) => Written::Filter(child()),
+            Written::Flatten(_) => Written::Flatten(child()),
+            Written::Convert(_) => Written::Convert(child()),
+            Written::Map { .. } => Written::Map {
+                source: child(),
+                body: child(),
+            },
+            Written::Field { .. } | Written::Element(_) | Written::Fresh(_) => {
+                unreachable!("a leaf was copied in enter")
+            }
+        })
+    }
+}
+
+impl Clone for Written {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        match fold(&mut CopyWritten(std::marker::PhantomData), self) {
+            Ok(copy) => copy,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl PartialEq for Written {
+    #[implements("FR-356-AC-14")]
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            match (left, right) {
+                (
+                    Self::Field {
+                        field: left,
+                        pre: left_pre,
+                    },
+                    Self::Field {
+                        field: right,
+                        pre: right_pre,
+                    },
+                ) if left == right && left_pre == right_pre => {}
+                (Self::Element(left), Self::Element(right)) if left == right => {}
+                (Self::Fresh(left), Self::Fresh(right)) if left == right => {}
+                (
+                    Self::Literal {
+                        kind: left_kind,
+                        occurrences: left,
+                    },
+                    Self::Literal {
+                        kind: right_kind,
+                        occurrences: right,
+                    },
+                ) if left_kind == right_kind && left.len() == right.len() => {
+                    pending.extend(left.iter().zip(right).rev());
+                }
+                (Self::Filter(left), Self::Filter(right))
+                | (Self::Flatten(left), Self::Flatten(right))
+                | (Self::Convert(left), Self::Convert(right)) => pending.push((left, right)),
+                (
+                    Self::Map {
+                        source: left_source,
+                        body: left_body,
+                    },
+                    Self::Map {
+                        source: right_source,
+                        body: right_body,
+                    },
+                ) => {
+                    pending.push((left_body, right_body));
+                    pending.push((left_source, right_source));
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for Written {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
+        debug_tree(f, self, |written| match written {
+            Self::Field { field, pre } => DebugNode::record(
+                "Field",
+                [
+                    ("field", DebugField::Value(field)),
+                    ("pre", DebugField::Value(pre)),
+                ],
+            ),
+            Self::Element(name) => DebugNode::tuple("Element", [DebugField::Value(name)]),
+            Self::Fresh(clocks) => DebugNode::tuple("Fresh", [DebugField::Value(clocks)]),
+            Self::Literal { kind, occurrences } => DebugNode::record(
+                "Literal",
+                [
+                    ("kind", DebugField::Value(kind)),
+                    (
+                        "occurrences",
+                        DebugField::Nodes(occurrences.iter().collect()),
+                    ),
+                ],
+            ),
+            Self::Filter(source) => DebugNode::tuple("Filter", [DebugField::Node(source.as_ref())]),
+            Self::Flatten(source) => {
+                DebugNode::tuple("Flatten", [DebugField::Node(source.as_ref())])
+            }
+            Self::Convert(source) => {
+                DebugNode::tuple("Convert", [DebugField::Node(source.as_ref())])
+            }
+            Self::Map { source, body } => DebugNode::record(
+                "Map",
+                [
+                    ("source", DebugField::Node(source.as_ref())),
+                    ("body", DebugField::Node(body.as_ref())),
+                ],
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod owned_operation_tests;
 
 /// A write `self.f = E` of a clock collection field (FR-230
 /// "Collection-valued writes").

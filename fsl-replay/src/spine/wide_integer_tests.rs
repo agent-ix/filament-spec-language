@@ -4,8 +4,6 @@
 //! and every other integer outside i128 refuses `IntegerOutsideI128`. Each
 //! case compiles real source through the spine.
 
-use std::collections::BTreeMap;
-
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{

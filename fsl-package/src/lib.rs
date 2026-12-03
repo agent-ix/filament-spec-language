@@ -556,8 +556,9 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    admit_checked_package_with_catalog, checked_package_evidence, incomplete_limit,
-    read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+    admit_checked_package_with_catalog, admit_checked_package_with_evidence,
+    checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
+    PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {
@@ -568,7 +569,6 @@ mod package_admission_test_api {
     use fsl_semantics::model::intake::PackageInput;
 
     use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
-    use filament_contract_model::CheckedPackageEvidence;
 
     /// A test fixture's package documents, either before or after intake.
     pub trait PackageDocumentSource {
@@ -634,24 +634,11 @@ mod package_admission_test_api {
             budget,
         )
     }
-
-    /// Admit fixture bytes against supplied evidence and a shared read budget. Test-only.
-    pub fn admit_checked_package_with_evidence(
-        bytes: &[u8],
-        evidence: &CheckedPackageEvidence,
-        limits: V2ReadLimits,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-        crate::package_admission::admit_checked_package_with_evidence(
-            bytes, evidence, limits, budget,
-        )
-    }
 }
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
-    admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
-    PackageDocumentSource,
+    admit_checked_package_with_dependencies, PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;

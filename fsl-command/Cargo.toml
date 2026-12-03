@@ -9,13 +9,13 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 
 [features]
 # FR-031 and FR-662: command requests can carry Markdown extraction records.
-default = ["quire-extraction"]
-quire-extraction = ["dep:fsl-source", "fsl-replay/quire-extraction", "fsl-inspect/quire-extraction"]
+default = ["filament-extraction"]
+filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
 test-support = ["fsl-package/test-support", "fsl-replay/test-support", "fsl-analyze/test-support"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-nix = { version = "0.31.3", features = ["signal", "process"] }
+nix = { version = "0.31.3", features = ["signal", "process", "fs"] }
 tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
@@ -29,7 +29,7 @@ fsl-inspect = { path = "../fsl-inspect" }
 fsl-route = { path = "../fsl-route" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package" }
-fsl-source = { path = "../fsl-source", optional = true, features = ["quire-extraction"] }
+fsl-source = { path = "../fsl-source", optional = true, features = ["filament-extraction"] }
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
 # ADR-030 D-1: the export lowering walks and stores its trees without
@@ -42,6 +42,7 @@ filament-observation = { workspace = true }
 quire-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+olean-export = "0.9.0"
 sha2 = "0.10.9"
 thiserror = "2.0.20"
 # ADR-011, FR-931: the temporal correspondence stage is this crate's
@@ -49,7 +50,7 @@ thiserror = "2.0.20"
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "e4d7fc4f432b2678dd190400deba5d47c4b08d9c" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "8eb5414c05d3561d40264daf8b9576b951d1c4cd" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.14.11"

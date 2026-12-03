@@ -183,8 +183,8 @@ pub(crate) fn admit_checked_package_with_budget(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-#[cfg(feature = "test-support")]
-pub(crate) fn admit_checked_package_with_evidence(
+#[implements("FR-255-AC-16")]
+pub fn admit_checked_package_with_evidence(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
@@ -821,31 +821,50 @@ mod host_allocation_tests {
     #[trace("FR-096-AC-24")]
     #[test]
     fn a_host_allocation_failure_is_an_internal_failure_not_a_package_refusal() {
-        let failure = filament_contract_model::CheckedPackageHostAllocationFailed {
-            stage: filament_contract_model::PackageReadStage::Envelope,
-            locus: filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::PackageRead(
-                    filament_contract_model::PackageReadStage::Envelope,
-                    0,
-                ),
-                form: "package_bytes",
-            },
-            requested: 32,
-            consumed: 64,
-        };
-        let refusal = host_allocation_failed(failure);
-        assert_eq!(refusal.code, Code::RuntimeInvariant,);
-        assert_eq!(refusal.cause, None);
-        assert_eq!(refusal.pointer, None);
-        assert_eq!(refusal.identity, None);
-        assert_eq!(
-            refusal.reader_failure,
-            Some(Box::new(
-                PackageAdmissionReaderFailure::HostAllocationFailed(failure)
-            ))
-        );
-        assert!(refusal.label().contains("Envelope"));
-        assert!(refusal.label().contains("32 bytes"));
+        // Supplied native payloads: transport controls, not allocator injection.
+        for (stage, ordinal, form, requested, consumed, stage_name) in [
+            (
+                filament_contract_model::PackageReadStage::Envelope,
+                0,
+                "package_bytes",
+                32,
+                64,
+                "Envelope",
+            ),
+            (
+                filament_contract_model::PackageReadStage::Graph,
+                7,
+                "model_correspondence_node_ref_order",
+                128,
+                512,
+                "Graph",
+            ),
+        ] {
+            let failure = filament_contract_model::CheckedPackageHostAllocationFailed {
+                stage,
+                locus: filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::PackageRead(
+                        stage, ordinal,
+                    ),
+                    form,
+                },
+                requested,
+                consumed,
+            };
+            let refusal = host_allocation_failed(failure);
+            assert_eq!(refusal.code, Code::RuntimeInvariant,);
+            assert_eq!(refusal.cause, None);
+            assert_eq!(refusal.pointer, None);
+            assert_eq!(refusal.identity, None);
+            assert_eq!(
+                refusal.reader_failure,
+                Some(Box::new(
+                    PackageAdmissionReaderFailure::HostAllocationFailed(failure)
+                ))
+            );
+            assert!(refusal.label().contains(stage_name));
+            assert!(refusal.label().contains(&format!("{requested} bytes")));
+        }
     }
 
     /// FR-255-AC-51: the strict-read storage denial keeps its own setting.

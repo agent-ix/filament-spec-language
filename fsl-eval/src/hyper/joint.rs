@@ -121,7 +121,26 @@ impl<'r, 's> Joint<'r, 's> {
         if slot.is_none() {
             *slot = Some(halt);
         }
+        if let Some(Halt::Encoding(EncodingRefusal::Allocation { requested })) = slot.as_ref() {
+            return ExpansionStop::allocation(*requested);
+        }
+        if let Some(Halt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
+            if stop.allocation_requested.is_some() {
+                return *stop;
+            }
+        }
+        if let Some(Halt::Atom(AtomStop::Refused(outcome))) = slot.as_ref() {
+            if let Some(stop) = outcome.allocation_stop() {
+                return stop;
+            }
+        }
+        if let Some(Halt::Expansion { stop, .. }) = slot.as_ref() {
+            if stop.allocation_requested.is_some() {
+                return *stop;
+            }
+        }
         ExpansionStop {
+            allocation_requested: None,
             cause: STOPPED,
             limit: None,
         }
@@ -245,6 +264,10 @@ impl<'r, 's> Joint<'r, 's> {
                 Matched::Undefined { conjunct, cause }
             }
             Ok(MatchReading::Fault(fault)) => return Err(self.record(Halt::Fault(fault))),
+            Ok(MatchReading::Refused {
+                outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
+                ..
+            }) => return Err(self.record(Halt::Atom(AtomStop::Refused(outcome)))),
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }

@@ -547,16 +547,20 @@ pub(super) fn run_bytes(
                 ),
                 fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition
                 {
-                    fsl_replay::spine::ClauseDisposition::Compile(refusal)
+                    fsl_replay::spine::ClauseDisposition::Compile(ref refusal)
                         if refusal.stage() == fsl_replay::spine::SpineStage::Source
                             || refusal.code() == fsl_foundation::Code::StageLimitExceeded =>
                     {
+                        let refusal = report
+                            .disposition
+                            .into_compile_refusal()
+                            .expect("the matched disposition is a direct compile refusal");
                         if let Some((source, path)) = batch_source {
                             RunCause::Spine(Box::new(super::SpineFailure {
                                 source,
                                 path,
                                 span: None,
-                                refusal: *refusal,
+                                refusal,
                             }))
                         } else {
                             refused("items.selections", "source compilation refused")

@@ -53,11 +53,11 @@ use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::implements;
 
 mod clocks;
+#[cfg(feature = "filament-extraction")]
+mod filament_fences;
 mod lifecycle;
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 mod native_fences;
-#[cfg(feature = "quire-extraction")]
-mod quire_fences;
 mod relationships;
 /// FR-527's TL mapping table and the native valuation a TL cross-evaluation
 /// reads (FR-757, FR-931), for the command adapter's correspondence stage.
@@ -70,20 +70,20 @@ pub use crate::spine_eval_api::{
 pub use call::relationship_call_outcome;
 pub(crate) use clocks::ClockLocator;
 pub use clocks::{InvalidClock, RequestClocks};
+#[cfg(feature = "filament-extraction")]
+pub use filament_fences::{
+    check_fences, FenceArtifact, FenceCheckRequest, FenceDiagnostic, FenceReport, FenceResult,
+    FilamentFenceCheckCause,
+};
 pub use fsl_package::checked_views::{
     support_of as tl_support_of, Closure as TlClosure, Support as TlSupport, Target as TlTarget,
     Unmatched as TlUnmatched,
 };
 pub use fsl_package::TemporalClockSelection;
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 pub use native_fences::{
     check_native_fences, CheckLimits, FenceCheckCause, NativeFenceDiagnostic, NativeFenceReport,
     NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
-};
-#[cfg(feature = "quire-extraction")]
-pub use quire_fences::{
-    check_fences, FenceArtifact, FenceCheckRequest, FenceDiagnostic, FenceReport, FenceResult,
-    QuireFenceCheckCause,
 };
 pub use relationships::package_selection as relationship_package_selection;
 pub use relationships::{
@@ -368,7 +368,7 @@ pub(crate) use call::{convert_outcome, kernel_undefined_reason};
 /// Why the spine's front-end operations produced no output. Each
 /// variant is the stage that refused, with its typed cause and, where the
 /// stage records one, the region of the unit it concerns.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum CompileRefusal {
     /// FR-480: unit-list admission refused before the package is assembled.
     #[error("{0}")]
@@ -478,7 +478,7 @@ pub enum CompileRefusal {
     /// ADR-015 D-1: a library's own refusal, raised while resolving or
     /// compiling it. It reports the library's own stage and region, located
     /// in the library's source.
-    #[error("{}", library_refused(.path, .refusal))]
+    #[error("{}", refusal_owned::dependency_message(.path, .refusal))]
     Dependency {
         /// The library identities from the unit's import down to the
         /// library that refused, that library last.
@@ -508,8 +508,9 @@ pub enum CompileRefusal {
 /// A refusal nested under many imports is a chain of these: dropping one
 /// walks the chain from a loop, so a deep chain never recurses. The owner
 /// is a newtype because `CompileRefusal` itself is taken apart by value.
-#[derive(Debug)]
 pub struct NestedRefusal(Box<CompileRefusal>);
+
+mod refusal_owned;
 
 impl NestedRefusal {
     /// Hold `refusal`.
@@ -536,6 +537,7 @@ impl AsRef<CompileRefusal> for NestedRefusal {
 }
 
 impl std::fmt::Display for NestedRefusal {
+    #[implements("FR-356-AC-14")]
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&*self.0, formatter)
     }
@@ -567,13 +569,22 @@ impl Drop for NestedRefusal {
 }
 
 impl CompileRefusal {
+    #[implements("FR-356-AC-14")]
+    fn dependency_leaf(&self) -> &Self {
+        let mut current = self;
+        while let Self::Dependency { refusal, .. } = current {
+            current = refusal;
+        }
+        current
+    }
+
     /// The limit this refusal reports, directly or through the library
     /// dependency chain whose innermost refusal it is.
+    #[implements("FR-356-AC-14")]
     pub fn limit(&self) -> Option<&LimitExceeded> {
-        match self {
+        match self.dependency_leaf() {
             Self::Limit(limit) => Some(limit),
             Self::Emit(refusal, _) => refusal.limit(),
-            Self::Dependency { refusal, .. } => refusal.limit(),
             _ => None,
         }
     }
@@ -581,25 +592,33 @@ impl CompileRefusal {
     /// This refusal's message with a reached limit's advice rendered for
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
-    #[implements("FR-255-AC-2")]
+    #[implements("FR-255-AC-2", "FR-356-AC-14")]
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
-        match self {
+        let mut rendered = String::new();
+        let mut leaf = self;
+        while let Self::Dependency { path, refusal } = leaf {
+            use std::fmt::Write;
+            write!(rendered, "the library {} refused: ", display_path(path))
+                .expect("writing a dependency prefix to a String");
+            leaf = refusal;
+        }
+        let message = match leaf {
             Self::Limit(limit) => limit.render(request).to_string(),
             Self::Emit(refusal, _) if refusal.limit().is_some() => refusal
                 .limit()
                 .expect("guarded reached producer limit")
                 .render(request)
                 .to_string(),
-            Self::Dependency { path, refusal } => {
-                library_refused(path, refusal.render_for(request))
-            }
             other => other.to_string(),
-        }
+        };
+        rendered.push_str(&message);
+        rendered
     }
 
     /// The catalog code of this refusal: the stage cause's own.
+    #[implements("FR-356-AC-14")]
     pub fn code(&self) -> Code {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(refusal) => refusal.code(),
             Self::Source(diagnostic) => diagnostic.code,
             Self::SourceDiagnostics { diagnostics } => diagnostics
@@ -627,7 +646,7 @@ impl CompileRefusal {
                 .map_or(Code::RuntimeInvariant, |refusal| refusal.cause.code()),
             Self::DependencyInput(refusal) => refusal.code(),
             Self::Import { refusal, .. } => refusal.code(),
-            Self::Dependency { refusal, .. } => refusal.code(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Link(refusal) => refusal.code(),
             Self::Emit(refusal, _) => refusal.code(),
             Self::Limit(_) => Code::StageLimitExceeded,
@@ -638,8 +657,9 @@ impl CompileRefusal {
 
     /// The catalog cause tag under [`Self::code`], where the stage cause
     /// names one.
+    #[implements("FR-356-AC-14")]
     pub fn cause(&self) -> Option<&'static str> {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(refusal) => refusal.cause(),
             Self::Source(diagnostic) => Some(diagnostic.cause.as_str()),
             Self::Forms { failure, .. }
@@ -662,7 +682,7 @@ impl CompileRefusal {
             Self::Extension(refusal) => Some(refusal.cause().as_str()),
             Self::DependencyInput(refusal) => refusal.cause(),
             Self::Import { refusal, .. } => refusal.cause(),
-            Self::Dependency { refusal, .. } => refusal.cause(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Link(refusal) => refusal.cause(),
             Self::Emit(refusal, _) => refusal.cause(),
             Self::Limit(limit) => Some(limit.kind().catalog_cause()),
@@ -677,8 +697,9 @@ impl CompileRefusal {
     /// FR-286 "Missing selections": the kind of thing a
     /// `missing_import`/`missing-selection` refusal says is missing, `None`
     /// for every other refusal.
+    #[implements("FR-356-AC-14")]
     pub fn selection(&self) -> Option<MissingSelection> {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(UnitListRefusal::SiblingImport { .. }) => {
                 Some(MissingSelection::SiblingUnit)
             }
@@ -699,7 +720,6 @@ impl CompileRefusal {
                 refusal: ImportRefusal::MissingSelection { .. },
                 ..
             } => Some(MissingSelection::Library),
-            Self::Dependency { refusal, .. } => refusal.selection(),
             _ => None,
         }
     }
@@ -709,13 +729,13 @@ impl CompileRefusal {
     /// ceiling's record: the intake size record, or a denied charge's `setting`,
     /// `limit`, `actual` and retained charge (FR-255 Behavior 1). `None`
     /// for a refusal that is no limit.
+    #[implements("FR-356-AC-14")]
     pub fn fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
-        match self {
+        match self.dependency_leaf() {
             Self::Limit(limit) => limit.catalog_fields(),
             Self::Intake { refusal, .. } => {
                 refusal.cause.denial().map(|denial| denial.catalog_fields())
             }
-            Self::Dependency { refusal, .. } => refusal.fields(),
             // FR-302: a family that stopped on a caller-budget ceiling
             // reports its retained charge.
             Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => {
@@ -750,8 +770,9 @@ impl CompileRefusal {
     }
 
     /// The stage that refused.
+    #[implements("FR-356-AC-14")]
     pub fn stage(&self) -> SpineStage {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(_) => SpineStage::Intake,
             Self::Source(_) | Self::SourceDiagnostics { .. } => SpineStage::Source,
             Self::Forms { .. } => SpineStage::Forms,
@@ -765,7 +786,7 @@ impl CompileRefusal {
             | Self::TypeInvariant { .. }
             | Self::DependencyInput(_)
             | Self::Import { .. } => SpineStage::Intake,
-            Self::Dependency { refusal, .. } => refusal.stage(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Assembly { .. } | Self::Profile { .. } | Self::Extension(_) => {
                 SpineStage::Assembly
             }
@@ -926,8 +947,9 @@ impl CompileRefusal {
 
     /// The region of the unit this refusal concerns, when its stage records
     /// one.
+    #[implements("FR-356-AC-14")]
     pub fn region(&self) -> Option<&SourceRegion> {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(refusal) => refusal.region(),
             Self::Source(diagnostic) => diagnostic.region.as_ref(),
             Self::SourceDiagnostics { diagnostics } => diagnostics
@@ -940,7 +962,7 @@ impl CompileRefusal {
             | Self::Import { region, .. }
             | Self::Check { region, .. } => region.as_ref(),
             Self::CheckDiagnostics { regions, .. } => regions.first().and_then(Option::as_ref),
-            Self::Dependency { refusal, .. } => refusal.region(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Emit(_, region) => region.as_ref(),
             Self::Limit(limit) => match limit.locus() {
                 Some(Locus::Region(region)) => Some(region),
@@ -970,8 +992,23 @@ impl CompileRefusal {
         })
     }
 
+    /// The first check cause's imported path, source identity and coordinates.
+    /// An outer `Some` identifies an imported subject even without coordinates;
+    /// absence must not be replaced with the selecting program's region.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
+    pub fn imported_check_origin(
+        &self,
+    ) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
+        let refusals = match self {
+            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => refusals,
+            _ => return None,
+        };
+        refusals.first().and_then(checked_imported_origin)
+    }
+
     /// Project every retained cause as an outcome diagnostic in source or
     /// intake, assembly or checker order.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
     pub fn outcome_diagnostics(&self) -> Vec<crate::outcome::OutcomeDiagnostic> {
         use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
 
@@ -1021,7 +1058,11 @@ impl CompileRefusal {
                 .zip(regions)
                 .map(|(refusal, region)| checked_diagnostic(refusal, region.as_ref()))
                 .collect(),
-            Self::Check { refusals, region } if self.unbounded_parameter_origin().is_some() => {
+            Self::Check { refusals, region }
+                if refusals
+                    .iter()
+                    .any(|refusal| checked_imported_origin(refusal).is_some()) =>
+            {
                 refusals
                     .iter()
                     .enumerate()
@@ -1577,20 +1618,53 @@ fn check_message(refusals: &[SemanticCheckRefusal]) -> String {
         .join("\n")
 }
 
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
+fn checked_imported_origin(
+    refusal: &SemanticCheckRefusal,
+) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
+    use fsl_semantics::model::refusal::ModelRefusalCause;
+
+    match &*refusal.cause {
+        CheckCause::PlanUnboundedParameter { origin, .. } => Some(
+            origin
+                .as_ref()
+                .map(|origin| (origin.path.as_str(), origin.artifact.as_str(), origin.span)),
+        ),
+        CheckCause::ModelConformance(failure)
+            if matches!(
+                failure.cause,
+                ModelRefusalCause::SubsettingType { .. }
+                    | ModelRefusalCause::VarianceResult
+                    | ModelRefusalCause::MultiplicityNarrowing { .. }
+                    | ModelRefusalCause::TypeMismatch
+                    | ModelRefusalCause::VarianceParameter { .. }
+                    | ModelRefusalCause::EffectEscape { .. }
+            ) =>
+        {
+            Some(
+                failure
+                    .member_origin
+                    .as_ref()
+                    .and_then(fsl_semantics::check::imported_source_location),
+            )
+        }
+        _ => None,
+    }
+}
+
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 fn checked_diagnostic(
     refusal: &SemanticCheckRefusal,
     region: Option<&SourceRegion>,
 ) -> crate::outcome::OutcomeDiagnostic {
     use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
-    let locus = match &*refusal.cause {
-        CheckCause::PlanUnboundedParameter { origin, .. } => {
-            origin.as_ref().map(|origin| OutcomeLocus::ImportedLocated {
-                file: origin.path.clone(),
-                source_identity: origin.artifact.clone(),
-                span: origin.span,
-            })
-        }
-        _ => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+    let locus = match checked_imported_origin(refusal) {
+        Some(origin) => origin.map(|(path, identity, span)| OutcomeLocus::ImportedLocated {
+            file: path.to_owned(),
+            source_identity: identity.to_owned(),
+            span,
+        }),
+        None => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
     };
     OutcomeDiagnostic::new(
         refusal.cause.cause(),
@@ -2831,12 +2905,6 @@ fn region(source: &RawSourceRef, span: Span) -> Option<SourceRegion> {
     let start = u64::try_from(span.start).ok()?;
     let end = u64::try_from(span.end).ok()?;
     SourceRegion::new(source.clone(), start, end).ok()
-}
-
-/// A library's refusal `inner` as the dependency message, shared by the
-/// `Dependency` display and [`CompileRefusal::render_for`].
-fn library_refused(path: &[LibraryName], inner: impl core::fmt::Display) -> String {
-    format!("the library {} refused: {inner}", display_path(path))
 }
 
 /// A dependency path written `a -> b -> c`.
@@ -4241,9 +4309,8 @@ mod tests {
     /// now resolves an attempt's own operation at assembly (E3),
     /// mirroring a `pre`/`post` clause's own resolution, so this undeclared
     /// model now refuses there rather than only at the check stage's own
-    /// FR-113 anchor pass -- an earlier, stronger catch of the same defect,
+    /// anchor pass -- an earlier, stronger catch of the same defect,
     /// not a weaker one.
-    #[trace("FR-113")]
     #[test]
     fn a_protocol_naming_an_undeclared_model_does_not_compile_silently() {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4467,7 +4534,6 @@ mod tests {
     /// an undeclared binder type and ill-typed bodies -- still refuses at
     /// check, through the whole front-end pipeline, rather than compiling
     /// with the protocol silently missing from the emitted package.
-    #[trace("FR-113", "FR-114")]
     #[test]
     fn a_protocol_with_unchecked_garbage_content_does_not_compile_silently() {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\

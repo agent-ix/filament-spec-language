@@ -1481,11 +1481,13 @@ pub fn dependency_graphs(
 struct HeldScope<'a> {
     packages: ComponentPackages,
     slots: Vec<CompositionSlot>,
+    assumptions: Vec<Vec<usize>>,
     graphs: &'a DependencyGraphs,
 }
 
 /// The scope of the composition `declaration` names in `package`, when it
 /// names one.
+#[implements("FR-530-AC-10")]
 fn held_scope<'a>(
     package: &CheckedPackage,
     declaration: &PlannerDeclaration,
@@ -1496,9 +1498,11 @@ fn held_scope<'a>(
         .compositions()
         .iter()
         .find(|composition| composition.node() == declaration.node())?;
+    let item = composition.item();
     Some(HeldScope {
         packages: composition.component_packages(),
-        slots: composition.item().premises,
+        slots: item.premises,
+        assumptions: item.assumptions,
         graphs,
     })
 }
@@ -1506,9 +1510,7 @@ fn held_scope<'a>(
 /// FSpec FR-322 "Scope", FR-492 "Request": the `identity` of a
 /// `component-guarantee` slot holds its node ids as index segments of the
 /// graph of the package of the slot's component, a dependency of the checked
-/// package; a peer clause id of its `assumptions` holds them as index
-/// segments of the graph of the package of the component of the peer
-/// guarantee the declaration's assumption set names at that position. Write
+/// package; its `assumptions` stays the declaration-derived peer slot vector. Write
 /// each such identity in its structural form, so that step 3 compares the form
 /// the declaration derives.
 ///
@@ -1518,15 +1520,26 @@ fn held_scope<'a>(
 /// derived one) for an identity of another package than its component's,
 /// whose component package has no graph among `graphs`, or whose ids do not
 /// resolve in it.
+#[implements("FR-530-AC-8", "FR-530-AC-10")]
 fn resolve_held_slots(scope: &HeldScope<'_>, slots: &[Value]) -> Result<Vec<Value>, Fault> {
     use fsl_semantics::check::wire_id::{
         check_component_key_package, component_key_structural, key_holds_index_segment,
     };
     let mut resolved = slots.to_vec();
+    let mut assumed = scope.assumptions.iter();
     for (at, slot) in resolved.iter_mut().enumerate() {
         let pointer = format!("/slots/{at}");
         let Some(derived) = scope.slots.get(at) else {
             continue;
+        };
+        let expected = if derived.role == fsl_semantics::check::SlotRole::ComponentGuarantee {
+            Some(
+                assumed
+                    .next()
+                    .ok_or_else(|| Fault::invalid(pointer.clone()))?,
+            )
+        } else {
+            None
         };
         let Some(identity) = slot
             .as_object_mut()
@@ -1554,8 +1567,13 @@ fn resolve_held_slots(scope: &HeldScope<'_>, slots: &[Value]) -> Result<Vec<Valu
             .graphs
             .get(package)
             .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-        *identity = component_key_structural(graph, Some(package), identity, &[])
-            .map_err(|_| Fault::invalid(pointer))?;
+        *identity = component_key_structural(
+            graph,
+            Some(package),
+            identity,
+            expected.map_or(&[], Vec::as_slice),
+        )
+        .map_err(|_| Fault::invalid(pointer))?;
     }
     Ok(resolved)
 }
@@ -1675,6 +1693,7 @@ mod held_slot_tests {
                 clause_slot(0, "Producer", PRODUCER, "Sends"),
                 clause_slot(1, "Consumer", CONSUMER, "Done"),
             ],
+            assumptions: vec![vec![], vec![]],
             graphs,
         }
     }
@@ -1754,6 +1773,61 @@ mod held_slot_tests {
             json!({"node": 0})
         );
         read_held(&declaration, &graphs, &request).expect("admitted");
+    }
+
+    /// The held route binds assumptions to the declaration's slots and
+    /// requires the supplied proof to carry the same assumption context.
+    #[trace("FR-530-AC-8", "FR-530-AC-10")]
+    #[test]
+    fn a_held_assumed_slot_requires_its_derived_vector_and_proof_context() {
+        let (mut declaration, graphs) = (declaration(), graphs());
+        let SlotKey::Item(key) = &mut declaration.slots[1].key else {
+            panic!("an item slot");
+        };
+        key.temporal.as_mut().expect("temporal").subject =
+            super::super::json::canonical_text(&json!({
+                "identity": format!("{CONSUMER} using Model"), "assumptions": [0]
+            }));
+        let mut owner = scope(&graphs);
+        owner.assumptions[1] = vec![0];
+        let read = |request: &Value| {
+            let bytes = serde_json::to_vec(request).expect("bytes");
+            let document = parse_document(&bytes, &ReadLimits::default())?;
+            let Value::Object(top) = &document else {
+                panic!("an object");
+            };
+            admit_parsed(&declaration, top, Some(&owner))
+        };
+        let request = held_request(&declaration, &graphs);
+        read(&request).expect("assumed held key and proof are admitted");
+        for forged in [
+            json!([1]),
+            json!([100_000]),
+            json!([0, 0]),
+            json!([1, 0]),
+            json!([-1]),
+            json!([0.5]),
+            json!(["0"]),
+            json!(null),
+        ] {
+            let mut changed = request.clone();
+            changed["slots"][1]["identity"]["temporal"]["subject"]["assumptions"] = forged;
+            let error = read(&changed).expect_err("forged assumption vector");
+            assert_eq!(
+                (error.code(), error.cause(), error.pointer()),
+                invalid("/slots/1")
+            );
+        }
+        let mut unassumed = request.clone();
+        unassumed["slots"][1]["result"]["request"]["temporal"]["subject"]
+            .as_object_mut()
+            .expect("subject")
+            .remove("assumptions");
+        let error = read(&unassumed).expect_err("an unassumed proof is not this proof");
+        assert_eq!(
+            (error.code(), error.cause(), error.pointer()),
+            invalid("/slots/1/result")
+        );
     }
 
     /// NI-27: an index the component's graph does not hold refuses at the

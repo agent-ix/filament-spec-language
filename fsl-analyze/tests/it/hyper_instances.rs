@@ -1537,7 +1537,10 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     };
     assert_eq!(counterexample.instance, [("v".to_owned(), "p".to_owned())]);
 
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (transition, next) = system
         .successors(&initial)
         .expect("the counter expands")

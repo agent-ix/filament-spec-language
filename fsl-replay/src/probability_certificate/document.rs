@@ -60,6 +60,7 @@ pub use general_long_run::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
 };
+pub use key::digital_probability_product_key_with_delay;
 pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
@@ -555,6 +556,12 @@ pub enum ProbabilityDocumentError {
     /// Reference conversion retained the original typed catalog/resource cause.
     #[error(transparent)]
     ReferenceOutput(Box<crate::ReferenceOutputError>),
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+    }
 }
 
 impl ProbabilityDocumentError {
@@ -1257,29 +1264,80 @@ fn decode_key_with(
     decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
 }
 
+#[derive(Clone, Copy)]
+enum KeyParts<T> {
+    Legacy([T; 8]),
+    Rooted([T; 9]),
+}
+
+impl<T> KeyParts<T> {
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn map<U>(self, map: impl FnMut(T) -> U) -> KeyParts<U> {
+        match self {
+            Self::Legacy(parts) => KeyParts::Legacy(parts.map(map)),
+            Self::Rooted(parts) => KeyParts::Rooted(parts.map(map)),
+        }
+    }
+
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Legacy(parts) => parts,
+            Self::Rooted(parts) => parts,
+        }
+    }
+}
+
+struct KeyTransport {
+    bytes: Vec<u8>,
+    document: quire_canonical::Document,
+    parts: KeyParts<quire_canonical::NodeId>,
+}
+
+impl KeyTransport {
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn parts(&self) -> KeyParts<quire_canonical::NodeRef<'_>> {
+        self.parts.map(|id| {
+            self.document
+                .node(id)
+                .expect("transport parts name nodes in their own document")
+        })
+    }
+
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn into_key(self) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(self.bytes)
+    }
+}
+
+#[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn decode_key_admitting(
     text: &str,
     limits: ProbabilityDocumentLimits,
     admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let transport = read_key_transport(text, limits)?;
+    admit(transport.parts().as_slice())?;
+    Ok(transport.into_key())
+}
+
+#[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
+fn read_key_transport(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+) -> Result<KeyTransport, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
     if URL_SAFE_NO_PAD.encode(&bytes) != text {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    let key = quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes).map_err(
-        |error| match error {
-            quire_canonical::ReadError::Limit(limit) => exceeded(
-                ProbabilityDocumentLimit::StorageBytes,
-                limit.bound,
-                limit.required,
-            ),
-            _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
+    let key = quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
+        .map_err(key_transport_read_error)?;
     if quire_canonical::to_vec(&key, quire_canonical::Limits::new(limits.bytes))
-        .map_err(|_| ProbabilityDocumentError::Malformed)?
+        .map_err(key_transport_write_error)?
         != bytes
     {
         return Err(ProbabilityDocumentError::Noncanonical);
@@ -1287,22 +1345,68 @@ fn decode_key_admitting(
     let quire_canonical::Node::Array(parts) = key.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    if parts.len() != 8 && parts.len() != 9 {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let parts = parts.collect::<Vec<_>>();
-    if (parts.len() != 8 && parts.len() != 9)
-        || !parts.first().is_some_and(|part| {
-            matches!(
-                part.node(),
-                quire_canonical::Node::String("filament.probability-product-key/v1")
+    let part_ids = {
+        let count = parts.len();
+        if count != 8 && count != 9 {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let mut parts = parts;
+        let first = parts
+            .next()
+            .expect("the checked transport has at least eight parts");
+        if !matches!(
+            first.node(),
+            quire_canonical::Node::String("filament.probability-product-key/v1")
+        ) {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let mut parts = std::iter::once(first).chain(parts);
+        let mut next = || parts.next().expect("the transport arity was checked").id();
+        if count == 8 {
+            KeyParts::Legacy(std::array::from_fn(|_| next()))
+        } else {
+            KeyParts::Rooted(std::array::from_fn(|_| next()))
+        }
+    };
+    Ok(KeyTransport {
+        bytes,
+        document: key,
+        parts: part_ids,
+    })
+}
+
+#[implements("FR-259-AC-8", "FR-259-AC-7")]
+fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDocumentError {
+    match error {
+        quire_canonical::ReadError::Limit(limit) => exceeded(
+            if limit.kind == quire_canonical::LimitKind::InputBytes {
+                ProbabilityDocumentLimit::Bytes
+            } else {
+                ProbabilityDocumentLimit::StorageBytes
+            },
+            limit.bound,
+            limit.required,
+        ),
+        quire_canonical::ReadError::Allocation { requested } => {
+            ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
             )
-        })
-    {
-        return Err(ProbabilityDocumentError::Unsupported);
+        }
+        _ => ProbabilityDocumentError::Malformed,
     }
-    admit(&parts)?;
-    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+}
+
+#[implements("FR-259-AC-8", "FR-259-AC-7")]
+fn key_transport_write_error(error: quire_canonical::Error) -> ProbabilityDocumentError {
+    match error {
+        quire_canonical::Error::Limit(limit) => {
+            exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+        }
+        quire_canonical::Error::Allocation { requested } => ProbabilityDocumentError::KeyEncoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ),
+        _ => ProbabilityDocumentError::Malformed,
+    }
 }
 
 fn ordered(
@@ -1882,7 +1986,7 @@ fn read_document_profile(
             }
         }
     }
-    ordered(value_keys.into_iter()).map_err(|error| {
+    ordered(value_keys).map_err(|error| {
         if cyclic_mdp {
             ProbabilityDocumentError::MalformedMember("values")
         } else {
@@ -2498,6 +2602,40 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
     )
 }
 
+/// Reject a formula monitor not reconstructed from this product before the
+/// generic certificate reader performs product-key membership checks.
+#[implements("FR-196-AC-9")]
+fn formula_monitors_belong_to_graph(
+    graph: &CheckerGraph,
+    values: &[ExactProbabilityValue],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    let mut expected = BTreeSet::new();
+    for key in graph.states.keys() {
+        poll(cancel)?;
+        if let Some(monitor) = timed::formula_monitor_identity(key, limits)? {
+            timed::reserve_storage(storage, monitor.len(), limits)?;
+            expected.insert(monitor);
+        }
+    }
+    let expects_formula = !expected.is_empty();
+    for row in values {
+        poll(cancel)?;
+        let Some(monitor) = timed::formula_monitor_identity(&row.state, limits)? else {
+            if expects_formula {
+                return Ok(false);
+            }
+            continue;
+        };
+        if !expected.contains(&monitor) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
 fn check_document_with_control(
@@ -2845,7 +2983,8 @@ fn check_document_bytes(
     if relation.misplaced(&bound) {
         return Ok(misplaced_kind());
     }
-    if bound_side.is_none()
+    if document.cyclic_dtmc
+        && bound_side.is_none()
         && reward.is_some()
         && matches!(claim.form, ProbForm::ExpectedReward { .. })
     {
@@ -2854,17 +2993,26 @@ fn check_document_bytes(
             objective,
             &bound,
             reward.as_ref().ok_or(ProbabilityDocumentError::Malformed)?,
+            &document.ranking,
             &document.values,
             &positive_infinity_values,
             bytes,
             limits,
             cancel,
             &mut meter,
-            &control,
+            control,
         );
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
     let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
+    if !formula_monitors_belong_to_graph(&graph, &document.values, limits, cancel, &mut storage)? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::Malformed,
+                at: ProbabilityCertificateLocus::Member("values"),
+            },
+        ));
+    }
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
@@ -3011,19 +3159,19 @@ fn check_document_bytes(
             ));
         }
     }
-    let mut check = check_document_equalities(
-        &graph,
-        &values,
+    let mut check = check_document_equalities(EqualityCheck {
+        graph: &graph,
+        values: &values,
         objective,
-        &bound,
+        bound: &bound,
         relation,
-        &named,
-        reward.as_ref(),
+        named: &named,
+        reward: reward.as_ref(),
         limits,
         cancel,
-        &mut meter,
+        meter: &mut meter,
         control,
-    )?;
+    })?;
     if document.cyclic_dtmc && event.is_some() {
         let claim_bound = match &claim.form {
             ProbForm::Reach { bound, .. } => bound,
@@ -3153,12 +3301,19 @@ fn action_sum(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+#[implements(
+    "FSpec-FR-412-AC-45",
+    "FR-203-AC-24",
+    "FR-201-AC-36",
+    "FR-201-AC-37",
+    "FR-201-AC-38"
+)]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
     bound: &Bound,
     reward: &super::reward::RewardGraph,
+    ranking: &[(ProbabilityProductKey, u64)],
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
     bytes: &[u8],
@@ -3167,6 +3322,11 @@ fn check_dtmc_expected_reward_exact(
     meter: &mut filament_exact::Meter,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let ranks = ranking.iter().cloned().collect::<BTreeMap<_, _>>();
+    if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
+    {
+        return Ok(malformed_ranking());
+    }
     let keys = graph.states.keys().cloned().collect::<Vec<_>>();
     let indices = keys
         .iter()
@@ -3273,6 +3433,43 @@ fn check_dtmc_expected_reward_exact(
         || values.len().saturating_add(markers.len()) != graph.states.len()
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+
+    // FR-201's cyclic expected-reward document proves properness separately
+    // from its Bellman equations. A finite value, including zero, does not
+    // prove target reachability: every live state needs a strictly descending
+    // positive-probability edge, and terminal targets have rank zero.
+    for (key, state) in &graph.states {
+        control.phase(super::reward::RewardProbabilityPhase::Ranks)?;
+        super::reward::visit(cancel, meter)?;
+        let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        control.phase(super::reward::RewardProbabilityPhase::Progress)?;
+        super::reward::visit(cancel, meter)?;
+        let progresses = if state.terminal == Some(true) {
+            *rank == 0
+        } else if *rank == 0 {
+            false
+        } else {
+            let mut descends = false;
+            for edge in state.choices.iter().flatten() {
+                super::reward::visit(cancel, meter)?;
+                if edge.probability > rational(0)
+                    && ranks
+                        .get(&edge.target)
+                        .is_some_and(|successor| successor < rank)
+                {
+                    descends = true;
+                    break;
+                }
+            }
+            descends
+        };
+        if !progresses {
+            return Ok(rejected(
+                ProbabilityCertificateRule::RankBroken,
+                key.clone(),
+            ));
+        }
     }
 
     for (key, state) in &graph.states {
@@ -3386,19 +3583,36 @@ fn check_dtmc_expected_reward_exact(
     Ok(check)
 }
 
-fn check_document_equalities(
-    graph: &CheckerGraph,
-    values: &BTreeMap<ProbabilityProductKey, Rational>,
+struct EqualityCheck<'a, 'control> {
+    graph: &'a CheckerGraph,
+    values: &'a BTreeMap<ProbabilityProductKey, Rational>,
     objective: ProbabilityObjective,
-    bound: &Bound,
+    bound: &'a Bound,
     relation: ValueRelation,
-    named: &BTreeSet<ProbabilityProductKey>,
-    reward: Option<&super::reward::RewardGraph>,
+    named: &'a BTreeSet<ProbabilityProductKey>,
+    reward: Option<&'a super::reward::RewardGraph>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    control: &super::reward::RewardControl<'_>,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    control: &'a super::reward::RewardControl<'control>,
+}
+
+fn check_document_equalities(
+    input: EqualityCheck<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let EqualityCheck {
+        graph,
+        values,
+        objective,
+        bound,
+        relation,
+        named,
+        reward,
+        limits,
+        cancel,
+        meter,
+        control,
+    } = input;
     for (key, state) in &graph.states {
         poll(cancel)?;
         if !named.contains(key) {
@@ -3836,6 +4050,125 @@ mod tests {
     }
     pub(super) fn fixture_key(index: usize) -> ProbabilityProductKey {
         ProbabilityProductKey::for_model_state(None, model_bytes(index)).unwrap()
+    }
+
+    #[trace("FR-196-AC-9", "FR-196-AC-18", "FR-259-AC-7")]
+    #[test]
+    fn key_transport_preserves_legacy_and_rooted_parts_before_admission() {
+        let legacy = fixture_key(0);
+        let text = URL_SAFE_NO_PAD.encode(legacy.as_bytes());
+        assert_eq!(
+            read_key_transport(&text, limits())
+                .unwrap()
+                .parts()
+                .as_slice()
+                .len(),
+            8
+        );
+        assert_eq!(decode_key(&text, limits()).unwrap(), legacy);
+        let exact = legacy.as_bytes().len() as u64;
+        assert_eq!(
+            decode_key(
+                &text,
+                ProbabilityDocumentLimits {
+                    bytes: exact,
+                    ..limits()
+                }
+            )
+            .unwrap(),
+            legacy
+        );
+        assert_eq!(
+            decode_key(
+                &text,
+                ProbabilityDocumentLimits {
+                    bytes: exact - 1,
+                    ..limits()
+                }
+            ),
+            Err(exceeded(ProbabilityDocumentLimit::Bytes, exact - 1, exact))
+        );
+        for root in [0, 7] {
+            let rooted = key::with_root_index(
+                &legacy,
+                root,
+                ProbabilityDocumentIoLimits {
+                    bytes: limits().bytes,
+                    storage_bytes: limits().storage_bytes,
+                },
+                &Cancel::new(),
+                &mut 0,
+            )
+            .unwrap();
+            let text = URL_SAFE_NO_PAD.encode(rooted.as_bytes());
+            let transport = read_key_transport(&text, limits()).unwrap();
+            let parts = transport.parts();
+            assert_eq!(parts.as_slice().len(), 9);
+            assert!(
+                matches!(parts.as_slice()[8].node(), quire_canonical::Node::Number(number) if number.text() == root.to_string())
+            );
+            assert_eq!(decode_key(&text, limits()).unwrap(), rooted);
+        }
+        let mut raw: Value = serde_json::from_slice(legacy.as_bytes()).unwrap();
+        for invalid in [
+            json!("not-an-integer-root"),
+            json!(null),
+            json!(-1),
+            json!(0.5),
+        ] {
+            raw.as_array_mut().unwrap().truncate(8);
+            raw.as_array_mut().unwrap().push(invalid);
+            let bytes = canonical(&raw, limits().bytes).unwrap();
+            assert_eq!(
+                decode_key(&URL_SAFE_NO_PAD.encode(bytes), limits()),
+                Err(ProbabilityDocumentError::Malformed)
+            );
+        }
+    }
+
+    #[trace("FR-259-AC-8", "FR-259-AC-7")]
+    #[test]
+    fn key_transport_retains_original_allocation_and_limit_payloads() {
+        for requested in [0, 4096] {
+            let expected = ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            );
+            assert_eq!(
+                key_transport_read_error(quire_canonical::ReadError::Allocation { requested }),
+                expected
+            );
+            assert_eq!(
+                key_transport_write_error(quire_canonical::Error::Allocation { requested }),
+                expected
+            );
+        }
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::WorkingBytes,
+            bound: 33,
+            required: 34,
+        };
+        assert_eq!(
+            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::StorageBytes, 33, 34)
+        );
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::InputBytes,
+            bound: 17,
+            required: 18,
+        };
+        assert_eq!(
+            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::Bytes, 17, 18)
+        );
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::CanonicalBytes,
+            bound: 42,
+            required: 43,
+        };
+        assert_eq!(
+            key_transport_write_error(quire_canonical::Error::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::Bytes, 42, 43)
+        );
     }
     pub(super) fn large_key(size: usize) -> ProbabilityProductKey {
         let mut model: Value = serde_json::from_slice(model_bytes(0)).unwrap();
@@ -4333,19 +4666,22 @@ mod tests {
             let cancel = Cancel::new();
             let mut meter =
                 filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-            check_document_equalities(
-                &graph,
-                &values,
-                ProbabilityObjective::Minimum,
-                &Bound::AtLeast(rational(1)),
-                ValueRelation::Exact,
-                &BTreeSet::from([root.clone(), target.clone()]),
-                None,
+            let control = super::super::reward::RewardControl::new(&cancel);
+            let named = BTreeSet::from([root.clone(), target.clone()]);
+            let bound = Bound::AtLeast(rational(1));
+            check_document_equalities(EqualityCheck {
+                graph: &graph,
+                values: &values,
+                objective: ProbabilityObjective::Minimum,
+                bound: &bound,
+                relation: ValueRelation::Exact,
+                named: &named,
+                reward: None,
                 limits,
-                &cancel,
-                &mut meter,
-                &super::super::reward::RewardControl::new(&cancel),
-            )
+                cancel: &cancel,
+                meter: &mut meter,
+                control: &control,
+            })
         };
         assert!(matches!(
             check(limits()).unwrap(),

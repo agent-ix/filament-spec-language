@@ -426,7 +426,8 @@ impl World {
 
 /// `system`'s one initial state.
 pub(crate) fn initial(system: &ModelSystem<'_>) -> ModelSimState {
-    let [state] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+    let [state] = <[_; 1]>::try_from(system.try_initial().expect("one initial state is admitted"))
+        .expect("one initial state");
     state
 }
 

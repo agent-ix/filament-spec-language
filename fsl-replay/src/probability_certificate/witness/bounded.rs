@@ -84,7 +84,7 @@ pub(super) fn replay(
             value: limits.max_witness_paths,
         });
     }
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     }
@@ -130,8 +130,7 @@ pub(super) fn replay(
             .start(observes(system, predicate, reference, initial, cancel)?)
             .map_err(monitor_error)?;
         let root_key = key_of(initial, root, &monitor)?;
-        if root_key == witness.initial_key
-            && key_of(&witness.initial, root, &monitor)? == root_key
+        if root_key == witness.initial_key && key_of(&witness.initial, root, &monitor)? == root_key
         {
             selected = Some((initial, root, root_key));
             break;

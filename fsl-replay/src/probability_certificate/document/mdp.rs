@@ -994,18 +994,33 @@ fn expected_reward_infinite_states(
     }
 }
 
+struct ExpectedRewardInput<'a, 'limits, 'control> {
+    graph: &'a CheckerGraph,
+    objective: ProbabilityObjective,
+    bound: &'a Bound,
+    reward: &'a super::super::reward::RewardGraph,
+    finite_rows: &'a [ExactProbabilityValue],
+    infinity_rows: &'a [ProbabilityProductKey],
+    ranking_rows: &'a [(ProbabilityProductKey, u64)],
+    bytes: &'a [u8],
+    cx: &'a mut Context<'limits, 'control>,
+}
+
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 fn check_expected_reward_exact(
-    graph: &CheckerGraph,
-    objective: ProbabilityObjective,
-    bound: &Bound,
-    reward: &super::super::reward::RewardGraph,
-    finite_rows: &[ExactProbabilityValue],
-    infinity_rows: &[ProbabilityProductKey],
-    ranking_rows: &[(ProbabilityProductKey, u64)],
-    bytes: &[u8],
-    cx: &mut Context<'_, '_>,
+    input: ExpectedRewardInput<'_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let ExpectedRewardInput {
+        graph,
+        objective,
+        bound,
+        reward,
+        finite_rows,
+        infinity_rows,
+        ranking_rows,
+        bytes,
+        cx,
+    } = input;
     let infinite = expected_reward_infinite_states(graph, objective, reward, cx)?;
     let markers = infinity_rows.iter().cloned().collect::<BTreeSet<_>>();
     let mut ranks = BTreeMap::new();
@@ -1834,17 +1849,17 @@ fn check_with_context(
         let Some(reward) = reward.as_ref() else {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         };
-        return check_expected_reward_exact(
-            &graph,
+        return check_expected_reward_exact(ExpectedRewardInput {
+            graph: &graph,
             objective,
-            &bound,
+            bound: &bound,
             reward,
-            &document.values,
-            &positive_infinity_values,
-            &document.ranking,
+            finite_rows: &document.values,
+            infinity_rows: &positive_infinity_values,
+            ranking_rows: &document.ranking,
             bytes,
-            &mut cx,
-        );
+            cx: &mut cx,
+        });
     }
     if let (Some(side), Some(captured)) = (offer.side, captured) {
         // FR-1042 value bounds currently cover cyclic reward only on a
@@ -2731,15 +2746,17 @@ mod tests {
         let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
         assert!(matches!(
             check_expected_reward_exact(
-                &graph,
-                ProbabilityObjective::Maximum,
-                &Bound::AtMost(rational(0)),
-                &reward,
-                &finite_rows,
-                &[],
-                &[(key.clone(), 1)],
-                b"finite-zero-reward-proof",
-                &mut cx,
+                ExpectedRewardInput {
+                    graph: &graph,
+                    objective: ProbabilityObjective::Maximum,
+                    bound: &Bound::AtMost(rational(0)),
+                    reward: &reward,
+                    finite_rows: &finite_rows,
+                    infinity_rows: &[],
+                    ranking_rows: &[(key.clone(), 1)],
+                    bytes: b"finite-zero-reward-proof",
+                    cx: &mut cx,
+                },
             ),
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
                 if rejection.rule == ProbabilityCertificateRule::RankBroken

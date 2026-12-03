@@ -200,7 +200,8 @@ fn symmetry_permutes_each_timer_with_its_clock() {
         &Cancel::new(),
         |_| panic!("a reduced proof has no certificate"),
         |_| panic!("a proof has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             &record.value,
@@ -218,7 +219,10 @@ fn symmetry_permutes_each_timer_with_its_clock() {
     let system = latching.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let group = admit(&system, &swap().symmetry).expect("the declaration admits");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let first = timed
         .guarded_steps(initial.discrete())
         .expect("steps")
@@ -337,7 +341,10 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let group = admit(&system, &swap().symmetry).expect("the declaration admits");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let armed: Vec<_> = timed
         .guarded_steps(initial.discrete())
         .expect("steps")
@@ -432,7 +439,8 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
         &Cancel::new(),
         |_| panic!("no certificate"),
         |_| panic!("no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let TerminalValue::Unsupported(cause) = &record.value else {
         panic!("expected V-8, got {record:?}");
     };
@@ -567,7 +575,8 @@ fn symmetry_admission_is_judged_before_the_search() {
         &Cancel::new(),
         |_| panic!("no certificate"),
         |_| panic!("no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             record.value,

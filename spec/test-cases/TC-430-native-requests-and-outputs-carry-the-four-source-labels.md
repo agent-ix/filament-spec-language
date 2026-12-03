@@ -17,7 +17,7 @@ Verify that the native-run/1 request wire requires both FR-001 labels on a
 no other identity member, and that a request missing a
 label refuses as malformed. This catches a label defaulted by the command.
 It also verifies that the clause-run request accepts `program.extraction`
-only in the `quire-extraction` build and refuses extraction on a function call.
+only in the `filament-extraction` build and refuses extraction on a function call.
 
 Scope: FR-026-AC-6, FR-027-AC-4, FR-031-AC-5 and FR-031-AC-6.
 
@@ -31,14 +31,14 @@ Scope: FR-026-AC-6, FR-027-AC-4, FR-031-AC-5 and FR-031-AC-6.
 3. Compile a native-compile/1 request with the same source labels and validate
    the package bytes against the native-linked-package/1 schema.
 4. Compile it again without `identity`.
-5. Through the command built with `--features fsl-replay/quire-extraction`,
+5. Through the command built with `--features fsl-replay/filament-extraction`,
    run a `1-draft` FR-312 clause-run request whose program selects an original
    Markdown document and whose extraction body record names `authority`
    `agent-ix`, `identity` `b`, and `document` `B`. Then run it without the body's `authority`. Run the valid request
    through the command built with no features.
 6. Run an ordinary `1-draft` function-call request carrying `program.extraction`
    through the command built with no features and with
-   `--features fsl-replay/quire-extraction`.
+   `--features fsl-replay/filament-extraction`.
 
 Tag steps 1 and 2 `#[trace("TC-430", "FR-026-AC-6")]`, steps 3 and 4
 `#[trace("TC-430", "FR-027-AC-4")]`, step 5 `#[trace("TC-430", "FR-031-AC-5")]`, and step 6

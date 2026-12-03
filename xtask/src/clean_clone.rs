@@ -716,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scheduled clean-clone measurement; runs a fresh locked workspace build"]
+    #[ignore = "QSL-2097: scheduled clean-clone measurement; runs a fresh locked workspace build"]
     #[trace("TC-1397", "NFR-017-M-1", "NFR-017-M-2")]
     fn main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources() {
         let root = test_tempdir();

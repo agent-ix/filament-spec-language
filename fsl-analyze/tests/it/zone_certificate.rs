@@ -178,7 +178,13 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     let system = refused.system();
     let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
     let expansion = timed
-        .guarded_expansion(timed.initial().remove(0).discrete())
+        .guarded_expansion(
+            timed
+                .initial()
+                .expect("the initial timed states construct")
+                .remove(0)
+                .discrete(),
+        )
         .expect("the initial state expands");
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");
@@ -411,7 +417,10 @@ fn a_locked_node_is_checked_for_divergence() {
     let resetting = lock_resetting(true);
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
@@ -537,6 +546,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
     };
     let record = settle(&proof);
     assert_eq!(
@@ -581,6 +591,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
     };
     assert_eq!(
         settle(&proof).value,
@@ -811,7 +822,10 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
@@ -1044,6 +1058,7 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             |_| Err(refusal),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
         .value
     };
     assert_eq!(
@@ -1200,7 +1215,7 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
 /// a Zeno loop. The `go`/`tock` cycle, whose `tock` needs `x >= 1 ms`, is
 /// the real divergence. Naming the `ping` loop as the witness is rejected
 /// `witness-fails`; the engine's own certificate is accepted.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
     let world = quiet(

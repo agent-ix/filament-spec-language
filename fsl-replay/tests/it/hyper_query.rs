@@ -381,7 +381,10 @@ fn binding(world: &World) -> fsl_eval::hyper::ParameterBinding {
 /// The `step(0)` and `step(1)` transitions out of the first initial state.
 fn steps(world: &World) -> (ModelTransition, ModelTransition) {
     let system = ModelSystem::new(world.subject().simulation).expect("admits");
-    let state = system.initial()[0].clone();
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut found = [None, None];
     for (transition, _) in system.successors(&state).expect("expands").successors {
         let [argument] = transition.arguments() else {

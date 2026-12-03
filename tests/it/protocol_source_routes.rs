@@ -588,7 +588,7 @@ fn public_source_projection_realizability_and_deadlock_agree_on_bounded_static_p
             .collect::<Vec<_>>();
         items.push(
             json!({"claim":protocol,"kind":"realizability","assessed_root":root_wire(),
-            "premises":{"role_knowledge":[],"environment":[]},
+            "options":{"role_knowledge":"[]","environment":"[]"},
             "temporal":{"profile":"bounded-static","max_depth":64,"max_history":16}}),
         );
         items.push(json!({"claim":protocol,"kind":"global-conformance","temporal":{"item_kind":"deadlock-freedom"}}));

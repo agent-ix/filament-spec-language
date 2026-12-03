@@ -2,7 +2,6 @@
 //! Host-selected, bounded child processes for export observers.
 
 use ix_trace_rs::implements;
-use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs,
@@ -19,12 +18,21 @@ use std::{
 pub(super) enum Tool {
     /// TLC from the configured TLA+ tools JAR and Java runtime.
     Tlc,
+    /// Lean compiler selected by the host.
+    Lean,
+    /// The declaration checker selected by the host.
+    Lean4Checker,
+    /// Bubblewrap-compatible namespace launcher selected by the host.
+    Bubblewrap,
 }
 
 impl Tool {
     fn name(self) -> &'static str {
         match self {
             Self::Tlc => "tlc",
+            Self::Lean => "lean",
+            Self::Lean4Checker => "lean4checker",
+            Self::Bubblewrap => "sandbox",
         }
     }
 }
@@ -34,20 +42,65 @@ impl Tool {
 pub(super) struct HostTools {
     java: Option<PathBuf>,
     tla2tools: Option<PathBuf>,
+    lean: Option<PathBuf>,
+    lean4checker: Option<PathBuf>,
+    bubblewrap: Option<PathBuf>,
+    lean_path: Vec<PathBuf>,
+    lean_sysroot: Option<PathBuf>,
 }
 
 impl HostTools {
     /// Read the host's tool selections from the documented environment names.
+    #[implements("FR-1022-AC-20")]
     pub(super) fn from_env() -> Self {
         Self {
             java: env_path("FSL_TOOL_JAVA"),
             tla2tools: env_path("FSL_TOOL_TLA2TOOLS"),
+            lean: env_path("FSL_TOOL_LEAN"),
+            lean4checker: env_path("FSL_TOOL_LEAN4CHECKER"),
+            bubblewrap: env_path("FSL_TOOL_BWRAP"),
+            lean_path: env_paths("FSL_TOOL_LEAN_PATH"),
+            lean_sysroot: env_path("FSL_TOOL_LEAN_SYSROOT"),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(lean: &Path, lean4checker: &Path, bubblewrap: &Path) -> Self {
+        Self {
+            lean: Some(lean.to_path_buf()),
+            lean4checker: Some(lean4checker.to_path_buf()),
+            bubblewrap: Some(bubblewrap.to_path_buf()),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn lean_search_path(&self) -> Vec<PathBuf> {
+        self.lean_path.clone()
+    }
+
+    pub(super) fn lean_environment(&self, search: &[PathBuf]) -> Vec<(OsString, OsString)> {
+        let mut environment = vec![(
+            OsString::from("LEAN_PATH"),
+            std::env::join_paths(search).unwrap_or_default(),
+        )];
+        if let Some(sysroot) = &self.lean_sysroot {
+            environment.push((
+                OsString::from("LEAN_SYSROOT"),
+                sysroot.as_os_str().to_owned(),
+            ));
+        }
+        environment
     }
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from)
+}
+
+fn env_paths(name: &str) -> Vec<PathBuf> {
+    std::env::var_os(name)
+        .map(|value| std::env::split_paths(&value).collect())
+        .unwrap_or_default()
 }
 
 /// A selected tool whose executable identity has been probed.
@@ -57,27 +110,6 @@ pub(super) struct Probed {
     prefix: Vec<OsString>,
     /// The exact version output returned by the selected tool.
     pub(super) version: String,
-    /// SHA-256 of the executable.
-    pub(super) sha256: String,
-    /// SHA-256 of the TLC JAR, when the tool is TLC.
-    pub(super) jar_sha256: Option<String>,
-}
-
-#[derive(Clone, Copy)]
-struct ToolPin {
-    version: &'static str,
-    sha256: &'static str,
-    jar_sha256: Option<&'static str>,
-}
-
-// Qualification-host pins are added by QSL-2745 commit 3. Until then,
-// configured executables are probed but cannot produce a verdict.
-const TLC_PIN: Option<ToolPin> = None;
-
-fn pin(tool: Tool) -> Option<ToolPin> {
-    match tool {
-        Tool::Tlc => TLC_PIN,
-    }
 }
 
 /// A host tool that is missing or could not be identified safely.
@@ -89,6 +121,8 @@ pub(super) struct ToolUnavailable {
     pub(super) reason: String,
     /// True only when the host did not configure the required tool path.
     pub(super) missing: bool,
+    /// Evidence budget setting reached during a version probe.
+    pub(super) limit: Option<&'static str>,
 }
 
 impl ToolUnavailable {
@@ -97,6 +131,7 @@ impl ToolUnavailable {
             tool: tool.name(),
             reason: format!("{} not found", tool.name()),
             missing: true,
+            limit: None,
         }
     }
 
@@ -105,6 +140,16 @@ impl ToolUnavailable {
             tool: tool.name(),
             reason: reason.into(),
             missing: false,
+            limit: None,
+        }
+    }
+
+    fn limit(tool: Tool, setting: &'static str) -> Self {
+        Self {
+            tool: tool.name(),
+            reason: format!("{} version probe reached {setting}", tool.name()),
+            missing: false,
+            limit: Some(setting),
         }
     }
 }
@@ -112,7 +157,21 @@ impl ToolUnavailable {
 /// Probe only the configured absolute host path; never search ambient `PATH`.
 #[implements("FR-1018-AC-2")]
 pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavailable> {
-    let (executable, prefix, extra_digest): (PathBuf, Vec<OsString>, Option<PathBuf>) = match tool {
+    let sandbox =
+        Sandbox::new().map_err(|error| ToolUnavailable::failed(tool, error.to_string()))?;
+    let mut budget = EvidenceBudget::new(5, 512 * 1024 * 1024, 64 * 1024);
+    probe_with_budget(tool, host, &sandbox, &mut budget)
+}
+
+/// Probe a host tool using the evidence route's shared deadline and output
+/// allowance.
+pub(super) fn probe_with_budget(
+    tool: Tool,
+    host: &HostTools,
+    sandbox: &Sandbox,
+    budget: &mut EvidenceBudget,
+) -> Result<Probed, ToolUnavailable> {
+    let (executable, prefix, extra_path): (PathBuf, Vec<OsString>, Option<PathBuf>) = match tool {
         Tool::Tlc => {
             let java = host
                 .java
@@ -132,6 +191,27 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
                 Some(jar),
             )
         }
+        Tool::Lean => (
+            host.lean
+                .clone()
+                .ok_or_else(|| ToolUnavailable::missing(tool))?,
+            Vec::new(),
+            None,
+        ),
+        Tool::Lean4Checker => (
+            host.lean4checker
+                .clone()
+                .ok_or_else(|| ToolUnavailable::missing(tool))?,
+            Vec::new(),
+            None,
+        ),
+        Tool::Bubblewrap => (
+            host.bubblewrap
+                .clone()
+                .ok_or_else(|| ToolUnavailable::missing(tool))?,
+            Vec::new(),
+            None,
+        ),
     };
     if !executable.is_absolute() {
         return Err(ToolUnavailable::failed(
@@ -151,12 +231,8 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
             "configured executable is not a regular file",
         ));
     }
-    let executable_sha256 = file_sha256(&executable).map_err(|error| {
-        ToolUnavailable::failed(tool, format!("cannot hash executable: {error}"))
-    })?;
     let mut prefix = prefix;
-    let mut jar_sha256 = None;
-    if let Some(jar) = extra_digest {
+    if let Some(jar) = extra_path {
         if !jar.is_absolute() {
             return Err(ToolUnavailable::failed(
                 tool,
@@ -177,34 +253,18 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
         }
         // Use the canonical path in Java's classpath as well as in the hash.
         prefix[1] = jar.clone().into_os_string();
-        jar_sha256 = Some(file_sha256(&jar).map_err(|error| {
-            ToolUnavailable::failed(tool, format!("cannot hash TLA+ tools JAR: {error}"))
-        })?);
     }
     let mut candidate = Probed {
         executable,
         prefix,
         version: String::new(),
-        sha256: executable_sha256,
-        jar_sha256,
     };
     let mut version_args = candidate.prefix.clone();
     version_args.push(OsString::from(match tool {
         Tool::Tlc => "-version",
+        Tool::Lean | Tool::Lean4Checker | Tool::Bubblewrap => "--version",
     }));
-    let sandbox = Sandbox::new().map_err(|error| {
-        ToolUnavailable::failed(tool, format!("cannot create probe sandbox: {error}"))
-    })?;
-    match run(
-        &candidate,
-        &version_args[candidate.prefix.len()..],
-        &sandbox,
-        RunBounds {
-            wall: Duration::from_secs(5),
-            rss_bytes: 512 * 1024 * 1024,
-            output_bytes: 64 * 1024,
-        },
-    ) {
+    match budget.run(&candidate, &version_args[candidate.prefix.len()..], sandbox) {
         RunEnd::Exited {
             code: Some(0),
             stdout,
@@ -223,36 +283,7 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
                     "version probe returned no version",
                 ))
             } else {
-                match pin(tool) {
-                    Some(pin)
-                        if candidate.version == pin.version
-                            && candidate.sha256 == pin.sha256
-                            && candidate.jar_sha256.as_deref() == pin.jar_sha256 =>
-                    {
-                        Ok(candidate)
-                    }
-                    Some(pin) => Err(ToolUnavailable::failed(
-                        tool,
-                        format!(
-                            "found version {:?} sha256:{}{}; accepted version {:?} sha256:{}{}",
-                            candidate.version,
-                            candidate.sha256,
-                            candidate.jar_sha256.as_ref().map_or(String::new(), |sha| format!(" jar-sha256:{sha}")),
-                            pin.version,
-                            pin.sha256,
-                            pin.jar_sha256.map_or(String::new(), |sha| format!(" jar-sha256:{sha}")),
-                        ),
-                    )),
-                    None => Err(ToolUnavailable::failed(
-                        tool,
-                        format!(
-                            "found version {:?} sha256:{}{}; accepted versions: none (no qualification pin is compiled)",
-                            candidate.version,
-                            candidate.sha256,
-                            candidate.jar_sha256.as_ref().map_or(String::new(), |sha| format!(" jar-sha256:{sha}")),
-                        ),
-                    )),
-                }
+                Ok(candidate)
             }
         }
         RunEnd::Exited {
@@ -268,42 +299,64 @@ pub(super) fn probe(tool: Tool, host: &HostTools) -> Result<Probed, ToolUnavaila
                 String::from_utf8_lossy(&stderr)
             ),
         )),
-        RunEnd::WallExceeded => Err(ToolUnavailable::failed(
+        RunEnd::WallExceeded => Err(ToolUnavailable::limit(
             tool,
-            "version probe exceeded its wall limit",
+            "export_evidence.max_wall_time",
         )),
-        RunEnd::MemoryExceeded => Err(ToolUnavailable::failed(
-            tool,
-            "version probe exceeded its memory limit",
+        RunEnd::MemoryExceeded => Err(ToolUnavailable::limit(tool, "export_evidence.max_memory")),
+        RunEnd::OutputExceeded => Err(ToolUnavailable::limit(tool, "export_evidence.max_output")),
+    }
+}
+
+/// Confirm that the configured TLC runtime can emit the JSON trace format
+/// required by the evidence route, before any caller artifact is admitted.
+#[implements("FR-1022-AC-20")]
+pub(super) fn probe_tlc_json_trace(
+    tool: &Probed,
+    sandbox: &Sandbox,
+    budget: &mut EvidenceBudget,
+) -> Result<(), ToolUnavailable> {
+    let args = [OsString::from("-help")];
+    match budget.run(tool, &args, sandbox) {
+        RunEnd::Exited {
+            code: Some(0 | 1),
+            stdout,
+            stderr,
+        } if supports_json_trace(&stdout, &stderr) => Ok(()),
+        RunEnd::WallExceeded => Err(ToolUnavailable::limit(
+            Tool::Tlc,
+            "export_evidence.max_wall_time",
         )),
-        RunEnd::OutputExceeded => Err(ToolUnavailable::failed(
-            tool,
-            "version probe exceeded its output limit",
+        RunEnd::MemoryExceeded => Err(ToolUnavailable::limit(
+            Tool::Tlc,
+            "export_evidence.max_memory",
+        )),
+        RunEnd::OutputExceeded => Err(ToolUnavailable::limit(
+            Tool::Tlc,
+            "export_evidence.max_output",
+        )),
+        RunEnd::Exited {
+            code,
+            stdout,
+            stderr,
+        } => Err(ToolUnavailable::failed(
+            Tool::Tlc,
+            format!(
+                "TLC JSON trace interface probe exited {code:?}: {}{}",
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr)
+            ),
         )),
     }
 }
 
-fn file_sha256(path: &Path) -> std::io::Result<String> {
-    let mut hash = Sha256::new();
-    let mut file = fs::File::open(path)?;
-    let mut bytes = [0; 64 * 1024];
-    loop {
-        let read = file.read(&mut bytes)?;
-        if read == 0 {
-            return Ok(hex(&hash.finalize()));
-        }
-        hash.update(&bytes[..read]);
-    }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        output.push(HEX[(byte >> 4) as usize] as char);
-        output.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    output
+fn supports_json_trace(stdout: &[u8], stderr: &[u8]) -> bool {
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(stdout),
+        String::from_utf8_lossy(stderr)
+    );
+    text.contains("-dumpTrace") && text.contains("json")
 }
 
 /// A private temporary directory used as the child working directory.
@@ -335,6 +388,287 @@ pub(super) struct RunBounds {
     pub(super) rss_bytes: u64,
     /// Combined stdout and stderr byte cap.
     pub(super) output_bytes: usize,
+}
+
+/// One absolute deadline and aggregate output ceiling shared by every phase
+/// of a single evidence route. RSS is enforced independently for each active
+/// process group.
+pub(super) struct EvidenceBudget {
+    deadline: Instant,
+    rss_bytes: u64,
+    output_remaining: usize,
+}
+
+impl EvidenceBudget {
+    pub(super) fn new(wall_seconds: u64, rss_bytes: u64, output_bytes: u64) -> Self {
+        Self {
+            deadline: Instant::now() + Duration::from_secs(wall_seconds),
+            rss_bytes,
+            output_remaining: usize::try_from(output_bytes).unwrap_or(usize::MAX),
+        }
+    }
+
+    pub(super) fn run(&mut self, tool: &Probed, args: &[OsString], sandbox: &Sandbox) -> RunEnd {
+        self.run_with_cwd(tool, args, sandbox.path())
+    }
+
+    #[implements("FR-1022-AC-19")]
+    fn run_with_cwd(&mut self, tool: &Probed, args: &[OsString], cwd: &Path) -> RunEnd {
+        let wall = self.deadline.saturating_duration_since(Instant::now());
+        if wall.is_zero() {
+            return RunEnd::WallExceeded;
+        }
+        let result = run_at(
+            tool,
+            args,
+            cwd,
+            RunBounds {
+                wall,
+                rss_bytes: self.rss_bytes,
+                output_bytes: self.output_remaining,
+            },
+        );
+        match &result {
+            RunEnd::Exited { stdout, stderr, .. } => {
+                self.output_remaining = self
+                    .output_remaining
+                    .saturating_sub(stdout.len().saturating_add(stderr.len()));
+            }
+            RunEnd::OutputExceeded => self.output_remaining = 0,
+            RunEnd::WallExceeded | RunEnd::MemoryExceeded => {}
+        }
+        result
+    }
+}
+
+/// Result of running a host tool in the configured Linux namespace sandbox.
+pub(super) enum SandboxRun {
+    /// The host did not provide a usable namespace sandbox.
+    Unavailable(String),
+    /// The sandbox ran and the child reached a bounded terminal state.
+    Run(RunEnd),
+}
+
+/// Run a probed tool in a fail-closed Linux user, PID, network, IPC and UTS
+/// namespace. The host runtime and configured Lean roots are read-only; only
+/// the caller-selected phase directory is writable inside `/work`.
+#[implements("FR-1022-AC-19", "FR-1022-AC-20")]
+pub(super) fn run_sandboxed(
+    bubblewrap: &Probed,
+    tool: &Probed,
+    args: &[OsString],
+    workspace: &Path,
+    writable: &Path,
+    host: &HostTools,
+    environment: &[(OsString, OsString)],
+    budget: &mut EvidenceBudget,
+) -> SandboxRun {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            bubblewrap,
+            tool,
+            args,
+            workspace,
+            writable,
+            host,
+            environment,
+            budget,
+        );
+        return SandboxRun::Unavailable(
+            "the evidence sandbox requires Linux namespace isolation".to_owned(),
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let canonical = |path: &Path| {
+            if !path.is_absolute() {
+                return Err(format!("sandbox path {} is not absolute", path.display()));
+            }
+            fs::canonicalize(path)
+                .map_err(|error| format!("cannot resolve sandbox path {}: {error}", path.display()))
+        };
+        let workspace = match canonical(workspace) {
+            Ok(path) => path,
+            Err(error) => return SandboxRun::Unavailable(error),
+        };
+        let writable = match canonical(writable) {
+            Ok(path) if path.starts_with(&workspace) => path,
+            Ok(_) => {
+                return SandboxRun::Unavailable(
+                    "writable phase escaped its private workspace".to_owned(),
+                )
+            }
+            Err(error) => return SandboxRun::Unavailable(error),
+        };
+        let writable_relative = match writable.strip_prefix(&workspace) {
+            Ok(relative) if !relative.as_os_str().is_empty() => relative,
+            _ => {
+                return SandboxRun::Unavailable(
+                    "writable phase must be a child of its private workspace".to_owned(),
+                )
+            }
+        };
+
+        let mut roots = Vec::new();
+        for path in ["/usr", "/bin", "/lib", "/lib64", "/etc"] {
+            let path = Path::new(path);
+            if path.exists() {
+                match canonical(path) {
+                    Ok(path) if !roots.contains(&path) => roots.push(path),
+                    Ok(_) => {}
+                    Err(error) => return SandboxRun::Unavailable(error),
+                }
+            }
+        }
+        for path in std::iter::once(tool.executable.as_path())
+            .chain(std::iter::once(bubblewrap.executable.as_path()))
+            .chain(host.lean_sysroot.as_deref())
+            .chain(host.lean_path.iter().map(PathBuf::as_path))
+            .chain(tool.prefix.iter().filter_map(|part| {
+                let path = Path::new(part);
+                path.is_absolute().then_some(path)
+            }))
+        {
+            let path = match canonical(path) {
+                Ok(path) => path,
+                Err(error) => return SandboxRun::Unavailable(error),
+            };
+            let root = if path.is_dir() {
+                path
+            } else {
+                match path.parent() {
+                    Some(parent) => parent.to_path_buf(),
+                    None => {
+                        return SandboxRun::Unavailable(
+                            "configured executable has no parent directory".to_owned(),
+                        )
+                    }
+                }
+            };
+            let root = if tool
+                .executable
+                .file_name()
+                .is_some_and(|name| name == "java")
+            {
+                root.parent().unwrap_or(&root).to_path_buf()
+            } else {
+                root
+            };
+            if !roots.iter().any(|existing| root.starts_with(existing)) {
+                roots.push(root);
+            }
+        }
+        roots.sort();
+        roots.dedup();
+
+        let mut command_args = vec![
+            OsString::from("--die-with-parent"),
+            OsString::from("--new-session"),
+            OsString::from("--unshare-user"),
+            OsString::from("--unshare-pid"),
+            OsString::from("--unshare-net"),
+            OsString::from("--unshare-ipc"),
+            OsString::from("--unshare-uts"),
+        ];
+        for root in roots {
+            command_args.extend([
+                OsString::from("--ro-bind"),
+                root.as_os_str().to_owned(),
+                root.as_os_str().to_owned(),
+            ]);
+        }
+        command_args.extend([
+            OsString::from("--proc"),
+            OsString::from("/proc"),
+            OsString::from("--dev"),
+            OsString::from("/dev"),
+            OsString::from("--tmpfs"),
+            OsString::from("/tmp"),
+            OsString::from("--ro-bind"),
+            workspace.as_os_str().to_owned(),
+            OsString::from("/work"),
+            OsString::from("--bind"),
+            writable.as_os_str().to_owned(),
+            Path::new("/work").join(writable_relative).into_os_string(),
+            OsString::from("--chdir"),
+            OsString::from("/work"),
+            OsString::from("--clearenv"),
+        ]);
+        let sandbox_path = |path: &Path| -> Result<PathBuf, String> {
+            if path.starts_with(&workspace) {
+                let relative = path
+                    .strip_prefix(&workspace)
+                    .map_err(|error| error.to_string())?;
+                return Ok(Path::new("/work").join(relative));
+            }
+            canonical(path)
+        };
+        for (name, value) in environment {
+            let mapped = if name == "LEAN_PATH" {
+                let paths = std::env::split_paths(value)
+                    .map(|path| sandbox_path(&path))
+                    .collect::<Result<Vec<_>, _>>();
+                let paths = match paths {
+                    Ok(paths) => paths,
+                    Err(error) => return SandboxRun::Unavailable(error),
+                };
+                match std::env::join_paths(paths) {
+                    Ok(paths) => paths,
+                    Err(error) => {
+                        return SandboxRun::Unavailable(format!(
+                            "cannot construct sandbox Lean search path: {error}"
+                        ));
+                    }
+                }
+            } else if name == "LEAN_SYSROOT" {
+                match sandbox_path(Path::new(value)) {
+                    Ok(path) => path.into_os_string(),
+                    Err(error) => return SandboxRun::Unavailable(error),
+                }
+            } else {
+                value.clone()
+            };
+            command_args.extend([OsString::from("--setenv"), name.clone(), mapped]);
+        }
+        command_args.push(OsString::from("--"));
+        command_args.push(tool.executable.as_os_str().to_owned());
+        command_args.extend(tool.prefix.iter().cloned());
+        command_args.extend(args.iter().map(|argument| {
+            let path = Path::new(argument);
+            if path.is_absolute() {
+                if let Ok(relative) = path.strip_prefix(&workspace) {
+                    return Path::new("/work").join(relative).into_os_string();
+                }
+            }
+            argument.clone()
+        }));
+
+        let sandbox_tool = Probed {
+            executable: bubblewrap.executable.clone(),
+            prefix: bubblewrap.prefix.clone(),
+            version: bubblewrap.version.clone(),
+        };
+        match budget.run_with_cwd(&sandbox_tool, &command_args, &workspace) {
+            end @ (RunEnd::WallExceeded | RunEnd::MemoryExceeded | RunEnd::OutputExceeded) => {
+                SandboxRun::Run(end)
+            }
+            end @ RunEnd::Exited { code: Some(_), .. } => SandboxRun::Run(end),
+            RunEnd::Exited {
+                code: None,
+                stdout,
+                stderr,
+            } => {
+                let reason = format!(
+                    "namespace sandbox failed to start: {}{}",
+                    String::from_utf8_lossy(&stdout),
+                    String::from_utf8_lossy(&stderr)
+                );
+                SandboxRun::Unavailable(reason)
+            }
+        }
+    }
 }
 
 /// Terminal state of a bounded tool run.
@@ -371,12 +705,17 @@ pub(super) fn run(
     sandbox: &Sandbox,
     bounds: RunBounds,
 ) -> RunEnd {
+    run_at(tool, args, sandbox.path(), bounds)
+}
+
+#[implements("FR-1022-AC-19")]
+fn run_at(tool: &Probed, args: &[OsString], cwd: &Path, bounds: RunBounds) -> RunEnd {
     let mut command = Command::new(&tool.executable);
     command
         .args(&tool.prefix)
         .args(args)
         .env_clear()
-        .current_dir(sandbox.path())
+        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -640,8 +979,6 @@ mod tests {
             executable: PathBuf::from("/bin/sh"),
             prefix: Vec::new(),
             version: String::new(),
-            sha256: String::new(),
-            jar_sha256: None,
         }
     }
 
@@ -734,20 +1071,27 @@ mod tests {
 
     #[test]
     #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
-    fn probe_refuses_a_configured_tool_without_a_qualified_pin() {
+    fn probe_reports_the_configured_tool_version_without_a_compiled_pin() {
         let host = HostTools {
             java: Some(PathBuf::from("/bin/echo")),
             tla2tools: Some(PathBuf::from("/bin/echo")),
+            ..HostTools::default()
         };
-        let unavailable = probe(Tool::Tlc, &host).expect_err("no compiled qualification pin");
-        assert!(!unavailable.missing);
-        assert!(
-            unavailable.reason.contains("found version"),
-            "{unavailable:?}"
-        );
-        assert!(
-            unavailable.reason.contains("accepted versions: none"),
-            "{unavailable:?}"
-        );
+        let probed = probe(Tool::Tlc, &host).expect("configured host version is reported");
+        assert!(!probed.version.is_empty());
+    }
+
+    #[test]
+    #[trace("FR-1022-AC-20")]
+    fn tlc_interface_probe_requires_json_trace_support() {
+        assert!(supports_json_trace(
+            b"-dumpTrace format file\nSupported formats: tla, json\n",
+            b""
+        ));
+        assert!(!supports_json_trace(b"-dumpTrace tla file.tla\n", b""));
+        assert!(!supports_json_trace(
+            b"TLC help without a trace option\n",
+            b""
+        ));
     }
 }

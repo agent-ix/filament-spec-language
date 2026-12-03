@@ -668,8 +668,8 @@ fn assert_request_refusal(run: &crate::analyze_cli_support::Run, pointer: &str) 
 
 /// FR-1044-AC-4: a caller may only restate the derived slot list; a
 /// mistyped member refuses the request at its exact pointer, a different
-/// list refuses the item, and another kind's `premises` is untouched.
-#[trace("FR-1044-AC-4")]
+/// list refuses the item, and unrelated claim lookup retains its own refusal.
+#[trace("FR-1044-AC-4", "FR-636-AC-11")]
 #[test]
 fn a_caller_may_only_restate_the_derived_premise_keys() {
     let ws = Workspace::new("compose-ac4");
@@ -796,15 +796,18 @@ fn a_caller_may_only_restate_the_derived_premise_keys() {
     assert_eq!(document["items"].as_array().map(Vec::len), Some(2));
 }
 
-/// FR-1044-AC-4(e): an FR-571 `realizability` item's `premises` is not
-/// refused for being a member of an item that is no composition.
-#[trace("FR-1044-AC-4")]
+/// Realizability's string options remain independent of composition arrays.
+#[trace("FR-636-AC-11")]
 #[test]
-fn a_realizability_item_keeps_its_premises() {
+fn a_realizability_item_uses_string_options() {
     let item = crate::protocol_item_bounds::realizability(
         json!({"profile": "bounded-static", "max_depth": 16, "max_history": 16}),
     );
-    assert!(item["premises"].is_object(), "{item}");
+    assert!(item.get("premises").is_none(), "{item}");
+    assert_eq!(
+        item["options"],
+        json!({"role_knowledge": "[]", "environment": "[]"})
+    );
     let run = crate::protocol_item_bounds::run_items("compose-ac4e", vec![item]);
     assert_eq!(run.exit, 0, "{}", run.document());
     assert_eq!(label(&run.item(0)), "proved", "{}", run.item(0));
@@ -2052,4 +2055,69 @@ fn a_held_premise_key_resolves_in_its_components_graph() {
         item["record"]["diagnostic"]["detail"]["pointer"], "/items/0/premises/0/key",
         "{item}"
     );
+}
+
+/// Restating an assumed guarantee preserves its declaration-owned slot
+/// vector; malformed vectors and another guarantee's slot are refused.
+#[trace("FR-1044-AC-15", "FR-530-AC-8", "FR-530-AC-10")]
+#[test]
+fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
+    let ws = Workspace::new("compose-held-assumptions");
+    let plain = analyze(&request(&ws, &system(), json!([composition("SysAGRely")])));
+    let listed = plain.item(0)["request"]["premises"].clone();
+    assert_eq!(
+        listed[1]["key"]["temporal"]["subject"]["assumptions"],
+        json!([0])
+    );
+    let restated = analyze(&request(
+        &ws,
+        &system(),
+        json!([with_premises("SysAGRely", &listed)]),
+    ));
+    assert_eq!(restated.document()["items"], plain.document()["items"]);
+    for forged in [
+        json!([1]),
+        json!([100_000]),
+        json!([0, 0]),
+        json!([1, 0]),
+        json!([-1]),
+        json!([0.5]),
+        json!(["0"]),
+        json!([true]),
+        json!([{"package": "test/part-a", "path": ["Bounded"], "ordinal": 0}]),
+        json!({"slot": 0}),
+        json!(null),
+        json!([]),
+    ] {
+        let mut changed = listed.clone();
+        changed[1]["key"]["temporal"]["subject"]["assumptions"] = forged.clone();
+        let run = analyze(&request(
+            &ws,
+            &system(),
+            json!([with_premises("SysAGRely", &changed)]),
+        ));
+        let document = run.document();
+        assert_eq!(
+            document["items"].as_array().expect("items").len(),
+            1,
+            "{forged}: {document}"
+        );
+        assert_eq!(
+            document["items"][0]["category"], "refusal",
+            "{forged}: {document}"
+        );
+        assert_eq!(
+            document["items"][0]["record"]["diagnostic"]["code"], "invalid_runtime_input",
+            "{forged}: {document}"
+        );
+    }
+    let mut extra = listed.clone();
+    extra[1]["key"]["temporal"]["subject"]["unknown"] = json!(0);
+    let run = analyze(&request(
+        &ws,
+        &system(),
+        json!([with_premises("SysAGRely", &extra)]),
+    ));
+    assert_eq!(run.document()["items"].as_array().expect("items").len(), 1);
+    assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
 }

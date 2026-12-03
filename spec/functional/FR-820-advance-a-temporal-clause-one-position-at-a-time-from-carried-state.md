@@ -69,6 +69,8 @@ impl ClauseState {
         -> Result<ClauseState, ClauseRefusal>;
     pub fn advance(&mut self, position: AdmittedPosition<'_>, cancel: &Cancel)
         -> Result<Advance, ClauseRefusal>;
+    pub fn advance_timed(&mut self, position: AdmittedPosition<'_>, stamp: ExactRational,
+        cancel: &Cancel) -> Result<Advance, ClauseRefusal>;
     pub fn assert_progress(&mut self, progress: &ProgressAssertion, cancel: &Cancel)
         -> Result<Advance, ClauseRefusal>;
     pub fn assert_through(&mut self, through: &ExactRational, cancel: &Cancel)
@@ -91,6 +93,9 @@ impl ClauseState {
 - Each position, admitted once by the caller (FR-106, FR-641), with its
   absolute trace position, stamp and order key; each progress assertion of
   a `Progressed` or `Timestamped` trace; each `through` of a `Timed` trace.
+  `advance_timed` supplies a timed position's exact stamp separately from
+  `AdmittedPosition`'s integer index or timestamped-event tick; it advances
+  the same carried state and evaluates the same batch timed reading.
 
 ## Outputs
 

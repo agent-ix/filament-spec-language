@@ -9,7 +9,7 @@ use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Setting, Source, SourceIdentity, Span};
 use ix_trace_rs::trace;
 
-use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, QuireFenceCheckCause};
+use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, FilamentFenceCheckCause};
 
 const ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -31,7 +31,7 @@ struct Entry {
 fn account(clauses: &[(&str, &str)], crlf: bool) -> Entry {
     let mut text = ACCOUNT_PREFIX.to_owned();
     for (id, expression) in clauses {
-        text.push_str(&format!("### {id}\n\n```quire\n{expression}\n```\n\n"));
+        text.push_str(&format!("### {id}\n\n```filament\n{expression}\n```\n\n"));
     }
     if crlf {
         text = text.replace('\n', "\r\n");
@@ -65,7 +65,7 @@ fn run(
     entries: &[Entry],
     limits: CheckLimits,
     cancel: &Cancel,
-) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<QuireFenceCheckCause>> {
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
     let artifacts: Vec<_> = entries
         .iter()
         .map(|entry| FenceArtifact {
@@ -161,6 +161,42 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
         run(&invalid, CheckLimits::default(), &cancelled),
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(_))
     ));
+}
+
+#[test]
+#[trace("FR-355-AC-10")]
+fn obsolete_only_and_mixed_clause_fences_refuse_the_whole_inventory() {
+    for language in [
+        "quire",
+        "fsl",
+        "Filament",
+        "QUIRE",
+        "",
+        "unknown",
+        "acme:",
+        ":tla",
+        "acme:tla:extra",
+    ] {
+        for mixed in [false, true] {
+            let mut artifact = account(&[("obsolete", "true")], false);
+            let text = String::from_utf8(artifact.bytes).expect("authored UTF-8");
+            let mut text = text.replace("```filament", &format!("```{language}"));
+            if mixed {
+                text.push_str("\n### current\n\n```filament\ntrue\n```\n");
+            }
+            artifact.bytes = text.into_bytes();
+            let error = run(
+                &inventory(artifact, None),
+                CheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect_err("an obsolete clause language prevents the whole report");
+            let fsl_foundation::diagnostic::StageFailure::Refused(cause) = error else {
+                panic!("obsolete language must be a typed refusal");
+            };
+            assert_eq!(cause.code(), fsl_foundation::Code::InvalidModelBinding);
+        }
+    }
 }
 
 #[test]
@@ -325,7 +361,7 @@ fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
             .replace("object: entity", "object: gadget")
             .replace(
                 "## Invariants\n\n",
-                "## Invariants\n\n### unknown_type\n\n```quire\ntrue\n```\n\n",
+                "## Invariants\n\n### unknown_type\n\n```filament\ntrue\n```\n\n",
             )
             .into_bytes(),
     };
@@ -359,7 +395,7 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
         matches!(
             &extraction,
             Err(fsl_foundation::diagnostic::StageFailure::Refused(
-                QuireFenceCheckCause::Extraction(_)
+                FilamentFenceCheckCause::Extraction(_)
             ))
         ),
         "duplicate Quire extraction did not refuse the inventory: {extraction:#?}"
@@ -377,7 +413,7 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
             &Cancel::new(),
         ),
         Err(fsl_foundation::diagnostic::StageFailure::Refused(
-            QuireFenceCheckCause::Intake(_)
+            FilamentFenceCheckCause::Intake(_)
         ))
     ));
 

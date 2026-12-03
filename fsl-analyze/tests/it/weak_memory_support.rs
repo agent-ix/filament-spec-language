@@ -271,6 +271,7 @@ impl Case {
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject_within(selection, max_candidates, absent),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -296,7 +297,8 @@ impl Case {
             .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(selection, payload.clone()),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         (outcome, record)
     }
 
@@ -342,6 +344,7 @@ impl Case {
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(selection),
                 item,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer,
                 max_messages,
@@ -409,6 +412,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay(selection, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     pub(crate) fn settle_with_messages(
@@ -443,6 +447,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay(selection, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// FR-127's record of `outcome` over the race-freedom item (FR-224), its
@@ -468,6 +473,7 @@ impl Case {
             &Cancel::new(),
             |payload| self.replay_race(selection, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// FR-217's replay of `payload`, a counterexample to the race-freedom

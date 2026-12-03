@@ -44,7 +44,7 @@ use std::convert::Infallible;
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -673,7 +673,11 @@ impl SemanticReadIndex {
     #[implements("NFR-141-AC-5")]
     fn from_bundle(bundle: &Json) -> Option<Self> {
         let document = agent_ix_semantic_ir::rules::Document::read(bundle)?;
-        let package_identity = bundle.get("package")?.get("identity")?.as_str()?;
+        let package_identity = bundle
+            .get("ir")?
+            .get("package")?
+            .get("identity")?
+            .as_str()?;
         let mut index = Self::default();
         for definition in document.types {
             let Some(identity) = definition.get("identity").and_then(Json::as_str) else {
@@ -1709,7 +1713,8 @@ pub struct PackageInput {
 
 struct CachedPackageDocument {
     bundle: Option<Arc<Json>>,
-    document: Option<Weak<PackageDocument>>,
+    // Keep the request's parsed document alive so later admissions can reuse it.
+    document: Option<Arc<PackageDocument>>,
 }
 
 impl PackageInput {
@@ -1756,7 +1761,7 @@ impl PackageInput {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = parsed.get(identity) {
-            if let Some(document) = cached.document.as_ref().and_then(Weak::upgrade) {
+            if let Some(document) = cached.document.as_ref().map(Arc::clone) {
                 drop(parsed);
                 document.check_collection_maxima(limits.sequence_maximum)?;
                 return Ok(document);
@@ -1770,7 +1775,7 @@ impl PackageInput {
             let document = Arc::new(PackageDocument::from_bundle(bundle, limits)?);
             if let Some(cached) = parsed.get_mut(identity) {
                 cached.bundle = None;
-                cached.document = Some(Arc::downgrade(&document));
+                cached.document = Some(Arc::clone(&document));
             }
             document
         } else {
@@ -1780,7 +1785,7 @@ impl PackageInput {
                 identity.to_owned(),
                 CachedPackageDocument {
                     bundle: None,
-                    document: Some(Arc::downgrade(&document)),
+                    document: Some(Arc::clone(&document)),
                 },
             );
             document
@@ -1841,7 +1846,7 @@ impl Clone for PackageInput {
                             key.clone(),
                             CachedPackageDocument {
                                 bundle: value.bundle.as_ref().map(Arc::clone),
-                                document: value.document.clone(),
+                                document: value.document.as_ref().map(Arc::clone),
                             },
                         )
                     })
@@ -4499,6 +4504,7 @@ fn read_contract_clauses(
 /// members. The interface itself is original-only; its operations retain the
 /// normal operation records for signature checking.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-7")]
 pub(super) fn read_persistence_interface(
     package: &str,
     node: &str,
@@ -4581,7 +4587,7 @@ pub(super) fn read_persistence_interface(
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
         let clause_ctx = NodeCtx::new(clause, format!("{}.clauses[{position}]", ctx.at));
-        if clause_ctx.str_field("language")? == "quire" {
+        if clause_ctx.str_field("language")? == "filament" {
             return Err(unsupported_at(
                 clause,
                 &clause_ctx.at,
@@ -5384,6 +5390,7 @@ pub(super) fn read_clauses(
 
 /// Namespace data is original-only: it never grants a type or frame role.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-8")]
 pub(super) fn read_namespace(
     package: &str,
     node: &str,
@@ -5410,7 +5417,7 @@ pub(super) fn read_namespace(
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
         let member = NodeCtx::new(clause, format!("{}.clauses[{position}]", ctx.at));
-        if member.str_field("language")? == "quire" {
+        if member.str_field("language")? == "filament" {
             return Err(unsupported_at(
                 clause,
                 &member.at,
@@ -13802,25 +13809,28 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = cache
             .get("acme/orders")
-            .expect("the cache tracks admission without owning it");
+            .expect("the request cache retains the admitted document");
         assert!(cached.bundle.is_none());
         let cached_document = cached
             .document
             .as_ref()
-            .expect("the cache tracks the admitted document");
-        assert!(Arc::ptr_eq(
-            &cached_document
-                .upgrade()
-                .expect("the active consumer owns the admitted document"),
-            &document
-        ));
-        let cached_document = cached_document.clone();
+            .expect("the request cache owns the admitted document");
+        assert!(Arc::ptr_eq(cached_document, &document));
+        let cached_document = Arc::downgrade(cached_document);
         drop(cache);
 
         assert_eq!(validate_with_semantic_ir(&document), Ok(()));
         assert!(read_records(&selection.identity, &document).is_ok());
         drop(document);
-        assert!(cached_document.upgrade().is_none());
+        assert!(
+            cached_document.upgrade().is_some(),
+            "the request cache retains the document after admission finishes"
+        );
+        drop(packages);
+        assert!(
+            cached_document.upgrade().is_none(),
+            "dropping the request cache releases the document"
+        );
     }
 
     /// FR-260-AC-4 (FR-056-AC-2): a document one byte over `intake.input_bytes`

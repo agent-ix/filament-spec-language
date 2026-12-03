@@ -655,7 +655,12 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     };
     assert_eq!(cause.post_states, 2);
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial model state");
+    let [initial] = <[_; 1]>::try_from(
+        system
+            .try_initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial model state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     let draw = actions
         .iter()
@@ -953,9 +958,9 @@ fn mixed_given_and_free_races_keep_each_choice_a_distribution() {
 }
 
 /// FR-204-AC-3 (TC-639): identities that tie at one delay run in sequence on
-/// one edge, and the edge carries the sum of their rewards. FR-204 owns the
+/// one edge, and the edge carries the sum of their rewards. the requirement owns the
 /// race; no acceptance criterion states this behaviour.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn tied_identities_sum_their_rewards_on_one_edge() {
     let world = with_tick(
@@ -987,11 +992,11 @@ fn tied_identities_sum_their_rewards_on_one_edge() {
     }
 }
 
-/// FR-204 "Admission" (TC-639): a `Reach` and an `ExpectedReward` claim over a
+/// "Admission" (TC-639): a `Reach` and an `ExpectedReward` claim over a
 /// timed subject label the digital product. The send is forced by the
 /// invariant and delivers with probability 9/10, so delivery is certain and
 /// the expected number of sends is `10/9` under every scheduler.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn reach_and_expected_reward_label_the_digital_product() {
     use fsl_analyze::exact_probabilistic::{
@@ -1036,9 +1041,9 @@ fn reach_and_expected_reward_label_the_digital_product() {
     }
 }
 
-/// FR-204 "Admission" (TC-639): `holds(A) until[0 ms, D] holds(B)` is a deadline
+/// "Admission" (TC-639): `holds(A) until[0 ms, D] holds(B)` is a deadline
 /// event with the extrema of the `eventually` form.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn an_until_deadline_has_the_same_extrema() {
     let world = retx(
@@ -1074,10 +1079,10 @@ fn an_until_deadline_has_the_same_extrema() {
     );
 }
 
-/// FR-204 "Admission" (TC-639): a state where no identity races and delay is
+/// "Admission" (TC-639): a state where no identity races and delay is
 /// bounded is a time-lock and ends its run. The `send` is enabled at `x = 1`,
 /// but its only delay, 5 ms, lies outside its window.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn a_bounded_state_where_nothing_races_is_a_time_lock() {
     let world = one_workload("delay M::Call::send ~ discrete { 5 ms: 1 };\n");
@@ -1103,12 +1108,12 @@ fn clocks_span_the_declared_ranges() {
     assert_eq!(deadline.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
 }
 
-/// FR-204 (TC-642): at the quiescent idle-delayed key at `D`, `IdleObserve`
+/// (TC-642): at the quiescent idle-delayed key at `D`, `IdleObserve`
 /// reads the predicates at `D` with elapsed time `D`, and `IdleDelay` crosses
 /// `D` to elapsed `D + 1`, which rejects.
 /// The predicate never holds, so the success-at-`D` half of FR-204-AC-5 is not
 /// asserted: this checks the distinct actions, post-keys and phases only.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn idle_observe_reads_at_the_deadline_and_idle_delay_crosses_it() {
     let world = retx(
@@ -1146,11 +1151,11 @@ fn idle_observe_reads_at_the_deadline_and_idle_delay_crosses_it() {
     assert_eq!(phase(crossed), DeadlinePhase::Reject);
 }
 
-/// FR-202 (TC-642, FR-204): a randomized entry at a plain MDP state, where
+/// FR-202 (TC-642): a randomized entry at a plain MDP state, where
 /// the scheduler chooses between `UnitDelay` and `WorkloadResolve`, is bounded
 /// by the transition limit: two alternatives pass a limit of 2 and refuse a
 /// limit of 1.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn a_randomized_mdp_entry_is_bounded_by_the_transition_limit() {
     let world = one_workload("");
@@ -1554,7 +1559,8 @@ fn free_delay_refusal_names_product_key_and_transition() {
     };
     use fsl_eval::simulation::TransitionSystem;
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
+        .expect("one initial state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     assert!(actions
         .iter()
@@ -2647,7 +2653,11 @@ fn operation_weight_is_shared_among_tied_identities() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the single-object Pair initial state expands")
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
@@ -2700,7 +2710,11 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the Pair initial state expands")
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled

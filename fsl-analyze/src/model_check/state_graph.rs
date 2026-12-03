@@ -567,6 +567,9 @@ pub(super) fn expansion_stop(
     stop: &ExpansionStop,
     budgets: Budgets,
 ) -> Result<Halt, ModelCheckRefusal> {
+    if let Some(requested) = stop.allocation_requested {
+        return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+    }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(stopped(
             ModelCheckLimit::EvaluationMeter { counter },
@@ -1001,6 +1004,7 @@ pub fn check_and_settle_state_graph(
 /// The native item's local resource stop ends settlement immediately after
 /// the failing replay callback. No partial instance result escapes as success.
 #[implements("FR-621-AC-25")]
+#[implements("FR-262-AC-14")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -1063,6 +1067,17 @@ fn check_and_settle_state_graph_until(
                         .into(),
                 );
             }
+            let record = record.map_err(|stop| match stop.allocation_record() {
+                Some(record) => ModelCheckRefusal::Admission(Box::new(
+                    AdmissionFailure::Incomplete(Box::new(record)),
+                )),
+                None => {
+                    ModelCheckRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "analyze",
+                        "state-graph-settlement-stop",
+                    ))
+                }
+            })?;
             settled.push(record);
         }
         records.push(settled);

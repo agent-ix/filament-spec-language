@@ -560,7 +560,7 @@ impl Context<'_, '_, '_> {
             DelayClass::Given => return self.enumerate_given(source, locks),
             DelayClass::Free | DelayClass::Mixed => {}
         }
-        let initials = self.timed.initial();
+        let initials = self.timed.initial()?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
         }
@@ -1022,7 +1022,7 @@ impl Context<'_, '_, '_> {
         source: bool,
         locks: &BTreeSet<Vec<u8>>,
     ) -> Result<Network, Error> {
-        let initials = self.timed.initial();
+        let initials = self.timed.initial()?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
         }
@@ -1167,7 +1167,7 @@ impl Context<'_, '_, '_> {
                     self.storage,
                     &mut captured,
                     &mut queue,
-                    &|state| {
+                    &|state, work| {
                         digital_key(
                             self.system,
                             self.timed,
@@ -1176,6 +1176,7 @@ impl Context<'_, '_, '_> {
                             &self.caps,
                             self.scale,
                             self.window,
+                            Some(&mut *work),
                         )
                     },
                 )?;
@@ -1269,7 +1270,7 @@ impl Context<'_, '_, '_> {
                         self.storage,
                         &mut captured,
                         &mut queue,
-                        &|state| {
+                        &|state, work| {
                             digital_key(
                                 self.system,
                                 self.timed,
@@ -1278,6 +1279,7 @@ impl Context<'_, '_, '_> {
                                 &self.caps,
                                 self.scale,
                                 self.window,
+                                Some(&mut *work),
                             )
                         },
                     )?;

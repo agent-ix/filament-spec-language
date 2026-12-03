@@ -329,7 +329,7 @@ pub enum HyperRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it
 /// for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause this engine does not decide.
-#[implements("FR-126-AC-33", "FR-126-AC-35")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
@@ -467,9 +467,12 @@ fn admit_reductions(
                 )));
             }
             Err(reduce::ClosureRefusal::Stopped(stop)) => {
-                let (cause, limit) =
-                    super::check::expansion_stopped(stop, &system.meter(), system.max_candidates())
-                        .ok_or_else(|| fault("model-expansion-invariant"))?;
+                let (cause, limit) = super::check::expansion_stopped(
+                    stop,
+                    &system.meter(),
+                    system.max_candidates(),
+                )?
+                .ok_or_else(|| fault("model-expansion-invariant"))?;
                 return Ok(Err(stopped(cause, limit, None, &Totals::default())));
             }
             Err(reduce::ClosureRefusal::Encoding(refusal)) => return Err(refusal.into()),
@@ -685,7 +688,7 @@ impl TransitionSystem for Watched<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = std::convert::Infallible;
+    type InitialError = ExpansionStop;
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         self.system.initial_iter()
@@ -1679,6 +1682,7 @@ impl<'a> Run<'_, 'a> {
                     identity: IdentityLimits::default(),
                     max_depth: None,
                     fingerprint: self.request.fingerprint,
+                    spill_memory_ceiling_bytes: self.request.spill_memory_ceiling_bytes,
                 },
                 || self.cancel.poll() && self.cancel.cause().is_some(),
                 |_: &_, key_len: usize| self.admit(key_len),
@@ -1728,6 +1732,9 @@ impl<'a> Run<'_, 'a> {
         component: Option<usize>,
         stop: ExpansionStop,
     ) -> Result<Ending, ModelCheckRefusal> {
+        if let Some(requested) = stop.allocation_requested {
+            return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+        }
         let reached = |limit, value| {
             Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
@@ -1897,6 +1904,7 @@ impl<'a> Run<'_, 'a> {
     }
 
     /// The retained graph of `product` under the limits `totals` leave.
+    #[implements("FR-126-AC-34")]
     fn retained<P>(
         &self,
         product: &P,
@@ -1926,6 +1934,7 @@ impl<'a> Run<'_, 'a> {
                 identity,
                 max_depth: cap,
                 fingerprint: self.request.fingerprint,
+                spill_memory_ceiling_bytes: self.request.spill_memory_ceiling_bytes,
             },
             || self.cancel.poll() && self.cancel.cause().is_some(),
             |_: &HyperState, key_len: usize| self.admit(key_len),
@@ -2346,6 +2355,7 @@ impl<'a> Run<'_, 'a> {
     /// variables' alone. A component that does not move in a step has no step
     /// in it, and a `marked` trace (HP-6) marks each of its steps skipped or
     /// visible.
+    #[implements("FR-262-AC-14")]
     fn traces(
         &self,
         run: &Explored<'_, '_>,
@@ -2376,7 +2386,8 @@ impl<'a> Run<'_, 'a> {
                     .map_err(ModelCheckRefusal::Encoding)?
                     .0;
                 let initial = system
-                    .initial()
+                    .try_initial()
+                    .map_err(ModelCheckRefusal::StateUnobservable)?
                     .iter()
                     .position(|state| {
                         system

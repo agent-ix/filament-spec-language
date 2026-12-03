@@ -246,7 +246,7 @@ fn scalar_expressions_cannot_replace_a_boolean_clause() {
 }
 
 #[test]
-#[trace("FR-106", "TC-985", "TC-992")]
+#[trace("TC-985", "TC-992")]
 fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles() {
     use fsl_semantics::model::observation::{
         admit_observations, ClauseFacts, ClauseSelection, ClauseSelectionInput, OperationFacts,

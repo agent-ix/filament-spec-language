@@ -113,9 +113,11 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
             7,
             &limits,
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled =
-            settle_step_records(&vec![StepRecordVerdict::Holds; 8], &checked, &[], no_replay);
+            settle_step_records(&vec![StepRecordVerdict::Holds; 8], &checked, &[], no_replay)
+                .expect("the fixture native construction succeeds");
         assert_eq!(
             settled.safety.value,
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -126,8 +128,10 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
         let mut honest = vec![StepRecordVerdict::Holds; 8];
         honest[usize::try_from(commit).expect("small") + 1] = StepRecordVerdict::Counterexample;
         let uncertified =
-            certify_step_records(&smt_request(request), None, 7, &limits, &Cancel::new());
-        let refuted = settle_step_records(&honest, &uncertified, &[], no_replay);
+            certify_step_records(&smt_request(request), None, 7, &limits, &Cancel::new())
+                .expect("the fixture native construction succeeds");
+        let refuted = settle_step_records(&honest, &uncertified, &[], no_replay)
+            .expect("the fixture native construction succeeds");
         assert!(
             !matches!(refuted.safety.value, TerminalValue::Proved { .. }),
             "{:?}",

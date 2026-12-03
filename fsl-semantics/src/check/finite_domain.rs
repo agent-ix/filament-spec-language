@@ -159,7 +159,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-1013", "FR-754-AC-2", "FSpec-FR-806-AC-1")]
+    #[trace("FR-754-AC-2", "FSpec-FR-806-AC-1")]
     fn planning_and_value_synthesis_keep_their_distinct_leaf_policies() {
         let types = TypeEnvironment::default();
         let rational = ValueType::Rational(

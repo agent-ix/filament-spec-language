@@ -1,6 +1,6 @@
 ---
 id: US-036
-title: "Check the Quire clauses written in spec artifacts"
+title: "Check the Filament clauses written in spec artifacts"
 type: US
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-355
@@ -8,12 +8,12 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/StR-001
     type: traces_to
 ---
-# US-036: Check the Quire clauses written in spec artifacts
+# US-036: Check the Filament clauses written in spec artifacts
 
 ## Story
 
 **As a** spec author who writes domain objects as spec artifacts
-**I want** every `quire` fence in my artifacts parsed, resolved against the
+**I want** every `filament` fence in my artifacts parsed, resolved against the
 object it belongs to and type-checked, with each error naming the file and
 line
 **So that** a clause that calls `present` on a required field, puts an
@@ -25,8 +25,8 @@ instead of passing every gate unread.
 
 A spec artifact declares a domain object: its frontmatter names the object
 type, its Properties table declares the fields, and each clause under its
-Invariants section owns one `quire` fence holding a Quire expression over
-`self`. quire-rs records each fence's language as `quire` and reads nothing
+Invariants section owns one `filament` fence holding a Quire expression over
+`self`. quire-rs records each fence's language as `filament` and reads nothing
 inside it. FSL already compiles the same artifacts into a domain package
 (FR-056) and checks state invariants over that package's object types
 (FR-104), so it can check each fence as an invariant of the object its

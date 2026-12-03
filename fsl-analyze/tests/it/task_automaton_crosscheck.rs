@@ -221,7 +221,10 @@ fn cross_check(world: &World, claim: &str, seeds: u64, depth: usize) -> Coverage
             usize::try_from((rng >> 33) % u64::try_from(bound.max(1)).expect("small"))
                 .expect("small")
         };
-        let mut state: TaskProductState = product.initial().remove(0);
+        let mut state: TaskProductState = product
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         for _ in 0..depth {
             if state.deadline_missed() {
                 break;

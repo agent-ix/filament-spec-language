@@ -14,7 +14,7 @@ Verify that a `native-analyze/1` request selecting a v2 checked package is
 analyzed from its handoff directory's package, manifest and root/dependency
 witness files alone, gives the source route's outcome, and
 refuses malformed or mismatched package input before any engine runs.
-Scope: FR-850-AC-1 to FR-850-AC-5 and FR-850-AC-12 to AC-16.
+Scope: FR-850-AC-1 to FR-850-AC-5 and FR-850-AC-12 to AC-17.
 
 ## Test Procedure
 
@@ -28,6 +28,7 @@ Scope: FR-850-AC-1 to FR-850-AC-5 and FR-850-AC-12 to AC-16.
 8. Remove each dependency witness in turn, including an empty equality file, then swap non-empty witnesses between distinct packages; retain the unchanged directory as a positive control.
 9. Measure the total files/bytes of the selected root and closure once, then run at the exact byte allowance and one below; test totals 64 and 65 files and exact/one-short strict-read/native-join work/storage allowances. For the transitive function counterexample of supplemental FR-850-AC-15, also request independent `Bounded`. For each route `r`, measure its unchanged FR-071-AC-7 encoded-request baseline `P_r`, including root bytes and all existing target/profile/stage/source/byte-provision metadata and payloads. The source fixture legitimately has `P_source > P_directory`. Measure the same unique consumed external `test/z` and `test/a` package-byte total `D` on both routes, excluding the root and unconsumed artifacts; set `R_r = P_r + D`. Repeat each route at `replay.input_bytes` `P_r` and `R_r`, with earlier replay phases fitting `P_r`, intake/I2/search bounds sufficient and source absent on the package route. Preserve the source replay path and existing decode order.
 10. Add a domain selection used only by a library in that closure, supplying its matching document beside the root's documents; repeat with that document missing and with content the dependency's recorded selection refuses.
+11. Run FR-941's worked two-refuting-requirements finite replay with each authored `requires` order. Read the requirement-set order from admitted resolved structural keys. Compile each source into its own handoff, record its source result, remove source provisions, and repeat its package request with unchanged trace, models, bindings and sufficient limits.
 
 ## Expected Results
 
@@ -41,5 +42,6 @@ Scope: FR-850-AC-1 to FR-850-AC-5 and FR-850-AC-12 to AC-16.
 - Step 8: missing indexed witness files refuse `missing-file`; foreign witness joins retain the original refusal at the dependency's file, never joined against the root; the positive control completes.
 - Step 9: exact intake/read/join allowances complete; one-short bytes/file-count stops are intake `incomplete`/`resource_exhausted`, exit `22`; read/join stops retain the original `i2.*` setting and typed refusal, with no per-dependency budget reset. Shared diamond files count once. At `replay.input_bytes = P_r`, the encoded request fits but the consumed closure produces actual attempted total exactly `R_r = P_r + D`: the library-dependent item is item-local `inconclusive`/`replay_refused` carrying `stage_limit_exceeded`/`input-bytes-exceeded`, setting `replay.input_bytes`, bound `P_r` and actual `R_r`. Assert each complete route-specific refusal and numeric diagnostic rendering without stripping or normalizing fields. `Bounded` remains `proved` with its unlimited record and both items remain. It is never an unverified `refuted`, `failed` or whole-request refusal. At exact total `R_r`, the library item returns its original `refuted` counterexample with `replay.reproduced` `true`, and `Bounded` is unchanged. Unlimited/exact-success semantic records agree across routes; the only additional cross-route differences allowed are the effective replay-byte-budget value and numeric byte-budget refusal values/renderings named by FR-850. The root is counted once; no existing metadata/source-provision charge disappears, no decode phase moves and no source fallback runs.
 - Step 10: the library-only domain document is admitted against that library; its removal refuses missing selection, and changed content retains the dependency reader's refusal, never an extraneous-root-model refusal or a substituted witness.
+- Step 11: both routes select the same first canonical refuting clause and carry equal temporal disposition, counterexample, diagnostic, replay and exit code under FR-850's existing exceptions. Reversing authored requirements does not change the selected clause/evidence. No source or authored-order carrier is consulted on the package route.
 
 Tests: package-route command integration tests and `fsl-analyze/tests/it/analyze_package_selection.rs`.

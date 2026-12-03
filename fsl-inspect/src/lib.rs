@@ -35,7 +35,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
         "unavailable-retained-content",
     ),
     fsl_foundation::diagnostic::CatalogCode::new(
-        "invalid_quire_context",
+        "invalid_render_context",
         "unsupported-render-form",
     ),
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),

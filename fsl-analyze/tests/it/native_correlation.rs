@@ -245,9 +245,16 @@ impl Fixture {
                 Sc,
             )
             .expect("native correlation");
+            let protocol_por = fsl_eval::simulation::OfferedReductions {
+                symmetry: false,
+                partial_order: true,
+                constraint: false,
+            };
+            assert_eq!(source.offered_reductions(), protocol_por);
             assert_eq!(
                 native.offered_reductions(),
-                fsl_eval::simulation::OfferedReductions::NONE
+                protocol_por,
+                "the native package route advertises its delivered protocol POR hook"
             );
             let workers = std::num::NonZeroUsize::new(1).expect("one worker");
             let source = fill::reachable_with_workers(&source, workers).0;
@@ -1023,6 +1030,7 @@ fn witness(fixture: &Fixture) -> fsl_replay::TemporalCounterexample<ProtocolTran
             temporal_clock_selections: &[],
             subject: fixture.subject(),
             item: fsl_replay::ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,

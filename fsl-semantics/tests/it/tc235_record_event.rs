@@ -98,7 +98,9 @@ fn tc235_m16_process_field_invariant_and_operation_sources_are_bound() {
     });
 
     let package = read_k2(&document).expect("M16 fixture passes the reader");
-    let view = record_charges(&package, 28);
+    // Twenty-seven top-level IR records are retained; the operation's
+    // parameter/effect shape is inline and adds no separate charge.
+    let view = record_charges(&package, 27);
     assert_eq!(
         field_for(&package, "Fulfilment/attempts").value_type,
         ValueTypeRef::Native(fsl_semantics::model::domain_package::NativeValueType::Integer),
@@ -853,7 +855,9 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
     });
 
     let package = read_k2(&document).expect("M22 K2 plus Flags passes the reader");
-    let view = record_charges(&package, 29);
+    // Twenty-seven top-level IR records are retained; the invocation
+    // parameter/effect shape is inline and adds no separate charge.
+    let view = record_charges(&package, 27);
 
     let bytes = serde_json::to_vec(&document).expect("M22 package serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();

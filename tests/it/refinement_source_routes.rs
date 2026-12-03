@@ -24,7 +24,6 @@ fn expected(stem: &str) -> Expected {
 }
 
 #[test]
-#[trace("FR-135", "FR-136")]
 fn incomplete_refinement_rows_identify_the_missing_member() {
     let mut messages = Vec::new();
     for (stem, member) in [
@@ -87,61 +86,51 @@ fn analyze(stem: &str) {
 }
 
 #[test]
-#[trace("FR-144", "FR-149")]
 fn identity_refinement_is_certified_from_source() {
     analyze("refinement-identity");
 }
 
 #[test]
-#[trace("FR-142", "FR-145")]
 fn declaring_a_changing_counter_step_as_stutter_is_refuted() {
     analyze("refinement-stutter");
 }
 
 #[test]
-#[trace("FR-142", "FR-145")]
 fn a_type_correct_constant_mapping_is_refuted_by_analysis() {
     analyze("refinement-constant-map");
 }
 
 #[test]
-#[trace("FR-163", "FR-182")]
 fn two_copy_determinism_is_certified_from_source() {
     analyze("hyper-universal-equal");
 }
 
 #[test]
-#[trace("FR-182", "FR-183")]
 fn a_false_two_copy_rule_publishes_a_replayed_counterexample() {
     analyze("hyper-universal-false");
 }
 
 #[test]
-#[trace("FR-177", "FR-163")]
 fn every_counter_trace_has_an_equal_existential_partner() {
     analyze("hyper-witness-equal");
 }
 
 #[test]
-#[trace("FR-177", "FR-183")]
 fn equal_initial_values_exhaust_a_different_partner_witness_set() {
     analyze("hyper-witness-impossible");
 }
 
 #[test]
-#[trace("FR-181")]
 fn a_single_counter_trace_can_reach_three() {
     analyze("hyper-single-reaches-three");
 }
 
 #[test]
-#[trace("FR-181")]
 fn no_counter_trace_can_stay_zero() {
     analyze("hyper-single-impossible");
 }
 
 #[test]
-#[trace("FR-135")]
 fn a_missing_population_row_names_its_population() {
     let error =
         command::compile_outcome(&corpus().join("refinement-missing-population.request.json"))

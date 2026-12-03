@@ -929,8 +929,8 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
     assert!(DOCUMENTATION.contains("| invalid_runtime_input |"));
 }
 
+// ADR-013 context: duplicate model selections are refused at producer intake.
 #[test]
-#[trace("ADR-013")]
 fn duplicate_real_model_selections_produce_duplicate_selection() {
     use fsl_semantics::model::intake::{admit_selections, package_input};
     let document = population_fixture::document(false);
@@ -1559,7 +1559,7 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
 }
 
 #[test]
-#[trace("FR-106", "FR-285-AC-1")]
+#[trace("FR-285-AC-1")]
 fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{
@@ -1764,20 +1764,11 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         .expect("own emitted package bytes"),
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
-        replay_target: target.clone().into(),
+        replay_target: fsl_replay::RequestTargetWire::try_from(target.clone())
+            .expect("state-clause target has an external FR-323 representation"),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
-        invocation: Some(fsl_replay::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
-        source_invocation: Some(fsl_replay::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "test-revisions".to_owned(),
-            revision: "test-revision-1".to_owned(),
-        }),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
@@ -1815,7 +1806,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             obligation_identity: Some(obligation),
             occurrence_key: Some(occurrence),
             clause_node: Some(stale_node.clone()),
-            replay_target: target.into(),
+            replay_target: fsl_replay::ReplayTargetMembers::try_from(target)
+                .expect("state-clause target has an external FR-323 representation"),
             profile_selections: Some(Vec::new()),
             run_limits: Some(accounting),
             declared_domains: Some(Vec::new()),

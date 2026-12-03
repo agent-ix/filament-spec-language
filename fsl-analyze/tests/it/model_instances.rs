@@ -759,7 +759,9 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     let universe = universes(&[("P1", &["l", "s"])]);
     let system =
         ModelSystem::new(world.subject(&package, universe).simulation).expect("the subject admits");
-    let state = &system.initial_states()[0];
+    let state = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
     let held_references = system
         .invocation_receivers(state)
         .expect("the initial state exposes its objects");
@@ -1039,7 +1041,8 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
             .simulation,
     )
     .expect("agreeing shared reference admits");
-    let initials = fsl_eval::simulation::TransitionSystem::initial(&system);
+    let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system)
+        .expect("the fixture native initial domain constructs");
     let expansion = fsl_eval::simulation::TransitionSystem::successors(&system, &initials[0]);
     assert!(expansion.is_ok(), "{expansion:?}");
     assert!(matches!(
@@ -1383,7 +1386,10 @@ impl World {
             .expect("the subject admits");
         let node = &package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("a clause");
-        let start = system.initial_states()[0].clone();
+        let start = system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         instances
             .iter()
             .map(|instance| {
@@ -1408,7 +1414,10 @@ impl World {
             .expect("the subject admits");
         let node = &package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("an unguarded clause");
-        let start = system.initial_states()[0].clone();
+        let start = system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         let formula = node.clause().formula();
         (0..formula.nodes().len())
             .filter(|index| matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
@@ -1697,7 +1706,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 .iter()
                 .map(|instance| {
                     let mut meter = Meter::new(UNLIMITED);
-                    let start = &system.initial_states()[0];
+                    let start = &system.initial_states().expect("the fixture native initial domain constructs")[0];
                     let reading = if guard {
                         letters.activation(instance, start, &mut meter)
                     } else {
@@ -1829,7 +1838,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
     ));
 }
 
-/// FR-337: the guard of `on each (y: Dog) when (g)` is read
+/// the guard of `on each (y: Dog) when (g)` is read
 /// through the production letters at every instance, with `y` bound to the
 /// same reference as the clause's `over`. Over `animals` (`k` a `Dog`, `t` a
 /// `Cat`) and `dogs` (`d`), the guard `G` reads false at `t` and true at `k`
@@ -1837,7 +1846,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
 /// whose guard holds) while a `when (false)` guard makes the same property
 /// hold vacuously. A guard that reads a field through the absent `Cat` is
 /// undefined there, naming `t`.
-#[trace("TC-520", "FR-337")]
+#[trace("TC-520")]
 #[test]
 fn a_guarded_activation_is_read_through_the_production_letters_at_each_instance() {
     let world = world(
@@ -1900,13 +1909,13 @@ fn a_guarded_activation_is_read_through_the_production_letters_at_each_instance(
     assert_eq!(AtomReading::Undefined(evaluation.cause.clone()), absent_key);
 }
 
-/// FR-337 and FR-391: the populations a guard names join the clause's. Over
+/// and FR-391: the populations a guard names join the clause's. Over
 /// `x: Dog`, covered by `animals` and `dogs`, a body that names no
 /// population has those two population domains; a guard that names `lamps`,
 /// which does not cover `Dog`, adds `lamps` to the clause's named populations
 /// and to its unbounded population domains, as a `holds` atom naming it does;
 /// a guard that reads a `Dog` field adds that object to the record's elements.
-#[trace("TC-520", "FR-337")]
+#[trace("TC-520")]
 #[test]
 fn the_populations_a_guard_names_join_the_clauses() {
     let world = world(
@@ -2103,6 +2112,26 @@ fn letters_refuse_a_non_reference_over() {
         system.clause_letters(node).err(),
         Some(LettersRefusal::OverNotReference)
     );
+    let mut meter = system.evaluation_meter();
+    for _ in 0..2 {
+        assert!(matches!(
+            system.clause_letters_with_meter(node, &mut meter),
+            Err(
+                fsl_eval::simulation::model::LettersPreparationError::Admission(
+                    LettersRefusal::OverNotReference
+                )
+            )
+        ));
+        assert!(matches!(
+            system.prepare_clause_letters_with_meter(node, &mut meter),
+            Err(
+                fsl_eval::simulation::model::LettersPreparationError::Admission(
+                    LettersRefusal::OverNotReference
+                )
+            )
+        ));
+    }
+    assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -2161,7 +2190,10 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
     let not_holds = (0..formula.nodes().len())
         .find(|index| !matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
         .expect("the `always` node");
-    let start = system.initial_states()[0].clone();
+    let start = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let read = letters.atom(
         FormulaNodeId::from_arena_index(not_holds),
         &instance("P1", "l"),
@@ -2191,7 +2223,10 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
         .expect("the subject admits");
     let node = &package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("an unguarded clause");
-    let start = system.initial_states()[0].clone();
+    let start = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let read = letters.atom(
         holds_atom(node),
         &instance("PM", "a"),
@@ -2256,7 +2291,10 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
     .expect("the subject admits");
     let node = &package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("an unguarded clause");
-    let start = system.initial_states()[0].clone();
+    let start = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     assert_eq!(letters.observations(), 0);
     for key in ["l", "s", "l"] {
         letters
@@ -2306,7 +2344,9 @@ fn a_changed_state_is_observed_afresh() {
     .expect("the subject admits");
     let node = &package.graph().temporal_clauses()[0];
     let atom = holds_atom(node);
-    let states = system.initial_states();
+    let states = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(states.len(), 2, "two initial states");
     let instance = instance("P1", "s");
     let read = |letters: &dyn ModelLetters, state: &ModelSimState| {
@@ -2672,6 +2712,7 @@ fn given_initial_states_write_the_admitted_member_type() {
         ModelSystem::new(world.subject(&package, held()).simulation).expect("the subject admits");
     let states: Vec<_> = read
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| {
             let anchor = state.required_anchor().expect("a snapshot state").clone();

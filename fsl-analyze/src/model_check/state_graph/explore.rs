@@ -253,6 +253,7 @@ impl RetainedModelState {
                 fsl_eval::simulation::TransitionSystem::restore_packed_state(system, &payload)
                     .unwrap_or_else(|| {
                         Err(ExpansionStop {
+                            allocation_requested: None,
                             cause: CatalogCode::new(
                                 "runtime_invariant",
                                 "established-invariant-broken",

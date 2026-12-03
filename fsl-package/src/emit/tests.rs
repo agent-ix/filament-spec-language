@@ -3918,6 +3918,54 @@ fn linked(name: &str, imports: Vec<crate::Import>) -> CheckedPackage {
     .expect("the intermediate package links")
 }
 
+/// Each package materializes its entire transitive selection/emission maps,
+/// so linking n packages retains O(n^2) map entries. This 256-link control
+/// exercises public construction and fresh emission, not a 100,000-link
+/// claim about that closure representation.
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[test]
+fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
+    const LINKS: usize = 256;
+    let graphs: Vec<_> = (0..=LINKS)
+        .map(|level| graph_of_named(&format!("test/chain-{level}"), vec![t_read_from_text()]))
+        .collect();
+    crate::term_scan::deep::on_small_stack(move || {
+        let mut graphs = graphs.into_iter();
+        let mut package = CheckedPackage::link(graphs.next().expect("the leaf graph"));
+        for (level, graph) in graphs.enumerate() {
+            assert!(package.remembered_emission().is_none());
+            let identity = lib(&format!("test/chain-{level}"));
+            let dependency = Arc::new(package);
+            package = CheckedPackage::link_with(
+                graph,
+                vec![crate::Import {
+                    identity: identity.clone(),
+                    package: Arc::clone(&dependency),
+                }],
+                ceiling(),
+            )
+            .expect("the fresh dependency emits during linking");
+            let linked = package
+                .dependency_emission(&identity)
+                .expect("link snapshot");
+            let remembered = dependency.remembered_emission().expect("link emitted it");
+            assert_eq!(linked.package().bytes(), remembered.package().bytes());
+            assert_eq!(package.dependency_selections().len(), level + 1);
+        }
+        assert!(package.remembered_emission().is_none());
+        let fresh = super::emit_checked(&package, ceiling()).expect("the fresh root emits");
+        let repeated = super::emit_checked_with_cancel(&package, &Cancel::new(), ceiling())
+            .expect("uncached emission keeps the same linked snapshots");
+        assert_eq!(fresh.package().bytes(), repeated.package().bytes());
+        assert_eq!(package.dependency_selections().len(), LINKS);
+        assert!(matches!(
+            super::emit_checked(&package, crate::EmitLimits::new(0)),
+            Err(EmitRefusal::OutputLimit(_))
+        ));
+        drop(package);
+    });
+}
+
 /// FSL's I2 read of `package`, a package with a dependency closure, admits
 /// it: `read_import_view` supplies IR's reader each directly selected package
 /// after recursively admitting its own dependencies (FSpec FR-322-AC-36).
@@ -4650,7 +4698,7 @@ fn an_inherited_operation_binds_its_declaring_types_anchor_and_frame() {
 /// ill-typed bodies (`1 + true`) -- refuses at check, at the undeclared
 /// names, rather than checking and emitting a package the protocol is
 /// silently missing from.
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn a_protocol_with_unchecked_garbage_content_refuses_at_check() {
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4684,7 +4732,7 @@ fn a_protocol_with_unchecked_garbage_content_refuses_at_check() {
 /// `using` naming no profile, a `by` naming no role, two roles of one name)
 /// and a `relationship` naming an object type, which refuses as a wrong
 /// export (FR-218 "Relationships").
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn a_valid_attempt_does_not_let_garbage_content_through() {
     let valid = attempt_frame_unit("", "Config::ConfigVersion::attemptUpdate", "");
@@ -4740,11 +4788,11 @@ fn a_valid_attempt_does_not_let_garbage_content_through() {
     }
 }
 
-/// FR-114 "Behavior" (SR-770 FND-004): the operation's anchor node gets
+/// "Behavior" (SR-770 FND-004): the operation's anchor node gets
 /// one `anchor` occurrence per clause or attempt naming it, ordinals in
 /// source order -- whichever is written first, the protocol's attempt or
 /// the `post` clause, gets ordinal 0.
-#[trace("TC-513", "FR-114", "FR-003-AC-9")]
+#[trace("TC-513", "FR-003-AC-9")]
 #[test]
 fn anchor_occurrence_ordinals_follow_source_order() {
     let protocol = attempt_frame_unit(

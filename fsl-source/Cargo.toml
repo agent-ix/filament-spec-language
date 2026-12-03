@@ -11,8 +11,8 @@ description = "ADR-011 §6.1 layer I3: the S0 intake adapter over Quire's pinned
 default = []
 # The whole adapter is behind this feature; without it the crate is empty and
 # names no dependency. `fsl-replay` enables this feature through its own
-# `quire-extraction` feature.
-quire-extraction = [
+# `filament-extraction` feature.
+filament-extraction = [
     "dep:ix-trace-rs",
     "dep:fsl-foundation",
     "dep:quire-rs",
@@ -35,7 +35,7 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" 
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-required-features = ["quire-extraction"]
+required-features = ["filament-extraction"]
 
 [lints.rust]
 unsafe_code = "forbid"

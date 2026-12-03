@@ -822,6 +822,9 @@ pub enum OnEachRead {
 /// Why EN-4 refuses a request with no outcome (FR-189 `StatisticalRefusal`).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StatisticalRefusal {
+    /// The original native model constructor stopped before a value existed.
+    #[error("native model construction stopped: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// A claim predicate's read was refused with no value undefined: its
     /// truth at the state is not known (FR-196's `PredicateRefused`, which
     /// EN-5 returns for the same read).

@@ -55,6 +55,10 @@ pub enum AtomReading {
 /// Why a letter cannot give a reading: the run stops, with no truth value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LetterStop {
+    /// The original native allocation outcome, including its available checked point.
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    /// A source identity read stopped under the operation allowance.
+    Encoding(crate::simulation::EncodingRefusal),
     /// The work budget ran out (ADR-014 TR-5).
     Incomplete(Incomplete),
     /// A family reported a semantic incomplete result, not a meter denial.

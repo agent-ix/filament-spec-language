@@ -41,7 +41,7 @@ use crate::counter::{subject, CONTRACT, UNLIMITED};
 mod replay_contracts;
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{analyze_items, split_records, Engines};
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);
@@ -134,7 +134,9 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
-            &system.initial_states()[0],
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
@@ -333,7 +335,8 @@ fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
             };
             Ok(result)
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -354,6 +357,7 @@ fn settle(case: &Case, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckRec
         &Cancel::new(),
         |_| panic!("only a violation is replayed"),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-127's map for the outcomes that need no replay or certificate check:
@@ -583,7 +587,8 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
             replayed = true;
             replay(&case, payload.clone())
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(replayed, "the map replays the counterexample");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(
@@ -626,7 +631,8 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &case.request(),
         &Cancel::new(),
         |payload| replay(&case, payload.clone()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(cause) = &parity.value else {
         panic!("expected inconclusive: {parity:?}");
     };
@@ -645,7 +651,9 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
-            &system.initial_states()[0],
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
@@ -656,7 +664,8 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &case.request(),
         &Cancel::new(),
         |payload| replay(&case, payload.clone()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         refused.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
@@ -673,7 +682,8 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
                 "replay-faults",
             )))
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(failed.value, TerminalValue::Failed);
     assert_eq!(failed.label, ResultLabel::Failed);
     assert_eq!(failed.value.category(), Category::InternalFailure);
@@ -732,7 +742,8 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
         &case.request(),
         &Cancel::new(),
         |payload| replay(&case, payload.clone()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
 }
 

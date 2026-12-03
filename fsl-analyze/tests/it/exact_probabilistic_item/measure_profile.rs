@@ -1450,7 +1450,10 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
     );
     let world = World::new(&retry(&claims));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let actions = system.actions(&initial).unwrap().unwrap();
     let [fast, slow] = actions.as_slice() else {
         panic!("expected exactly fast and slow: {actions:?}");
@@ -1495,7 +1498,10 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
     let token = baseline.probabilistic_counterexample.as_ref().unwrap();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let fast = system
         .actions(&initial)
         .unwrap()
@@ -3021,7 +3027,10 @@ fn object_parameter_reward_candidates_are_checked_before_runtime() {
     }
     let admitted = World::new(&source("if peer = peer then 1 else 0"));
     let system = ModelSystem::new(admitted.subject().simulation).unwrap();
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let actions = system.actions(&initial).unwrap().unwrap();
     assert!(!actions.is_empty());
     assert!(actions.iter().flat_map(|action| &action.draws).any(|draw| draw.rewards.iter().any(|(reward, value)| reward.as_str() == "duration" && matches!(value, filament_exact::Value::Integer(value) if value == &Integer::one()))));

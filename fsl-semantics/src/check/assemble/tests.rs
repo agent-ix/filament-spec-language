@@ -159,13 +159,13 @@ fn a_state_machine_meaning_is_emitted_as_an_object_type() {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: not_yet_placed,
                 owner: machine.clone(),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "not self.status = 1".to_owned(),
             }),
             DomainPackageRecord::Clause(ClauseRecord {
                 key: consistent,
                 owner: machine.clone(),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "self.status = 1".to_owned(),
             }),
             DomainPackageRecord::Namespace(NamespaceRecord {
@@ -642,11 +642,10 @@ fn floating_types_are_admitted_and_reference_types_are_refused() {
     );
 }
 
-/// FR-326: the assembler keeps each `temporal` clause's form for the
+/// the assembler keeps each `temporal` clause's form for the
 /// `TemporalTrace` check, and records the unit's temporal profile
 /// selections; it refuses a clause whose `using` alias names no profile
 /// selection at that alias.
-#[trace("FR-326")]
 #[test]
 fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
     let clause = |alias: &str| {
@@ -948,7 +947,7 @@ fn assembler_capacity_cause_preserves_native_request_unit() {
 /// unadmitted model (this fixture declares no `model M = ...;`) would
 /// refuse there instead -- `an_attempt_naming_an_unadmitted_model_refuses_
 /// at_assembly` below covers that.
-#[trace("TC-510", "FR-112")]
+#[trace("TC-510")]
 #[test]
 fn a_protocol_declaration_assembles_leaving_anchor_resolution_to_s3() {
     let (_, assembled) = assemble(
@@ -971,7 +970,7 @@ fn a_protocol_declaration_assembles_leaving_anchor_resolution_to_s3() {
 /// clause's own resolution (FR-104) -- so a context naming no admitted
 /// model refuses `missing_declaration`/`missing-name` at assembly, the same
 /// way an unresolved state-clause context does.
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn an_attempt_naming_an_unadmitted_model_refuses_at_assembly() {
     let (_, errors) = errors(
@@ -4343,7 +4342,6 @@ fn admit_composites(
 /// QSL-732: a composite generalization cycle refuses with the typed cause,
 /// `ill_typed`, and the `type-mismatch` catalog cause beside the object-type
 /// cycle; it is not reported as a broken invariant.
-#[trace("FR-143-AC-9", "TC-188")]
 #[test]
 fn a_composite_supertype_cycle_refuses_as_ill_typed_type_mismatch() {
     let refusal = admit_composites(vec![empty_record("A", &["B"]), empty_record("B", &["A"])])
@@ -4374,7 +4372,6 @@ fn a_composite_supertype_cycle_refuses_as_ill_typed_type_mismatch() {
 /// QSL-732: a composite supertype naming no declaration that any round set
 /// aside is its own refusal (`UnknownDeclaration`, a broken invariant), not a
 /// silently dropped child.
-#[trace("FR-143-AC-9", "TC-188")]
 #[test]
 fn a_dangling_composite_supertype_is_refused_not_dropped() {
     let refusal = admit_composites(vec![empty_record("Child", &["Missing"])])
@@ -4400,7 +4397,6 @@ fn a_dangling_composite_supertype_is_refused_not_dropped() {
 
 /// QSL-732: a child whose composite parent is itself refused is a
 /// consequence of the parent's refusal and is set aside unreported.
-#[trace("FR-143-AC-9", "TC-188")]
 #[test]
 fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     use filament_semantic_value::declaration::{

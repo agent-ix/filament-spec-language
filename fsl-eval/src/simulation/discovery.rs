@@ -258,7 +258,7 @@ impl<T, F> Store<T, F> {
 /// # Errors
 ///
 /// [`NotSimulated`] as `explore_request` returns it.
-pub fn enumerate_request<S: TransitionSystem<InitialError = std::convert::Infallible>, R: Root>(
+pub fn enumerate_request<S: TransitionSystem, R: Root>(
     system: &S,
     request: EnumerationRequest<'_, R>,
     meter: &mut Meter,
@@ -333,6 +333,9 @@ pub fn enumerate_request<S: TransitionSystem<InitialError = std::convert::Infall
                 successors
             }
             Expanded::Stopped(stop) => {
+                if stop.allocation_requested.is_some() {
+                    return Err(NotSimulated::native_construction(stop));
+                }
                 // FR-634 "Stopped expansion": the state's invariants are
                 // still read, as a sampled trace's final state's are.
                 if let Some(entry) = store.states.get_mut(position) {
@@ -448,11 +451,11 @@ fn index(key: &StateKey, keys: &mut HashMap<StateKey, usize>) -> usize {
 /// [`EncodingRefusal`] when a state or transition identity has no RFC 8785
 /// encoding; a trace that names no initial state or no successor of `system`
 /// counts only the prefix that re-walks.
-pub fn sampled_coverage<S: TransitionSystem<InitialError = std::convert::Infallible>, F>(
+pub fn sampled_coverage<S: TransitionSystem, F>(
     system: &S,
     traces: &[Trace<S::TransitionId, F>],
     identity: IdentityLimits,
-) -> Result<Coverage, EncodingRefusal> {
+) -> Result<Coverage, NotSimulated> {
     let initial = sorted_initial(system, identity)?;
     let mut keys: HashMap<StateKey, usize> = HashMap::new();
     let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
@@ -467,8 +470,12 @@ pub fn sampled_coverage<S: TransitionSystem<InitialError = std::convert::Infalli
         let mut steps = trace.steps.iter();
         loop {
             let current = state.as_ref().unwrap_or(&start.state);
-            let Expanded::Successors { successors, .. } = expand(system, current, identity)? else {
-                break;
+            let successors = match expand(system, current, identity)? {
+                Expanded::Successors { successors, .. } => successors,
+                Expanded::Stopped(stop) if stop.allocation_requested.is_some() => {
+                    return Err(NotSimulated::native_construction(stop));
+                }
+                Expanded::Stopped(_) => break,
             };
             if is_choice(&successors, identity)? {
                 choices.insert(at);

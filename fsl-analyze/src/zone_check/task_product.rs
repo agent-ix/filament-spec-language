@@ -160,7 +160,12 @@ pub fn check_task_product_with_cancel(
         reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
     )]
     let mut queue = BTreeMap::<Rational, VecDeque<Pending>>::new();
-    for (initial_state, state) in product.initial().into_iter().enumerate() {
+    for (initial_state, state) in product
+        .initial()
+        .map_err(TaskProductSearchRefusal::TimedSource)?
+        .into_iter()
+        .enumerate()
+    {
         enqueue(
             &mut queue,
             Pending {
@@ -462,7 +467,12 @@ fn canonical_refutation(
     cancel: &Cancel,
 ) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
     let mut work = 0_u64;
-    for (initial_state, mut state) in product.initial().into_iter().enumerate() {
+    for (initial_state, mut state) in product
+        .initial()
+        .map_err(TaskProductSearchRefusal::TimedSource)?
+        .into_iter()
+        .enumerate()
+    {
         let mut trace = TaskProductTrace {
             initial_state,
             steps: Vec::new(),

@@ -149,7 +149,8 @@ pub(super) fn assert_tuple_evaluator_parity(
             let operation = fsl_semantics::check::operation_text(operation);
             let operation = operation.as_str();
             system
-                .initial()
+                .try_initial()
+                .expect("the fixture native initial domain constructs")
                 .into_iter()
                 .flat_map(|pre| {
                     system

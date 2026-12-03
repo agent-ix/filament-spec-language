@@ -385,7 +385,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             &DependencyInput::default(),
             CallerLimits::default(),
             invocation_ref("source"),
-            invocation_ref("product"),
+            invocation_ref("source"),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),

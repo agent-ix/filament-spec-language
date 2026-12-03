@@ -69,6 +69,7 @@ use crate::family::CheckContext;
 use crate::value::member::AcceptedPoint;
 
 mod collection_write;
+mod owned_operations;
 mod quantified;
 mod reading;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -518,7 +519,6 @@ impl ElementBinding {
 
 /// One convex part of an operation's guard: its data predicate, `None` for
 /// `true`, and a conjunction of atomic clock constraints.
-#[derive(Debug)]
 pub struct ConvexPart {
     data: Option<CheckedTimedPredicate>,
     presences: Vec<(ClockId, bool)>,
@@ -572,7 +572,6 @@ impl Drop for ConvexPart {
 /// `n` enables one of [`Self::parts`] (`each`), or some slot below `n` does.
 /// The parts are templates whose element bindings and clock constraints
 /// name [`SlotRef::Family`], read at each slot in turn.
-#[derive(Debug)]
 pub struct QuantifiedFamily {
     path: Vec<String>,
     each: bool,
@@ -580,6 +579,12 @@ pub struct QuantifiedFamily {
 }
 
 impl QuantifiedFamily {
+    /// Construct a nested family for traversal tests without source admission.
+    #[cfg(feature = "test-support")]
+    pub fn fixture(path: Vec<String>, each: bool, parts: Vec<ConvexPart>) -> Self {
+        Self { path, each, parts }
+    }
+
     /// The path of field names from the receiver to the collection the
     /// quantifier ranges over.
     pub fn path(&self) -> &[String] {
@@ -2538,6 +2543,7 @@ impl Clocks<'_> {
     /// The clock place of an element selected by literal positions,
     /// `self.ts[0].ys[1]`, with the slot each selector names (FR-230
     /// "Selection"); `None` when `id` selects no element by literals.
+    #[implements("FR-230-AC-67")]
     fn selected(
         &self,
         form: &ExpressionForm,
@@ -3244,8 +3250,8 @@ const OPEN_SLOT: CollectionShape = CollectionShape {
 /// The place path of `self.f[i].g[j]…` at `id` with each literal selector a
 /// slot step, and the slot each names: at least one, every index an integer
 /// literal.
+#[implements("FR-230-AC-67")]
 fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, Vec<SlotTerm>)> {
-    let spans = form.spans.of_nodes(&form.expression)?;
     let mut steps = Vec::new();
     let mut selectors = Vec::new();
     let mut at = id;
@@ -3260,13 +3266,16 @@ fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, 
                     return None;
                 };
                 steps.push(PlaceStep::Slot(OPEN_SLOT));
-                selectors.push((position.to_u64()?, spans.get(index.index()).copied()?));
+                selectors.push((position.to_u64()?, *index));
                 at = *operand;
             }
             ExprNode::SelfRef if !selectors.is_empty() => break,
             _ => return None,
         }
     }
+    // Located probes every expression node; build all spans only for a
+    // complete indexed path.
+    let spans = form.spans.of_nodes(&form.expression)?;
     steps.reverse();
     selectors.reverse();
     // The collection each selector selects from: the names and slots above.
@@ -3277,10 +3286,10 @@ fn selection_path(form: &ExpressionForm, id: ExprId) -> Option<(Vec<PlaceStep>, 
         match step {
             PlaceStep::Field(name) | PlaceStep::Union(name) => key.push(name.clone()),
             PlaceStep::Slot(_) => {
-                let (value, span) = next.next()?;
+                let (value, index) = next.next()?;
                 slots.push(SlotTerm {
                     value,
-                    span,
+                    span: spans.get(index.index()).copied()?,
                     collection: key.clone(),
                 });
                 key.push(value.to_string());
@@ -4439,6 +4448,8 @@ struct ResetCut {
     requires: Vec<(ClockId, bool)>,
     /// Each requirement's span, beside `requires`.
     require_spans: Vec<Span>,
+    // Captured by the original conjunct classifier, never reconstructed at S4.
+    presence_only: bool,
 }
 
 /// FR-230 "Selection": each literal slot a reset names keeps its own
@@ -4553,6 +4564,7 @@ fn post_presence(located: &Located<'_>, id: ExprId) -> Option<(ClockId, bool)> {
 /// and unions").
 #[implements("FR-230-AC-11")]
 #[implements("FR-230-AC-67")]
+#[implements("FSpec-FR-322-AC-267")]
 fn resets(
     located: &Located<'_>,
     clause: &StateClauseDeclaration,
@@ -4566,6 +4578,7 @@ fn resets(
     // A quantifier reading its elements' presences in a form this slice
     // does not read: a requirement, never a write (FSpec FR-415-AC-21).
     let top = conjuncts(located);
+    let conjunct_count = top.len();
     if let Some(query) = located
         .form
         .expression
@@ -4810,6 +4823,7 @@ fn resets(
         cut.leaves.insert(conjunct, ExprNode::Boolean(true));
         cut.resets.push(ResetDraft::single(clock, value, span));
     }
+    cut.presence_only = !cut.requires.is_empty() && cut.requires.len() == conjunct_count;
     Ok(cut)
 }
 
@@ -5317,6 +5331,7 @@ fn unchecked_selector(
 /// One state clause, its clocks read out: a precondition's guard parts or a
 /// postcondition's resets, and the clause body with each clock constraint
 /// and reset replaced by the Boolean it contributes to the data reading.
+#[implements("FSpec-FR-322-AC-267")]
 fn read_clause(
     clause: &mut StateClauseDeclaration,
     clocks: &Clocks<'_>,
@@ -5408,8 +5423,11 @@ fn read_clause(
     clause.spans.body = rewritten.spans;
     // A postcondition's presence requirement stays in its body, read
     // through its place (FSpec FR-322 `CW-05`).
-    if matches!(&read, ClauseClocks::Resets(cut) if !cut.requires.is_empty()) {
-        clause.presence_places = presence_places(&clocks.fields);
+    if let ClauseClocks::Resets(cut) = &read {
+        clause.presence_only_postcondition = cut.presence_only;
+        if !cut.requires.is_empty() {
+            clause.presence_places = presence_places(&clocks.fields);
+        }
     }
     Ok(read)
 }

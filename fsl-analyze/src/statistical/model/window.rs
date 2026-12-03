@@ -217,6 +217,7 @@ impl Shared<'_, '_, '_> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         timed
             .initial()
+            .map_err(SampleHalt::Expansion)?
             .into_iter()
             .nth(usize::try_from(test.initial).unwrap_or(usize::MAX))
             .ok_or_else(broken)

@@ -142,6 +142,20 @@ fn witness_unit() -> Unit {
     unit_for(witness_unit_text(), config_version_domain_document())
 }
 
+/// Keep the witness declarations an oracle reads in the package it replays.
+fn witness_replay_unit(clauses: &[&str]) -> Unit {
+    let text = witness_unit_text()
+        .lines()
+        .filter(|line| {
+            let mut words = line.split_whitespace();
+            words.next() != Some("invariant")
+                || words.next().is_some_and(|name| clauses.contains(&name))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    unit_for(text, config_version_domain_document())
+}
+
 fn tc_3121_unit_text() -> String {
     let mut unit = witness_unit_text()
         .lines()
@@ -1154,6 +1168,15 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         "sourceIdentity": "ix://agent-ix/spec", "path": "spec.md",
         "startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 2
     });
+    let target = SourceLocus {
+        source_identity: "ix://agent-ix/target".to_owned(),
+        path: "target.md".to_owned(),
+        ..span.clone()
+    };
+    let target_json = json!({
+        "sourceIdentity": "ix://agent-ix/target", "path": "target.md",
+        "startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 2
+    });
     let expected = json!({
         "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
         "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
@@ -1164,7 +1187,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
             "diagnostics": [{
                 "code": "unchecked-language", "severity": "advisory", "message": "unchecked",
                 "line": 3, "column": 1, "reason": "unknown-token",
-                "sourceSpan": span_json.clone(), "section": "Invariants"
+                "sourceSpan": span_json.clone(), "targetSpan": target_json.clone(), "section": "Invariants"
             }],
             "clauses": [{"language": "ix:native", "clauseId": "check", "sourceSpan": span_json}]
         },
@@ -1184,6 +1207,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         column: Some(1),
         reason: Some("unknown-token".to_owned()),
         source_span: Some(span.clone()),
+        target_span: Some(target),
         section: Some("Invariants".to_owned()),
     }];
     record.outcome.clauses = Some(vec![ClauseRef {
@@ -1205,6 +1229,34 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         panic!("expected a clause record");
     };
     assert_eq!(serde_json::to_value(read.extraction()).unwrap(), expected);
+
+    let mut absent = written.clone();
+    absent["extraction"]["outcome"]["diagnostics"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("targetSpan");
+    let crate::spine::NativeRunResult::Clause(read) =
+        crate::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap()).unwrap()
+    else {
+        panic!("expected the record without optional targetSpan");
+    };
+    let retained = serde_json::to_value(read.extraction()).unwrap();
+    assert!(retained["outcome"]["diagnostics"][0]
+        .get("targetSpan")
+        .is_none());
+
+    let mut unknown = target_json.clone();
+    unknown["unexpected"] = json!(true);
+    for target in [json!(null), json!(0), json!([]), unknown] {
+        let mut invalid = written.clone();
+        invalid["extraction"]["outcome"]["diagnostics"][0]["targetSpan"] = target;
+        let Err(error) =
+            crate::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
+        else {
+            panic!("invalid optional targetSpan must refuse");
+        };
+        assert!(error.to_string().contains("targetSpan"), "{error}");
+    }
 }
 
 /// FR-267-AC-17: an extraction map with no segments is refused at
@@ -3221,7 +3273,7 @@ fn witness_arm(result: &StateClauseReplayResult) -> &crate::WitnessArmResult {
 #[trace("TC-743", "FR-268-AC-1")]
 #[test]
 fn tc_743_a_matching_record_that_separates_reproduces() {
-    let unit = witness_unit();
+    let unit = witness_replay_unit(&["AllBelow", "NestedAll", "FilteredAll"]);
     let record = all_below_record(&unit);
     let result = replay_with(&unit, "AllBelow", Some(record.clone()), witness_source()).unwrap();
     let arm = witness_arm(&result);
@@ -3300,7 +3352,7 @@ fn after_stop_record(unit: &Unit) -> SeparatingWitnessRecord {
 #[trace("TC-743", "FR-268-AC-2")]
 #[test]
 fn tc_743_a_differing_or_missing_record_settles_inconclusive() {
-    let unit = witness_unit();
+    let unit = witness_replay_unit(&["AllBelow", "GuardedAll"]);
     let derived = all_below_record(&unit);
     let other_quantifier = SeparatingWitnessRecord {
         quantifier: Some(occurrence(&unit, "GuardedAll", &[1], Operator::Quantify)),
@@ -3532,7 +3584,7 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
 #[trace("TC-743", "FR-268-AC-4")]
 #[test]
 fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
-    let unit = witness_unit();
+    let unit = witness_replay_unit(&["AllBelow"]);
     let mut oversized = all_below_record(&unit);
     oversized.value_path.steps.insert(
         0,
@@ -3562,7 +3614,7 @@ fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
 #[trace("TC-744", "FR-269-AC-1")]
 #[test]
 fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
-    let unit = witness_unit();
+    let unit = witness_replay_unit(&["AllBelow"]);
     let violation = Verdict::from_category(Category::Violation);
     let derived = all_below_record(&unit);
     for given in [Some(after_stop_record(&unit)), None] {
@@ -3588,7 +3640,7 @@ fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
-    let unit = witness_unit();
+    let unit = witness_replay_unit(&["AllBelow"]);
     let result = replay_with(
         &unit,
         "AllBelow",

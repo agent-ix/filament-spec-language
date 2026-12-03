@@ -4232,7 +4232,8 @@ pub(crate) fn dense_model_data_environment(
 /// model admission whose completion waits for the conformance stage.
 pub(crate) struct AdmittedTypes {
     pub(crate) types: TypeEnvironment,
-    pub(crate) pending: Option<filament_semantic_value::declaration::PendingTypeEnvironment>,
+    pub(crate) pending:
+        Option<filament_semantic_value::declaration::PendingTypeEnvironment<'static>>,
 }
 
 /// `failure` as the assembly cause a refused or exhausted type admission
@@ -6741,6 +6742,7 @@ struct Resolve<'a> {
 /// context type and for the type declaring its operation. Each unresolved
 /// name refuses at its span, the ambiguous population at the clause's
 /// context.
+#[implements("FSpec-FR-322-AC-267")]
 fn state_clauses(
     forms: Vec<StateClauseForm>,
     resolve: &Resolve<'_>,
@@ -6907,6 +6909,7 @@ fn state_clauses(
             body: form.body,
             spans: form.spans,
             presence_places: Vec::new(),
+            presence_only_postcondition: false,
         });
     }
     if errors.is_empty() {

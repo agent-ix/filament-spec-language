@@ -331,6 +331,9 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
             crate::ReplaySource::Hybrid(_) => {
                 panic!("value-parity packets cannot carry hybrid sources")
             }
+            crate::ReplaySource::ModelTrace => {
+                panic!("value-parity packets cannot carry model-trace sources")
+            }
         };
         let packet = WitnessPacket {
             obligation_identity: Some(identity),
@@ -373,7 +376,11 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
         built.accounting_limits = envelope.run_limits();
         built.backend = envelope.backend().as_str().to_owned();
         built.source = envelope.source().clone().into();
-        built.replay_target = crate::RequestTargetWire::from(envelope.replay_target().clone());
+        built.replay_target = envelope
+            .replay_target()
+            .clone()
+            .try_into()
+            .expect("the replay envelope target is external");
         built.replay_target.occurrence_key = Some(envelope.occurrence_key().clone());
         let report = replay_generated(built, integer(generated), ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind, "{function}");
@@ -544,7 +551,11 @@ fn tc_1252_the_target_refusal_precedes_the_profile_refusal() {
         let mut wire = retained_request(&source, "inc", 3);
         wire.profile_selections = vec![filament_selection()];
         make_unrecompilable(&mut wire);
-        wire.replay_target = target.into();
+        wire.replay_target = target
+            .try_into()
+            .expect("the refusal-control target is external");
+        wire.invocation = None;
+        wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         assert_wrong_target(
             refusal_of(&report),
