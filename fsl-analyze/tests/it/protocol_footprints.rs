@@ -249,7 +249,9 @@ fn attempts_on_one_cell_are_dependent_and_on_two_cells_independent() {
 fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let run = format!(
         "sequence Main {{ parallel Both {{ \
-         branch left {} branch right {} branch waiting {} }} \
+         branch left sequence L {{ {} event DoneA by w as (doneA: Boolean) {{ true }}; }} \
+         branch right sequence R {{ {} event DoneB by w as (doneB: Boolean) {{ true }}; }} \
+         branch waiting sequence W {{ {} event DoneC by w as (doneC: Boolean) {{ true }}; }} }} \
          join all [left, right, waiting]; }}",
         attempt("A", "inc", "IncPre, IncPost", "a", "true"),
         attempt("B", "inc", "IncPre, IncPost", "b", "true"),
