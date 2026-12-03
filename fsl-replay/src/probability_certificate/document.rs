@@ -1265,6 +1265,7 @@ enum KeyParts<T> {
 }
 
 impl<T> KeyParts<T> {
+    #[implements("FR-196-AC-9")]
     fn map<U>(self, map: impl FnMut(T) -> U) -> KeyParts<U> {
         match self {
             Self::Legacy(parts) => KeyParts::Legacy(parts.map(map)),
@@ -1272,6 +1273,7 @@ impl<T> KeyParts<T> {
         }
     }
 
+    #[implements("FR-196-AC-9")]
     fn as_slice(&self) -> &[T] {
         match self {
             Self::Legacy(parts) => parts,
@@ -1287,6 +1289,7 @@ struct KeyTransport {
 }
 
 impl KeyTransport {
+    #[implements("FR-196-AC-9")]
     fn parts(&self) -> KeyParts<quire_canonical::NodeRef<'_>> {
         self.parts.map(|id| {
             self.document
@@ -1295,12 +1298,14 @@ impl KeyTransport {
         })
     }
 
+    #[implements("FR-196-AC-9")]
     fn into_key(self) -> ProbabilityProductKey {
         ProbabilityProductKey::from_canonical_bytes(self.bytes)
     }
 }
 
 #[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9")]
 fn decode_key_admitting(
     text: &str,
     limits: ProbabilityDocumentLimits,
@@ -1312,6 +1317,7 @@ fn decode_key_admitting(
 }
 
 #[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9")]
 fn read_key_transport(
     text: &str,
     limits: ProbabilityDocumentLimits,
@@ -1363,6 +1369,7 @@ fn read_key_transport(
     })
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDocumentError {
     match error {
         quire_canonical::ReadError::Limit(limit) => exceeded(
@@ -1379,6 +1386,7 @@ fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDoc
     }
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn key_transport_write_error(error: quire_canonical::Error) -> ProbabilityDocumentError {
     match error {
         quire_canonical::Error::Limit(limit) => {

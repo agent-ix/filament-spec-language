@@ -3195,6 +3195,7 @@ enum KeyFrame {
 /// Decode the same complete-key transport while keeping the new control
 /// grammar local to this joint family. Older families use their original admission.
 #[implements("FR-920-AC-7", "FR-920-AC-9")]
+#[implements("FR-196-AC-9")]
 fn decode_key(
     text: &str,
     limits: ProbabilityDocumentLimits,
@@ -3329,6 +3330,7 @@ fn admit_key_endpoint(
 }
 
 #[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9")]
 fn admit_key_pending(
     parts: &[quire_canonical::NodeRef<'_>],
     endpoint: bool,
