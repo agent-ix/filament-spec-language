@@ -13,7 +13,8 @@ relationships:
 Verify that the `qualify` verdict requires all three parts of the final
 path.
 
-Scope: FR-567-AC-1 to FR-567-AC-5, FR-567-AC-7 and FR-567-AC-8.
+Scope: FR-567-AC-1 to FR-567-AC-5, FR-567-AC-7, FR-567-AC-8
+and FR-567-AC-13 to FR-567-AC-15.
 
 ## Test Procedure
 
@@ -38,6 +39,18 @@ count.
 7. Repeat step 1 with an added `runtime`/`run` vector that expects a value and
    names an absent source file, then over a corpus with two vectors of one id
    and over one with a parent-traversing input path.
+8. Through the selected official Driver host, run FR-350's three worked
+   specialized native Runtime cases and inspect the public provider-aware
+   operation's path, caller limits/overrides, cancellation and original
+   source identities. Inspect the executing plan's providers and use the
+   negotiated-method plan control to reach its real negotiation callback.
+   Repeat with the required host absent through both the library and legacy
+   entry, before any qualification part may run.
+9. With a linked backend, select a specialized request for parity that the
+   backend cannot lower. Keep a matching corpus oracle and inspect the named
+   finding and complete three-part verdict. Separately account for a case
+   outside parity's declared scope, then retain the existing no-backend
+   control.
 
 Tag the tests `#[trace("TC-1396", "<AC id>")]`.
 
@@ -59,3 +72,12 @@ Tag the tests `#[trace("TC-1396", "<AC id>")]`.
   finding for that vector, the other vectors executed, exit 1; then for each of
   the two corpora a preflight refusal with no `prepare` call and no verdict,
   exit 2.
+- Step 8: the specialized values/public refusal documents retain their
+  complete owned representation; no no-analysis sentinel, new registry or
+  fabricated lifecycle result replaces the host. Without the required host,
+  both entries emit the existing typed preflight refusal, exit 2, with no
+  corpus, matrix or parity work.
+- Step 9: a selected unsupported lowering gives `unbuildable-case` carrying
+  the vector and family and makes the run `not-qualified`, even with a
+  passing corpus. The out-of-scope case is not counted as executed or passed;
+  no-backend handling remains unchanged.

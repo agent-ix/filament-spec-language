@@ -104,6 +104,35 @@ A non-interpreter backend's results are on the final path only through the
 `parity` part: a backend the build links and the parity part has not passed
 leaves the run `not-qualified`.
 
+### Specialized Runtime operations
+
+For FR-350's source-backed native model-based testing, verification-plan
+execution and value-synthesis modes, Driver SHALL supply the existing public
+provider-aware run operation through the same selected production host.
+The operation SHALL receive the original path, `RunLimits`, caller
+`RequestOverrides` and cancellation without substitution. It SHALL reuse
+Driver's existing negotiation and engine assembly; the plan coordinator
+receives the selected negotiator and providers for the methods its steps
+actually execute. No local no-analysis sentinel, copied registry or alternate
+runtime may replace that operation.
+
+The port SHALL retain the existing `RunResult`/`RunError` distinction and
+their owned sources and diagnostics. A specialized successful run whose
+`outcome` is absent SHALL retain its complete native value and public exit,
+not acquire a synthetic lifecycle outcome. An operation error SHALL retain
+the actual public Execute diagnostic document. The production port adds no
+mirror result type, wire format or FSL dependency on Driver or CG. A selected
+specialized vector without its required host SHALL receive the same typed
+preflight host refusal before any qualification part executes; neither the
+library nor the legacy entry silently supplies a substitute.
+
+The full corpus, lifecycle-matrix and parity assembly remains mandatory.
+Where parity selects one of these native requests, unsupported lowering is
+the existing vector-attributed `unbuildable-case` finding and fails that
+part. A genuinely out-of-scope case is not an executed comparison or a pass.
+The `no-backend` rule remains unchanged, and successful corpus execution
+alone cannot certify the parity of a linked backend.
+
 ## Inputs
 
 FR-353's inputs; the FR-565 cases; the non-interpreter backends the
@@ -151,6 +180,9 @@ The FR-352 report with the three parts and the verdict; the exit code.
 | FR-567-AC-10 | The library and legacy entry remain callable. A run requiring native analysis without the production host refuses before any vector, matrix case or parity preparation executes, emits no verdict or coverage report and exits 2 under FR-353. Neither entry falls back to local negotiation or a subprocess. | Test |
 | FR-567-AC-11 | The production port uses existing FSL path, limits, cancellation and result/error types; it is present without `test-support`, introduces no FSL-to-Driver or FSL-to-CG compile edge, and does not select a replacement parity oracle or backend. Driver owns the only negotiation, engine construction and conversion implementation and its table tests. | Inspection |
 | FR-567-AC-12 | A hosted analysis call receives the selected request path, caller limits and cancellation token without substitution; its full typed result retains source identities and diagnostics. The hosted AC-1 report satisfies AC-5, including its same-build equality assertion and scratch-package version `9.9.9` control. | Test |
+| FR-567-AC-13 | Through the official selected Driver host, FR-350's specialized testing, executing-plan and value-synthesis vectors invoke the real provider-aware public run operation with the original path, effective RunLimits/RequestOverrides and cancellation. A negotiated-method plan control reaches that host's actual negotiator and providers; a model_based_test step retains its existing non-negotiated method. The complete specialized values/public refusal documents retain their source and diagnostic identities; no copied registry or local sentinel runs instead. | Test |
+| FR-567-AC-14 | A selected specialized vector without its required host refuses before corpus, lifecycle-matrix or parity work, with the existing typed preflight refusal and exit 2. Both the library and legacy entry retain this behavior; no subprocess, alternate runtime or fabricated lifecycle result repairs an absent host or absent outcome on a valid specialized run. | Test |
+| FR-567-AC-15 | With a linked backend, a specialized case selected for parity but lacking supported lowering reports an unbuildable-case finding carrying its vector id and family and makes the assembly not-qualified even when the corpus matches. A case outside parity's declared scope is not counted as an executed or passed comparison. Existing no-backend handling and all three-part failures remain unchanged. | Test |
 
 ## Dependencies
 
