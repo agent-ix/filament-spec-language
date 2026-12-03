@@ -337,14 +337,15 @@ Changing one expected nested trace witness, provenance member, plan step
 disposition or synthesis candidate SHALL make the vector fail, even if its
 outer status is unchanged.
 
-The shared native-request intake also has a parity caller. Each selected
-case SHALL either reach a real supported parity operation under FR-563 or
-retain that part's named unbuildable or out-of-scope disposition with its
-vector id and selected family. An unsupported lowering for a selected case
-SHALL yield the existing `unbuildable-case` finding. A case outside that
-part's declared applicability SHALL NOT be counted as executed or passed.
-None of these selections may be misread as a function call. A successful
-corpus comparison never substitutes for a parity comparison that did not run.
+The shared native-request intake also has a parity caller.
+[FR-563](FR-563-run-the-parity-gate-and-fail-on-any-difference-from-the-interpreter.md)
+selects function-entry cases only. The recognized `model_based_test`,
+`verification_plan` and value-`synthesis` modes are therefore outside that
+parity scope and SHALL be counted as not selected, never decoded as function
+calls or counted as executed or passed comparisons. This extension adds no
+parity backend support or report member. Existing selected function cases
+keep FR-563's build, refusal and `unbuildable-case` rules. A successful corpus
+comparison never substitutes for a parity comparison that did not run.
 
 ### Settlement
 
@@ -453,7 +454,7 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-39 | The worked Release request executes the selected plan with its actual source, model and initial snapshot, max_trace_length 8 and the selected host's provider assembly. The full verification_plan wrapper, inputs, methods, step dispositions, evidence and actual declared dependency results match the independent oracle. Its string seed or missing-name selection gives the genuine public Execute refusal document; emitted plan syntax alone establishes no executed result. A negotiated-method plan control additionally reaches the real selected negotiation callback. | Test |
 | FR-350-AC-40 | The worked Pick request independently checks canonical integer candidate 7 for square 49 and matches the whole synthesis wrapper and thirteen-member outcome, including actual explored/work counts, limits, lineage and nulls. Missing declaration or zero work bound retains the owning public Execute refusal document. A bare 7 or a generator-only assertion cannot satisfy comparison. | Test |
 | FR-350-AC-41 | Independently changing an expected retained trace witness, provenance member, plan step disposition or synthesis candidate fails full-value comparison although the outer status is unchanged. Real conditional members and nulls are preserved. Two equal executions retain their actual complete public document bytes for determinism; an absent lifecycle outcome on a valid specialized success is not a tool failure and never causes a fabricated lifecycle wrapper. | Test |
-| FR-350-AC-42 | The shared parity caller recognizes the specialized family rather than decoding it as a function call. A selected case reaches its real supported parity operation or has an existing unbuildable-case finding naming its vector and family; a case outside that part's applicability is explicitly accounted as out of scope, with no executed or passed comparison attributed to it. Corpus equality alone cannot satisfy a parity comparison. | Test |
+| FR-350-AC-42 | In a fixture holding one valid function-entry vector and one valid vector of each recognized specialized family, the shared parity caller builds only the function case and reports the three specialized vectors not selected under FR-563. No function call, executed comparison, parity PASS or unbuildable finding is attributed to those three specialized modes. Selected defective function cases retain their existing unbuildable-case behavior; corpus equality does not establish specialized parity. | Test |
 
 ## Dependencies
 

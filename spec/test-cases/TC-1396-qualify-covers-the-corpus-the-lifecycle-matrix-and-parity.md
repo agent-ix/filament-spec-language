@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-567
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-353
+    type: verifies
 ---
 # TC-1396: qualify covers the corpus, the lifecycle matrix and parity
 
@@ -14,7 +16,7 @@ Verify that the `qualify` verdict requires all three parts of the final
 path.
 
 Scope: FR-567-AC-1 to FR-567-AC-5, FR-567-AC-7, FR-567-AC-8
-and FR-567-AC-13 to FR-567-AC-15.
+and FR-567-AC-13 to FR-567-AC-15; FR-353-AC-6's conditional host requirement.
 
 ## Test Procedure
 
@@ -45,12 +47,15 @@ count.
    source identities. Inspect the executing plan's providers and use the
    negotiated-method plan control to reach its real negotiation callback.
    Repeat with the required host absent through both the library and legacy
-   entry, before any qualification part may run.
-9. With a linked backend, select a specialized request for parity that the
-   backend cannot lower. Keep a matching corpus oracle and inspect the named
-   finding and complete three-part verdict. Separately account for a case
-   outside parity's declared scope, then retain the existing no-backend
-   control.
+   entry, before any qualification part may run. Then use a valid legacy
+   function-only corpus whose selected operation mappings require no host,
+   with the optional host absent and all other preflight requirements met.
+9. With a linked delegating backend, give parity one valid function-entry
+   vector and one valid recognized vector of each specialized family. Keep
+   matching corpus oracles and inspect the built cases and existing
+   not-selected count, alongside the complete three-part verdict. Retain
+   step 7's actual selected-function unbuildable control and the existing
+   no-backend control.
 
 Tag the tests `#[trace("TC-1396", "<AC id>")]`.
 
@@ -76,8 +81,11 @@ Tag the tests `#[trace("TC-1396", "<AC id>")]`.
   complete owned representation; no no-analysis sentinel, new registry or
   fabricated lifecycle result replaces the host. Without the required host,
   both entries emit the existing typed preflight refusal, exit 2, with no
-  corpus, matrix or parity work.
-- Step 9: a selected unsupported lowering gives `unbuildable-case` carrying
-  the vector and family and makes the run `not-qualified`, even with a
-  passing corpus. The out-of-scope case is not counted as executed or passed;
-  no-backend handling remains unchanged.
+  corpus, matrix or parity work. The otherwise valid legacy function-only
+  run does not refuse merely because the optional host is absent.
+- Step 9: parity builds the one function case, compares it and the generated
+  units, and counts three corpus vectors not selected. Those recognized
+  specialized fixture vectors have no executed comparison or parity PASS;
+  a corpus match alone does not establish such parity. Existing function
+  unbuildable findings, three-part failures and no-backend handling remain
+  unchanged.

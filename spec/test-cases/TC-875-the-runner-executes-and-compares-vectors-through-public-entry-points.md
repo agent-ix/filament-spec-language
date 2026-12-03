@@ -54,10 +54,12 @@ FR-350-AC-10 and FR-350-AC-37 to FR-350-AC-42.
    and a legacy call beside a specialized native request. Check the failing
    referring member and that no host operation ran. Retain the existing
    function/clause/analyze/replay/monitor controls as separate modes.
-10. Exercise the shared native-request parity caller with each specialized
-    family, using its actual supported operation or the existing
-    vector-attributed unbuildable-case finding. Account separately for a
-    case outside parity's declared scope; it receives no executed/pass count.
+10. Give the shared parity caller a fixture with one valid function-entry
+    vector and one valid recognized vector for each specialized family.
+    Inspect its built function cases and existing not-selected count.
+    Identify the three specialized vector ids in the fixture and confirm
+    that none becomes a function case or an executed/pass comparison.
+    Retain the existing selected defective-function controls separately.
 
 Tag the tests `#[trace("TC-875", "FR-350-AC-1", "FR-350-AC-2", "FR-350-AC-8", "FR-350-AC-9", "FR-350-AC-10", "FSpec-FR-336-AC-4", "FSpec-FR-336-AC-7", "FSpec-FR-336-AC-8")]`.
 Tag each specialized control with the FR-350-AC-37 to FR-350-AC-42 criteria
@@ -83,6 +85,8 @@ it actually asserts.
 - Step 9: each invalid closure/mode fails with the existing corpus-decode or
   input-I/O tool failure before execution, while unchanged modes keep their
   existing result contracts and authored identities/limits.
-- Step 10: the family is never treated as a function call; a selected
-  unbuildable case has its named finding, and an out-of-scope case is not
-  reported as an executed or passed comparison.
+- Step 10: only the valid function vector becomes a corpus parity case, and
+  the existing report counts three corpus vectors not selected. None of the
+  three specialized fixture vectors becomes a function call, comparison,
+  parity PASS or unbuildable finding. Existing selected defective-function
+  findings are unchanged; no new report field or parity disposition is used.
