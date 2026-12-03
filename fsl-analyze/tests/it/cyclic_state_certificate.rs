@@ -2152,7 +2152,7 @@ fn bounded_nested_multiple_and_unresolved_forms_issue_no_proof_in_these_profiles
         "{refusals:?}"
     );
     // Multiple bindings and multiple initial states are unsupported.
-    let claims = claim("V", ">= rational(1,4)", UNTIL);
+    let claims = until("every scheduler");
     let record = settle_v(&World::with_objects(&until_chain(&claims), &["x", "y"]));
     assert!(
         unsupported(&record) && profile_of(&record).is_none(),
@@ -2201,7 +2201,7 @@ fn bounded_nested_multiple_and_unresolved_forms_issue_no_proof_in_these_profiles
 #[trace("TC-3184", "FR-201-AC-62")]
 #[test]
 fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
-    let claims = until("every scheduler");
+    let claims = claim("V", ">= rational(1,4)", UNTIL);
     let model = until_chain(&claims);
     let world = World::with_objects(&model, &["x", "y"]);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
