@@ -140,7 +140,7 @@ mod tests {
             (0..seed % 3 + 1)
                 .map(|offset| QuantifiedFamily {
                     path: vec![format!("family-{seed}"), format!("child-{offset}")],
-                    each: (seed + offset) % 2 == 0,
+                    each: (seed + offset).is_multiple_of(2),
                     parts: if offset == 1 {
                         vec![]
                     } else {
@@ -156,11 +156,12 @@ mod tests {
             SlotRef::Family,
         );
         part.presences = vec![(ClockId(seed), true), (ClockId(seed + 17), false)];
-        part.element_presences = vec![(ClockId(seed + 255), binding.clone(), seed % 2 == 0)];
+        part.element_presences =
+            vec![(ClockId(seed + 255), binding.clone(), seed.is_multiple_of(2))];
         part.elements = vec![binding.clone()];
         part.binders = vec![binding.clone()];
-        part.empty_collection_branch = seed % 2 == 0;
-        if seed % 2 == 0 {
+        part.empty_collection_branch = seed.is_multiple_of(2);
+        if seed.is_multiple_of(2) {
             part.data = Some(CheckedTimedPredicate {
                 parameters: vec![],
                 body: None,
@@ -301,12 +302,12 @@ mod tests {
         }]);
         for level in 0..depth {
             let mut parts = vec![value];
-            if level % 2 == 0 {
+            if level.is_multiple_of(2) {
                 parts.push(part(vec![]));
             }
             value = part(vec![QuantifiedFamily {
                 path: vec!["nested".into()],
-                each: level % 2 == 0,
+                each: level.is_multiple_of(2),
                 parts,
             }]);
         }
