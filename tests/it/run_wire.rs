@@ -1429,7 +1429,7 @@ fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
 #[trace("FR-194-AC-3", "FR-194-AC-9", "FR-641-AC-9")]
 fn progressed_windows_keep_the_default_min_count_undefined_at_the_origin() {
     let directory = tempfile::tempdir().unwrap();
-    let unit = trace_unit() + "temporal Missing using e over (r: Reading) clock \"events\" on origin { always[0,2] (sum of r.level over past[1,2] = 5) }\n";
+    let unit = trace_unit() + "temporal Missing using e over (r: Reading) clock \"events\" on origin { always[0,2] (sum of r.level over past[1,2] >= 0) }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     let trace = json!({"progressed": {"positions": samples(&[1,4,2]),
         "progress": {"watermark": 2, "completeness": "incomplete", "scope": "open", "execution": "open"},

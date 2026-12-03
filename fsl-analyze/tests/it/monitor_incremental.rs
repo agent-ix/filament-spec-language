@@ -903,10 +903,8 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
         )
         .unwrap()
         .into_value();
-        for report in [
-            state.report(),
-            std::sync::Arc::new(outcome.records[0].report().clone()),
-        ] {
+        let carried = state.report();
+        for report in [carried.as_ref(), outcome.records[0].report()] {
             assert!(
                 matches!(
                     report.disposition,
@@ -921,7 +919,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 "{name}: {:?}",
                 report.disposition
             );
-            let bytes = spine::write_clause_run_result(&report).unwrap();
+            let bytes = spine::write_clause_run_result(report).unwrap();
             let spine::NativeRunResult::Clause(decoded) =
                 spine::read_native_run_result(&bytes).unwrap()
             else {
@@ -952,56 +950,59 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
 #[test]
 #[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3", "FR-860-AC-6")]
 fn progressed_aggregate_captures_keep_their_values_across_a_checkpoint() {
-    let source = format!("{UNIT}\ntemporal Captured using e over (r: Reading) clock \"events\" on origin {{ capture start: Int[0,9] = r.level; always[2,2] (count where holds(r.level > start) over past[0,2] min_count 0 = 2) }}\n");
-    let world = world_source(&source);
-    let cancel = Cancel::new();
-    let open = clause_open(
-        &world,
-        ClauseTraceKind::Progressed,
-        Some(events_binding()),
-        ProgressLowerBoundary::AuthoritativeOrigin,
-    );
-    let mut state =
-        ClauseState::open(world.unit.package(), clause_node(&world, "Captured"), &open).unwrap();
-    let levels = [1, 4, 2];
-    for (index, level) in levels.iter().enumerate() {
-        state
-            .advance(
-                admitted(&world, "Captured", &text(*level), index as u64),
-                &cancel,
-            )
-            .unwrap();
-        let advance = state
-            .assert_progress(&progress(index as u64), &cancel)
-            .unwrap();
-        assert_eq!(
-            members(&advance.report),
-            members(&batch_over(
-                &world,
-                "Captured",
-                &progressed_levels(&levels[..=index], index as u64)
-            ))
+    for (threshold, expected) in [
+        (2, filament_semantic_value::catalog::Category::Success),
+        (1, filament_semantic_value::catalog::Category::Violation),
+    ] {
+        let source = format!("{UNIT}\ntemporal Captured using e over (r: Reading) clock \"events\" on origin {{ capture start: Int[0,9] = r.level; always[2,2] (count where holds(r.level > start) over past[0,2] min_count 0 = {threshold}) }}\n");
+        let world = world_source(&source);
+        let cancel = Cancel::new();
+        let open = clause_open(
+            &world,
+            ClauseTraceKind::Progressed,
+            Some(events_binding()),
+            ProgressLowerBoundary::AuthoritativeOrigin,
         );
-        assert_eq!(
-            state.retained(),
-            index as u64 + 1,
-            "capture-dependent letters stay held"
-        );
-        if index == 1 {
-            state = ClauseState::from_bytes(
-                world.unit.package(),
-                clause_node(&world, "Captured"),
-                &open,
-                &state.to_bytes().unwrap(),
-                &cancel,
-            )
-            .unwrap();
+        let mut state =
+            ClauseState::open(world.unit.package(), clause_node(&world, "Captured"), &open)
+                .unwrap();
+        let levels = [1, 4, 2];
+        for (index, level) in levels.iter().enumerate() {
+            state
+                .advance(
+                    admitted(&world, "Captured", &text(*level), index as u64),
+                    &cancel,
+                )
+                .unwrap();
+            let advance = state
+                .assert_progress(&progress(index as u64), &cancel)
+                .unwrap();
+            assert_eq!(
+                members(&advance.report),
+                members(&batch_over(
+                    &world,
+                    "Captured",
+                    &progressed_levels(&levels[..=index], index as u64)
+                ))
+            );
+            assert_eq!(
+                state.retained(),
+                index as u64 + 1,
+                "capture-dependent letters stay held"
+            );
+            if index == 1 {
+                state = ClauseState::from_bytes(
+                    world.unit.package(),
+                    clause_node(&world, "Captured"),
+                    &open,
+                    &state.to_bytes().unwrap(),
+                    &cancel,
+                )
+                .unwrap();
+            }
         }
+        assert_eq!(state.report().category(), expected);
     }
-    assert_eq!(
-        state.report().category(),
-        filament_semantic_value::catalog::Category::Success
-    );
 }
 
 /// FR-643-AC-4 (TC-1667): a checkpoint after step 2, resumed, gives the
