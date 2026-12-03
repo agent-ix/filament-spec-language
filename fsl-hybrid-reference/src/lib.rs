@@ -12,6 +12,8 @@
 //! validated witness (`refute`). The core checks every certificate again.
 
 mod arith;
+mod box_arithmetic;
+mod model_kernel;
 mod options;
 mod refute;
 mod solver;
@@ -21,10 +23,9 @@ use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use fsl_replay::{
-    polynomial_class_gap, HybridAnswer, HybridPlanAnswer, HybridPlanCertificate,
-    HybridPlanSolveRequest, HybridPlanVerdict, HybridProvider, HybridReplayMeter,
-    HybridSolveRequest, HybridVerdict, OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome,
-    SolverResult,
+    HybridAnswer, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSolveRequest,
+    HybridPlanVerdict, HybridProvider, HybridReplayMeter, HybridSolveRequest, HybridVerdict,
+    OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop,
 };
 
 pub use options::OPTION_DEFAULTS;
@@ -53,7 +54,10 @@ impl HybridProvider for ReferenceProvider {
         // Expanding a call is no Picard attempt, so the class check has a
         // bound of its own and spends none of `hybrid.max_solver_steps`.
         let mut meter = HybridReplayMeter::new(CLASS_WORK_UNITS);
-        match polynomial_class_gap(request.graph, request.model, &mut meter) {
+        // The solver's original wall-clock window starts after preparation.
+        // During classification the original frontend token still governs.
+        let mut resources = model_kernel::Resources::new(&mut meter, cancel, None);
+        match model_kernel::polynomial_class_gap(request.graph, request.model, &mut resources) {
             Ok(Some(construct)) => HybridAnswer {
                 verdict: HybridVerdict::Unsupported(construct),
                 certificate: None,
@@ -62,7 +66,9 @@ impl HybridProvider for ReferenceProvider {
             // A class check that could not finish (its own bound spent, or no
             // body for a call) leaves the class unestablished: nothing is
             // proved or refuted.
-            Err(_) => HybridAnswer::solved(SolverResult {
+            Err(model_kernel::Stop::Cancelled(cause)) => solver::cancelled(cause, cancel),
+            Err(model_kernel::Stop::Deadline) => solver::stopped(SolverStop::Time),
+            Err(model_kernel::Stop::Native(_)) => HybridAnswer::solved(SolverResult {
                 method: SolverMethod::Unclassified,
                 outcome: SolverOutcome::Unknown(None),
                 coverage: SolverCoverage::Inductive,

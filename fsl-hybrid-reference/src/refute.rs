@@ -57,7 +57,10 @@ fn point_box(point: &[Rational]) -> HybridBox {
     point
         .iter()
         .cloned()
-        .map(fsl_replay::HybridInterval::point)
+        .map(|value| fsl_replay::HybridInterval {
+            lower: Some(value.clone()),
+            upper: Some(value),
+        })
         .collect()
 }
 
@@ -228,7 +231,7 @@ impl Run<'_, '_> {
         };
         let coverage = Self::coverage(&pipe, cap);
         let value = wire::flowpipe(self.req.model, &pipe.steps);
-        Ok(self.probe(&value, &coverage) == Some(fsl_replay::HybridProbeOutcome::ClaimRejected))
+        Ok(self.probe(&value, &coverage)? == Some(fsl_replay::HybridProbeOutcome::ClaimRejected))
     }
 
     /// Candidate points of `bx`, then the halves whose flowpipe still gets a
@@ -306,7 +309,7 @@ impl Run<'_, '_> {
         if !self.reader.satisfies_initial(entry, point)? {
             return Ok(None);
         }
-        match self.reader.polynomial_solution(mode, point) {
+        match self.reader.polynomial_solution(mode, point)? {
             Some(_) => self.by_replay(mode, point, ctx),
             None => self.by_witness(mode, point, ctx),
         }
@@ -339,7 +342,7 @@ impl Run<'_, '_> {
         let mut best: Option<(Rational, usize)> = None;
         let mut doubtful: Option<Rational> = None;
         for t in 0..self.reader.transitions(mode) {
-            let Some(mut instants) = self.reader.guard_instants(mode, t, solution) else {
+            let Some(mut instants) = self.reader.guard_instants(mode, t, solution)? else {
                 return Ok(Next::Irrational);
             };
             if instants.first().is_none_or(|first| !first.is_zero()) {
@@ -399,7 +402,7 @@ impl Run<'_, '_> {
         let mut now = zero();
         let mut jumps: Vec<TraceJump> = Vec::new();
         loop {
-            let Some(solution) = self.reader.polynomial_solution(current, &state) else {
+            let Some(solution) = self.reader.polynomial_solution(current, &state)? else {
                 return Ok(None);
             };
             let next = if jumps.len() < ctx.jumps {
