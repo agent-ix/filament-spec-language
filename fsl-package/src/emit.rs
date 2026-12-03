@@ -13754,19 +13754,23 @@ fn write_index_segments(
         let holder = node.node_id.clone();
         let target_packages = component_target_packages(&mut keys, node)?;
         if repeated_reference {
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 let mut seen: HashSet<NodeKey> = HashSet::new();
                 let mut changes: Vec<(CheckedNodeId, CheckedNodeId)> = Vec::new();
                 for id in reachable_ids(node) {
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
-                        .saturating_add(1 + id.path.len());
+                    #[cfg(feature = "test-support")]
+                    {
+                        diagnostics.linear_work_units = diagnostics
+                            .linear_work_units
+                            .saturating_add(1 + id.path.len());
+                    }
                     if is_preindexed_foreign(id, &holder) {
                         continue;
                     }
                     let id_key = keys.key(id).map_err(invariant)?;
                     if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
+                        #[cfg(feature = "test-support")]
                         for operand in id.path.iter().filter_map(|segment| match segment {
                             Segment::Node(operand) => Some(operand),
                             _ => None,
@@ -13795,23 +13799,26 @@ fn write_index_segments(
                 for (old, new) in &changes {
                     node.replace_node_id(old, new);
                 }
-                let mut node_id_slots = 0_usize;
-                let mut node_path_units = 0_usize;
-                node.map_node_ids(|id| {
-                    node_id_slots = node_id_slots.saturating_add(1);
-                    node_path_units = node_path_units.saturating_add(id.path.len());
-                    None
-                });
-                diagnostics.one_pass_id_slots =
-                    diagnostics.one_pass_id_slots.saturating_add(node_id_slots);
-                let one_pass_slot_work = node_id_slots.saturating_add(node_path_units);
-                diagnostics.linear_work_units = diagnostics
-                    .linear_work_units
-                    .saturating_add(one_pass_slot_work);
-                diagnostics.repeated_scan_work_units = diagnostics
-                    .repeated_scan_work_units
-                    .saturating_add(one_pass_slot_work.saturating_mul(changes.len()));
-                diagnostics.changed_ids = diagnostics.changed_ids.saturating_add(changes.len());
+                #[cfg(feature = "test-support")]
+                {
+                    let mut node_id_slots = 0_usize;
+                    let mut node_path_units = 0_usize;
+                    node.map_node_ids(|id| {
+                        node_id_slots = node_id_slots.saturating_add(1);
+                        node_path_units = node_path_units.saturating_add(id.path.len());
+                        None
+                    });
+                    diagnostics.one_pass_id_slots =
+                        diagnostics.one_pass_id_slots.saturating_add(node_id_slots);
+                    let one_pass_slot_work = node_id_slots.saturating_add(node_path_units);
+                    diagnostics.linear_work_units = diagnostics
+                        .linear_work_units
+                        .saturating_add(one_pass_slot_work);
+                    diagnostics.repeated_scan_work_units = diagnostics
+                        .repeated_scan_work_units
+                        .saturating_add(one_pass_slot_work.saturating_mul(changes.len()));
+                    diagnostics.changed_ids = diagnostics.changed_ids.saturating_add(changes.len());
+                }
             }
         } else {
             #[cfg(feature = "test-support")]
