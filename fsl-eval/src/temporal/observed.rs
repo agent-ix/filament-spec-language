@@ -707,7 +707,7 @@ fn aggregate_window_trace(
     }
 }
 
-#[implements("FR-194-AC-2")]
+#[implements("FR-194-AC-2", "FR-194-AC-3")]
 fn evaluate_window_over(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,
@@ -808,7 +808,7 @@ impl CarriedWindow {
     /// are admitted; its silent samples are read as FR-504 reads them. A run
     /// a condition stopped leaves the state as it was, so the next step reads
     /// the stop again as the batch run does.
-    #[implements("FR-194-AC-2", "FR-820-AC-1")]
+    #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-1")]
     pub fn evaluate(
         &mut self,
         package: &CheckedPackage,
@@ -1405,6 +1405,7 @@ impl ObservedLetters<'_> {
     /// FR-194 "Evaluation": the window aggregate atom `atom` at `position`,
     /// its window read over the record samples, `visit` charged once for each
     /// window position (FR-194 "Evaluation", work).
+    #[implements("FR-194-AC-3")]
     fn read_aggregate(
         &mut self,
         atom: FormulaNodeId,
@@ -2900,7 +2901,7 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// window holding such a member, or an anchor missing an atom, reads no
 /// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
 /// applies when reducing an anchor to its letter.
-#[implements("FR-194-AC-2", "FR-820-AC-2")]
+#[implements("FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-2")]
 pub fn read_anchor_letter(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,

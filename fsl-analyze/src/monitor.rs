@@ -529,6 +529,7 @@ pub(crate) type Failure = StageFailure<MonitorRefusal>;
 /// a source the request does not supply; [`StageFailure::Cancelled`] when
 /// `cancel` is cancelled; [`StageFailure::Fault`] when admission or the
 /// evaluator faults.
+#[implements("FR-194-AC-3")]
 pub fn monitor(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
@@ -737,6 +738,7 @@ impl Runs<'_> {
     /// FR-283 Behavior: every position of a `Document` or `Typed` trace is
     /// admitted, in position order, before any clause is evaluated, so an
     /// earlier clause's verdict never hides an admission failure.
+    #[implements("FR-641-AC-9")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
         let graph = self.package.graph();
         for clause in &self.request.clauses {
@@ -805,6 +807,7 @@ impl Runs<'_> {
     }
 
     /// One clause over a `Document` or `Typed` trace.
+    #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
     fn trace_run(
         &self,
         clause: &MonitorClause,

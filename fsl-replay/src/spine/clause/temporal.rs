@@ -1435,6 +1435,7 @@ pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunRe
 /// `progress.covered_positions` (FR-255): the most positions, each record
 /// sample's content fingerprint with it (FR-993), the ledger covers; and the
 /// caller's `monitor.max_window_values` bound (FR-194).
+#[implements("FR-194-AC-3")]
 pub fn run_package_temporal_bounded(
     request: &PackageTemporalRequest<'_>,
     covered_positions: u64,
@@ -1445,6 +1446,7 @@ pub fn run_package_temporal_bounded(
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the
 /// trace names (FR-820).
+#[implements("FR-194-AC-3")]
 pub(crate) fn run_package_temporal_over(
     request: &PackageTemporalRequest<'_>,
     tape: Option<TapeInput<'_>>,
@@ -2148,7 +2150,7 @@ fn empty_trace_refusal(
 }
 
 /// FR-330: run the temporal clause `name` over `trace`.
-#[implements("FR-330-AC-18", "FR-194-AC-2")]
+#[implements("FR-330-AC-18", "FR-194-AC-2", "FR-194-AC-3")]
 pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> ClauseRunReport {
     let TemporalRun {
         max_window_values,
@@ -3084,6 +3086,7 @@ pub(super) fn refused_disposition(
 /// FR-501: evaluate the finite-window clause `node` over the admitted
 /// `environments`, one per observation in canonical order, and report its
 /// verdict with its basis, decision support, premises and result identity.
+#[implements("FR-194-AC-3")]
 fn run_finite_window(
     run: &CompiledRun<'_>,
     node: &fsl_semantics::check::TemporalClauseNode,
@@ -3334,6 +3337,7 @@ fn run_finite_window_core<E>(
 /// verdict with its basis, decision support, premises and result identity.
 /// `valuations` are the `(position, atom)` valuations absent from the
 /// observations and the first silent sample.
+#[implements("FR-194-AC-3")]
 fn run_window(
     run: &CompiledRun<'_>,
     node: &fsl_semantics::check::TemporalClauseNode,

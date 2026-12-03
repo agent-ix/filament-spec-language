@@ -1479,6 +1479,7 @@ impl<'a> ClauseState<'a> {
     /// FR-330's run over the first `seen` positions, as `trace` names them.
     /// `open` is FR-504's open-scope reading, which starts from no ledger and
     /// reads every aggregate letter.
+    #[implements("FR-194-AC-3")]
     fn run(&self, trace: &TraceInput, seen: usize, open: bool, cancel: &Cancel) -> ClauseRunReport {
         let request = PackageTemporalRequest {
             package: self.package,
