@@ -660,12 +660,28 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
         .map(|action| action.identity.clone())
         .collect::<Vec<_>>();
     assert_eq!(ordered.len(), 2);
+    let trajectory = builder
+        .trajectory(&previous)
+        .unwrap_or_else(|_| panic!("the original Ready trajectory"));
+    let windows = builder
+        .windows(&trajectory)
+        .unwrap_or_else(|_| panic!("the complete original Ready windows"));
+    assert!(windows.iter().all(|window| window.given.is_none()));
+    let original_ready = windows
+        .into_iter()
+        .map(|window| window.identity)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        original_ready, ordered,
+        "both original free identities are eligible and due in this native fixture"
+    );
     let factors = [one(), one()];
     let mut planned = Vec::new();
     builder
         .chain_edges(
             at,
             &fire,
+            &original_ready,
             TieOrder {
                 identities: &ordered,
                 factors: &factors,
