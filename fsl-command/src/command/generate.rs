@@ -2477,13 +2477,23 @@ pub enum GenerateRunFailure {
 #[implements("FR-280-AC-12")]
 pub fn generate<E: GenerateExecutor>(
     document: Value,
+    inputs: GenerateAdmittedInputs,
+    executor: &mut E,
+    limits: GenerateLimits,
+    output: Option<&Path>,
+    cancel: &Cancel,
+) -> Result<GenerateResult, GenerateRunFailure> {
+    generate_admitted(GenerateRequest::admit(document)?, inputs, executor, limits, output, cancel)
+}
+
+fn generate_admitted<E: GenerateExecutor>(
+    request: GenerateRequest,
     mut inputs: GenerateAdmittedInputs,
     executor: &mut E,
     limits: GenerateLimits,
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    let request = GenerateRequest::admit(document)?;
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -2679,33 +2689,19 @@ pub fn generate_bytes<E: GenerateExecutor>(
     ) {
         Ok(inputs) => inputs,
         Err(cause) => {
-            let terminal = match cause.category() {
-                filament_semantic_value::catalog::Category::Refusal => GenerateTerminal::Refusal,
-                filament_semantic_value::catalog::Category::Unsupported => {
-                    GenerateTerminal::Unsupported
-                }
-                filament_semantic_value::catalog::Category::Incomplete => {
-                    GenerateTerminal::Incomplete
-                }
-                filament_semantic_value::catalog::Category::InternalFailure => {
-                    GenerateTerminal::InternalFailure
-                }
-                _ => GenerateTerminal::InternalFailure,
-            };
-            let diagnostic = fsl_replay::outcome::OutcomeDiagnostic::new(
-                None,
-                cause.code().as_str(),
-                None,
-                cause.to_string(),
-            );
-            let settlement = GenerateSettlement::from_diagnostic(terminal, diagnostic.clone());
+            let original = super::RunError {
+                cause,
+                sources: crate::Sources::from_sources([]),
+            }.outcome_document(fsl_replay::Operation::Generate);
+            let terminal = terminal_for_category(original.category())?;
+            let settlement = GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;
             let items = request
                 .items
                 .iter()
                 .enumerate()
                 .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
                 .collect();
-            return strict_result_at(items, Vec::new(), vec![diagnostic], None);
+            return strict_result_at(items, Vec::new(), original.diagnostics().to_vec(), original.last_stage());
         }
     };
     let resolved_output = output.map(|path| {
@@ -2715,8 +2711,8 @@ pub fn generate_bytes<E: GenerateExecutor>(
             directory.join(path)
         }
     });
-    generate(
-        request.document.into_inner(),
+    generate_admitted(
+        request,
         inputs,
         executor,
         limits,
@@ -3553,4 +3549,182 @@ mod tests {
         assert_eq!(result.outcome.items()[1]["result"], "incomplete");
         assert_eq!(result.exit_code, 22);
     }
+    #[test]
+    #[trace("FSpec-FR-834-AC-3", "FSpec-FR-834-AC-4", "FSpec-FR-834-AC-11")]
+    fn malformed_requests_refuse_before_input_or_executor_admission() {
+        let original: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        let mut cases = Vec::new();
+        let mut both = original.clone();
+        both["request"]["program"] = json!({});
+        cases.push(both);
+        let mut neither = original.clone();
+        neither["request"].as_object_mut().unwrap().remove("package");
+        cases.push(neither);
+        for (member, value) in [
+            ("items", json!([])), ("items", Value::Null),
+            ("provider_config", json!({})), ("provider_limits", json!({})),
+        ] {
+            let mut value_document = original.clone();
+            value_document["request"][member] = value;
+            cases.push(value_document);
+        }
+        for (member, value) in [
+            ("claim", Value::Null), ("kind", json!("not-a-capability")),
+            ("target", json!("not-a-target")), ("extra", json!(true)),
+            ("required", json!("true")),
+        ] {
+            let mut value_document = original.clone();
+            value_document["request"]["items"][0][member] = value;
+            cases.push(value_document);
+        }
+        for member in ["claim", "kind", "target"] {
+            let mut missing = original.clone();
+            missing["request"]["items"][0].as_object_mut().unwrap().remove(member);
+            cases.push(missing);
+        }
+        let mut wrong_format = original.clone();
+        wrong_format["format"] = json!("native-analyze/1");
+        cases.push(wrong_format);
+        let mut extra_outer = original.clone();
+        extra_outer["extra"] = json!(0);
+        cases.push(extra_outer);
+        cases.push(json!({"format":"native-generate/1"}));
+        cases.push(json!({"format":"native-generate/1","request":[]}));
+        let directory = tempfile::tempdir().unwrap();
+        for document in cases {
+            let mut executor = FakeExecutor {cancel_in_callback: None, calls: 0};
+            let result = generate_bytes(directory.path(), &serde_json::to_vec(&document).unwrap(),
+                &mut executor, &super::super::limits::CommandLimits::generate(),
+                RunLimits::default(), None, &Cancel::new());
+            assert!(matches!(result, Err(GenerateRunFailure::Admission(_))), "{document}: {result:?}");
+            assert_eq!(executor.calls, 0);
+        }
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+        assert!(GenerateRequest::read(br#"{"format":"native-generate/1","request":{"package":{},"items":[],"items":[]}}"#).is_err());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-18")]
+    fn generation_limits_preserve_defaults_and_refuse_every_non_safe_positive_kind() {
+        let original: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        let defaults = GenerateRequest::admit(original.clone()).unwrap()
+            .effective_limits(&super::super::limits::CommandLimits::generate()).unwrap();
+        assert_eq!(defaults, GenerateLimits {work_units: 16777216, output_bytes: 16777216});
+        for member in ["generate.work_units", "generate.output_bytes"] {
+            for value in [json!(0), json!(-1), json!(1.5), json!("1"), json!(true), Value::Null, json!(9007199254740992_u64)] {
+                let mut document = original.clone();
+                document["request"]["limits"] = json!({(member): value});
+                let failure = GenerateRequest::admit(document).unwrap_err();
+                assert_eq!(failure.pointer, format!("/request/limits/{member}"));
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-19", "FSpec-FR-834-AC-20")]
+    fn proof_items_share_only_the_explicit_validated_kani_context() {
+        let mut document: Value = serde_json::from_str(REQUEST).unwrap();
+        document["request"]["items"][1]["target"] = json!("proof-harness");
+        let request = GenerateRequest::admit(document.clone()).unwrap();
+        let expected = GenerateKaniContext {memory_bytes:1048576, wall_clock_ms:0, subject_path:"crate::subject".into(), unwind:1};
+        assert_eq!(request.items[0].kani.as_ref(), Some(&expected));
+        assert_eq!(request.items[1].kani.as_ref(), Some(&expected));
+        for (member, value) in [("memory_bytes", json!(0)), ("wall_clock_ms", json!(-1)),
+            ("subject_path", json!("")), ("unwind", json!(0)), ("unwind", json!(1025)), ("extra", json!(1))] {
+            let mut malformed = document.clone();
+            malformed["request"]["kani"][member] = value;
+            assert!(GenerateRequest::admit(malformed).is_err());
+        }
+        document["request"].as_object_mut().unwrap().remove("kani");
+        assert_eq!(GenerateRequest::admit(document).unwrap_err().pointer, "/request/kani");
+        let mut non_proof: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        non_proof["request"]["kani"] = json!({});
+        assert_eq!(GenerateRequest::admit(non_proof).unwrap_err().pointer, "/request/kani");
+    }
+
+    struct SettlingExecutor {
+        inner: FakeExecutor<'static>,
+        settled_from: usize,
+        prepared: usize,
+    }
+
+    impl GenerateExecutor for SettlingExecutor {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
+            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<fsl_replay::outcome::GenerateRegistryEntry>), GenerateSettlement> {
+            self.prepared += 1;
+            let (prepared, mut plan, registry) = self.inner.prepare(inputs, items, cancel)?;
+            for selection in plan.iter_mut().skip(self.settled_from) {
+                *selection = GenerateSelection::Settled(GenerateSettlement::from_diagnostic(
+                    GenerateTerminal::Unsupported,
+                    fsl_replay::outcome::OutcomeDiagnostic::new(Some("unsupported-requested-capability"),
+                        "unsupported_projection", None, "the fixture port has no target emitter")));
+            }
+            Ok((prepared, plan, registry))
+        }
+        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem,
+            backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
+            self.inner.generate_item(prepared, index, item, backend, claim)
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-5", "FSpec-FR-834-AC-8", "FSpec-FR-834-AC-14", "FSpec-FR-834-AC-16")]
+    fn ordered_settlements_preserve_siblings_completeness_and_empty_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let request_path = package_request(directory.path());
+        let original: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        for required in [true, false] {
+            let mut document = original.clone();
+            document["request"]["items"][1]["required"] = json!(required);
+            let mut executor = SettlingExecutor {inner: FakeExecutor {cancel_in_callback: None, calls: 0}, settled_from:1, prepared:0};
+            let result = generate_bytes(directory.path(), &serde_json::to_vec(&document).unwrap(), &mut executor,
+                &super::super::limits::CommandLimits::generate(), RunLimits::default(), None, &Cancel::new()).unwrap();
+            assert_eq!(executor.prepared, 1);
+            assert_eq!(executor.inner.calls, 1);
+            assert_eq!(result.exit_code, 21);
+            assert_eq!(result.outcome.items()[0]["result"], "generated");
+            assert_eq!(result.outcome.items()[1]["result"], "unsupported");
+            assert!(result.outcome.items()[1]["artifacts"].as_array().unwrap().is_empty());
+            assert_eq!(result.outcome.aggregate().unwrap()["status"], if required {"incomplete"} else {"complete"});
+        }
+        let mut missing = original.clone();
+        missing["request"]["items"][0]["claim"] = json!("Absent");
+        let mut executor = SettlingExecutor {inner: FakeExecutor {cancel_in_callback: None, calls: 0}, settled_from:0, prepared:0};
+        let result = generate_bytes(directory.path(), &serde_json::to_vec(&missing).unwrap(), &mut executor,
+            &super::super::limits::CommandLimits::generate(), RunLimits::default(), None, &Cancel::new()).unwrap();
+        assert_eq!(result.exit_code, 20);
+        assert_eq!(result.outcome.items()[0]["result"], "invalid-request");
+        assert_eq!(result.outcome.items()[1]["result"], "unsupported");
+        let diagnostic = &result.outcome.items()[0]["diagnostics"][0];
+        assert!(diagnostic["locus"].is_null());
+        assert_eq!(diagnostic["details"]["locus"], "/request/items/0/claim");
+        let output = directory.path().join("empty-output");
+        let result = generate_from_path(&request_path, Some(&output), &mut executor,
+            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        assert_eq!(result.exit_code, 21);
+        assert_eq!(executor.inner.calls, 0);
+        assert_eq!(std::fs::read_dir(output).unwrap().count(), 0);
+        assert!(result.outcome.items().iter().all(|item| item["diagnostics"].as_array().unwrap().len() == 1));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-9")]
+    fn a_missing_handoff_member_retains_the_strict_readers_diagnostic() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let handoff = directory.path().join("handoff");
+        let package = std::fs::read_dir(&handoff).unwrap().map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "json")).unwrap();
+        let removed = package.file_name().unwrap().to_string_lossy().into_owned();
+        std::fs::remove_file(package).unwrap();
+        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
+        let result = generate_from_path(&request, None, &mut executor,
+            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        assert_eq!(executor.calls, 0);
+        assert_eq!(result.exit_code, 20);
+        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert!(String::from_utf8(result.bytes).unwrap().contains(&removed));
+    }
+
 }
