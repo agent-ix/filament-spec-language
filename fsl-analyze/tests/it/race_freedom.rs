@@ -1486,6 +1486,7 @@ fn seq_cst_fences_do_not_order_threads_under_tso() {
 #[trace("FSpec-TC-431", "FSpec-FR-368-AC-14")]
 #[trace("FSpec-TC-302", "FSpec-FR-368-AC-17")]
 #[trace("FSpec-TC-392", "FSpec-FR-438-AC-2")]
+#[trace("TC-650", "FR-205-AC-1")]
 #[test]
 fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
     let case = two_plain_stores();
@@ -1587,7 +1588,29 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
         written
             .obligation(written.items()[4].index())
             .map(|obligation| &obligation.kind),
-        Some(&ObligationKind::RaceFreedom { models })
+        Some(&ObligationKind::RaceFreedom {
+            protocol: protocol.node(),
+            terminal: protocol.terminal_node(),
+            models: models.clone(),
+        })
+    );
+    let clause_key = crate::fixture_ids::node_key([41]);
+    let terminal_a = crate::fixture_ids::node_key([42]);
+    let terminal_b = crate::fixture_ids::node_key([43]);
+    assert_ne!(
+        ObligationKind::ProtocolAuthored {
+            occurrence: clause.clone(),
+            protocol: Some(clause_key.clone()),
+            terminal: Some(terminal_a),
+            models: models.clone(),
+        },
+        ObligationKind::ProtocolAuthored {
+            occurrence: clause.clone(),
+            protocol: Some(clause_key),
+            terminal: Some(terminal_b),
+            models: models.clone(),
+        },
+        "a reused clause key does not collapse distinct terminal members"
     );
     assert!(written.unanchored().is_empty());
 }
@@ -1600,6 +1623,7 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
 /// between the two stands between their derived items.
 #[trace("FSpec-TC-392", "FSpec-FR-438-AC-2")]
 #[trace("FSpec-TC-302", "FSpec-FR-368-AC-17")]
+#[trace("TC-650", "FR-205-AC-1")]
 #[test]
 fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
     let case = two_plain_stores();
@@ -1642,6 +1666,8 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
             Some(ItemKind::DeadlockFreedom),
             subject.clone(),
             ObligationKind::ProtocolDeadlockFreedom {
+                protocol: protocol.node(),
+                terminal: protocol.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1651,6 +1677,8 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
             Some(ItemKind::RaceFreedom),
             subject.clone(),
             ObligationKind::RaceFreedom {
+                protocol: protocol.node(),
+                terminal: protocol.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1712,6 +1740,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
             Some(ItemKind::Formula),
             ObligationKind::ProtocolAuthored {
                 occurrence: clause.clone(),
+                protocol: protocol.node(),
+                terminal: protocol.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1720,6 +1750,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
         (
             Some(ItemKind::DeadlockFreedom),
             ObligationKind::ProtocolDeadlockFreedom {
+                protocol: protocol.node(),
+                terminal: protocol.terminal_node(),
                 models: models.to_vec(),
             },
         )
@@ -1728,6 +1760,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
         (
             Some(ItemKind::RaceFreedom),
             ObligationKind::RaceFreedom {
+                protocol: protocol.node(),
+                terminal: protocol.terminal_node(),
                 models: models.to_vec(),
             },
         )

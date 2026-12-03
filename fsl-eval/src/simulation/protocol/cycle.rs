@@ -66,6 +66,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         self
     }
 
+    /// Set which business-effect identities remain in cycle keys.
+    /// Unread effect ordinals are omitted from the quotient while concrete
+    /// execution state and transition receipts retain their original values.
+    #[must_use]
+    #[implements("FR-205-AC-16")]
+    pub fn with_effect_identity_reads(
+        mut self,
+        reads: BTreeSet<fsl_semantics::source::ProtocolNodeId>,
+    ) -> Self {
+        self.effect_reads = reads;
+        self
+    }
+
     /// FR-205's canonical state for an explicit delivery read set. The
     /// legacy name is retained; it treats delivery reads as message reads too.
     ///
@@ -146,11 +159,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         )
     }
 
-    /// Encode the delivery quotient key under the caller's identity allowance.
+    /// Encode the message, delivery, and business-effect quotient key under
+    /// the caller's identity allowance.
     ///
     /// # Errors
     /// Preserves canonical byte-limit and allocation refusals.
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-205-AC-16")]
     pub fn cycle_key_with_reads_and_identity(
         &self,
         state: &ProtocolState<M>,
@@ -158,12 +172,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         delivery_reads: &BTreeSet<String>,
         identity: IdentityLimits,
     ) -> Result<StateKey, EncodingRefusal> {
-        let canonical = self.canonical_state_with_reads_and_identity(
+        let mut canonical = self.canonical_state_with_reads_and_identity(
             state,
             message_reads,
             delivery_reads,
             identity,
         )?;
+        for instance in canonical.instances.values_mut() {
+            instance
+                .effect_ordinals
+                .retain(|(node, _), _| self.effect_reads.contains(node));
+        }
         self.encoded_state_key(&canonical, identity)
     }
 
@@ -527,9 +546,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         else {
             return Ok(None);
         };
-        if self.program.channels.iter().all(|channel| {
-            message_reads.contains(&channel.name) && delivery_reads.contains(&channel.name)
-        }) {
+        if transition.business_effect().is_none()
+            && self.program.channels.iter().all(|channel| {
+                message_reads.contains(&channel.name) && delivery_reads.contains(&channel.name)
+            })
+        {
             return Ok(None);
         }
         let canonical = self.canonical_protocol(source, message_reads, delivery_reads, identity)?;
@@ -554,7 +575,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     DeliveryIdentity::new(message, index)
                 },
             );
-            if renamed == *transition
+            if renamed.same_cycle_edge(transition)
                 && self.cycle_key_with_reads_and_identity(
                     &state,
                     message_reads,

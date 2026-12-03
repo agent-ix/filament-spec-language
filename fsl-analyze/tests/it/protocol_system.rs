@@ -47,8 +47,9 @@ use crate::counter::Letters;
 use crate::derived_request_support::{derived_subjects, protocol_request};
 use crate::fill::{
     attempt, compiled, contracts, document, fill_unit, instance, json_of, package, package_with,
-    package_without_protocol_profile_selection, projections, protocol, reachable, sc_system,
-    subject, unit_text_with, universe, v, Documents, Reached, PACKAGE, PROTOCOL_PROFILE,
+    package_with_documents, package_without_protocol_profile_selection, projections, protocol,
+    reachable, sc_system, subject, unit_text_with, universe, v, Documents, Reached, PACKAGE,
+    PROTOCOL_PROFILE,
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 
@@ -525,7 +526,7 @@ fn took(taken: &Taken, kind: StepKind, node: &str) -> bool {
         .any(|(step, at)| *step == kind && at.rsplit('/').next() == Some(node))
 }
 
-/// FR-205-AC-2 (TC-650): `Fill`'s initial key holds the root at `fork
+/// FR-205-AC-2/9 (TC-650): `Fill`'s initial key holds the root at `fork
 /// Both`, empty `observations`, `queues` and `bounds`, and `roles` binding
 /// `w`; after `fork(Both)` its `control` holds the root at `join Both` and
 /// both branches at their attempts, running; its maps are sorted and it
@@ -536,7 +537,7 @@ fn took(taken: &Taken, kind: StepKind, node: &str) -> bool {
 /// second attempt after `A`; and a binder of a branch of an all-joined
 /// `parallel` inside `left` is held by that branch through its join, by
 /// `left` through `Both`'s join, and by the root until its reader steps.
-#[trace("TC-650", "FR-205-AC-2")]
+#[trace("TC-650", "FR-205-AC-2", "FR-205-AC-9")]
 #[test]
 fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
@@ -555,7 +556,7 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
     assert_eq!(
         key["roles"]["entries"],
         json!([{"key": {"instance": "0", "role": "w", "type": "role"},
-            "value": {"type": "text", "value": PACKAGE}}])
+            "value": {"type": "model-binding", "selection": PACKAGE}}])
     );
     assert_eq!(
         thread_state(&control(&system, &initial[0]), &root())["rest"],
@@ -663,12 +664,77 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
         .any(|state| !system.binders(&state.state).expect("binders").is_empty()));
 }
 
+/// FR-205-AC-9: whole-model aliases select their own identities without
+/// caller role bindings, including when a protocol action belongs to `N`.
+#[trace("TC-650", "FR-205-AC-9", "FSpec-FR-425-AC-13")]
+#[test]
+fn whole_model_alias_roles_write_their_typed_selection_identity() {
+    let run = "sequence Main { \
+        attempt A by w on M::Cell::touch contracts [TouchPre] as (a: Boolean) { true }; \
+        attempt B by u on N::Cell::touch contracts [TouchPreN] as (b: Boolean) { true }; \
+    }";
+    let body = format!(
+        "model N = \"test/second\";\n{}pre TouchPreN using v on N::Cell::touch {{ true }}\n\
+         protocol Fill using pp over (k: M::Cell) on origin {{\n\
+         role w on M; role u on N;\nrun {run}\nfinish Done as (d: Boolean) {{ d }};\n}}",
+        contracts("self.v = 0"),
+    );
+    let first = document();
+    let second = String::from_utf8(first.clone())
+        .expect("the Fill model is UTF-8")
+        .replace("test/fill", "test/second")
+        .into_bytes();
+    let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone(), second.clone()]);
+    let mut documents = Documents::new();
+    documents.packages =
+        fsl_semantics::model::intake::package_input([first.as_slice(), second.as_slice()])
+            .expect("both model aliases admit");
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let case = Case {
+        body,
+        documents,
+        initial,
+        checked,
+        capacities: Vec::new(),
+    };
+    let mut protocol_subject = case.subject("Fill");
+    protocol_subject.roles.clear();
+    let system = sc_system(&protocol_subject);
+    let state = system
+        .try_initial()
+        .expect("the alias roles admit")
+        .into_iter()
+        .next()
+        .expect("an initial state");
+    let (bytes, _) = system.state_key(&state).expect("the state key encodes");
+    let key = json_of(&bytes);
+    let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
+        .as_array()
+        .expect("the role map")
+        .iter()
+        .map(|entry| {
+            (
+                entry["key"]["role"].as_str().expect("role name"),
+                entry["value"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        roles["w"],
+        json!({"type": "model-binding", "selection": "test/fill"})
+    );
+    assert_eq!(
+        roles["u"],
+        json!({"type": "model-binding", "selection": "test/second"})
+    );
+}
+
 /// Part of FR-205-AC-1 (TC-650): the `Fill` subject builds; naming an
 /// absent protocol refuses `invalid_runtime_input`/`invalid-value`, leaving
 /// `w` unbound refuses `invalid_runtime_input`/`wrong-role-mapping`, and
 /// binding `k` outside the universe refuses `invalid-value`. Not covered:
-/// the obligation identities of two subjects that differ only in the `over`
-/// binding or the `terminal` member.
+/// Protocol obligation identity is checked in `race_freedom`.
+#[trace("FR-205-AC-1")]
 #[test]
 fn a_protocol_subject_refuses_its_bindings() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
@@ -706,7 +772,6 @@ fn a_protocol_subject_refuses_its_bindings() {
 /// supplied initial state is refused. With the same universe but no initial
 /// states, the binding is retained and the item settles as NoInitialState.
 #[trace("TC-650", "FR-205-AC-18")]
-#[ignore = "QSL-4137: valid over binding is refused when the initial set is empty"]
 #[test]
 fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     let with_initial = Case::new(&fill_unit("self.v = 0", ""), &[0]);

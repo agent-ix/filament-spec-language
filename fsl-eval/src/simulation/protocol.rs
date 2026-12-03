@@ -1411,7 +1411,7 @@ pub fn explore_protocol<M: MemoryModel>(
 
 /// The `over` parameter's value: the reference to `over`'s key in its
 /// declared type's universe.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-205-AC-18")]
 pub(crate) fn over_value(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1430,7 +1430,7 @@ pub(crate) fn over_value(
     let ValueType::Reference(object_type) = &input.value_type else {
         return Err(ProtocolRefusal::fault("over-value-request-is-reference"));
     };
-    let instances = model.instances(&input.value_type).map_err(|_| refused())?;
+    let instances = model.hyper_bindable(object_type).map_err(|_| refused())?;
     if !instances.contains(over) {
         return Err(refused());
     }
@@ -1661,6 +1661,8 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     delivery_reads: Option<BTreeSet<String>>,
     /// An explicit message identity read set for cycle exploration.
     message_reads: Option<BTreeSet<String>>,
+    /// Explicit business-effect identity reads for cycle-key construction.
+    effect_reads: BTreeSet<fsl_semantics::source::ProtocolNodeId>,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
     governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, MemoryModelName>,
@@ -1951,7 +1953,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// FR-730: build a proof-product protocol system for one repeat item.
     /// The target is installed before initial states settle, so decisions at
     /// the first reachable state participate in the obligation.
-    #[implements("FR-205-AC-1")]
+    #[implements("FR-205-AC-1", "FR-205-AC-18")]
     pub fn new_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
@@ -2094,6 +2096,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            effect_reads: BTreeSet::new(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2142,7 +2145,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Refuses an unsupported proof form or a target without an admitted proof.
     #[implements("FR-125-AC-9", "FR-896-AC-7")]
     #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-8")]
-    #[implements("FR-205-AC-1")]
+    #[implements("FR-205-AC-1", "FR-205-AC-18")]
     pub fn new_package_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -2207,7 +2210,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         }
         let over_values = match &package.over_type {
             ValueType::Reference(object_type) => {
-                let instances = model.instances(&package.over_type).map_err(|_| {
+                let instances = model.hyper_bindable(object_type).map_err(|_| {
                     ProtocolRefusal::OverBinding {
                         parameter: "over".to_owned(),
                         object: subject.over.key.clone(),
@@ -2313,6 +2316,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            effect_reads: BTreeSet::new(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2797,6 +2801,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// successors, and PS-8 lists no member for that mapping either. A
     /// compensation thread's attempt record is an `observations` entry
     /// `{"type":"attempt-record","thread"}`.
+    #[implements("FR-205-AC-9")]
     fn key_members(&self, state: &ProtocolState<M>) -> Vec<(&'static str, Enc)> {
         let text = |value: &str| Enc::tagged("text", vec![("value", Enc::text(value))]);
         let mut control = Vec::new();
@@ -3286,7 +3291,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             ("role", Enc::text(role.clone())),
                         ],
                     ),
-                    text(model),
+                    Enc::tagged(
+                        "model-binding",
+                        vec![("selection", Enc::text(model.clone()))],
+                    ),
                 ));
             }
         }

@@ -933,6 +933,76 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     );
 }
 
+/// FR-205-AC-14: a sent message's ordinal remains part of the concrete state
+/// after delivery and thread completion while the protocol instance lives.
+#[trace("TC-650", "FR-205-AC-14")]
+#[test]
+fn completed_sender_keeps_message_ordinal_after_delivery() {
+    let original = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
+    let concurrent = "parallel Main { \
+        branch a sequence Sending { \
+            send Snd via ch as (s: Boolean) { s }; \
+            attempt A by w on M::Cell::touch contracts [TouchPre] as (a: Boolean) { true }; \
+        } \
+        branch b sequence Receiving { \
+            receive Rcv via ch of a::Sending::Snd as (r: Boolean) { r }; \
+            attempt B by w on M::Cell::touch contracts [TouchPre] as (b: Boolean) { true }; \
+        } \
+    } join all [a, b];";
+    let case = Case::new(
+        &original
+            .body
+            .replace(ECHO_RUN, concurrent)
+            .replace("delivery unknown", "delivery [1,1]"),
+    );
+    let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let mut state = system
+        .try_initial()
+        .expect("initial states settle")
+        .remove(0);
+    for kind in [StepKind::Fork, StepKind::Send, StepKind::Receive] {
+        let (_, next) = system
+            .successors(&state)
+            .expect("protocol expands")
+            .successors
+            .into_iter()
+            .find(|(step, _)| step.kind() == kind)
+            .unwrap_or_else(|| panic!("enabled {kind:?} step"));
+        state = next;
+    }
+    let (_, after_attempt) = system
+        .successors(&state)
+        .expect("protocol expands")
+        .successors
+        .into_iter()
+        .find(|(step, _)| {
+            step.kind() == StepKind::Attempt && step.node().is_some_and(|node| node.ends_with("/A"))
+        })
+        .expect("sender's attempt is enabled");
+    // A is the final statement in the sending branch; normalization removes
+    // that completed path while the receiving branch's B remains active.
+    let completed_sender = after_attempt;
+    let key = system
+        .canonical_state_key(&completed_sender)
+        .expect("concrete key");
+    assert!(contains_state_tag(&key, "message-ordinal"));
+    assert!(!contains_state_tag(&key, "queue-entry"));
+}
+
+fn contains_state_tag(key: &fsl_eval::simulation::StateKey, tag: &str) -> bool {
+    fn contains(value: &serde_json::Value, tag: &str) -> bool {
+        match value {
+            serde_json::Value::Object(members) => {
+                members.get("type").and_then(|value| value.as_str()) == Some(tag)
+                    || members.values().any(|value| contains(value, tag))
+            }
+            serde_json::Value::Array(values) => values.iter().any(|value| contains(value, tag)),
+            _ => false,
+        }
+    }
+    contains(&serde_json::from_slice(key.as_bytes()).unwrap(), tag)
+}
+
 /// FR-205-AC-15: received-message bounds and unread message ordinals disappear
 /// from cycle keys, while the concrete send transitions retain distinct
 /// occurrence ordinals. EN-1 proves the unchanged model claim by closure.

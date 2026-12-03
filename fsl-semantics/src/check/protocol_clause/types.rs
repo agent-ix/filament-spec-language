@@ -9,6 +9,7 @@ use crate::check::state_clause::{ClauseOperation, PopulationDomain};
 use fsl_foundation::source::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
+use ix_trace_rs::implements;
 
 /// The identity of one static protocol node: its index into the
 /// declaration's own [`ProtocolDeclarationForm::declarations`](fsl_forms::ProtocolDeclarationForm::declarations) (FR-113
@@ -324,6 +325,9 @@ pub struct CheckedProtocol {
     /// The clause's own node, filled in after S4; `None` for a clause the
     /// package writes no node for.
     pub(crate) node: Option<filament_exact::NodeKey>,
+    /// The emitted terminal-member node, kept separate because a checked
+    /// clause key can be reused while its terminal member changes.
+    pub(crate) terminal_node: Option<filament_exact::NodeKey>,
     /// The `finish` node and its name (ADR-027 ST-9); `None` only for a
     /// form that declares none, which the grammar does not admit.
     pub finish: Option<(ProtocolNodeId, String)>,
@@ -359,6 +363,7 @@ impl DebugWith for CheckedProtocol {
             parallels,
             pending_predicate_joins,
             node,
+            terminal_node,
             finish,
             vias,
             owners,
@@ -385,6 +390,10 @@ impl DebugWith for CheckedProtocol {
             .field("parallels", &parallels)
             .field("pending_predicate_joins", &pending_predicate_joins)
             .field("node", &node.as_ref().map(|key| NodeKeyDebug(key, table)))
+            .field(
+                "terminal_node",
+                &terminal_node.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
             .field("finish", &finish)
             .field("vias", &vias)
             .field("owners", &owners)
@@ -406,6 +415,13 @@ impl CheckedProtocol {
     /// "Properties", FR-368-AC-24).
     pub fn node(&self) -> Option<filament_exact::NodeKey> {
         self.node.clone()
+    }
+
+    /// The emitted terminal-member identity for this checked clause, when
+    /// it declares one.
+    #[implements("FR-205-AC-1")]
+    pub fn terminal_node(&self) -> Option<filament_exact::NodeKey> {
+        self.terminal_node.clone()
     }
 }
 

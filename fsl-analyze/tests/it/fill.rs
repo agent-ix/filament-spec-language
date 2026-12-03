@@ -522,8 +522,16 @@ fn declarations_from_source(
     package_name: &str,
     text: &str,
 ) -> PackageDeclarations {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document.as_slice()]).unwrap();
+    declarations_from_packages(packages, package_name, text)
+}
+
+fn declarations_from_packages(
+    packages: fsl_semantics::model::intake::PackageInput,
+    package_name: &str,
+    text: &str,
+) -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
@@ -556,6 +564,24 @@ fn declarations_from_source(
         Vec::new(),
     )
     .expect("the unit assembles")
+}
+
+/// A checked package whose model aliases may resolve against multiple input
+/// documents, for protocol subject identity controls.
+pub(crate) fn package_with_documents(
+    profiles: &str,
+    body: &str,
+    documents: &[Vec<u8>],
+) -> CheckedPackage {
+    let packages = package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let graph = declarations_from_packages(packages, "package", &unit_text_with(profiles, body))
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
 }
 
 /// A package that declares the protocol profile but does not select it.
