@@ -199,7 +199,7 @@ impl StepMatch for MatchReader<'_, '_> {
 mod tests {
     use super::*;
     use crate::spine::{self, ComposedUnit};
-    use filament_exact::{LimitKind, ScalarLimits};
+    use filament_exact::LimitKind;
     use ix_trace_rs::trace;
 
     fn fixture(condition: &str) -> ComposedUnit {
@@ -238,7 +238,8 @@ mod tests {
         };
         let cancel = Cancel::new();
         let reader = MatchReader::new(&package, &clause, &cancel);
-        let mut meter = Meter::new(ScalarLimits::default()).with_cancel(cancel.clone());
+        let mut meter =
+            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert_eq!(
             reader
                 .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &mut meter)
@@ -246,7 +247,8 @@ mod tests {
             MatchReading::Holds
         );
         assert!(meter.consumed(LimitKind::WorkUnits) > 0);
-        let mut ended = Meter::new(ScalarLimits::default()).with_cancel(cancel.clone());
+        let mut ended =
+            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert_eq!(
             reader
                 .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &mut ended)
@@ -254,7 +256,8 @@ mod tests {
             MatchReading::Holds
         );
         assert_eq!(ended.consumed(LimitKind::WorkUnits), 0);
-        let mut malformed = Meter::new(ScalarLimits::default()).with_cancel(cancel.clone());
+        let mut malformed =
+            Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
         assert_eq!(
             reader
                 .universal(&[], &[StepLabel::Stutter], &mut malformed)
@@ -284,7 +287,8 @@ mod tests {
             };
             let cancel = Cancel::new();
             let reader = MatchReader::new(&package, &clause, &cancel);
-            let mut meter = Meter::new(ScalarLimits::default()).with_cancel(cancel.clone());
+            let mut meter =
+                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
             assert_eq!(
                 reader
                     .universal(&[], &labels, &mut meter)
@@ -298,7 +302,7 @@ mod tests {
             } else {
                 prefix_work = Some(spent);
             }
-            let mut limits = ScalarLimits::default();
+            let mut limits = crate::AccountingLimits::default().0;
             limits.work_units = 0;
             let mut exhausted = Meter::new(limits).with_cancel(cancel.clone());
             let stopped = reader
@@ -367,7 +371,8 @@ mod tests {
         let package = SubjectPackage::Package(&input);
         let reader = MatchReader::new(&package, &rebuilt, &cancel);
         for labels in [&[][..], &[StepLabel::Stutter, StepLabel::Stutter][..]] {
-            let mut meter = Meter::new(ScalarLimits::default()).with_cancel(cancel.clone());
+            let mut meter =
+                Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
             assert_eq!(
                 reader
                     .universal(&[], labels, &mut meter)
