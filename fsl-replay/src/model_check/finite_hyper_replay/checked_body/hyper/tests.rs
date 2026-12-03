@@ -12,7 +12,12 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
-fn fixture(body: &str) -> (ComposedUnit, fsl_semantics::model::intake::PackageInput) {
+const READ_HELPER: &str = "function read using v(x: Config::ConfigVersion): Integer pure { let held = x in convert<Integer>(held.versionNumber) }";
+
+fn fixture(
+    body: &str,
+    helpers: &str,
+) -> (ComposedUnit, fsl_semantics::model::intake::PackageInput) {
     let packages =
         package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
             .expect("the real ConfigVersion domain admits");
@@ -21,7 +26,7 @@ fn fixture(body: &str) -> (ComposedUnit, fsl_semantics::model::intake::PackageIn
          profile v = \"filament.model.complete/v1\";\n\
          profile inf = \"filament.temporal.infinite-trace/v1\";\n\
          model Config = \"example/config-version\";\n\
-         function read using v(x: Config::ConfigVersion): Integer pure {{ let held = x in convert<Integer>(held.versionNumber) }}\n\
+         {helpers}\n\
          hyper Reads using inf over behaviours (v: Config::ConfigVersion) \
          forall trace a of Config forall trace b of Config {{ always holds({body}) }}\n"
     );
@@ -111,7 +116,7 @@ fn truth(evaluation: Evaluation, expected: bool) {
 #[test]
 #[trace("FR-487-AC-3", "FR-487-AC-9")]
 fn source_atom_reads_each_actual_component_with_one_shared_reference() {
-    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b");
+    let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let clause = clause(&unit);
     let reference = reference(&unit, &clause);
     let zero = environment(&unit, &reference, 0);
@@ -143,7 +148,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
 #[test]
 #[trace("FR-487-AC-9", "FR-049-AC-6")]
 fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
-    let (unit, _) = fixture("read(v @ a) = 0");
+    let (unit, _) = fixture("read(v @ a) = 0", READ_HELPER);
     let clause = clause(&unit);
     let reference = reference(&unit, &clause);
     let present = environment(&unit, &reference, 1);
@@ -202,7 +207,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
 #[test]
 #[trace("FR-487-AC-3", "FR-940-AC-16")]
 fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
-    let (unit, packages) = fixture("v.versionNumber @ a = v.versionNumber @ b");
+    let (unit, packages) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let source_clause = clause(&unit);
     let reference = reference(&unit, &source_clause);
     let zero = environment(&unit, &reference, 0);
