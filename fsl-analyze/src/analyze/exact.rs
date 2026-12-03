@@ -7758,7 +7758,7 @@ mod threshold_tests {
     /// schedule error settles as its own outcome (a stopped expansion or a
     /// cancel is a limit, a graph the claim was never bound to is a fault),
     /// never as `not-yet-implemented`.
-    #[trace("TC-763", "FR-281-AC-11", "FR-286-AC-31", "FR-621-AC-10")]
+    #[trace("TC-763", "FR-281-AC-11", "FR-621-AC-37", "FR-621-AC-10")]
     #[test]
     fn swallowed_exact_errors_settle_as_their_own_outcome() {
         let meter = fsl_replay::AccountingLimits::default().0;

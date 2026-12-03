@@ -1506,7 +1506,7 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     None
 }
 
-#[implements("FR-896-AC-11", "FR-255-AC-49", "FR-286-AC-31")]
+#[implements("FR-896-AC-11", "FR-255-AC-49")]
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
@@ -2132,7 +2132,7 @@ mod tests {
 
     use super::*;
 
-    #[trace("FR-286-AC-31")]
+    #[trace("FR-621-AC-37")]
     #[test]
     fn replay_accounting_captures_the_invoked_bound_and_actual_stop() {
         let index = fsl_foundation::RequestIndex::new(7);

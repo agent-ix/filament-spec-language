@@ -393,7 +393,7 @@ mod tests {
     use fsl_replay::outcome::accounting::AccountingSettlement;
     use ix_trace_rs::trace;
 
-    #[trace("FR-286-AC-31", "FSpec-FR-331-AC-85")]
+    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
     #[test]
     fn auxiliary_stop_does_not_replace_the_consumed_item_limit() {
         let mut capture: Capture =
