@@ -15,9 +15,9 @@ use fsl_foundation::SourceIdentity;
 use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
 use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
 use fsl_replay::{
-    replay, DependencyInput, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
-    RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
-    StateEnvironment,
+    replay, DependencyInput, Identifier, InvocationDocumentRef,
+    QualifiedName as ReplayQualifiedName, RenderLimits, ReplayLimits, ReplayPackage,
+    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use fsl_semantics::model::intake::PackageInput;
 use ix_trace_rs::trace;
@@ -148,7 +148,10 @@ fn replay_outcome() -> JsonValue {
     let emitted = spine::package(&checked, limits.package, &cancel)
         .expect("the counterexample fixture emits")
         .into_value();
-    let function = ReplayQualifiedName::unqualified("counterexample").expect("function name");
+    let function = ReplayQualifiedName::new(vec![
+        Identifier::new("counterexample").expect("function name")
+    ])
+    .expect("qualified function name");
     let site = fsl_replay::locate_in_checked(&checked, "counterexample", &function)
         .expect("the counterexample function is located");
     let invocation = InvocationDocumentRef {
