@@ -208,6 +208,12 @@ fn independent_protocol_attempts_are_reduced_on_source_and_package_routes() {
 #[test]
 fn independent_protocol_refutations_replay_on_source_and_package_routes() {
     let (source, package) = both_routes("always holds(a.v = 0)", json!({"partial_order": true}));
+    let (full_source, full_package) = both_routes("always holds(a.v = 0)", json!({}));
+    for run in [&full_source, &full_package] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["result"], "refuted", "{}", run.document());
+        assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    }
     for run in [&source, &package] {
         let item = run.item(0);
         assert_eq!(item["record"]["result"], "refuted", "{}", run.document());
@@ -245,7 +251,15 @@ fn independent_protocol_refutations_replay_on_source_and_package_routes() {
 #[trace("TC-3303", "FR-162-AC-10")]
 #[test]
 fn protocol_symmetry_is_refused_before_source_or_package_expansion() {
-    let (source, package) = both_routes("always holds(a.v <= 1)", json!({"symmetry": "declared"}));
+    let (source, package) = both_routes(
+        "always holds(a.v <= 1)",
+        json!({
+            "symmetry": [{
+                "population": "a_cells",
+                "classes": [["a"]]
+            }]
+        }),
+    );
     for run in [&source, &package] {
         let item = run.item(0);
         assert_eq!(
