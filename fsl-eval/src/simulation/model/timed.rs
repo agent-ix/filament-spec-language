@@ -3600,6 +3600,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`crate::simulation::EncodingRefusal`] when the state has no
     /// canonical encoding within the identity limits.
+    #[implements("FR-236-AC-1")]
     fn state_key_encoding(&self, state: &TimedState) -> super::encode::Enc {
         let clocks = self
             .places
@@ -3661,6 +3662,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// FR-236's complete canonical timed-state key: discrete state and exact
     /// clock valuation.
+    #[implements("FR-236-AC-1")]
     pub fn state_key(
         &self,
         state: &TimedState,

@@ -1908,10 +1908,12 @@ pub(super) fn model_key(model: &StateModel, state: &ModelState, typing: Typing<'
     )
 }
 
+#[implements("FR-120-AC-4")]
 pub(super) fn model_key_tree(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> Enc {
     projection::model_state(model, state, typing)
 }
 
+#[implements("FR-120-AC-4")]
 pub(super) fn initial_model_key(
     model: &StateModel,
     state: &ModelState,
