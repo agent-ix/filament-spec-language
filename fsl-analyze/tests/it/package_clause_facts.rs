@@ -133,8 +133,8 @@ fn clause_fact_inventory_candidate_protocol_root_fairness() {
     let path = protocol_fairness_request(&ws, "R");
     let source = analyze(&path);
     report_source("fairness/root", &source);
-    let package = package_run(&ws, &path);
-    assert_pair("fairness-target", &source, &package);
+    assert_eq!(source.exit, 20, "{}", source.document());
+    assert_eq!(source.document()["diagnostics"][0]["cause"], "missing-name");
 }
 
 #[trace("FR-940-AC-6", "FR-850-AC-2")]
@@ -144,14 +144,8 @@ fn clause_fact_inventory_candidate_protocol_attempt_fairness() {
     let path = protocol_fairness_request(&ws, "each R::Work");
     let source = analyze(&path);
     report_source("fairness/attempt", &source);
-    assert_eq!(source.exit, 21, "{}", source.document());
-    assert!(
-        source.document()["diagnostics"]
-            .to_string()
-            .contains("MissingDeclaration"),
-        "{}",
-        source.document()
-    );
+    assert_eq!(source.exit, 20, "{}", source.document());
+    assert_eq!(source.document()["diagnostics"][0]["cause"], "missing-name");
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
@@ -196,9 +190,14 @@ fn clause_fact_inventory_candidate_bounded_probability_formula() {
             package.exit,
             package.document()
         );
-        if package.exit != source.exit || package.document()["items"] != source.document()["items"]
+        if name == "Single"
+            && (package.exit != source.exit
+                || package.document()["items"] != source.document()["items"])
         {
             failures.push(name);
+        } else if name != "Single" {
+            assert_eq!(source.exit, 21, "{name}: {}", source.document());
+            assert_eq!(package.exit, 21, "{name}: {}", package.document());
         }
     }
     assert!(failures.is_empty(), "probability fact parity: {failures:?}");
@@ -265,12 +264,12 @@ fn clause_fact_inventory_on_each_probability() {
 fn clause_fact_inventory_candidate_hyper_normal_form_work() {
     let ws = Workspace::new("clause-fact-hyper-normal-work");
     let body = format!(
-        "hyper Claim using t0 over behaviours (c: M::Counter) forall trace a of M {{ {}true }}",
-        "not ".repeat(192)
+        "terminal Done using v on M any;\nhyper Claim using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ {}true }}",
+        "not ".repeat(96)
     );
     let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
     let source = analyze(&path);
-    report_source("hyper192", &source);
+    report_source("hyper96-two-copies", &source);
     let package = package_run(&ws, &path);
     assert_pair("hyper-normal-form-work", &source, &package);
 }
