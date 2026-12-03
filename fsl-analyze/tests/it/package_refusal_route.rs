@@ -82,7 +82,7 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
 /// The document entry must reach the same native reader before spending a
 /// normalization allowance or visiting an admitted operation.
 #[test]
-#[trace("FR-286-AC-2", "FR-286-AC-40")]
+#[trace("FR-286-AC-40")]
 fn missing_import_precedes_normalization_and_the_document_admission_callback() {
     use fsl_analyze::analyze::document::{with_admitted_analyze, AnalyzeDocumentError, AnalyzeRun};
 
