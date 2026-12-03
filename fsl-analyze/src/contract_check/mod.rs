@@ -142,6 +142,7 @@ pub struct ContractRequest<'a> {
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a check.
+#[implements("FSpec-FR-485-AC-2", "FSpec-FR-485-AC-3")]
 pub fn check_contract(
     request: ContractRequest<'_>,
     cancel: &Cancel,
