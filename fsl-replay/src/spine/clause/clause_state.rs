@@ -1172,9 +1172,8 @@ impl<'a> ClauseState<'a> {
             .iter()
             .take(usize::try_from(keep_from).unwrap_or(usize::MAX))
             .enumerate()
-            .filter_map(|(position, entry)| {
-                matches!(entry, TapeEntry::Anchored(..)).then_some(position)
-            })
+            .filter(|(_, entry)| matches!(entry, TapeEntry::Anchored(..)))
+            .map(|(position, _)| position)
             .collect();
         for position in dropped {
             if let Some(TapeEntry::Anchored(_, letter)) = self.tape.entries().get(position) {
@@ -1805,7 +1804,6 @@ impl<'a> ClauseState<'a> {
             let Some(TapeEntry::Held(sample)) = self.tape.entries().get(index) else {
                 continue;
             };
-            let sample = sample.clone();
             if let Some(letter) = fsl_eval::temporal::read_anchor_letter(
                 self.package,
                 self.node,
@@ -1820,6 +1818,7 @@ impl<'a> ClauseState<'a> {
                 },
                 &mut meter,
             ) {
+                let sample = sample.clone();
                 self.tape
                     .replace(index, TapeEntry::Anchored(sample, letter));
             }
