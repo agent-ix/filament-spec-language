@@ -1037,6 +1037,7 @@ fn validate_selection(domain_package: &DomainPackage) -> Result<(), ModelRefusal
 /// `normalize.record` charge, so a refusal retains the meter for the exact
 /// records already processed.
 #[ix_trace_rs::string_edge]
+#[implements("FR-208-AC-12")]
 fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRefusal> {
     let mut record_types: Vec<_> = domain_package
         .records
@@ -1464,10 +1465,10 @@ fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRe
                     .name("transitions")
                     .index(position)
                     .name("guard");
-                if clause.language != "quire" {
+                if clause.language != "filament" {
                     refusals.push(malformed(
                         path.clone(),
-                        "guard must name a quire clause used by a transition",
+                        "guard must name a Filament clause used by a transition",
                     ));
                 } else if !machine_chain.iter().any(|owner_key| {
                     *owner_key == clause.owner
@@ -1481,7 +1482,7 @@ fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRe
                     // invariant from this machine.
                     refusals.push(malformed(
                         path.clone(),
-                        "guard must name a quire clause used by a transition",
+                        "guard must name a Filament clause used by a transition",
                     ));
                 }
             }
@@ -2225,7 +2226,7 @@ fn check_node<'a>(
             } else {
                 None
             };
-            if let Some(meaning) = container_meaning.filter(|_| clause.language == "quire") {
+            if let Some(meaning) = container_meaning.filter(|_| clause.language == "filament") {
                 refusals.push(ModelRefusal {
                     code: Code::UnsupportedConstruct,
                     cause: ModelRefusalCause::UnsupportedDeclarationForm {
@@ -4564,7 +4565,7 @@ mod tests {
                 DomainPackageRecord::Clause(ClauseRecord {
                     key: clause_key.clone(),
                     owner: clause_owner.clone(),
-                    language: "quire".to_owned(),
+                    language: "filament".to_owned(),
                     text: "true".to_owned(),
                 }),
             ]);
@@ -4678,7 +4679,7 @@ mod tests {
         )));
     }
 
-    /// A refused quire clause on a namespace names its own position among
+    /// A refused Filament clause on a namespace names its own position among
     /// the owner's clauses, not the first.
     #[test]
     fn a_refused_clause_names_its_position_among_the_owners_clauses() {
@@ -4699,14 +4700,14 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: DeclarationKey::fixture("model/Scope/Second"),
                 owner: scope,
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
         ]);
         let NormalizeOutcome::Refused(refusals) =
             normalize(&package, ModelNormalizationLimits::UNLIMITED)
         else {
-            panic!("a quire clause on a namespace must be refused");
+            panic!("a Filament clause on a namespace must be refused");
         };
         let members: Vec<_> = refusals
             .iter()
@@ -4746,7 +4747,7 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: clause_key.clone(),
                 owner,
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
         ]);
@@ -4790,14 +4791,14 @@ mod tests {
                 DomainPackageRecord::Clause(ClauseRecord {
                     key: clause_key.clone(),
                     owner,
-                    language: "quire".to_owned(),
+                    language: "filament".to_owned(),
                     text: "true".to_owned(),
                 }),
             ]);
             let NormalizeOutcome::Refused(refusals) =
                 normalize(&package, ModelNormalizationLimits::UNLIMITED)
             else {
-                panic!("quire clause on {owner_name} must refuse");
+                panic!("Filament clause on {owner_name} must refuse");
             };
             assert!(refusals.iter().any(|refusal| {
                 refusal.code == Code::UnsupportedConstruct
@@ -4961,7 +4962,7 @@ mod tests {
             NormalizeOutcome::Completed(_)
         ));
 
-        for language in ["quire", "ocl"] {
+        for language in ["filament", "ocl"] {
             let clause_key = DeclarationKey::fixture("model.Store.get/Contract");
             let mut records = valid.records.clone();
             records.push(DomainPackageRecord::Clause(ClauseRecord {
@@ -4971,9 +4972,9 @@ mod tests {
                 text: "true".to_owned(),
             }));
             let outcome = normalize(&package(records), ModelNormalizationLimits::UNLIMITED);
-            if language == "quire" {
+            if language == "filament" {
                 let NormalizeOutcome::Refused(refusals) = outcome else {
-                    panic!("a persistence operation declares no quire contract");
+                    panic!("a persistence operation declares no Filament contract");
                 };
                 assert!(refusals.iter().any(|refusal| {
                     refusal.code == Code::UnsupportedConstruct && matches!(&refusal.cause,

@@ -33,6 +33,7 @@ use crate::model::type_invariant::ClauseRole;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
+use ix_trace_rs::implements;
 
 /// One `model` declaration of a unit, admitted at I1: its alias, the span
 /// of its declaration and its domain package's effective view.
@@ -493,7 +494,7 @@ impl SelectedModel {
         Ok(self)
     }
 
-    /// FR-103: this model with each kept `quire`-language `requires` and
+    /// FR-103: this model with each kept `filament`-language `requires` and
     /// `ensures` clause of its operations parsed by `parse`, the caller's
     /// FR-146 expression production. Intake keeps the text and parses none
     /// of it, so the semantics layer takes no dependency on S1: the compile
@@ -502,8 +503,9 @@ impl SelectedModel {
     /// walk.
     ///
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
-    /// of its authored language, compared here to pick the `quire` clauses.
+    /// of its authored language, compared here to pick the `filament` clauses.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-103-AC-7", "FR-103-AC-13")]
     pub fn with_parsed_operation_clauses<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,
@@ -517,7 +519,10 @@ impl SelectedModel {
                 (OperationClauseKind::Requires, "pre", &operation.requires),
                 (OperationClauseKind::Ensures, "post", &operation.ensures),
             ] {
-                for clause in clauses.iter().filter(|clause| clause.language == "quire") {
+                for clause in clauses
+                    .iter()
+                    .filter(|clause| clause.language == "filament")
+                {
                     let expression =
                         parse(&clause.text).map_err(|cause| OperationClauseFailure {
                             operation: operation.key.clone(),

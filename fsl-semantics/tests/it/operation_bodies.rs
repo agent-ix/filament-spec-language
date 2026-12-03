@@ -44,7 +44,7 @@ fn operation_clause(owner: &str, name: &str, kind: &str) -> Value {
     let operation = format!("ix://{PACKAGE_IDENTITY}/{owner}/{name}");
     json!({
         "identity": identity.clone(),
-        "language": "quire",
+        "language": "filament",
         "clauseId": clause_id,
         "text": "false",
         "origin": {"generated": {

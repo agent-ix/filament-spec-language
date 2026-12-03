@@ -6,7 +6,7 @@
 //! no artifact is read here.
 
 use super::super::request::{self, Floor};
-use super::super::{assemble_for_evidence, Disposition, Rederived};
+use super::super::{assemble_for_evidence, Assembled, Disposition, Rederived};
 use super::refuse;
 use crate::command::{RequestOverrides, Result, RunCause, RunLimits, RunResult};
 use ix_trace_rs::implements;
@@ -17,7 +17,7 @@ use std::path::Path;
 pub(super) enum Binding {
     /// The re-derived export holds the obligation's record and equals the
     /// caller's `package`.
-    Bound,
+    Bound(Assembled),
     /// The re-derivation did not assemble: its own outcome, unchanged.
     Unchanged(Box<RunResult>),
 }
@@ -166,5 +166,5 @@ pub(super) fn bind(
             "the package is not the package this request's export assembles; export again and pass its package member",
         ));
     }
-    Ok(Binding::Bound)
+    Ok(Binding::Bound(assembled))
 }

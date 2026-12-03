@@ -37,11 +37,6 @@ impl NativeResult {
         Self(document)
     }
 
-    /// A lifecycle capability refusal with no semantic result or export package.
-    pub(super) fn capability_document(document: Value) -> Self {
-        Self(document)
-    }
-
     /// The FR-1038 plan run result: FSpec FR-824's outcome as the
     /// `verification_plan` member.
     pub(super) fn plan_document(document: Value) -> Self {
@@ -161,6 +156,12 @@ impl NativeResult {
     /// Inspect the encoded observations without changing the admitted shape.
     pub fn as_value(&self) -> &Value {
         &self.0
+    }
+
+    /// Mutable access for a sibling outcome adapter that adds typed fields
+    /// after the shared result document has been constructed.
+    pub(super) fn as_value_mut(&mut self) -> &mut Value {
+        &mut self.0
     }
 }
 

@@ -1205,8 +1205,9 @@ impl RecordIndex {
             .map(|(key, _)| key)
     }
 
-    /// Authored quire invariants directly owned by this type, ascending by key.
+    /// Authored Filament invariants directly owned by this type, ascending by key.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-366-AC-11")]
     pub(crate) fn sorted_direct_clauses<'r>(
         &self,
         records: &'r [DomainPackageRecord],
@@ -1221,7 +1222,7 @@ impl RecordIndex {
             .into_iter()
             .flatten()
             .filter_map(|position| match records.get(*position) {
-                Some(DomainPackageRecord::Clause(clause)) if clause.language == "quire" => {
+                Some(DomainPackageRecord::Clause(clause)) if clause.language == "filament" => {
                     Some(clause)
                 }
                 _ => None,
