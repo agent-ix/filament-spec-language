@@ -127,7 +127,7 @@ fn request_proved_over(
         },
         Evidence::Undefined => {
             let system = world.system();
-            let initial = system.initial();
+            let initial = system.try_initial().expect("initial expansion");
             let (_, state_key) = system
                 .state_key(
                     initial.first().expect("one initial"),
