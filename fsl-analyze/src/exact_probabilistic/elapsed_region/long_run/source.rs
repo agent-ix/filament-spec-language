@@ -642,6 +642,7 @@ where
             .copied())
     }
 
+    #[implements("FR-204-AC-45")]
     fn copy_schedule(
         schedule: &Schedule,
         admission: &mut ProbabilityKeyAdmission<'_>,
@@ -1435,6 +1436,7 @@ where
         "FR-204-AC-43",
         "FSpec-FR-725-AC-16"
     )]
+    #[implements("FR-204-AC-45")]
     fn emit_operation_laws<E>(
         &mut self,
         at: usize,
