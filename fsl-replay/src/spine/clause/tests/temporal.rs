@@ -665,6 +665,61 @@ fn request(
     request
 }
 
+#[trace("FR-255-AC-15", "FR-255-AC-16")]
+#[test]
+fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
+    use crate::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
+    use fsl_foundation::setting::Setting;
+
+    for batch in [false, true] {
+        for setting in [Setting::I2WorkUnits, Setting::I2ReadStorageBytes] {
+            let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
+            match setting {
+                Setting::I2WorkUnits => request.limits.imports.work = 0,
+                Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
+                _ => unreachable!("the test names only two I2 settings"),
+            }
+            let report = if batch {
+                match run_clause_batch(vec![request]).expect("the batch has one compile input") {
+                    ClauseRunBatchOutcome::CompileRefusal(report) => *report,
+                    other => panic!("the zero {setting:?} must refuse admission: {other:?}"),
+                }
+            } else {
+                crate::spine::run_clause(request).expect("the source is nonempty")
+            };
+            let ClauseDisposition::Compile(refusal) = report.disposition.semantic() else {
+                panic!(
+                    "the zero {setting:?} must retain its limit: {:?}",
+                    report.disposition
+                );
+            };
+            let CompileRefusal::Limit(limit) = refusal.as_ref() else {
+                panic!("the read must retain a typed I2 limit: {refusal:?}");
+            };
+            assert_eq!(limit.setting(), setting);
+            assert_eq!(limit.configured_bound(), 0);
+            assert!(limit.actual() > 0);
+        }
+        let request = finite(Unit::Bounded, "Bounded", &[0, 2]);
+        let report = if batch {
+            match run_clause_batch(vec![request]).expect("the batch has one compile input") {
+                ClauseRunBatchOutcome::Reports(mut reports) => reports.remove(0),
+                other => panic!("the bounded request must admit: {other:?}"),
+            }
+        } else {
+            crate::spine::run_clause(request).expect("the source is nonempty")
+        };
+        assert!(
+            matches!(
+                report.disposition.semantic(),
+                ClauseDisposition::Temporal(TemporalVerdict::Holds)
+            ),
+            "the bounded read must reach temporal evaluation: {:?}",
+            report.disposition
+        );
+    }
+}
+
 fn over(key: &str) -> OverObject {
     OverObject {
         population: fixture::id("counters"),
