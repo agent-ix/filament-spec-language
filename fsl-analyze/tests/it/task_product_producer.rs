@@ -24,8 +24,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::task_product_certificate::{
-    claim_of, no_release, over_utilised, preempting, rejected, releasable, solo, tied, verdict,
-    world_for, Certificate,
+    accounted_verdict, claim_of, no_release, over_utilised, preempting, rejected, releasable, solo,
+    tied, verdict, world_for, Certificate,
 };
 use crate::timed_world::{document, world, World, DENSE, METER};
 use crate::zone_search::TIMED;
@@ -530,13 +530,20 @@ fn engine_shape(graph: &SymbolicGraph) -> Shape {
     }
 }
 
-fn checker_shape(world: &World, claim: &str, scale: &filament_exact::Integer) -> Shape {
-    let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim).expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let quotient = fsl_replay::explore_task_product(&automaton, scale, 100_000_000, &Cancel::new())
-        .expect("the checker's quotient");
+fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape {
+    let (verdict, quotient) = accounted_verdict(
+        world,
+        claim,
+        certificate,
+        CertificateCheckLimits {
+            max_check_work: 100_000_000,
+            ..CertificateCheckLimits::default()
+        },
+        &Cancel::new(),
+    )
+    .expect("the actual independent check completes");
+    assert_eq!(verdict, ZoneCertificateVerdict::Accepted);
+    let quotient = quotient.expect("the accepted task-product check returns its actual graph");
     let at = |index: usize| {
         let vertex = &quotient.vertices[index];
         (vertex.key.as_bytes().to_vec(), zone_cells(&vertex.zone))
@@ -635,10 +642,9 @@ fn the_engine_quotient_equals_the_checker_quotient() {
         let world = set(name);
         let (graph, certificate) =
             engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
-        let scale = &certificate.scale;
         assert_eq!(
             engine_shape(&graph),
-            checker_shape(&world, claim, scale),
+            checker_shape(&world, claim, &certificate),
             "{claim}"
         );
     }

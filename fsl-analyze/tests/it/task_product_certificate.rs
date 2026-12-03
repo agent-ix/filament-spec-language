@@ -4,12 +4,9 @@
 //! refined-region quotient itself, and rejects each tampered certificate at
 //! the member or node the vectors ZC-18..ZC-30 name.
 //!
-//! The certificates here are built from the checker's own quotient
-//! (`explore_task_product`), so a mistake the checker's DBM and the
-//! producer's would share is invisible to them: the independent producer
-//! engine of S5 removes that common mode. What these tests do establish is
-//! that the checker rejects every way a certificate can differ from the
-//! recomputation.
+//! Honest certificates come from the independent producer graph and writer.
+//! A missed graph can supply native DTO members for an adverse certificate,
+//! since the honest producer refuses to certify a reachable miss.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -19,10 +16,10 @@ use fsl_eval::simulation::model::{
     TaskAutomaton, TaskProductSystem, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
 use fsl_replay::{
-    check_zone_certificate, explore_task_product, recomputed_member, CertEdge, CertNode,
-    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRule, CertifiedItem,
-    DivergenceWitness, DivergentTarget, QuotientIdentity, QuotientStop, TaskProductQuotient, Zone,
-    ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
+    check_zone_certificate, CertEdge, CertNode, CertificateCheckLimits, CertificateLocus,
+    CertificateMember, CertificateRule, CertifiedItem, DivergenceWitness, DivergentTarget,
+    QuotientIdentity, TaskProductQuotient, Zone, ZoneCertificate, ZoneCertificateRefusal,
+    ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use ix_trace_rs::trace;
 
@@ -95,21 +92,211 @@ pub(crate) struct Built {
     edges: BTreeMap<(usize, usize, usize), usize>,
 }
 
+fn producer_zone(zone: &fsl_analyze::zone_check::Dbm) -> Zone {
+    let mut cells = Vec::new();
+    for row in 0..zone.dim() {
+        for column in 0..zone.dim() {
+            cells.push(match zone.bound(row, column).expect("producer DBM cell") {
+                fsl_analyze::zone_check::Bound::Finite { value, strict } => {
+                    Some((Integer::from_big(value.clone()), *strict))
+                }
+                fsl_analyze::zone_check::Bound::Infinite => None,
+            });
+        }
+    }
+    let transported =
+        Zone::from_matrix(zone.dim(), cells.clone()).expect("producer DBM has canonical shape");
+    for row in 0..zone.dim() {
+        for column in 0..zone.dim() {
+            assert_eq!(
+                transported.bound(row, column).expect("transported cell"),
+                cells[row * zone.dim() + column],
+                "transport must not normalize a producer cell"
+            );
+        }
+    }
+    transported
+}
+
+/// Transport the producer's graph fields without exploring or reading task semantics.
+fn producer_quotient(graph: &fsl_analyze::zone_check::SymbolicGraph) -> TaskProductQuotient {
+    TaskProductQuotient {
+        vertices: graph
+            .vertices
+            .iter()
+            .map(|vertex| fsl_replay::QuotientVertex {
+                key: vertex.key.clone(),
+                zone: producer_zone(&vertex.zone),
+                missed: vertex.missed,
+            })
+            .collect(),
+        identities: graph
+            .identities
+            .iter()
+            .map(|identity| match identity {
+                fsl_analyze::zone_check::SymbolicIdentity::Source(transition) => {
+                    QuotientIdentity::Source(transition.clone())
+                }
+                fsl_analyze::zone_check::SymbolicIdentity::Template(template) => {
+                    QuotientIdentity::Template(template.clone())
+                }
+            })
+            .collect(),
+        effects: graph
+            .effects
+            .iter()
+            .map(|effect| fsl_replay::EdgeEffect {
+                lowers: effect
+                    .lowers
+                    .iter()
+                    .map(|(clock, value, strict)| {
+                        (*clock, Integer::from_big(value.clone()), *strict)
+                    })
+                    .collect(),
+                resets: effect
+                    .resets
+                    .iter()
+                    .map(|(clock, value)| (*clock, Integer::from_big(value.clone())))
+                    .collect(),
+                assigned: effect.assigned.clone(),
+            })
+            .collect(),
+        discrete: graph
+            .discrete
+            .iter()
+            .map(|edge| fsl_replay::QuotientEdge {
+                from: edge.from,
+                identity: edge.identity,
+                to: edge.to,
+                effect: edge.effect,
+            })
+            .collect(),
+        time: graph.time.clone(),
+        initials: graph
+            .initials
+            .iter()
+            .map(|initial| fsl_replay::QuotientInitial {
+                key: initial.key.clone(),
+                zone: producer_zone(&initial.zone),
+                vertices: initial.vertices.clone(),
+            })
+            .collect(),
+        subtractions: graph
+            .subtractions
+            .iter()
+            .map(|row| fsl_replay::TaskSubtraction {
+                transition: row.template.clone(),
+                clock: row.clock.clone(),
+                constant: Integer::from_big(row.constant.clone()),
+            })
+            .collect(),
+    }
+}
+
+fn producer_member(
+    automaton: &TaskAutomaton<'_, '_, '_>,
+    graph: &fsl_analyze::zone_check::SymbolicGraph,
+) -> Option<fsl_replay::TaskProductCertificate> {
+    let rows =
+        fsl_analyze::task_admission::product::queue_bounds(automaton.product().plan().task_set)?;
+    let clocks = automaton.clocks();
+    let ceilings = clocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, clock)| {
+            matches!(clock.role, fsl_eval::simulation::model::ClockRole::Task(_)).then(|| {
+                fsl_replay::TaskClockCeiling {
+                    clock: clock.name.clone(),
+                    maximum: Integer::from_big(graph.ceilings[index].clone()),
+                }
+            })
+        })
+        .collect();
+    let name = |index: usize| clocks[index - 1].name.clone();
+    let diagonals = automaton
+        .diagonals()
+        .iter()
+        .map(|diagonal| {
+            let scaled = diagonal
+                .constant
+                .mul(&filament_exact::Rational::from_integer(Integer::from_big(
+                    graph.scale.clone(),
+                )));
+            fsl_replay::TaskDiagonalConstraint {
+                left: name(diagonal.left),
+                right: name(diagonal.right),
+                operator: if diagonal.strict {
+                    fsl_replay::TaskDiagonalOperator::Greater
+                } else {
+                    fsl_replay::TaskDiagonalOperator::GreaterOrEqual
+                },
+                constant: Integer::from_big(scaled.numerator().as_big().clone()),
+            }
+        })
+        .collect();
+    let subtractions = graph
+        .subtractions
+        .iter()
+        .map(|row| fsl_replay::TaskSubtraction {
+            transition: row.template.clone(),
+            clock: row.clock.clone(),
+            constant: Integer::from_big(row.constant.clone()),
+        })
+        .collect();
+    fsl_analyze::task_admission::product::closed_finite_product(
+        rows,
+        ceilings,
+        diagonals,
+        subtractions,
+    )
+}
+
 pub(crate) fn build(world: &World, claim_name: &str) -> Built {
+    build_with_expected_refusal(world, claim_name, None)
+}
+
+fn build_with_expected_refusal(
+    world: &World,
+    claim_name: &str,
+    expected_refusal: Option<fsl_analyze::zone_check::TaskCertificateRefusal>,
+) -> Built {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     let cancel = Cancel::new();
-    let mut digits = 0_u32;
-    let (scale, quotient) = loop {
-        let scale = Integer::from(10_u64.pow(digits));
-        match explore_task_product(&automaton, &scale, 100_000_000, &cancel) {
-            Ok(quotient) => break (scale, quotient),
-            Err(QuotientStop::Scale) => digits += 1,
-            Err(other) => panic!("the quotient does not build: {other:?}"),
-        }
+    let graph = fsl_analyze::zone_check::explore_task_symbolic(
+        &automaton,
+        &crate::task_product_producer::budget(
+            &[(fsl_foundation::Setting::ZoneCheckMaxCheckWork, 100_000_000)],
+            &cancel,
+        ),
+    )
+    .expect("the independent producer closes the quotient");
+    let scale = Integer::from_big(graph.scale.clone());
+    let quotient = producer_quotient(&graph);
+    let written = fsl_analyze::zone_check::task_product_certificate(
+        &automaton,
+        &graph,
+        claim_of(world, claim_name)
+            .occurrence()
+            .expect("authored claim occurrence"),
+    );
+    let Some(expected) = expected_refusal else {
+        return Built {
+            certificate: written.expect("the honest independent producer writes the certificate"),
+            quotient,
+            edges: BTreeMap::new(),
+        };
     };
+    use fsl_analyze::zone_check::TaskCertificateRefusal::{Missed, NoDivergence};
+    assert!(
+        matches!(
+            (&expected, &written),
+            (Missed, Err(Missed)) | (NoDivergence, Err(NoDivergence))
+        ),
+        "the negative fixture requires exactly {expected:?}, got {written:?}"
+    );
     println!(
         "quotient of {claim_name}: {} vertices, {} discrete, {} time",
         quotient.vertices.len(),
@@ -178,7 +365,7 @@ pub(crate) fn build(world: &World, claim_name: &str) -> Built {
         .iter()
         .map(|initial| node_of_key[&initial.key])
         .collect();
-    let member = recomputed_member(&automaton, &scale, &quotient).expect("a finite product");
+    let member = producer_member(&automaton, &graph).expect("a finite product");
     let occurrence = claim_of(world, claim_name)
         .occurrence()
         .expect("the claim's occurrence");
@@ -315,6 +502,33 @@ pub(crate) fn verdict(
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
     verdict_with(world, claim_name, certificate, limits, &Cancel::new())
+}
+
+pub(crate) fn accounted_verdict(
+    world: &World,
+    claim_name: &str,
+    certificate: &Certificate,
+    limits: CertificateCheckLimits,
+    cancel: &Cancel,
+) -> Result<
+    (ZoneCertificateVerdict, Option<TaskProductQuotient>),
+    ZoneCertificateRefusal<OccurrenceKey>,
+> {
+    fsl_replay::check_zone_certificate_accounted(
+        ZoneCertificateRequest {
+            subject: fsl_replay::checked_subject(&world.request(), Vec::new())
+                .expect("the zone subject names its package"),
+            model: "M",
+            max_clocks: DEFAULT_MAX_CLOCKS,
+            item: CertifiedItem::Schedulability {
+                claim: claim_of(world, claim_name),
+            },
+        },
+        &certificate.obligation,
+        certificate,
+        limits,
+        cancel,
+    )
 }
 
 fn verdict_with(
@@ -971,9 +1185,38 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
+    fsl_analyze::zone_check::no_release_task_product_certificate(
+        &product,
+        claim_of(world, claim_name)
+            .occurrence()
+            .expect("authored claim occurrence"),
+        fsl_analyze::zone_check::ZoneCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the independent producer closes the source")
+    .expect("the honest no-release proof is available")
+}
+
+fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate {
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
+    assert!(
+        fsl_analyze::zone_check::no_release_task_product_certificate(
+            &product,
+            claim_of(world, claim_name)
+                .occurrence()
+                .expect("authored claim occurrence"),
+            fsl_analyze::zone_check::ZoneCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the independent producer checks the source")
+        .is_none(),
+        "a reachable release prevents an honest no-release proof"
+    );
     let automaton = TaskAutomaton::new(&product);
     let (location, _) = automaton.initial().expect("initial").remove(0);
-    let rows = fsl_replay::TaskQueueBound::from_evaluator_task_set(product.plan().task_set)
+    let rows = fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set)
         .expect("queue bounds");
     let source_clocks = automaton.source_clocks();
     let dim = source_clocks + 1;
@@ -1005,10 +1248,18 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
         }),
         state_graph: None,
         refinement: None,
-        task_product: Some(
-            fsl_replay::TaskProductCertificate::closed_no_release_product(rows)
-                .expect("a no-release member"),
-        ),
+        task_product: Some(fsl_replay::TaskProductCertificate {
+            abstraction: fsl_replay::TaskProductCertificate::ABSTRACTION,
+            queue_bounds: rows,
+            clock_ceilings: Vec::new(),
+            diagonal_constraints: Vec::new(),
+            subtractions: Vec::new(),
+            time_progress: fsl_replay::TaskTimeProgress {
+                method: fsl_replay::TaskClosureMethod::ClosedNoReleaseProduct,
+                live_job_cap: 0,
+                closure: fsl_replay::TaskClosureEvidence::RecomputeAllSourceSuccessorsNoTaskRelease,
+            },
+        }),
     }
 }
 
@@ -1062,7 +1313,7 @@ fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
     );
     // The same closure over a source that binds a release (ZC-28).
     let releasing = solo();
-    let wrong = no_release_certificate(&releasing, "SFp");
+    let wrong = forged_no_release_certificate(&releasing, "SFp");
     assert_eq!(
         rejected(verdict(
             &releasing,
@@ -1116,7 +1367,11 @@ pub(crate) fn over_utilised() -> World {
 #[test]
 fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
     let world = over_utilised();
-    let built = build(&world, "OFp");
+    let built = build_with_expected_refusal(
+        &world,
+        "OFp",
+        Some(fsl_analyze::zone_check::TaskCertificateRefusal::Missed),
+    );
     let missed = missed_nodes(&built);
     assert!(!missed.is_empty(), "the over-utilised pair misses");
     let (rule, at) = rejected(verdict(
@@ -1194,7 +1449,11 @@ fn zeno_with(park: bool) -> World {
 #[test]
 fn a_zeno_region_cycle_is_not_an_admitted_witness() {
     let world = zeno();
-    let built = build(&world, "ZFp");
+    let built = build_with_expected_refusal(
+        &world,
+        "ZFp",
+        Some(fsl_analyze::zone_check::TaskCertificateRefusal::NoDivergence),
+    );
     let admitted = built.certificate.admitted.as_ref().expect("a witness");
     assert!(
         matches!(admitted.target, DivergentTarget::Cycle(_)),
@@ -1233,7 +1492,7 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
     let free = no_release();
     let bound = releasable();
     let accepted = no_release_certificate(&free, "NFp");
-    let mut refused = no_release_certificate(&bound, "NFp");
+    let mut refused = forged_no_release_certificate(&bound, "NFp");
     // The release operation's own source edge, covering its successor (the
     // same node), so that no ordinary rule can reject the certificate.
     let donor = build(&solo(), "SFp").certificate;
