@@ -22,7 +22,10 @@ pub(crate) fn order_steps(kinds: &[StepKind]) -> Vec<Value> {
 }
 
 /// [`order_steps`] over `package`, which declares the protocol `Flow`.
-fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -> Vec<Value> {
+pub(crate) fn order_steps_over(
+    package: &fsl_package::CheckedPackage,
+    kinds: &[StepKind],
+) -> Vec<Value> {
     order_steps_with_roles(package, &["Buyer", "Seller"], kinds)
 }
 
@@ -569,7 +572,7 @@ fn replay_item_over(identity: &str, body: &str, trace: &Value) -> crate::analyze
 /// The order fixture requiring the temporal clauses `clauses`, each a
 /// `(name, formula)` over `k: M::Core` under the infinite-trace profile,
 /// in `requires` order.
-fn order_requiring(clauses: &[(&str, &str)]) -> String {
+pub(crate) fn order_requiring(clauses: &[(&str, &str)]) -> String {
     let mut declarations = String::new();
     let mut requirements = String::new();
     for (name, formula) in clauses {
@@ -641,7 +644,7 @@ fn a_claim_with_a_formula_is_decided_over_the_replayed_behaviour() {
 /// the `receive` constraint over a capture equal to 0: Linked admits the
 /// call, and the body's `6 mod x` is undefined at run time, so the
 /// constraint has no value at the state after the send.
-fn undefined_receive_unit() -> String {
+pub(crate) fn undefined_receive_unit() -> String {
     format!(
         "function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{}",
         order_protocol(true)
@@ -660,7 +663,7 @@ fn undefined_receive_unit() -> String {
 
 /// The in-process `finite-replay` item over the Kernel-checked `body` and
 /// the trace document `trace`: the settled outcome items.
-fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> {
+pub(crate) fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> {
     kernel_replay_items_without(body, identity, trace, None)
 }
 
@@ -762,7 +765,12 @@ fn kernel_replay_items_without(
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
-            invocation: None,
+            invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
+                authority: "test".to_owned(),
+                identity: "finite-replay".to_owned(),
+                revision_namespace: "test".to_owned(),
+                revision: "1".to_owned(),
+            }),
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
