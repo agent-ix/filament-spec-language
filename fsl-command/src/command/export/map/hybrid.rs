@@ -313,7 +313,7 @@ pub(super) fn lower(
                 text(required(&graph.node(over).body, "name")?)?
             ),
         );
-        let symbol = mangle("c_", &clause);
+        let symbol = mangle("c_", clause);
         let root = reference(graph, formula)?;
         let formula = symbols
             .get(&root)

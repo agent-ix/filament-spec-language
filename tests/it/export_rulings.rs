@@ -91,24 +91,24 @@ fn canonical_node(id: &Value) -> String {
 }
 
 fn hybrid_closure(checked: &Value) -> Vec<&Value> {
-    use fsl_foundation::walk::{walk, Children, Walk};
+    use fsl_foundation::walk::{fold, Entered, Fold, Kids};
     use std::collections::{BTreeMap, BTreeSet};
     use std::convert::Infallible;
-    use std::ops::ControlFlow;
     struct Closure<'a> {
         nodes: &'a [Value],
         index: BTreeMap<String, usize>,
         seen: BTreeSet<usize>,
     }
-    impl Walk for Closure<'_> {
+    impl Fold for Closure<'_> {
         type Node = usize;
         type Frame = ();
-        type Stop = Infallible;
+        type Out = ();
+        type Err = Infallible;
         fn enter(
             &mut self,
             position: usize,
-            children: &mut Children<'_, usize>,
-        ) -> ControlFlow<Infallible> {
+            children: &mut Kids<'_, '_, usize>,
+        ) -> Result<Entered<(), ()>, Infallible> {
             if self.seen.insert(position) {
                 let node = &self.nodes[position];
                 for id in node["dependencies"]
@@ -119,11 +119,13 @@ fn hybrid_closure(checked: &Value) -> Vec<&Value> {
                 {
                     children.push(self.index[&canonical_node(id)]);
                 }
+                Ok(Entered::Open(()))
+            } else {
+                Ok(Entered::Done(()))
             }
-            ControlFlow::Continue(())
         }
-        fn exit(&mut self, (): ()) -> ControlFlow<Infallible> {
-            ControlFlow::Continue(())
+        fn exit(&mut self, (): (), _: &mut [()]) -> Result<(), Infallible> {
+            Ok(())
         }
     }
     let nodes = checked["semantic_graph"]["nodes"].as_array().unwrap();
@@ -143,10 +145,7 @@ fn hybrid_closure(checked: &Value) -> Vec<&Value> {
         index,
         seen: BTreeSet::new(),
     };
-    assert!(matches!(
-        walk(&mut closure, root),
-        ControlFlow::Continue(())
-    ));
+    assert_eq!(fold(&mut closure, root), Ok(()));
     closure
         .seen
         .into_iter()
