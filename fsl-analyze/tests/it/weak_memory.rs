@@ -40,8 +40,8 @@ use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
-    TerminalValue, UndecidedCause,
+    ReductionCause, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
+    TemporalCounterexample, TerminalValue, UndecidedCause,
 };
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
 use fsl_route::model_request::ModelRequest;
