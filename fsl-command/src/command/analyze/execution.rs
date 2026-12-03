@@ -201,9 +201,9 @@ impl<'a> AnalyzeInputs<'a> {
                 package
                     .dependencies()
                     .iter()
-                    .map(|(identity, package)| {
+                    .map(|(identity, _)| {
                         let emission = package
-                            .remembered_emission()
+                            .dependency_emission(identity)
                             .ok_or(AnalyzeMeaningError::Unavailable)?;
                         Ok((identity.as_str(), emission))
                     })
