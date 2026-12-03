@@ -603,11 +603,11 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
             answers: vec![(
                 ProviderVerdict::Unknown,
                 Some(ProviderPluginInput::Terminal {
-                    value: TerminalValue::Declined {
+                    value: Box::new(TerminalValue::Declined {
                         cause: ProofRefusalCause::InvalidInput,
                         code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                    },
-                    diagnostic: Some(diagnostic.clone()),
+                    }),
+                    diagnostic: Some(Box::new(diagnostic.clone())),
                 }),
             )],
         }),
@@ -678,15 +678,15 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
                 (
                     ProviderVerdict::Unknown,
                     Some(ProviderPluginInput::Terminal {
-                        value: TerminalValue::Failed,
-                        diagnostic: Some(first.clone()),
+                        value: Box::new(TerminalValue::Failed),
+                        diagnostic: Some(Box::new(first.clone())),
                     }),
                 ),
                 (
                     ProviderVerdict::Unknown,
                     Some(ProviderPluginInput::Terminal {
-                        value: TerminalValue::Failed,
-                        diagnostic: Some(second.clone()),
+                        value: Box::new(TerminalValue::Failed),
+                        diagnostic: Some(Box::new(second.clone())),
                     }),
                 ),
             ],
@@ -801,8 +801,8 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
             Box::new(SequenceProvider {
                 answers: vec![(
                     ProviderVerdict::Unknown,
-                    Some(ProviderPluginInput::Diagnostic(invalid_runtime_diagnostic(
-                        message,
+                    Some(ProviderPluginInput::Diagnostic(Box::new(
+                        invalid_runtime_diagnostic(message),
                     ))),
                 )],
             }),
