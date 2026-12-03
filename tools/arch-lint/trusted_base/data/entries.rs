@@ -581,28 +581,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         2,
     ),
     call("P-13", "fsl_replay::certificate::zone::Zone::zero", 1),
-    call(
-        "P-14",
-        "fsl_replay::certificate::zone_certificate::task_check::explore_task_product",
-        1,
-    ),
-    call(
-        "P-14",
-        "fsl_replay::certificate::zone_certificate::task_check::recomputed_member",
-        1,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::certificate::product::check_model_relation_closure",
-        "ModelEvaluator",
-        2,
-    ),
-    object(
-        "O-5",
-        "fsl_replay::certificate::product::check_package_hyper_closure",
-        "ModelEvaluator",
-        2,
-    ),
     object(
         "O-5",
         "fsl_replay::model_check::finite_hyper_replay::replay_finite_hyper_refutation",

@@ -591,14 +591,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         )],
     ),
     row(
-        "P-14",
-        Rule::ProducerCall,
-        &[(
-            "certificate/zone_certificate/task_check.rs",
-            &["fsl-replay/src/certificate/zone_certificate/task_check.rs"],
-        )],
-    ),
-    row(
         "O-5",
         Rule::ProducerObject,
         &[

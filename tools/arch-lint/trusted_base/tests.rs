@@ -328,6 +328,45 @@ fn a_native_query_function_cannot_be_declared_as_type_data() {
     ]);
 }
 
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_task_records_do_not_admit_plan_or_rank_derivation() {
+    const TASK_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &["reference_codec"],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::simulation::model::task_automaton::TaskControl",
+            "fsl_eval::simulation::model::task_product::TaskProductPlan",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod simulation { pub mod model {
+    pub mod task_automaton { pub struct TaskControl; impl TaskControl { pub fn rank() {} } }
+    pub mod task_product { pub struct TaskProductPlan; impl TaskProductPlan { pub fn new() {} } }
+} }",
+    );
+    fixture.checker(
+        "use fsl_eval::simulation::model::task_automaton::TaskControl;
+use fsl_eval::simulation::model::task_product::TaskProductPlan;
+pub fn probe() { TaskControl::rank(); TaskProductPlan::new(); }",
+    );
+    let outcome = fixture.run(&Policy {
+        base: TASK_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::simulation::model::task_automaton::TaskControl::rank outside the trusted base: fsl-replay/src/certificate.rs:3",
+        "checker code names fsl_eval::simulation::model::task_product::TaskProductPlan::new outside the trusted base: fsl-replay/src/certificate.rs:3",
+    ]);
+}
+
 #[trace("FR-1051-AC-2")]
 #[test]
 fn a_function_named_by_both_sides_is_reported_with_a_site_on_each() {
