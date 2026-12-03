@@ -4723,6 +4723,20 @@ mod tests {
     #[test]
     fn public_normalization_admits_operation_clause_languages_in_both_lists() {
         use crate::model::domain_package::OperationContractClause;
+        use fsl_foundation::source::{LocatedSpan, Position};
+
+        let authored_span = LocatedSpan {
+            start: Position {
+                byte: 17,
+                line: 4,
+                column: 3,
+            },
+            end: Position {
+                byte: 24,
+                line: 5,
+                column: 2,
+            },
+        };
 
         for language in [
             "quire",
@@ -4751,7 +4765,7 @@ mod tests {
                         language: language.to_owned(),
                         text: "  retained text".to_owned(),
                         artifact: Some("ix://test/contract".to_owned()),
-                        span: None,
+                        span: Some(authored_span),
                     };
                     let mut clauses = Vec::new();
                     if mixed {
@@ -4772,7 +4786,8 @@ mod tests {
                             redefines: None,
                         }),
                     ]);
-                    let outcome = normalize(&input, ModelNormalizationLimits::UNLIMITED);
+                    let (outcome, meter) =
+                        normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED);
                     if matches!(
                         language,
                         "filament" | "ocl" | "sysml" | "fretish" | "acme:tla" | "ix:native"
@@ -4790,14 +4805,16 @@ mod tests {
                         let ModelRefusalCause::IntakeMalformedDeclaration {
                             node,
                             artifact,
+                            span,
                             member,
-                            ..
                         } = &refusals[0].cause
                         else {
                             panic!("expected malformed-declaration");
                         };
                         assert_eq!(node, &key.node);
                         assert_eq!(artifact.as_deref(), Some("ix://test/contract"));
+                        assert_eq!(*span, Some(authored_span));
+                        assert_eq!(meter.admission_count(), input.records.len() as u64);
                         assert_eq!(
                             member.to_string(),
                             format!(
