@@ -1111,7 +1111,7 @@ mod selected_exact_identity_tests {
                 key: key("ix://acme/orders/pump"),
                 owning_type: key("ix://acme/orders/Sys"),
                 value_type: key("ix://acme/orders/Sys"),
-                multiplicity: one.clone(),
+                multiplicity: one,
                 has_part_signature: true,
             }),
             DomainPackageRecord::Endpoint(EndpointRecord {
