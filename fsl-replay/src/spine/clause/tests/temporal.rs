@@ -676,7 +676,7 @@ fn request(
     request
 }
 
-#[trace("FR-255-AC-15", "FR-255-AC-16", "FR-096-AC-10")]
+#[trace("FR-255-AC-16", "FR-096-AC-10")]
 #[test]
 fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
     use crate::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
