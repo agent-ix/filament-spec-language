@@ -15,8 +15,8 @@ fn binding() -> Value {
 fn body(claim: &str) -> String {
     format!(
         "{}\
-         pre LeftPre using w on M::Cell::inc {{ self.w = 0 }}\n\
-         pre RightPre using w on M::Cell::inc {{ self.w = 1 }}\n\
+         pre LeftPre using v on M::Cell::inc {{ self.w = 0 }}\n\
+         pre RightPre using v on M::Cell::inc {{ self.w = 1 }}\n\
          protocol Independent using pp over (k: M::Cell) on origin {{\
            role left on M::Cell; role right on M::Cell;\
            scheduling adversarial;\
