@@ -590,6 +590,7 @@ where
         result.map_err(|error| Error::Document(admission.refusal(error)))
     }
 
+    #[implements("FR-204-AC-45")]
     fn retained_buffer<T>(
         admission: &mut ProbabilityKeyAdmission<'_>,
         count: usize,
@@ -599,6 +600,7 @@ where
         Ok(values)
     }
 
+    #[implements("FR-204-AC-45")]
     fn copied_scalars<T: Copy>(
         admission: &mut ProbabilityKeyAdmission<'_>,
         original: &[T],
@@ -652,6 +654,7 @@ where
         Ok(copied)
     }
 
+    #[implements("FR-204-AC-45")]
     fn retain_distinct_key(
         admission: &mut ProbabilityKeyAdmission<'_>,
         distinct: &mut SourceSet<Vec<u8>>,
@@ -2092,6 +2095,7 @@ where
     }
 
     #[implements("FR-196-AC-30")]
+    #[implements("FR-204-AC-45")]
     fn start_free(
         &mut self,
         at: usize,
