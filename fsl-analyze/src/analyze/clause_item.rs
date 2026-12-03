@@ -1414,6 +1414,7 @@ impl<'a> PackageClauseSubject<'a> {
     ///
     /// [`ReplayRefusal`] as `replay_model_trace_from_package` refuses it.
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-940-AC-6", "FR-850-AC-2")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
