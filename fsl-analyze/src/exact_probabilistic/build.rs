@@ -1191,6 +1191,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The path to the state `hit` names: the steps to node `parent`, then
     /// `step`. A resolution has no step of its own: `resolved` is the model
     /// state it chose, which the path records on the draw step before it.
+    #[implements("FR-196-AC-13")]
     fn undefined(
         &self,
         parent: Option<usize>,
@@ -1508,6 +1509,7 @@ impl Builder<'_, '_, '_, '_> {
     /// `last`: the path to decided node `root`, then the model steps the
     /// sweep took, which carry the decided control unchanged.
     #[implements("FR-196-AC-21")]
+    #[implements("FR-196-AC-13")]
     fn swept_path(
         &self,
         root: usize,

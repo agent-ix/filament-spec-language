@@ -170,6 +170,7 @@ type SpelledScheduler = Vec<(
     fsl_eval::simulation::model::ScheduledIdentity,
 )>;
 
+#[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn retain_scheduler_choice(
     scheduler: &mut std::collections::BTreeMap<ProbabilityProductKey, fsl_replay::ProductAction>,
     source: ProbabilityProductKey,
@@ -201,6 +202,7 @@ fn materialize(
 }
 
 #[implements("FR-203-AC-33", "FR-196-AC-12", "FR-196-AC-13")]
+#[implements("FR-196-AC-13", "FR-202-AC-25", "FR-203-AC-33")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

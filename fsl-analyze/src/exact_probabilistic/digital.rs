@@ -3612,6 +3612,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_trace(&self, trace: &TraceStep) -> Step<TraceStep> {
         Ok(TraceStep {
             choice_source: self.copy_choice_source(trace.choice_source.as_deref())?,
@@ -3636,6 +3637,7 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_hops(&self, hops: &[TraceHop]) -> Step<Vec<TraceHop>> {
         let mut chain = self.source_buffer(hops.len())?;
         for hop in hops {
@@ -3661,12 +3663,14 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(chain)
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_bytes(&self, bytes: &[u8]) -> Step<Vec<u8>> {
         let mut copied = self.source_buffer(bytes.len())?;
         copied.extend_from_slice(bytes);
         Ok(copied)
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_schedules(
         &self,
         identities: &[ScheduledIdentity],
@@ -3678,11 +3682,13 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(copied)
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_text(&self, text: &str) -> Step<String> {
         String::from_utf8(self.copy_source_bytes(text.as_bytes())?)
             .map_err(|_| fault("copied-native-text-is-utf8").into())
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_instance(&self, instance: &ModelInstance) -> Step<ModelInstance> {
         Ok(ModelInstance {
             population: filament_checked::key::DeclarationKey {
@@ -3693,6 +3699,7 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_key(&self, key: &ProbKey) -> Step<ProbKey> {
         use super::{Accumulator, Amount};
         let amount = |amount: &Amount| -> Step<Amount> {
@@ -3774,22 +3781,26 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_choice_source(&self, source: Option<&ProbKey>) -> Step<Option<Box<ProbKey>>> {
         source
             .map(|key| self.copy_boxed_source_key(key))
             .transpose()
     }
 
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_boxed_source_key(&self, key: &ProbKey) -> Step<Box<ProbKey>> {
         self.admit_source_buffer::<ProbKey>(1)?;
         self.copy_source_key(key).map(Box::new)
     }
 
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn scheduler_choice_source(&self, at: usize) -> Step<Option<Box<ProbKey>>> {
         self.copy_choice_source(Some(&self.nodes[at].key))
     }
 
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_action(&self, action: &ProductAction) -> Step<ProductAction> {
         match action {
             ProductAction::Identity(identity) => {
@@ -3963,6 +3974,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_state(&self, state: &DState) -> Step<DState> {
         if self.caller_admission.is_none() {
             return Ok(state.clone());
@@ -5790,6 +5802,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn undefined(
         &self,
         parent: Option<usize>,
@@ -5805,6 +5818,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn undefined_path(
         &self,
         parent: Option<usize>,
@@ -5881,6 +5895,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn path_steps(&self, step: &TraceStep, final_target: &ProbKey) -> Step<Vec<PathStep>> {
         self.admit_source_buffer::<PathStep>(if step.chain.is_empty() {
             1
@@ -6156,6 +6171,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-1042-AC-11", "FR-201-AC-88")]
     #[implements("FR-877-AC-10", "FR-877-AC-12")]
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn expand(&mut self, at: usize) -> Step<()> {
         if self.activation_frontier && self.nodes[at].state.window.is_some() {
             return Ok(());
@@ -6377,6 +6393,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// A pure delay move to `clocks`/`deadline` with the tail `tail`.
     #[implements("FR-204-AC-5")]
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn delay_move(&mut self, movement: DelayMove<'_>) -> Step<Planned> {
         let DelayMove {
             at,
@@ -6771,6 +6788,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// tail-entry state, probability 1, elapsed 0, the key of `state` with the
     /// tail `idle-entry`.
     #[implements("FR-196-AC-22")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn enter_idle_tail(&mut self, at: usize, state: &DState, planned: &[Planned]) -> Step<Planned> {
         let reached = DState {
             tail: Tail::IdleEntry,
@@ -6974,6 +6992,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn idle_moves(&mut self, at: usize, state: &DState) -> Step<Vec<Planned>> {
         let local = self.local(&state.model)?;
         let mut planned = Vec::new();
@@ -7335,6 +7354,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// The edges of one enabled identity at `state`, scaled by `share`.
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn identity_edges(
         &mut self,
         at: usize,
@@ -7359,6 +7379,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The edges of a tie decision state's pick of `action` at `state`:
     /// [`Self::identity_edges`] that keeps `rest`, the tied identities not
     /// yet applied, where they are still enabled.
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn picked_edges(
         &mut self,
         at: usize,
@@ -7415,6 +7436,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
     #[implements("FR-204-AC-45")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn picked_edges_scaled(
         &mut self,
         at: usize,
@@ -7904,6 +7926,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// A single unambiguous free identity retains FR-204's existing workload
     /// resolution when the claim is not a MeanTime infinity proof.
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn free_moves(
         &mut self,
         at: usize,
@@ -7978,6 +8001,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// assignment, its edges carrying `P(g)` times the outcome's mass.
     #[implements("FR-204-AC-24", "FR-921-AC-7")]
     #[implements("FR-877-AC-5", "FR-877-AC-14")]
+    #[implements("FR-196-AC-14", "FR-202-AC-8")]
     fn free_delays_moves(
         &mut self,
         at: usize,
@@ -8183,6 +8207,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The edges of one race outcome: `(delay, tied identities, probability)`.
     #[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn race_edges(
         &mut self,
         at: usize,
@@ -8241,6 +8266,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// each tied identity in order while it is still enabled.
     #[implements("FR-204-AC-20")]
     #[implements("FR-877-AC-10", "FR-877-AC-17")]
+    #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn chain_edges(
         &mut self,
         at: usize,

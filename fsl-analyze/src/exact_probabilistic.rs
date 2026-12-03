@@ -810,6 +810,7 @@ pub enum PredicateRole {
 
 /// One model step of a path.
 #[derive(Clone, Debug)]
+#[implements("FR-196-AC-13", "FR-202-AC-25")]
 pub struct PathStep {
     /// The original native scheduler decision that owns `choice`. Expanded
     /// automatic race hops have no decision source of their own.
