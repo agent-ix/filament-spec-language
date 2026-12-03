@@ -238,12 +238,7 @@ fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
         "qualified_core_environment::core_chain_and_counterexample_replay_ignore_ambient_environment";
     let mut command = Command::new(std::env::current_exe().expect("test executable path"));
     command
-        .args([
-            "--exact",
-            test_name.as_str(),
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
         .env_clear()
         .env(CHILD_RESULT, &result_path)
         .env(CHILD_CWD, &empty_cwd)
