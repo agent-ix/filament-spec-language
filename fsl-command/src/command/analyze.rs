@@ -1451,6 +1451,9 @@ impl<'a> AnalyzeExecution<'a> {
 
     /// Canonical effective request meaning, including actual admitted content.
     /// Physical intake paths and tool inventory are absent; logical source labels remain.
+    /// Resource ceilings use exact decimal text in the projection.
+    /// Request-backed items and a complete original emission are required.
+    /// Ordinary execution remains available when the projection returns `Unavailable`.
     ///
     /// # Errors
     /// Returns the original projection/encoding refusal or the caller's byte bound.
