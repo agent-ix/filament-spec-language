@@ -3648,12 +3648,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             vec![
                 (
                     "state",
-                    super::encode::model_key(
+                    super::encode::model_key_tree(
                         &self.system.model,
                         state.discrete.state(),
                         self.system.typing(),
-                    )
-                    .0,
+                    ),
                 ),
                 ("clocks", super::encode::Enc::Array(clocks)),
             ],

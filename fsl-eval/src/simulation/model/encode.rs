@@ -1902,10 +1902,14 @@ pub fn declaration_identity_text(key: &DeclarationKey) -> Option<String> {
 #[implements("FR-120-AC-4")]
 pub(super) fn model_key(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> ModelKey {
     ModelKey(
-        ModelKeyValue::Tree(projection::model_state(model, state, typing)),
+        ModelKeyValue::Tree(model_key_tree(model, state, typing)),
         #[cfg(feature = "engine-probe")]
         None,
     )
+}
+
+pub(super) fn model_key_tree(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> Enc {
+    projection::model_state(model, state, typing)
 }
 
 pub(super) fn initial_model_key(
