@@ -66,13 +66,14 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
             use filament_semantic_value::catalog::Category;
             use fsl_command::unique_json::{self, Deep};
             use fsl_replay::{
-                Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
-                TerminalValue, UnavailabilityCause,
+                BackendId, Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
+                UnavailabilityCause,
             };
 
-            let item = OutcomeItem::from_terminal(&TerminalRecord::from_value(
+            let item = OutcomeItem::from_terminal(&TerminalRecord::unsupported(
                 RequestIndex::new(0),
-                TerminalValue::Unsupported(UnavailabilityCause::SolverAbsent),
+                BackendId::new("fsl-en-5"),
+                UnavailabilityCause::SolverAbsent,
             ));
             let document = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
                 .with_empty_analyze_members()
