@@ -128,13 +128,19 @@ fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
         .filter(|event| event["category"] == "refusal")
         .collect();
     assert_eq!(refusals.len(), 5);
-    assert!(refusals[0]["disposition"]
-        .to_string()
-        .contains("timed-through-before-last-stamp"));
+    assert_eq!(
+        refusals[0]["disposition"]["diagnostics"][0]["details"]["reason"],
+        "timed-through-before-last-stamp"
+    );
+    assert_eq!(
+        refusals[0]["disposition"]["diagnostics"][0]["locus"]["kind"],
+        "region"
+    );
     for refusal in &refusals[1..4] {
-        assert!(refusal["disposition"]
-            .to_string()
-            .contains("timed-stamps-decrease"));
+        assert_eq!(
+            refusal["disposition"]["diagnostics"][0]["details"]["reason"],
+            "timed-stamps-decrease"
+        );
     }
     assert_eq!(refusals[4]["disposition"]["cause"], "invalid-request");
     assert_eq!(refusals[4]["disposition"]["member"], "through");
@@ -147,4 +153,40 @@ fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
     assert_eq!(events[0]["disposition"]["cause"], "invalid-request");
     assert_eq!(events[0]["disposition"]["member"], "through");
     assert_eq!(summary["refused"], 1);
+}
+
+#[test]
+#[trace("FR-644-AC-6", "FR-644-AC-2")]
+fn timed_records_require_canonical_nonnegative_stamps() {
+    let (_case, path) = timed_case();
+    let mut records = vec![observation(true, false, "0")];
+    for invalid in [
+        json!("01"),
+        json!("1/0"),
+        json!("2/2"),
+        json!("-1"),
+        json!(0),
+    ] {
+        let mut record = observation(false, true, "0");
+        record["stamp"] = invalid;
+        records.push(record);
+    }
+    let mut missing = observation(false, true, "0");
+    missing.as_object_mut().unwrap().remove("stamp");
+    records.push(missing);
+    records.push(json!({"through": "-1"}));
+    records.push(observation(false, true, "150"));
+    records.push(json!({"through": "500"}));
+    records.push(json!({"end": true}));
+    let stream = monitor(&path, &lines(&records));
+    let (events, summary) = stream.completed(20);
+    assert_eq!(summary["refused"], 7);
+    for event in events.iter().filter(|event| event["category"] == "refusal") {
+        assert_eq!(event["disposition"]["cause"], "invalid-request");
+        assert!(matches!(
+            event["disposition"]["member"].as_str(),
+            Some("stamp" | "through")
+        ));
+    }
+    assert_eq!(summary["clauses"][1]["category"], "success");
 }

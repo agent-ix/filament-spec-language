@@ -763,6 +763,11 @@ impl<'a> ClauseState<'a> {
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
         cancelled(cancel)?;
+        if self.open.kind == ClauseTraceKind::Timed
+            && self.timed_stamps.len() != self.seen.len().saturating_add(1)
+        {
+            return Err(fault("timed-advance-carries-an-exact-stamp"));
+        }
         // FR-194: only a timestamped state evaluates absent valuations; any
         // other kind would drop or fingerprint them without reading them.
         if !position.absent.is_empty() && self.open.kind != ClauseTraceKind::Timestamped {
@@ -837,6 +842,9 @@ impl<'a> ClauseState<'a> {
         }
         let mark = self.mark();
         self.timed_stamps.push(stamp);
+        // A newer observation covers the old boundary strictly, without
+        // claiming that all observations at the new stamp are recorded.
+        self.through = None;
         match self.advance(position, cancel) {
             Ok(advance) => Ok(advance),
             Err(refusal) => {

@@ -19,7 +19,7 @@ use fsl_replay::spine::{
     ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
     TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
-    TraceInput,
+    TraceInput, TraceRefusal,
 };
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
@@ -31,6 +31,7 @@ use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, AdmissionRecord, DocumentProvision, DocumentRef,
     ObservationLimits,
 };
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 
 /// The format member of a trace document.
@@ -414,6 +415,8 @@ pub enum MonitorRefusal {
     /// FR-643 "Order": an observation or progress assertion that contradicts
     /// the progress ledger (FR-502).
     Contradiction(Box<ProgressRefusal>),
+    /// A malformed timed trace, with its typed reason and original clause locus.
+    Trace(Box<TraceRefusal>),
     /// FR-643 "Checkpoint": a state that does not fit its package and request,
     /// at stage `admit`.
     State {
@@ -436,6 +439,7 @@ impl MonitorRefusal {
         self.unstaged_document().with_last_stage(stage)
     }
 
+    #[implements("FR-643-AC-10")]
     fn unstaged_document(&self) -> OutcomeDocument {
         let refused = |catalog: CatalogCode, message: String| {
             let category =
@@ -445,6 +449,29 @@ impl MonitorRefusal {
             ])
         };
         match self {
+            Self::Trace(refusal) => {
+                let locus = refusal.locus.as_ref().map(|region| {
+                    fsl_replay::outcome::OutcomeLocus::Region {
+                        source: region.source().clone(),
+                        start: region.start(),
+                        end: region.end(),
+                    }
+                });
+                let details = refusal
+                    .record_fields()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                    .collect();
+                OutcomeDocument::new(Operation::Monitor, None, Category::Refusal).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some("invalid-value"),
+                        Code::InvalidRuntimeInput.as_str(),
+                        locus,
+                        refusal.message.clone(),
+                    )
+                    .with_details(Some(details))],
+                )
+            }
             Self::TraceDocument { record, pointer } => refused(
                 record.catalog,
                 format!("trace document defect at `{pointer}`"),

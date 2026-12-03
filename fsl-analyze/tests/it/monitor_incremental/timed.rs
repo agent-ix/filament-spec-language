@@ -240,13 +240,14 @@ fn timed_success_waits_for_finish_and_exact_fractional_stamps_are_retained() {
 }
 
 fn reason(failure: StageFailure<MonitorRefusal>) -> String {
-    let StageFailure::Refused(MonitorRefusal::ClauseRefused { failure, .. }) = failure else {
+    let StageFailure::Refused(MonitorRefusal::Trace(refusal)) = failure else {
         panic!("expected timed refusal")
     };
-    let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = *failure else {
-        panic!("expected admission record")
-    };
-    record.fields["reason"].clone()
+    assert!(
+        refusal.locus.is_some(),
+        "the original clause locus is retained"
+    );
+    refusal.reason.to_owned()
 }
 
 #[test]
@@ -289,6 +290,32 @@ fn decreasing_stamps_and_completeness_refuse_atomically() {
     }
     feed(&mut session, false, true, stamp(301, 1)).unwrap();
     assert_eq!(session.observations_seen(), 3);
+    let saved = session.checkpoint().unwrap();
+    let open = MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        open,
+        &limits(1),
+        &Cancel::new(),
+    )
+    .unwrap();
+    let original = feed(&mut session, false, false, stamp(301, 1)).unwrap();
+    let restored = feed(&mut resumed, false, false, stamp(301, 1)).unwrap();
+    assert_eq!(
+        members(original.statuses[0].1.record().report()),
+        members(restored.statuses[0].1.record().report())
+    );
     let finite_world = super::world();
     let mut finite = finite_world
         .open(&["Reaches"], MonitorTraceKind::Finite, None, 1)

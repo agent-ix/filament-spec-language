@@ -368,6 +368,20 @@ enum Position {
     Sample(String),
 }
 
+fn timed_record_number(
+    value: &Value,
+    member: &str,
+) -> std::result::Result<fsl_package::number::ExactRational, (String, String)> {
+    let refuse = |reason: &str| (member.to_owned(), reason.to_owned());
+    let text = value
+        .as_str()
+        .ok_or_else(|| refuse("is a canonical exact rational string"))?;
+    match MonitorStamp::timed(text).map_err(|error| refuse(&error.to_string()))? {
+        MonitorStamp::Exact(number) if number.numerator() >= 0 => Ok(number),
+        _ => Err(refuse("is a non-negative exact rational")),
+    }
+}
+
 /// The record in `line`, or the member and reason it is refused for.
 #[implements("FR-644-AC-6", "FR-643-AC-10")]
 fn read_record(
@@ -481,14 +495,9 @@ fn read_record(
                 return Err(refuse("stamp", "is required on a timed observation"))
             }
             None => None,
-            Some(stamp) if kind == MonitorTraceKind::Timed => Some(
-                MonitorStamp::timed(
-                    stamp
-                        .as_str()
-                        .ok_or_else(|| refuse("stamp", "is a canonical exact rational string"))?,
-                )
-                .map_err(|error| refuse("stamp", &error.to_string()))?,
-            ),
+            Some(stamp) if kind == MonitorTraceKind::Timed => {
+                Some(MonitorStamp::Exact(timed_record_number(stamp, "stamp")?))
+            }
             Some(stamp) => {
                 Some(MonitorStamp::Tick(stamp.as_u64().ok_or_else(|| {
                     refuse("stamp", "is a non-negative integer tick")
@@ -551,15 +560,7 @@ fn read_record(
         if kind != MonitorTraceKind::Timed {
             return Err(refuse("through", "is only allowed on the timed kind"));
         }
-        let stamp = MonitorStamp::timed(
-            through
-                .as_str()
-                .ok_or_else(|| refuse("through", "is a canonical exact rational string"))?,
-        )
-        .map_err(|error| refuse("through", &error.to_string()))?;
-        if let MonitorStamp::Exact(through) = stamp {
-            return Ok(Record::Through(through));
-        }
+        return Ok(Record::Through(timed_record_number(through, "through")?));
     }
     match members.get("end") {
         Some(Value::Bool(true)) => Ok(Record::End),

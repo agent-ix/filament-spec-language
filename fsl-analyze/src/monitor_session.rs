@@ -125,18 +125,14 @@ pub enum MonitorStamp {
 }
 
 impl MonitorStamp {
-    /// Read FR-642's canonical non-negative exact stamp.
+    /// Read the canonical exact number of a timed stamp. Admission checks
+    /// that its value is non-negative.
     ///
     /// # Errors
     /// A noncanonical, unreduced or out-of-domain protocol number.
     pub fn timed(text: &str) -> Result<Self, fsl_package::number::NumberError> {
         let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
         let value = ExactRational::from_decimals(numerator, denominator)?;
-        if value.numerator() < 0 {
-            return Err(fsl_package::number::NumberError::NonCanonicalDecimal {
-                component: fsl_package::number::NumberComponent::Numerator,
-            });
-        }
         Ok(Self::Exact(value))
     }
 }
@@ -552,19 +548,22 @@ impl<'a> MonitorSession<'a> {
         message: String,
         position: Option<u64>,
     ) -> Failure {
-        let mut fields = BTreeMap::from([
-            ("reason", reason.to_owned()),
-            ("profile", TemporalProfile::Timed.identity().to_owned()),
-            ("message", message),
-            ("stage", "admit".to_owned()),
-        ]);
-        if let Some(position) = position {
-            fields.insert("position", position.to_string());
-        }
-        StageFailure::Refused(MonitorRefusal::ClauseRefused {
-            clause: self.request.clauses[0].name.clone(),
-            failure: Box::new(refused(Code::InvalidRuntimeInput, "invalid-value", fields)),
-        })
+        let graph = self.package.graph();
+        let locus = Self::node_in(self.package, &self.request.clauses[0].name)
+            .and_then(|node| graph.occurrence(node.identity(), node.claim()))
+            .and_then(|location| graph.region(location));
+        StageFailure::Refused(MonitorRefusal::Trace(Box::new(
+            fsl_replay::spine::TraceRefusal {
+                stage: fsl_replay::spine::ClauseRunStage::Admit,
+                reason,
+                profile: TemporalProfile::Timed.identity(),
+                expected: Vec::new(),
+                supplied: None,
+                position,
+                message,
+                locus,
+            },
+        )))
     }
 
     #[implements("FR-643-AC-10")]
@@ -849,8 +848,10 @@ impl<'a> MonitorSession<'a> {
         let stamp = position.stamp;
         let seen = self.seen.saturating_add(1);
         let previous = self.timed_newest;
+        let previous_through = self.through;
         if timed_stamp.is_some() {
             self.timed_newest = timed_stamp;
+            self.through = None;
         }
         let advanced = self.advance(
             seen,
@@ -867,6 +868,7 @@ impl<'a> MonitorSession<'a> {
             Ok(advanced) => advanced,
             Err(failure) => {
                 self.timed_newest = previous;
+                self.through = previous_through;
                 return Err(failure);
             }
         };
@@ -1782,10 +1784,11 @@ impl<'a> MonitorSession<'a> {
                                     .timed_newest
                                     .is_none_or(|newest| exact_cmp(last, newest).is_gt())
                             })
-                            || through.is_some_and(|through| {
-                                session
-                                    .through
-                                    .is_none_or(|latest| exact_cmp(through, latest).is_gt())
+                            || through.is_some_and(|through| match session.through {
+                                Some(latest) => exact_cmp(through, latest).is_gt(),
+                                None => session
+                                    .timed_newest
+                                    .is_none_or(|latest| exact_cmp(through, latest).is_ge()),
                             })
                         {
                             return Err(state_mismatch());
