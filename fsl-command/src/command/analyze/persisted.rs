@@ -512,7 +512,12 @@ impl<'a> AnalyzeReadContext<'a> {
                 return Err(AnalyzeReadError::Unsupported("/items/certified-proof"));
             }
             if let TerminalValue::Refuted = record.value() {
-                if kind != "value-validity" || read.record.get("cause").is_some() {
+                if kind != "value-validity"
+                    || read
+                        .record
+                        .get("cause")
+                        .is_some_and(|cause| !cause.is_null())
+                {
                     return Err(AnalyzeReadError::Unsupported("/items/counterexample"));
                 }
                 let found = self.replay_assignment(&read, expected, &graph, &mut remaining)?;

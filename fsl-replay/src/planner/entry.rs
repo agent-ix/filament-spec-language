@@ -467,12 +467,71 @@ pub fn read_analyze_record(
     }
     let mut entry = record.clone();
     entry.remove("settled_by");
+    if let Some(cause) = entry.remove("cause") {
+        match cause {
+            Value::Null
+                if matches!(
+                    entry.get("result").and_then(Value::as_str),
+                    Some("proved" | "refuted")
+                ) => {}
+            Value::Object(mut cause) => {
+                if cause.contains_key("type") {
+                    return Err(fault("/cause/type", EntryCause::UnknownMember));
+                }
+                let kind = cause
+                    .remove("kind")
+                    .ok_or_else(|| fault("/cause/kind", EntryCause::MissingMember))?;
+                cause.insert("type".to_owned(), kind);
+                entry.insert("cause".to_owned(), Value::Object(cause));
+            }
+            other => {
+                entry.insert("cause".to_owned(), other);
+            }
+        }
+    } else {
+        return Err(fault("/cause", EntryCause::MissingMember));
+    }
     entry.insert("request_index".to_owned(), request_index.into());
     entry.insert("kind".to_owned(), kind.into());
     if counterexample {
         entry.insert("counterexample".to_owned(), 1.into());
     }
-    read_result_entry(&Value::Object(entry), index, origin)
+    let mut result =
+        read_result_entry(&Value::Object(entry), index, origin).map_err(|mut refusal| {
+            if refusal.pointer == "/cause/type" {
+                refusal.pointer = "/cause/kind".to_owned();
+            }
+            refusal
+        })?;
+    if let Some(reached) = &result.limit_reached {
+        use crate::ModelCheckLimit;
+        let limit = [
+            ModelCheckLimit::ValueCheckMaxCases,
+            ModelCheckLimit::MaxStates,
+            ModelCheckLimit::MaxTransitions,
+            ModelCheckLimit::MaxAutomatonStates,
+        ]
+        .into_iter()
+        .find(|limit| limit.as_str() == reached.limit && limit.setting() == reached.setting)
+        .ok_or_else(|| {
+            fault(
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: reached.setting.clone(),
+                },
+            )
+        })?;
+        result.record = TerminalRecord::incomplete(
+            fsl_foundation::RequestIndex::new(index),
+            result.backend.clone(),
+            crate::IncompleteCause::LimitReached {
+                limit,
+                value: reached.value,
+                required: reached.required.clone(),
+            },
+        );
+    }
+    Ok(result)
 }
 
 #[ix_trace_rs::string_edge]
