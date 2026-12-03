@@ -1173,6 +1173,15 @@ fn non_repeat_loop_proof_selections_settle_without_blocking_siblings() {
             );
             assert_eq!(run.exit, 20, "{kind}/{claim}: {document}");
             assert_eq!(source.exit, run.exit, "{}", source.document());
+            assert_eq!(
+                source.document()["items"]
+                    .as_array()
+                    .expect("source items")
+                    .len(),
+                2,
+                "{kind}/{claim}: {}",
+                source.document()
+            );
             assert_eq!(label(&run.item(0)), "proved", "{document}");
             assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
             let refused = run.item(1);

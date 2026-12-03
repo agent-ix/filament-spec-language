@@ -405,8 +405,9 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     );
 }
 
-/// FR-621's retained canonical graph resolves identities without admitting
-/// missing clock configuration for strict package emission (FR-337).
+/// FR-621's retained graph resolves an independent claim's identity. A
+/// configured hyper clause still needs its own clock rows, as strict
+/// package emission does (FR-337).
 #[trace("FR-621-AC-31", "FR-337-AC-20")]
 #[test]
 fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
@@ -465,8 +466,12 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         &Cancel::new(),
         EmitLimits::fixture(),
     )
-    .expect("the retained graph supplies the hyper identity too");
-    let hyper_readback = HyperIdentity::resolve(
+    .expect_err("the configured hyper clause still needs its own clock rows");
+    assert!(
+        format!("{without_selection}").contains("no selected clock configuration"),
+        "unexpected refusal: {without_selection:?}"
+    );
+    HyperIdentity::resolve(
         &world.package,
         world.packages(),
         hyper,
@@ -475,7 +480,6 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         EmitLimits::fixture(),
     )
     .expect("explicit selections permit complete hyper identity read-back");
-    assert_eq!(without_selection, hyper_readback);
     // Identity lookup has not supplied the absent clock rows to strict emission.
     assert!(matches!(
         fsl_package::emit_checked_with_temporal_selections(
