@@ -1699,7 +1699,7 @@ fn measured_search_controls(document: &Value, seed: &str) {
         let accounting = &item["accounting"];
         assert_eq!(accounting["request_index"], index);
         assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["spill_memory_ceiling_bytes"], 1024);
+        assert_eq!(accounting["spill_memory_ceiling_bytes"], 1024, "actual retained native item: {item}");
         assert_eq!(accounting["fingerprint"]["bits"], 64);
         assert_eq!(accounting["fingerprint"]["seed"], seed);
         let count = accounting["fingerprint"]["key_inputs"]
