@@ -1128,10 +1128,19 @@ impl<'p> PackageModelInput<'p> {
         }
         let source = match form.profile {
             fsl_semantics::source::TemporalProfile::Timed => {
-                fsl_semantics::source::CheckedTemporalClause::of_package_run_form(
+                let source = self.time_sources.iter().find(|source| {
+                    matches!(&form.over.1, ValueType::Reference(object)
+                        if self.model.direct_dense_model_context(&source.model_node).as_ref() == Some(object))
+                }).ok_or(pending("model-time")?)?;
+                fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form(
                     form,
                     self.model.type_environment(),
                     position_limit,
+                    fsl_semantics::check::ModelTimeBinding {
+                        model: source.model.clone(),
+                        source: source.source.clone(),
+                        unit: source.unit.clone(),
+                    },
                 )
             }
             _ => fsl_semantics::source::CheckedTemporalClause::of_package_form(

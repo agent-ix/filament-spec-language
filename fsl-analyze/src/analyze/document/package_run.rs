@@ -2426,7 +2426,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         self.registry,
                         named.as_ref(),
                     ),
-                    false,
+                    clause.timed(),
                 ),
             )
         } else {
@@ -4288,7 +4288,13 @@ impl<'a> WorkInputs<'_, 'a> {
                     protocol: None,
                 }),
             ) if item.kind == Capability::TemporalSatisfaction => {
-                subject.configured(form.clone()).item(item.request_index)
+                if subject.clause().time_binding().is_some() {
+                    subject
+                        .configured(form.clone())
+                        .zone_item(item.request_index)
+                } else {
+                    subject.configured(form.clone()).item(item.request_index)
+                }
             }
             (Some(ItemForm::Temporal(form)), Some(Route::Hyper(subject)))
                 if item.kind == Capability::TemporalSatisfaction =>

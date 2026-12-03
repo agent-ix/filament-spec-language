@@ -3033,6 +3033,9 @@ pub enum PackageClauseRefusal {
     /// The clause's clock binding key is not a node key.
     #[error("the clause's clock binding is not keyed")]
     ClockBinding,
+    /// The package carries a punctual interval but no exact interval source span.
+    #[error("the package form has no source span for its punctual interval")]
+    PunctualSource,
 }
 
 /// Why the facts-only package property classification stopped.
@@ -3387,6 +3390,46 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
 }
 
 impl CheckedTemporalClause {
+    /// Rebuild a timed model clause using its admitted model-time binding.
+    /// Trace-run forms remain independent of the model's clock selection.
+    ///
+    /// # Errors
+    /// Returns the ordinary package-form refusal for malformed facts, a
+    /// mismatched profile or clock, or an unavailable punctual source span.
+    #[implements("FR-234-AC-1", "FR-940-AC-6")]
+    pub fn of_package_model_time_form(
+        form: PackageClauseForm,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+        position_limit: u64,
+        binding: ModelTimeBinding,
+    ) -> Result<Self, PackageClauseRefusal> {
+        if form.profile != TemporalProfile::Timed {
+            return Err(PackageClauseRefusal::Profile(form.profile));
+        }
+        if form.clock != timed::MODEL_TIME || !matches!(form.over.1, ValueType::Reference(_)) {
+            return Err(PackageClauseRefusal::ClockBinding);
+        }
+        let mut clause = Self::of_package_run_form(form, types, position_limit)?;
+        let property = timed::property_form(&clause.formula, clause.activation);
+        let punctual = clause.operators.iter().any(|operator| {
+            matches!(&operator.interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
+        });
+        if punctual && !matches!(property, TimedPropertyForm::BoundedWindow { .. }) {
+            return Err(PackageClauseRefusal::PunctualSource);
+        }
+        clause.clock_binding = clock_binding(
+            clause.clock_binding.package(),
+            &clause.clock,
+            timed::MODEL_TIME,
+            Some(&binding.unit),
+        )
+        .map_err(|_| PackageClauseRefusal::ClockBinding)?;
+        clause.time_binding = Some(binding);
+        clause.timed_form = Some(property);
+        clause.timed = true;
+        Ok(clause)
+    }
+
     /// FR-940: the model-check form of a temporal clause a checked package
     /// carries, rebuilt from `form` as S3 builds it from source: the same
     /// operators, formula, claim, property form and clock binding, so the
