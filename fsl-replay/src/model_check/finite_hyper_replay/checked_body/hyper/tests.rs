@@ -214,9 +214,12 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let one = environment(&unit, &reference, 1);
     let read_limits = fsl_package::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
     let mut joins = read_limits.native_join_budget();
+    let evidence =
+        fsl_package::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
+            .expect("the actual selected domain supplies native admission evidence");
     let admitted = fsl_package::admit_checked_package_with_catalog(
         unit.emitted.bytes(),
-        unit.emitted_unit.evidence(),
+        &evidence,
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         read_limits,
         &mut joins,
