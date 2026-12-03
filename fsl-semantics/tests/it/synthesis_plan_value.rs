@@ -165,6 +165,30 @@ fn a_plan_goal_reads_the_typed_plan_value() {
     );
 }
 
+#[trace("FR-1036-AC-2", "FSpec-FR-322-AC-467")]
+#[test]
+fn a_deterministic_plan_declares_only_its_four_record_fields() {
+    use filament_semantic_value::declaration::CompositeShape;
+
+    let checked =
+        check("Int[0, 3]", "", "Reach.length >= 1").expect("the deterministic plan goal checks");
+    let plan = checked.plan().expect("a checked plan value");
+    assert!(plan.shape().probability.is_none());
+    let CompositeShape::Record(fields) = plan
+        .scope()
+        .types()
+        .composite(plan.shape().plan.clone())
+        .expect("the generated plan declaration")
+        .shape()
+    else {
+        panic!("the plan value has a record declaration");
+    };
+    assert_eq!(
+        fields.iter().map(|field| field.name()).collect::<Vec<_>>(),
+        ["length", "final", "initial", "steps"]
+    );
+}
+
 #[trace("FSpec-FR-802")]
 #[test]
 fn a_plan_objective_is_typed_without_an_expected_domain_type() {

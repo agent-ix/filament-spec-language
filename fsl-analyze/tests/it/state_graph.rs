@@ -1379,12 +1379,40 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
 
 /// FR-126-AC-34 (TC-3245): a run without a spill ceiling creates no scratch;
 /// a spilling run removes its private scratch before returning.
-#[trace("TC-3245", "FR-126-AC-34")]
+#[trace("TC-3245", "FR-126-AC-34", "NFR-139-AC-3")]
 #[test]
 fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
+    const CHILD: &str = "QSL3542_SPILL_SCRATCH_CHILD";
+    const TEST: &str = "state_graph::state_graph_spill_scratch_is_lazy_and_cleaned_up";
+    const FINISHED: &str = "QSL3542_SPILL_LAZY_AND_CLEANUP_CHECKED";
+    if let Some(directory) = std::env::var_os(CHILD) {
+        assert_eq!(std::env::temp_dir(), PathBuf::from(directory));
+    } else {
+        let directory = tempfile::tempdir().expect("a private scratch-observation directory");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture", "--test-threads=4"])
+            .env(CHILD, directory.path())
+            .env("TMPDIR", directory.path())
+            .env("TMP", directory.path())
+            .env("TEMP", directory.path())
+            .output()
+            .expect("the isolated scratch lifecycle test runs");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "isolated scratch lifecycle test failed: {}\n{stdout}\n{stderr}",
+            output.status
+        );
+        assert!(
+            stdout.lines().any(|line| line == FINISHED),
+            "the isolated test did not complete both lifecycle checks: {stdout}"
+        );
+        return;
+    }
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let scratch_paths = || -> BTreeSet<PathBuf> {
-        let prefix = format!("fsl-model-check-{}-", std::process::id());
+        let prefix = "fsl-model-check-";
         std::fs::read_dir(std::env::temp_dir())
             .expect("read temp directory")
             .filter_map(Result::ok)
@@ -1392,7 +1420,7 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
             .filter(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with(&prefix))
+                    .is_some_and(|name| name.starts_with(prefix))
             })
             .collect()
     };
@@ -1419,6 +1447,7 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
         before_spill,
         "spilled segments are removed before the result returns"
     );
+    println!("\n{FINISHED}");
 }
 
 /// FR-126-AC-35 (TC-3245): each supported storage operation failure refuses
