@@ -24,6 +24,7 @@
 //! non-proof evaluation outcome such as `execute`.
 
 mod counterexample;
+pub mod accounting;
 pub(crate) use counterexample::{binding_wire, model_clause_wire};
 pub mod hint;
 pub use counterexample::{
