@@ -506,11 +506,11 @@ fn finite_protocol_replay_requires_the_callers_invocation_before_execution() {
         assert_eq!(run.exit, 20, "{}", run.document());
         assert_eq!(
             run.document()["diagnostics"][0]["code"],
-            "invalid_request",
+            "invalid-request",
             "{}",
             run.document()
         );
-        assert!(run.document().get("items").is_none(), "{}", run.document());
+        assert_eq!(run.document()["items"], json!([]), "{}", run.document());
     }
 }
 

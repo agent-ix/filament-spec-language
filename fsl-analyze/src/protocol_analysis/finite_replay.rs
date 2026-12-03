@@ -338,6 +338,16 @@ pub(crate) enum ReplayFault {
 }
 
 impl ReplayFault {
+    fn letters(error: fsl_eval::simulation::model::LettersRefusal) -> Self {
+        match error {
+            fsl_eval::simulation::model::LettersRefusal::NativeJoinBudgetUnavailable => {
+                Self::PackageClause(Box::new(
+                    fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable,
+                ))
+            }
+            _ => Self::Broken,
+        }
+    }
     /// The fault of an `over` instancing that was not simulated: the refusals
     /// FR-125-AC-13 names keep their own codes, as `instance_stop` maps them
     /// for every other route; a stopped classification is a broken invariant.
@@ -431,7 +441,7 @@ fn read_clause<M: MemoryModel>(
             )
         }
     }
-    .map_err(|_| ReplayFault::Broken)?;
+    .map_err(ReplayFault::letters)?;
     let evaluator_clause = node.clause();
     let evaluated =
         evaluate_protocol_trace(system, payload, &evaluator_clause, &letters, accounting);
@@ -1395,7 +1405,7 @@ impl<'a> PackageFiniteReplay<'a> {
                         occurrence,
                         model.identity_limits(),
                     )
-                    .map_err(|_| ReplayFault::Broken)?,
+                    .map_err(ReplayFault::letters)?,
             ),
             _ => None,
         };
@@ -1511,6 +1521,12 @@ impl<'a> PackageFiniteReplay<'a> {
                 })())
             },
         );
+        if let Some(failure) = clause_letters
+            .as_ref()
+            .and_then(|letters| letters.take_use_failure())
+        {
+            return Err(ReplayFault::PackageUse(Box::new(failure)));
+        }
         if let Some(record) = allocation.take() {
             return Err(ReplayFault::Admission(Box::new(
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
@@ -1576,10 +1592,6 @@ pub(crate) fn package_finite_replay_item<'a>(
             if !capacities.unbound().is_empty() {
                 return report_fault(ReplayFault::UnboundCapacity);
             }
-            let required = match run.required(&form) {
-                Ok(required) => required,
-                Err(error) => return report_fault(error),
-            };
             let memory = match ResolvedMemory::resolve_package(&form, &[]) {
                 Ok(memory) => memory,
                 Err(_) => return fault(),
@@ -1611,6 +1623,13 @@ pub(crate) fn package_finite_replay_item<'a>(
             let instances = match model.claim_bindings(&program.over_type) {
                 Ok(instances) => instances.into_instances(),
                 Err(error) => return report_fault(ReplayFault::instancing(error)),
+            };
+            if instances.is_empty() {
+                return declined("invalid-value", None, Some("/initial_state".to_owned()));
+            }
+            let required = match run.required(&program.form) {
+                Ok(required) => required,
+                Err(error) => return report_fault(error),
             };
             let selected = binding
                 .universes
