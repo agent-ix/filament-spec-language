@@ -319,7 +319,24 @@ pub fn check_value(
     budget: NonZeroU64,
     cancel: &Cancel,
 ) -> Result<ValueOutcome, ValueRefusal> {
-    let target = &request.target;
+    check_target(&request.target, request.reported.as_deref(), budget, cancel)
+}
+
+/// Run the real native finite-value checker over an already admitted borrowed target.
+/// Test providers use this seam to decorate the actual checker instead of scripting verdicts.
+///
+/// # Errors
+/// Preserves the native domain, evaluation and budget refusal.
+#[cfg(feature = "test-support")]
+pub fn check_value_target(
+    target: &ValueTarget<'_>, budget: NonZeroU64, cancel: &Cancel,
+) -> Result<ValueOutcome, ValueRefusal> {
+    check_target(target, None, budget, cancel)
+}
+
+fn check_target(
+    target: &ValueTarget<'_>, reported: Option<&[Value]>, budget: NonZeroU64, cancel: &Cancel,
+) -> Result<ValueOutcome, ValueRefusal> {
     let form = target.form();
     let budget = budget.get();
     let domains: Vec<&ParameterDomain> = target
@@ -351,7 +368,7 @@ pub fn check_value(
     };
     let mut cases = 0_u64;
     let mut checked_cases = 0_u64;
-    if let Some(reported) = &request.reported {
+    if let Some(reported) = reported {
         let (outcome, _) = confirm_reported(target, reported, cancel, budget)?;
         return Ok(outcome);
     }
