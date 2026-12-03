@@ -1788,6 +1788,7 @@ struct ExpansionReuse<T, State> {
 
 /// One binding's product as a `TransitionSystem`.
 struct LassoSystem<'r, S: LiveSubject> {
+    identity: IdentityLimits,
     system: &'r S,
     #[cfg(feature = "engine-probe")]
     probe: Option<&'r super::probe::ModelCheckProbe>,
@@ -2262,7 +2263,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         max_states: usize,
     ) -> Result<(), ExpansionStop> {
         let mut initial = BTreeMap::new();
-        let identity = IdentityLimits::default();
+        let identity = self.identity;
         'models: for model in self
             .system
             .initial_for_check_with_symmetry(max_states, group)
@@ -2799,9 +2800,9 @@ struct Explored<'r, S: LiveSubject> {
 impl<S: LiveSubject> Explored<'_, S> {
     #[implements("FR-126-AC-32")]
     fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
-        self.graph.state_at(&self.product, id).map_err(|error| {
-            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
-        })
+        self.graph
+            .state_at(&self.product, id)
+            .map_err(|error| error.model_refusal(self.product.identity))
     }
 }
 
@@ -3467,6 +3468,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let atoms = automaton.atoms().to_vec();
         let mut product = LassoSystem {
+            identity: self.request.limits.identity,
             system: self.system,
             #[cfg(feature = "engine-probe")]
             probe: self.request.probe,

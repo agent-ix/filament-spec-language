@@ -2543,3 +2543,98 @@ fn an_unguarded_on_each_tp4_clause_is_keyed_each_buchi() {
         Err(TranslationRefusal::NotTranslated(_))
     ));
 }
+
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-338-AC-4")]
+#[test]
+fn identity_allowance_is_exact_and_never_part_of_safety_key_bytes() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::Setting;
+
+    let expected = deadlock().key(SafetyState::Carried).unwrap();
+    let size = u64::try_from(expected.as_bytes().len()).unwrap();
+    for bound in [
+        size,
+        size + 1,
+        IdentityLimits::default().input_bytes,
+        u64::MAX,
+    ] {
+        let translation =
+            SafetyTranslation::deadlock_freedom_with_limits(IdentityLimits { input_bytes: bound })
+                .unwrap();
+        assert_eq!(translation.key(SafetyState::Carried).unwrap(), expected);
+        assert_eq!(translation.admit(expected.as_bytes()).unwrap().0, expected);
+    }
+    let short = SafetyTranslation::deadlock_freedom_with_limits(IdentityLimits {
+        input_bytes: size - 1,
+    })
+    .unwrap();
+    for error in [
+        short.key(SafetyState::Carried).unwrap_err(),
+        short.admit(expected.as_bytes()).unwrap_err(),
+    ] {
+        let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(limit.setting(), Setting::IdentityInputBytes);
+        assert_eq!(limit.configured_bound(), size - 1);
+        assert_eq!(limit.actual(), u128::from(size));
+    }
+    let error = SafetyTranslation::deadlock_freedom_with_limits(IdentityLimits { input_bytes: 0 })
+        .unwrap_err();
+    let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(limit.configured_bound(), 0);
+    assert!(limit.actual() > 0);
+}
+
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-338-AC-4")]
+#[test]
+fn caller_can_encode_full_context_above_default_without_changing_identity() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::ContextBinding;
+    use fsl_eval::simulation::EncodingRefusal;
+
+    let fixture = fixture(INFINITE, "c: Counter", "on origin", "always holds(p)");
+    let binding = ContextBinding::instance(
+        crate::support::ids::node_key([0xab]),
+        "x".repeat(16_777_216),
+    );
+    let context = StateContext::clause(&fixture.clause, occurrence(0), vec![binding]);
+    assert!(matches!(
+        SafetyTranslation::reachable_invariant(&fixture.clause, &context),
+        Err(TranslationRefusal::Key(KeyRefusal::Canonical(
+            EncodingRefusal::Limit(_)
+        )))
+    ));
+    // The only unbounded field is this ASCII binding: one byte per character,
+    // with a 4 KiB allowance for the fixed context and safety envelope.
+    let finite = IdentityLimits {
+        input_bytes: 16_777_216 + 4096,
+    };
+    let keys =
+        SafetyTranslation::reachable_invariant_with_limits(&fixture.clause, &context, finite)
+            .unwrap();
+    let expected = keys.key(SafetyState::Carried).unwrap();
+    let n = u64::try_from(expected.as_bytes().len()).unwrap();
+    assert!(n > IdentityLimits::default().input_bytes);
+    let exact = SafetyTranslation::reachable_invariant_with_limits(
+        &fixture.clause,
+        &context,
+        IdentityLimits { input_bytes: n },
+    )
+    .unwrap();
+    assert_eq!(exact.key(SafetyState::Carried).unwrap(), expected);
+    assert_eq!(exact.admit(expected.as_bytes()).unwrap().0, expected);
+    let short = SafetyTranslation::reachable_invariant_with_limits(
+        &fixture.clause,
+        &context,
+        IdentityLimits { input_bytes: n - 1 },
+    )
+    .unwrap();
+    assert!(matches!(
+        short.key(SafetyState::Carried),
+        Err(KeyRefusal::Canonical(EncodingRefusal::Limit(_)))
+    ));
+}

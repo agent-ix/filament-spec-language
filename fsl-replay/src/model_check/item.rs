@@ -229,7 +229,7 @@ impl Translation {
 
     /// Admit a key while preserving canonical resource failures.
     #[implements("FR-259-AC-7")]
-    pub fn admit(&self, octets: &[u8]) -> Result<(), KeyRefusal> {
+    pub fn admit(&self, octets: &[u8]) -> Result<(), fsl_eval::automaton::KeyRefusal> {
         match self {
             Self::Safety(translation) => translation.admit(octets).map(|_| ()),
             Self::Monitored(states) => states.admit(octets).map(|_| ()),
@@ -444,7 +444,7 @@ impl ModelCheckItem<'_> {
             Self::Clause { clause, .. } => {
                 // The source route reads the clause's identity from its own
                 // emission, the package route from its admitted bytes (FR-940).
-                let identity = match (
+                let clause_identity = match (
                     subject.simulation.source_package(),
                     subject.simulation.admitted_package(),
                 ) {
@@ -484,7 +484,7 @@ impl ModelCheckItem<'_> {
                 bindings
                     .into_iter()
                     .map(|instance| {
-                        let binding = match (identity.over(), over) {
+                        let binding = match (clause_identity.over(), over) {
                             (Some(parameter), ValueType::Reference(object_type)) => {
                                 system
                                     .bound_reference(object_type.clone(), &instance)
@@ -495,7 +495,7 @@ impl ModelCheckItem<'_> {
                         };
                         let context = StateContext::clause(
                             &evaluator_clause,
-                            identity.occurrence().clone(),
+                            clause_identity.occurrence().clone(),
                             binding,
                         );
                         let translation = if closure_shape(&evaluator_clause).is_some() {

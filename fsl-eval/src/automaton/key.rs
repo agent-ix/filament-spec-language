@@ -1235,10 +1235,13 @@ mod tests {
             br#"[["deadlock-freedom"],"filament.temporal.infinite-trace/v1","infinite",[]]"#;
         let bytes = u64::try_from(expected.len()).unwrap();
         assert_eq!(context.canonical_bytes(bytes).unwrap(), expected);
-        assert_eq!(
-            context.canonical_bytes(bytes - 1),
-            Err(KeyRefusal::Encoding)
-        );
+        let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) =
+            context.canonical_bytes(bytes - 1).unwrap_err()
+        else {
+            panic!("typed limit")
+        };
+        assert_eq!(limit.configured_bound(), bytes - 1);
+        assert_eq!(limit.actual(), u128::from(bytes));
         // Encoding supplies no admission or profile/activation inference.
         context.activation = ContextActivation::Origin;
         assert_eq!(
@@ -1258,5 +1261,28 @@ mod tests {
                 "{refused:?}"
             );
         }
+    }
+    #[trace("FR-259-AC-5", "FR-259-AC-8")]
+    #[test]
+    fn canonical_allocation_refusals_retain_requested_bytes() {
+        let expected = KeyRefusal::Canonical(EncodingRefusal::Allocation { requested: 4096 });
+        assert_eq!(
+            KeyRefusal::canonical_error(
+                &quire_canonical::Error::Allocation { requested: 4096 },
+                12
+            ),
+            expected
+        );
+        assert_eq!(
+            KeyRefusal::read_error(
+                quire_canonical::ReadError::Allocation { requested: 4096 },
+                12
+            ),
+            expected
+        );
+        assert_eq!(
+            KeyRefusal::read_error(quire_canonical::read(b"?", 12).unwrap_err(), 12),
+            KeyRefusal::Malformed
+        );
     }
 }
