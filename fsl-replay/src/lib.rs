@@ -234,6 +234,7 @@ pub use certificate::product::{
     PackageHyperClosureRequest, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
     ProductClosureRefusal, ProductClosureRequest, ProductEvidence, ProductStateKey,
 };
+pub use certificate::resources::{CheckerResourceRefusal, CheckerResources};
 pub use certificate::scc::{Component, ComponentCertificate, ComponentWitness, ProofCertificate};
 pub use certificate::simulation::{
     check_simulation_certificate, CertifiedEdge, CertifiedPosition, EvaluationOutcome, FailedStep,
@@ -268,9 +269,9 @@ pub use certificate::zone_certificate::{
     EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
-    TaskReplayResourceRefusal, TaskReplayResources,
-    ZoneCertificate, ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
+    TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate, ZoneCertificateReferenceError,
+    ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
+    ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
