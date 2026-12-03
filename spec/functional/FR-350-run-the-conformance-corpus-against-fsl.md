@@ -39,6 +39,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1037
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-644
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-567
+    type: depends_on
 ---
 # FR-350: Run the complete-V1 conformance corpus against FSL
 
@@ -213,6 +217,66 @@ result is null SHALL retain the actual nested item diagnostic, including its
 code, cause, detail and item attribution. The runner SHALL compare the entire
 envelope without extracting a diagnostic or inventing a source region or locus.
 
+
+### Native batch monitor input
+
+For a `runtime` / `run` vector, one listed `kind: input` document whose
+format is `native-monitor/1` SHALL select FR-644's existing batch run route.
+This is a distinct input mode from a legacy CallInput or a native-run/1
+function or state-clause request. Multiple native request documents, a native
+request together with a CallInput, or a native request for another operation
+SHALL be refused as ambiguous or mismatched corpus input before the operation
+runs. Qualification adds no request member, trace format or monitor algorithm.
+
+The selected FR-567 Driver-owned host SHALL invoke the public batch operation
+with the same authoritative negotiation and provider assembly used by its
+other native operations. The qualifier SHALL NOT instantiate another registry,
+select another host, use a subprocess, or use the clause-only adapter's local
+no-analysis negotiator for this mode. A missing required host SHALL refuse
+before any qualification part executes under FR-567. A request with provider
+items SHALL retain their owning settlement path; a request without items SHALL
+retain FR-644's rule that it negotiates no item.
+
+Before invoking the host, the qualifier SHALL establish the request's whole
+input closure from the vector's listed files: source and library files, model
+and object-context documents, the records file, observation snapshot files,
+and any selected ledger, resume state or item document. References in the
+record file SHALL be checked as well as references in the request. Inline
+snapshots remain inline data and observation keys resolve through the request's
+observations map; neither becomes an invented file path. Input resolution
+SHALL use the existing owner request/record readers and corpus path rules,
+without replacing them with a second request or record DTO. An absolute,
+parent-traversing, escaping or unlisted reference SHALL be a per-vector
+`tool-failure` with cause `corpus-decode` naming its referring member before
+the host executes; an unreadable listed file SHALL retain its `input-io`
+failure. Malformed request data SHALL retain its owning diagnostic and member
+rather than falling through to another input mode. Malformed record data SHALL
+retain FR-644's record-local refusal event and continuation behavior; closure
+checking SHALL NOT replace that event with a whole-request refusal. Reference
+validation does not evaluate snapshots or formulas: a present snapshot that
+fails product admission remains the monitor's diagnostic at its actual record
+and trace position. Source identities, model selection, record order and bytes,
+and effective caller limits SHALL be preserved. No input or corpus file SHALL
+be overwritten by staging or a monitor output.
+
+For a completed batch call, the expected Value disposition SHALL compare the
+entire FR-644 `filament.monitor-run/1` document returned by the public operation,
+using the existing deep expected-value comparison. This includes every ordered
+event, its disposition and settlement, the complete summary, any item records
+and registry, and all provenance/witness members the owning writers supply.
+Absent or null ordinary result values SHALL NOT reduce that comparison to a
+null value, a lifecycle outcome, the first event or an extracted truth. The
+library entry SHALL retain the public document's bytes. The returned typed
+operation outcome and exit category still select the existing settlement
+partition; they do not replace the document being compared. A whole-request
+operation error SHALL retain its public monitor outcome diagnostic instead of
+manufacturing a completed monitor-run document. Unknown or malformed owner
+output SHALL fail closed, retaining identifiable unserved observations under
+the existing Required-gap rules.
+
+This mapping qualifies the batch requests actually exercised. It does not
+establish timed/through preparation or streaming qualification, or extend
+FR-644's batch trace kinds with FR-283's separate lasso-document input.
 
 ### The replay-request adapter
 
@@ -475,6 +539,98 @@ each vector class, it takes the smallest id among the vectors of that class
 that the runner executes, that is, those whose own applicability names an FSL
 consumer type. A class with no such vector contributes none.
 
+### Required-policy classification
+
+The runner SHALL consume the pinned standard's inventory and policy views
+through its published API, including the staged binding preflight of
+[FSpec FR-336](ix://agent-ix/filament-specification/FR-336). It SHALL NOT
+maintain a private inventory, policy schema, ticket registry or diagnostic
+classification table. Inventory membership does not replace the applicability
+resolution of [FR-351](FR-351-settle-each-capability-from-its-executed-vectors.md).
+
+The classifier SHALL select its interpretation from the actual subject adapter
+and request mode. An ordinary typed successful value is not a native outcome
+document merely because user data contains `format`, `category`, `code` or
+`items` members. The runner SHALL retain that adapter's existing typed
+success/error interpretation. It SHALL invoke the complete native-envelope
+reader only for a mode whose public operation returns that envelope.
+
+For an FSL-owned native diagnostic, the runner SHALL reuse the operation's
+existing O-16 code/category API. The O-17 refusal-record map does not replace
+the unsupported category. For Driver-owned command refusals, it SHALL obtain
+the operation owner's classifier through the production host of
+[FR-567](FR-567-qualify-fsl-on-the-final-path-the-driver-calls.md). The host
+method is `NativeAnalysis::classify_expected(&self, subject:
+&crate::qualification::Subject, expected:
+&crate::qualification::Expected) -> Option<bool>`. It borrows the existing
+expected disposition and the qualifier's existing exact consumer/operation subject;
+it returns whether this carrier is a whole policy-eligible unsupported outcome.
+Promoting and re-exporting
+`Expected` SHALL retain its existing closed value/refusal arms and payloads;
+no mirrored request, result or expected-disposition type is introduced.
+The callback is a required host method, not a local fallback. No affirmative
+owner classification is inferred from a prefix, route name or code string
+unrecognized by that owner. Only an unrecognized legacy command-refusal carrier
+may consult its Driver owner callback; an unknown native category cannot fall
+back to that callback. Classification starts no subprocess and executes no bound
+vector.
+
+For each relevant published binding, the runner SHALL perform the standard's
+public preflight stage before execution. Only its private-constructed
+preflighted wrapper may carry policy permission forward. Absent, unknown or
+non-unsupported expected classification refuses preflight; raw metadata cannot
+grant permission. This does not require a classifier for an operation outside
+the resolved execution scope, and grants that operation no FSL applicability.
+
+For a genuine native envelope, the runner SHALL validate the complete owner
+document and resolve the root and every item category through the shared owner
+category vocabulary. It SHALL distinguish:
+
+- known unserved facts at the root and at each item;
+- unknown or missing classification, retaining every known unserved fact;
+- whole unsupported eligibility: a known unsupported root with no items or
+  with only known unsupported items, after complete validation.
+
+The normal-build shared entry is `qualify::assess_native_outcome(value:
+&serde_json::Value)`. It returns the existing types
+`(Result<Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError>,
+fsl_foundation::canonical_json::CanonicalJsonError>,
+Option<filament_semantic_value::catalog::Category>,
+Vec<Option<filament_semantic_value::catalog::Category>>)`: the original canonical
+encoding result, complete owner read, root category and every item category in
+original order. It SHALL
+resolve categories once through the owner's `Category::ALL` vocabulary and
+retain recognizable category observations even when the complete read fails.
+Callers SHALL establish native-envelope adapter mode before calling it; field
+resemblance never establishes that mode. The accessor introduces no native
+outcome DTO, new wire or category table.
+Any temporary encoding used by the owner reader SHALL leave the authored
+oracle and original public-operation bytes unchanged for comparison and
+determinism evidence.
+
+A mixed envelope is not whole unsupported. Neither an unsupported first item
+nor `result: null` permits skipping the remaining items. Reader failure or an
+unknown category grants no policy permission; diagnostic assessment retains
+known category facts without admitting a partial document. No item-level
+policy binding or normalized envelope is invented.
+An operation owner's decoded item diagnostic or result type may retain an
+additional known unserved observation where needed; a `Code` or `ItemLabel`
+read at its defined native item member does not excuse missing category
+validation. The runner SHALL NOT recursively search arbitrary user payloads
+for diagnostic-looking strings, and such observations grant no permission
+while the root or any item category is unknown.
+
+After real execution, the runner SHALL retain the existing complete oracle
+comparison before considering policy. A mismatch keeps its existing nonpassing
+settlement. Whole unsupported permission additionally requires the actual
+operation-owned classification and the standard wrapper's exact identity and
+full-oracle checks. Any-item unserved coverage facts and whole-outcome policy
+eligibility SHALL remain separate decisions. Policy does not erase any known
+Required item gap, including one in a non-first item or below a refusal root.
+The additional qualification consequences belong to
+[FR-351](FR-351-settle-each-capability-from-its-executed-vectors.md); class counts
+retain the per-vector oracle settlements defined above.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -504,6 +660,15 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-23 | The ticket-key registry of AC-22 holds, for each keyed case, the case id, one ticket key naming an open Linear issue and the pinned failure reason (the actual disposition and code, or the execution error). A case missing from the registry that does not match fails the run; a registry entry whose case id is in no fixture (stale), whose ticket key is empty, malformed or names a closed issue, or whose case matches the fixture, fails the run; a keyed case that fails with a reason other than the pinned one, or that errors where it pinned a mismatch, fails the run. The registry shrinks only by deleting entries whose cases now match, and the run reports each such entry as removable. A keyed case that still does not match passes the default run and is listed in its summary; only `FSPEC_FULL_QUALIFICATION` set fails the run while any key remains (FR-350-AC-21), so a keyed case is a tracked gap and never a qualified result. | Test |
 | FR-350-AC-24 | Every checked catalog operation identity and every FSpec FR-322 node form mapped from complete-V1 source by an FSpec source requirement is emitted by a checked-in native source case or is listed as unproduced with a Linear ticket key. The coverage set excludes forms classified as intentionally no producer and `state`/`snapshot` under FSpec FR-322-AC-567; these forms remain subject to package-reader conformance. Adding a source mapping makes the operation or node form coverage-required, and the listed set shrinks only by adding a covering case. | Test (TC-3218) |
 | FR-350-AC-25 | The unproduced list is checked as a whole over the required source-coverage set of AC-24: an operation identity or node form that is neither produced by a case nor listed fails the run; an entry whose operation or node form a case now produces fails the run as stale; an entry with an empty or malformed ticket key fails the run. A listed entry passes the default run and is listed in its summary; only `FSPEC_FULL_QUALIFICATION` set fails the run while any required source-coverage entry remains (FR-350-AC-21). Forms outside native source coverage under FSpec FR-322-AC-567 are not listed and do not block full qualification. | Test (TC-3218) |
+| FR-350-AC-28 | Native `ill_typed` is classified non-unsupported by its existing operation-owned O-16 catalog; a known unsupported native code is classified unsupported, and an unrecognized code remains unknown. A genuine Driver unrouted command is classified only through the required host callback over the existing Expected and qualifier-owned Subject types. With that callback absent or unable to classify a bound expected result, preflight fails before any vector or qualification part executes; no local whitelist or subprocess substitutes for it. Unknown native item classification cannot be overridden by a legacy command callback returning true. | Test |
+| FR-350-AC-29 | Raw standard policy metadata cannot grant permission before public binding preflight. An ordinary-refusal or unknown expected classification rejects its binding before execution. After preflight, changing code, cause, locus, one nested item or actual success preserves the existing oracle mismatch and grants no permission. Removing the binding revokes permission; its ticket is not a comparison substitute. | Test |
+| FR-350-AC-30 | A native envelope with an unsupported second item below a refusal root and null result records that known item gap. Unknown root or other item classification prevents admission or qualification while retaining every known unserved fact. An unsupported root with one successful item is mixed and receives no whole-vector policy permission; a fully validated unsupported root with no items or only unsupported items remains eligible for the standard's whole-vector check. | Test |
+| FR-350-AC-31 | A successful typed scalar or record containing diagnostic-looking fields retains its ordinary value result and creates no unserved or unknown-classification gap. The same holds for diagnostic-looking user data inside a native envelope's result. Changing a genuine native root or item category still exercises AC-30; the adapter's carrier mode, not JSON field resemblance, selects the classifier. | Test |
+| FR-350-AC-32 | A runtime/run vector carrying one listed native-monitor/1 request over independently authored snapshots of the same counter at 0, 1 and 2 executes through the selected host's public batch route. The complete monitor-run document matches its independent oracle: eventually[0,2] reaching 2 succeeds while eventually[0,1] reaching 2 violates, with their distinct event and summary settlements and observed provenance retained. The compared bytes are the operation's complete document even when it has no ordinary result member. | Test |
+| FR-350-AC-33 | Independently changing an expected event's truth/disposition, settlement, trace position, or witness/provenance member makes AC-32's vector failed and retains the unequal complete expected and actual documents. A change to a summary item record also fails comparison for a request carrying provider items. Comparing only a null result, first event, lifecycle category or summary truth cannot pass these controls. | Test |
+| FR-350-AC-34 | Removing or unlisting each referenced source, model, object-context, records or snapshot file refuses before the host executes, naming the referring member and preserving the specified corpus-decode or input-io failure. Absolute, parent-traversing and escaping paths likewise refuse. The record stream's snapshot keys are checked against the request's observations map; valid inline snapshot data is not interpreted as a path. Malformed requests, duplicate/ambiguous native requests and mixed CallInput/native requests cannot execute another input mode. | Test |
+| FR-350-AC-35 | A valid listed snapshot at the second trace position that fails the owning snapshot admission produces the public monitor diagnostic at that position and record, with its owning cause/member retained in the complete batch document. It is neither a temporal Boolean result nor an unrelated source error. This control uses the batch route's actual snapshot-refusal constructor; FR-283's separate empty-loop document refusal does not substitute for it. | Test |
+| FR-350-AC-36 | Under the same selected host, existing legacy function, native-run state-clause, native analyze and replay controls retain their previous complete results. A monitor request with provider items uses that host's existing negotiation and records all item settlements in its summary; a request without items invokes no negotiator/provider. A missing host refuses before any qualification part. The public operation receives unchanged authored source/model identities and effective caller limits, and no second host, registry or subprocess is used. | Test |
 | FR-350-AC-37 | Exactly one listed source-backed native model-based-test, executing verification-plan or value-synthesis request selects its specialized Runtime mode. Every selected program, model, extension, initial and universe file is staged with its real identity and relative path. Removing or unlisting each reference, supplying an unsafe path, malformed or duplicate request, mixed selectors or a legacy call beside it prevents host execution with the owning corpus-decode or input-I/O failure; valid inline data is not a path. Existing function, clause, analyze, replay and monitor controls retain their respective modes and results. | Test |
 | FR-350-AC-38 | The worked Counter/Low request reaches the public model-trace tester and matches its independent complete native-model-based-test-result/1 value, retaining the four-inc replayable minimal counterexample and actual operation coverage. Its zero max_cases and zero max_trace_length controls keep the genuine product member refusal, and do not pass by hitting an excluded-family guard or scalar shrinker. | Test |
 | FR-350-AC-39 | The worked Release request executes the selected plan with its actual source, model and initial snapshot, max_trace_length 8 and the selected host's provider assembly. The full verification_plan wrapper, inputs, methods, step dispositions, evidence and actual declared dependency results match the independent oracle. Its string seed or missing-name selection gives the genuine public Execute refusal document; emitted plan syntax alone establishes no executed result. A negotiated-method plan control additionally reaches the real selected negotiation callback. | Test |
