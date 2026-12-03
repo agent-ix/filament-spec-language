@@ -857,14 +857,18 @@ pub(super) fn window_claim<'a>(
         // Rational is reduced: an integral scaled horizon requires its
         // denominator to divide scale. Native arithmetic avoids allocating
         // a temporary duration scalar during claim authentication.
-        let numerator = h
-            .numerator()
-            .to_u64()
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
-        let denominator = h
-            .denominator()
-            .to_u64()
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        // For reduced n/d and integral H = n * scale / d, d divides
+        // scale. Thus H fitting u64 requires both n and d to fit u64.
+        // Reject through the same conversion result before to_u64 could
+        // initialize a copied large Integer's heap image.
+        let destination = |value: &Integer| {
+            (value.magnitude_bits() <= u64::from(u64::BITS))
+                .then(|| value.to_u64())
+                .flatten()
+        };
+        let numerator = destination(h.numerator()).ok_or(ProbabilityDocumentError::Unsupported)?;
+        let denominator =
+            destination(h.denominator()).ok_or(ProbabilityDocumentError::Unsupported)?;
         if denominator == 0 || scale % denominator != 0 {
             return Err(ProbabilityDocumentError::Unsupported);
         }
@@ -2590,7 +2594,7 @@ mod tests {
     #[trace("FR-921-AC-38")]
     fn delay_fraction_authenticates_original_clock_free_given_source() {
         let document = crate::timed_world::document(&["x"], &[("read", &[])]);
-        let body = format!("{}\npre ReadReady using v on M::Call::read {{ self.x > 0 ms }}\npost Same using v on M::Call::read {{ true }}\ndelay M::Call::read ~ discrete {{ 2 ms: 1 }};\nworkload W on M {{ weight Call::read = 1; }}\nprobabilistic Clock using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.x <= 1 ms) over [0, 5 ms] weighted by delay) <= 0.7 }}\nprobabilistic Data using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.late) over [0, 5 ms] weighted by delay) <= 0.7 }}", crate::timed_world::DENSE);
+        let body = format!("{}\npre ReadReady using v on M::Call::read {{ self.x > 0 ms }}\npost Same using v on M::Call::read {{ true }}\ndelay M::Call::read ~ discrete {{ 2 ms: 1 }};\nworkload W on M {{ weight Call::read = 1; }}\nprobabilistic Clock using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.x <= 1 ms) over [0, 5 ms] weighted by delay) <= 0.7 }}\nprobabilistic Data using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.late) over [0, 5 ms] weighted by delay) <= 0.7 }}\nprobabilistic Huge using ev on M over (c: M::Call) under W on origin {{ mean of (fraction holds(c.late) over [0, 340282366920938463463374607431768211456 ms] weighted by delay) <= 0.7 }}", crate::timed_world::DENSE);
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
@@ -2603,6 +2607,18 @@ mod tests {
             window_claim(&system, clock, 1, limits, &cancel, &mut storage),
             Err(ProbabilityDocumentError::Unsupported)
         ));
+        let huge = claims.iter().find(|claim| claim.name == "Huge").unwrap();
+        let (horizon, ..) = claim_measure(huge).unwrap();
+        assert!(horizon.numerator().magnitude_bits() > 128);
+        let mut oversize_storage = 0;
+        assert!(matches!(
+            window_claim(&system, huge, 1, limits, &cancel, &mut oversize_storage),
+            Err(ProbabilityDocumentError::Unsupported)
+        ));
+        assert_eq!(
+            oversize_storage, 0,
+            "oversize stops before retaining the new Delay query"
+        );
         let data = claims.iter().find(|claim| claim.name == "Data").unwrap();
         assert!(!data.reads_clock());
         let admitted = window_claim(&system, data, 1, limits, &cancel, &mut storage)

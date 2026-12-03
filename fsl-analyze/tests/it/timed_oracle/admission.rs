@@ -289,6 +289,17 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
         &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
     );
     assert_eq!(record.region_cause, None);
+    let mut missing_universe = world.request();
+    missing_universe.initial.clear();
+    missing_universe.universes.clear();
+    let record = run(missing_universe, &Cancel::new());
+    assert!(
+        matches!(record.settlement,
+        fsl_analyze::analyze::Settlement::Disposed(ref disposed)
+            if disposed.kind == fsl_analyze::analyze::DispositionKind::RequiresBound),
+        "{record:#?}"
+    );
+    assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let record = run(world.request(), &cancel);

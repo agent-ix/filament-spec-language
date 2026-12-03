@@ -52,7 +52,7 @@ fn source_body(
     )
 }
 
-#[trace("FR-254-AC-13", "FR-254-AC-15", "FSpec-FR-420-AC-22")]
+#[trace("FR-254-AC-13", "FSpec-FR-420-AC-22")]
 #[test]
 fn delay_window_clock_guard_keeps_its_existing_source_check_refusal() {
     let body = source_body(
