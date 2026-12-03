@@ -1124,6 +1124,7 @@ impl RaComponent {
 
     /// A view as a map from location to message depth, and its frontier as
     /// the number of live events of each thread it covers.
+    #[implements("FR-222-AC-5", "FR-229-AC-6")]
     fn view_enc(&self, view: &View, names: &Names) -> Enc {
         // Both maps are ordered by location. Walk them together so looking
         // up every view location does not perform a separate tree search in
@@ -1143,9 +1144,15 @@ impl RaComponent {
                 }
                 std::cmp::Ordering::Equal => {
                     let len = cell.messages.len();
-                    if let Some(position) =
-                        cell.messages.iter().position(|message| message.id == **id)
-                    {
+                    let position = cell
+                        .messages
+                        .iter()
+                        .position(|message| message.id == **id)
+                        // A view can retain a pointer to a message that has
+                        // since been collected. Its canonical representative
+                        // is the earliest live message at this location.
+                        .unwrap_or(0);
+                    if len > 0 {
                         let (bytes, name) = self.location_name(names, location);
                         at.push((bytes, name, Enc::text(depth(len, position).to_string())));
                     }
@@ -2165,5 +2172,61 @@ impl MemoryModel for Ra {
             FootprintStep::Gated(GatedStep::Attempt) => true,
             FootprintStep::Memory { .. } => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_checked::key::DeclarationKey;
+    use ix_trace_rs::trace;
+
+    #[trace("TC-674", "FR-229-AC-6")]
+    #[test]
+    fn a_view_at_a_collected_message_encodes_as_the_earliest_live_message() {
+        let location = Location::AnyField {
+            field: DeclarationKey::fixture("Cell/v"),
+        };
+        let cell = Cell {
+            population: DeclarationKey::fixture("Cell"),
+            key: "x".to_owned(),
+            field: DeclarationKey::fixture("Cell/v"),
+            name: "v".to_owned(),
+        };
+        let mut component = RaComponent::default();
+        component.shared.insert(
+            location.clone(),
+            Arc::new(Shared {
+                cell,
+                messages: vec![Message {
+                    id: 2,
+                    value: None,
+                    enc: Enc::shared(Enc::Null),
+                    view: View::default(),
+                    attached: false,
+                }],
+                key: Enc::shared(location_enc(&location, None)),
+            }),
+        );
+        let stale = View {
+            at: BTreeMap::from([(location.clone(), 1)]),
+            ..View::default()
+        };
+        let live = View {
+            at: BTreeMap::from([(location, 2)]),
+            ..View::default()
+        };
+        let names = Names::default();
+        let canonicalizer = Canonicalizer::default();
+        let stale_key = canonicalizer
+            .to_vec(&component.view_enc(&stale, &names), Limits::new(u64::MAX))
+            .expect("a stale view is encodable");
+        let live_key = canonicalizer
+            .to_vec(
+                &component.view_enc(&live, &Names::default()),
+                Limits::new(u64::MAX),
+            )
+            .expect("a live view is encodable");
+        assert_eq!(stale_key, live_key);
     }
 }
