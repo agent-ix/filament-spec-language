@@ -126,7 +126,7 @@ fn inputs(binding: SubjectBinding<'_>) -> PlanInputs<'_> {
         provision: SourceProvision::default(),
         seed: Some(7),
         max_trace_length: Some(8),
-        max_value_bits: None,
+        max_value_bits: Some(8),
         certification: fsl_replay::CertificationPolicy::AdmitAny,
     }
 }
@@ -165,6 +165,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     );
     let negotiate = SingleCandidate::default();
     inputs.max_trace_length = None;
+    inputs.max_value_bits = None;
     let failure = execute_plan(
         &package,
         &plan,
@@ -184,6 +185,25 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     ));
     assert!(negotiate.calls.borrow().is_empty());
     inputs.max_trace_length = Some(8);
+    let failure = execute_plan(
+        &package,
+        &plan,
+        &inputs,
+        &Engines::default(),
+        &negotiate,
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &Cancel::new(),
+    )
+    .expect_err("value size follows the trace bound before any negotiation");
+    assert!(matches!(
+        failure,
+        StageFailure::Refused(PlanRefusal::MissingMember {
+            member: "max_value_bits",
+            step,
+        }) if step == "tested"
+    ));
+    assert!(negotiate.calls.borrow().is_empty());
+    inputs.max_value_bits = Some(8);
     // Empty registered engines make safe unsupported (or declined at
     // subject admission); tested still takes the native FR-752 entry.
     let outcome = execute_plan(
@@ -226,7 +246,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
 }
 
 #[test]
-#[trace("FR-753-AC-5", "FR-356-AC-11")]
+#[trace("FR-753-AC-5", "FR-356-AC-14")]
 fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
@@ -251,7 +271,7 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
                     initial: Vec::new(),
                     universes: Vec::new(),
                 };
-                let mut inputs = inputs(binding);
+                let inputs = inputs(binding);
                 let negotiate = SingleCandidate::default();
                 let failure = execute_plan(
                     &package,
@@ -267,9 +287,8 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
                 assert!(negotiate.calls.borrow().is_empty());
 
                 // An unknown model-based-test claim fails consumer discovery
-                // before either missing request bounds or step negotiation.
+                // before step negotiation, with all required bounds supplied.
                 plan.nodes[0].method.name = "model_based_test".into();
-                inputs.max_trace_length = None;
 
                 // Keep every later defect present while exposing each earlier
                 // validator in turn, including the coordinator's cycle check.
