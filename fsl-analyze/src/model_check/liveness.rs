@@ -5055,7 +5055,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         run.product.identity,
                     ) {
                         Ok(image) => image,
-                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),
+                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
                     };
                     if identities.insert(image.clone()) {
                         queue.push_back(image);
