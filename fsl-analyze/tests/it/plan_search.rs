@@ -4180,7 +4180,7 @@ fn prepared_policy_readers_preserve_cold_close_and_binding_refusals() {
     use fsl_eval::simulation::model::{LettersPreparationError, LettersRefusal};
     for non_reference in [false, true] {
         let body = if non_reference {
-            "type Lengths = Int[0,0]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true }; temporal Scalar using t over (c: Int[0,1]) clock \"model-steps\" on origin { always holds(true) }"
+            "type Lengths = Int[0,0]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true }; temporal Scalar using t over (c: Int[0,1]) clock \"events\" on origin { always holds(true) }"
         } else {
             "type Lengths = Int[0,0]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };"
         };
@@ -4204,12 +4204,31 @@ fn prepared_policy_readers_preserve_cold_close_and_binding_refusals() {
             UNLIMITED,
         )
         .unwrap();
+        if non_reference {
+            assert!(!SourcePlan::supports_positive_policy(node));
+            assert!(!rules.has_empty_policy_instance().unwrap());
+            for _ in 0..2 {
+                assert!(matches!(
+                    system.clause_letters_with_meter(node, &mut system.evaluation_meter()),
+                    Err(LettersPreparationError::Admission(
+                        LettersRefusal::OverNotReference
+                    ))
+                ));
+                assert!(matches!(
+                    system.prepare_clause_letters_with_meter(node, &mut system.evaluation_meter()),
+                    Err(LettersPreparationError::Admission(
+                        LettersRefusal::OverNotReference
+                    ))
+                ));
+            }
+            continue;
+        }
         let policy = StepPolicy::new(&node.clause().evaluator_view()).unwrap();
         let before = policy
             .encode_source_monitor(0, &[], &mut Meter::new(UNLIMITED))
             .unwrap();
         let state = system.initial().remove(0);
-        assert_eq!(rules.has_empty_policy_instance().unwrap(), !non_reference);
+        assert!(rules.has_empty_policy_instance().unwrap());
         let mut malformed = Meter::new(UNLIMITED);
         assert!(policy
             .admit_source_monitor(0, &[0], &mut malformed)
@@ -4224,75 +4243,59 @@ fn prepared_policy_readers_preserve_cold_close_and_binding_refusals() {
                 "a malformed monitor refuses before preparation even on a cold cache"
             );
         }
-        let original = system.clause_letters_with_meter(node, &mut Meter::new(UNLIMITED));
-        if non_reference {
-            assert!(matches!(
-                original,
-                Err(LettersPreparationError::Admission(
-                    LettersRefusal::OverNotReference
-                ))
-            ));
-        } else {
-            assert!(original.is_ok());
-        }
+        assert!(system
+            .clause_letters_with_meter(node, &mut Meter::new(UNLIMITED))
+            .is_ok());
         let mut close_work = Vec::new();
         for _ in 0..2 {
             let start = preparation_totals(&system);
-            assert_eq!(
+            assert!(
                 rules.policy_accepts(0, &before, &state).unwrap(),
-                !non_reference,
-                "failed admission is not cached as success"
+                "valid empty close retains its checked preparation"
             );
             close_work.push(preparation_totals(&system).0 - start.0);
         }
-        if non_reference {
-            assert_eq!(
-                close_work[0], close_work[1],
-                "each refusal retries admission"
-            );
-        } else {
-            assert!(
-                close_work[0] > close_work[1],
-                "valid empty close prepares once"
-            );
-            for policies in [vec![node], vec![]] {
-                let no_policy = policies.is_empty();
-                let mut rules = SourcePlan::new(
-                    &world.package,
-                    &world.package.graph().syntheses()[0],
-                    &system,
-                    policies,
-                    UNLIMITED,
-                )
-                .unwrap();
-                let result = search(
-                    &system,
-                    &mut rules,
-                    PlanSearchRequest {
-                        lengths: PlanLengths::new(0, 0).unwrap(),
-                        limits: PlanSearchLimits::default(),
-                        cancel: &Cancel::new(),
-                        fault: None,
-                    },
-                )
-                .unwrap();
-                if no_policy {
-                    assert_eq!(result.status, PlanStatus::Optimal);
-                    assert!(result.plan.unwrap().steps.is_empty());
-                    assert!(result.certified);
-                } else {
-                    assert_eq!(result.status, PlanStatus::Inconclusive);
-                    assert_eq!(result.explored, Default::default());
-                    assert_eq!(
-                        result.cause,
-                        Some(PlanStopCause::Inconclusive(Box::new(
-                            fsl_replay::InconclusiveCause::NoInstance
-                        )))
-                    );
-                    assert!(result.plan.is_none());
-                    assert!(result.certificate.is_none());
-                    assert!(!result.certified);
-                }
+        assert!(
+            close_work[0] > close_work[1],
+            "valid empty close prepares once"
+        );
+        for policies in [vec![node], vec![]] {
+            let no_policy = policies.is_empty();
+            let mut rules = SourcePlan::new(
+                &world.package,
+                &world.package.graph().syntheses()[0],
+                &system,
+                policies,
+                UNLIMITED,
+            )
+            .unwrap();
+            let result = search(
+                &system,
+                &mut rules,
+                PlanSearchRequest {
+                    lengths: PlanLengths::new(0, 0).unwrap(),
+                    limits: PlanSearchLimits::default(),
+                    cancel: &Cancel::new(),
+                    fault: None,
+                },
+            )
+            .unwrap();
+            if no_policy {
+                assert_eq!(result.status, PlanStatus::Optimal);
+                assert!(result.plan.unwrap().steps.is_empty());
+                assert!(result.certified);
+            } else {
+                assert_eq!(result.status, PlanStatus::Inconclusive);
+                assert_eq!(result.explored, Default::default());
+                assert_eq!(
+                    result.cause,
+                    Some(PlanStopCause::Inconclusive(Box::new(
+                        fsl_replay::InconclusiveCause::NoInstance
+                    )))
+                );
+                assert!(result.plan.is_none());
+                assert!(result.certificate.is_none());
+                assert!(!result.certified);
             }
         }
     }
