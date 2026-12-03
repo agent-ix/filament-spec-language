@@ -395,7 +395,57 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
     );
 }
 
-#[trace("FR-531-AC-76", "FR-850-AC-2", "FR-194-AC-7")]
+fn aggregate_record_pair(name: &str, formula: &str, trace: Value, work: Option<u64>) -> (Run, Run) {
+    let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
+    let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ {formula} }}\n");
+    ws.write("program.fsl", unit.as_bytes());
+    let mut request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}, "clause": {"selection": {"temporal": {"name": "Count", "trace": trace}}, "observations": {}}});
+    if let Some(work) = work {
+        request["clause"]["accounting"] = json!({"work_units": work});
+    }
+    let run = |members: Value, file: &str| {
+        let path = ws.write(
+            file,
+            json!({"format": "native-run/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        );
+        match fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290) {
+            Ok(result) => Run {
+                exit: i32::from(result.exit_code),
+                stdout: result.value.to_string().into_bytes(),
+            },
+            Err(error) => Run {
+                exit: i32::from(error.category().exit_code()),
+                stdout: error
+                    .value()
+                    .expect("refusal document")
+                    .to_string()
+                    .into_bytes(),
+            },
+        }
+    };
+    let source = run(request.clone(), "source-run.json");
+    let (members, _) = package_selection(&ws, &request);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("remove retained sources");
+    let package = run(members, "package-run.json");
+    eprintln!(
+        "aggregate-record-{name}: source={} {}; package={} {}",
+        source.exit,
+        source.document(),
+        package.exit,
+        package.document()
+    );
+    (source, package)
+}
+
+fn finite_samples(levels: &[i64]) -> Value {
+    json!({"finite": levels.iter().map(|level| json!({"sample": {"level": {"integer": level.to_string()}}})).collect::<Vec<_>>()})
+}
+
+#[trace("FR-531-AC-76", "FR-850-AC-2")]
 #[test]
 fn clause_fact_inventory_aggregate_record_trace() {
     let mut failures = Vec::new();
@@ -419,71 +469,126 @@ fn clause_fact_inventory_aggregate_record_trace() {
             20,
         ),
     ] {
-        let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
-        let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold}) }}\n");
-        ws.write("program.fsl", unit.as_bytes());
-        let request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}, "clause": {"selection": {"temporal": {"name": "Count", "trace": trace}}, "observations": {}}});
-        let run = |members: Value, file: &str| {
-            let path = ws.write(
-                file,
-                json!({"format": "native-run/1", "request": members})
-                    .to_string()
-                    .as_bytes(),
-            );
-            match fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290) {
-                Ok(result) => (result.exit_code, result.value.as_value().clone()),
-                Err(error) => (
-                    error.category().exit_code(),
-                    error.value().expect("refusal document"),
-                ),
-            }
-        };
-        let source = run(request.clone(), "source-run.json");
-        let (members, _) = package_selection(&ws, &request);
-        std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
-        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
-            .expect("remove retained sources");
-        let package = run(members, "package-run.json");
-        eprintln!(
-            "aggregate-record-{name}: source={} {}; package={} {}",
-            source.0, source.1, package.0, package.1
-        );
-        assert_eq!(source.0, exit, "{name}: {}", source.1);
+        let formula = format!("always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold})");
+        let (source, package) = aggregate_record_pair(name, &formula, trace, None);
+        assert_eq!(source.exit, exit, "{name}: {}", source.document());
         if name != "progressed" {
-            let route_free = |mut document: Value| {
-                for member in ["package", "program", "source"] {
-                    document
-                        .as_object_mut()
-                        .expect("run document")
-                        .remove(member);
-                }
-                document
-            };
-            if package.0 != source.0 || route_free(package.1) != route_free(source.1) {
+            if package.exit != source.exit || package.document() != source.document() {
                 failures.push(name);
             }
         } else {
             assert!(
                 source
-                    .1
+                    .document()
                     .to_string()
                     .contains("unsupported-window-aggregate"),
                 "{}",
-                source.1
+                source.document()
             );
-            assert_eq!(package.0, source.0, "{}", package.1);
+            assert_eq!(package.exit, source.exit, "{}", package.document());
             assert!(
                 package
-                    .1
+                    .document()
                     .to_string()
                     .contains("unsupported-window-aggregate"),
                 "{}",
-                package.1
+                package.document()
             );
         }
     }
     assert!(
         failures.is_empty(),
         "source-supported aggregate parity: {failures:?}"
+    );
+}
+
+#[trace("FR-531-AC-77", "FR-850-AC-2", "FR-194-AC-2")]
+#[test]
+fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
+    for (name, atom, exit) in [
+        ("sum", "sum of r.level over past[0,2] = 7", 0),
+        ("sum-refuted", "sum of r.level over past[0,2] = 6", 10),
+        ("minimum", "min of r.level over past[0,2] = 1", 0),
+        ("minimum-refuted", "min of r.level over past[0,2] = 2", 10),
+        ("maximum", "max of r.level over past[0,2] = 4", 0),
+        ("maximum-refuted", "max of r.level over past[0,2] = 3", 10),
+        ("median", "quantile 0.5 of r.level over past[0,2] = 2", 0),
+        (
+            "median-refuted",
+            "quantile 0.5 of r.level over past[0,2] = 3",
+            10,
+        ),
+        ("count-without-filter", "count over past[0,2] = 3", 0),
+        (
+            "count-without-filter-refuted",
+            "count over past[0,2] = 2",
+            10,
+        ),
+        (
+            "nonliteral-threshold",
+            "sum of r.level over past[0,2] = r.level + 5",
+            0,
+        ),
+        (
+            "nonliteral-threshold-refuted",
+            "sum of r.level over past[0,2] = r.level + 4",
+            10,
+        ),
+    ] {
+        let (source, package) = aggregate_record_pair(
+            name,
+            &format!("always[2,2] ({atom})"),
+            finite_samples(&[1, 4, 2]),
+            None,
+        );
+        assert_eq!(source.exit, exit, "{name}: {}", source.document());
+        assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
+        assert_eq!(package.document(), source.document(), "{name}");
+    }
+    for (name, comparison, exit) in [("fraction", ">=", 0), ("fraction-refuted", ">", 10)] {
+        let formula = format!(
+            "always[3,3] (fraction holds(r.level > 0) over past[0,3] {comparison} rational(3,4))"
+        );
+        let (source, package) =
+            aggregate_record_pair(name, &formula, finite_samples(&[1, 0, 1, 1]), None);
+        assert_eq!(source.exit, exit, "{name}: {}", source.document());
+        assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
+        assert_eq!(package.document(), source.document(), "{name}");
+    }
+    let (source, package) = aggregate_record_pair(
+        "capture",
+        "capture initial: Int[0,9] = r.level; always[2,2] (sum of initial over past[0,2] = 3)",
+        finite_samples(&[1, 4, 2]),
+        None,
+    );
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(
+        package.document(),
+        source.document(),
+        "captured aggregate value"
+    );
+}
+
+#[trace("FR-531-AC-77", "FR-850-AC-2")]
+#[test]
+fn finite_aggregate_keeps_the_callers_zero_work_allowance() {
+    let (source, package) = aggregate_record_pair(
+        "zero-work",
+        "always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)",
+        finite_samples(&[0, 2, 3]),
+        Some(0),
+    );
+    assert_eq!(source.exit, 22, "{}", source.document());
+    assert!(
+        source.document().to_string().contains("work_units"),
+        "{}",
+        source.document()
+    );
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(
+        package.document(),
+        source.document(),
+        "original zero-work report"
     );
 }
