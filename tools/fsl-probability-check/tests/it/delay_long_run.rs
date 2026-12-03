@@ -7,7 +7,9 @@ use super::bounded::{
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
-use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+use fsl_replay::{
+    ExactProbabilityCertificateCheck, ProbabilityDocumentError, ProbabilityDocumentLimit,
+};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -112,6 +114,24 @@ fn check(
     check_request_document_with_accounting(request, None, accounting(), cancel)
 }
 
+fn check_summary(
+    result: &Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>,
+) -> String {
+    match result {
+        Ok(ExactProbabilityCertificateCheck::Accepted(accepted)) => {
+            format!("Accepted(value={:?})", accepted.value)
+        }
+        Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(_)) => "AcceptedVacuous".to_owned(),
+        Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_)) => "AcceptedInfinite".to_owned(),
+        Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
+            format!("Rejected({:?})", rejection.rule)
+        }
+        Ok(ExactProbabilityCertificateCheck::NoInitialState) => "NoInitialState".to_owned(),
+        Ok(ExactProbabilityCertificateCheck::NoInstance) => "NoInstance".to_owned(),
+        Err(error) => error.to_string(),
+    }
+}
+
 fn assert_accepted(request: &Value) {
     let (code, output) = run(request);
     assert_eq!(code, 0, "{output}");
@@ -209,7 +229,8 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
     let result = check(&changed, &Cancel::new());
     assert!(
         matches!(result, Err(ProbabilityDocumentError::ObjectiveMismatch)),
-        "a well-formed foreign unit changes the objective: {result:?}"
+        "a well-formed foreign unit changes the objective: {}",
+        check_summary(&result)
     );
     let changed = mutate(request, |proof| {
         proof["objective"]["optimization"] = json!("maximum");
@@ -218,7 +239,8 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
     let result = check(&changed, &Cancel::new());
     assert!(
         matches!(result, Err(ProbabilityDocumentError::OptimizationMismatch)),
-        "the source comparison determines optimization: {result:?}"
+        "the source comparison determines optimization: {}",
+        check_summary(&result)
     );
     let changed = mutate(request, |proof| {
         proof["identity"]["ordinal"] = json!(1);
@@ -226,7 +248,8 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
     let result = check(&changed, &Cancel::new());
     assert!(
         matches!(result, Err(ProbabilityDocumentError::IdentityMismatch)),
-        "the certificate names the original obligation: {result:?}"
+        "the certificate names the original obligation: {}",
+        check_summary(&result)
     );
     let mut changed_profile = request.clone();
     changed_profile["source"]["content"] =
@@ -234,11 +257,16 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
             "filament.temporal.timed/v1",
             "filament.temporal.infinite-trace/v1"
         ));
-    let result = check(&changed_profile, &Cancel::new());
-    assert!(
-        matches!(result, Err(ProbabilityDocumentError::IdentityMismatch)),
-        "the original profile is part of claim identity: {result:?}"
+    // Source recompilation must use the bytes named by its provision, even
+    // when the replacement profile would preserve this state-only value.
+    let (code, output) = run(&changed_profile);
+    assert_eq!(code, 2, "{output}");
+    assert_eq!(output["status"], "refused", "{output}");
+    assert_eq!(
+        output["reason"], "conflicting_identity: probability certificate source",
+        "{output}"
     );
+    assert!(output.get("value").is_none(), "{output}");
     let changed = mutate(request, |proof| {
         proof["objective"]["profile"] = json!("filament.probability-objective/reachability/v1");
     });
@@ -252,7 +280,12 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
             error,
             Err(ProbabilityDocumentError::MalformedMember("profile"))
         ),
-        "the closed codec rejects another objective profile: {error:?}"
+        "the closed codec rejects another objective profile: {}",
+        error
+            .as_ref()
+            .err()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| "decoded".to_owned())
     );
 }
 
@@ -266,7 +299,8 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
         let result = check(original, &cancel);
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause),
-            "{result:?}"
+            "{}",
+            check_summary(&result)
         );
     }
     for (setting, expected) in [
@@ -280,7 +314,8 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
         let result = check(&request, &Cancel::new());
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Limit { limit, bound: 0, .. }) if limit == expected),
-            "{setting}: {result:?}"
+            "{setting}: {}",
+            check_summary(&result)
         );
     }
     let mut request = original.clone();
