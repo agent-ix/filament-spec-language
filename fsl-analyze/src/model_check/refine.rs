@@ -4000,7 +4000,7 @@ mod tests {
     #[test]
     fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         let world = failing_compensation();
-        let systems = super::refinement_kernel::open_protocol_systems(
+        let systems = crate::model_check::refinement_kernel::open_protocol_systems(
             world.refinement(),
             &world.concrete_request(UNLIMITED),
             world.package(),
@@ -4055,12 +4055,12 @@ mod tests {
             Taken::ProtocolTraces(traces) => traces,
             Taken::ProtocolPathRefs(paths) => paths
                 .iter()
-                .map(super::refinement_kernel::materialize_protocol_path)
+                .map(crate::model_check::refinement_kernel::materialize_protocol_path)
                 .collect(),
             other => panic!("bump takes protocol traces: {other:?}"),
         };
         let fairness: Vec<_> =
-            super::refinement_kernel::abstract_operation_fairness(world.refinement())
+            crate::model_check::refinement_kernel::abstract_operation_fairness(world.refinement())
                 .cloned()
                 .collect();
         let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
