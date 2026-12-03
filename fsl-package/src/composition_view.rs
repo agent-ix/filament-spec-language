@@ -5,12 +5,13 @@ use filament_contract_model::{
     CheckedComponentClause, CheckedCompositionComponent, CheckedCompositionPremise,
     CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessSupply, CheckedNodeId,
     CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
-    CheckedPackageV2, CheckedTerm, ClaimNameRow, NativeJoinBudget, NativeJoinLocus,
+    CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinBudget, NativeJoinLocus,
     TemporalClauseName,
 };
 
 use crate::native_row::{self, NativeRowError};
 use crate::occurrence_source::{self, OccurrenceSource, OccurrenceSourceRefusal};
+use ix_trace_rs::implements;
 
 /// Why an admitted node cannot supply the requested composition fact.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -561,17 +562,14 @@ impl<'p> CompositionView<'p> {
             name: None,
         })
     }
+    #[implements("IR-FR-038-AC-661")]
     fn resolve_reference(
         &self,
         target: &CheckedNodeId,
         work: &mut ProjectionWork<'_>,
     ) -> Result<CheckedNodeId, CompositionViewRefusal> {
         work.node(target)?;
-        // resolve_node_held copies dependency operand package strings, while
-        // local index/structural operands retain shared handles. It keeps a
-        // dependency position, which the contract model's `resolve_held_id`
-        // refuses, so this reader stays until that resolver can keep one
-        // (QSL-3921).
+        // A dependency-row operand pays for its package text before resolution.
         for segment in &target.path {
             if let CheckedNodePathSegment::Operand(slot) = segment {
                 let operand = usize::try_from(*slot)
@@ -589,11 +587,20 @@ impl<'p> CompositionView<'p> {
                 }
             }
         }
-        let reference = self
+        let row = self
             .package
-            .resolve_node_held(self.holder, target)
+            .resolved_graph()
+            .operand_rows
+            .get(self.holder)
             .ok_or(CompositionViewRefusal::UnknownTarget)?;
-        Ok(reference)
+        filament_contract_model::resolve_held_id(
+            target,
+            HeldIn::NodeKey {
+                row,
+                keys: self.package.structural_keys(),
+            },
+        )
+        .map_err(|_| CompositionViewRefusal::UnknownTarget)
     }
 }
 
@@ -612,6 +619,7 @@ pub(crate) fn composition_view_with_budget<'p>(
     composition_view_with_work(package, selected, &mut ProjectionWork::metered(budget)?)
 }
 
+#[implements("FR-530-AC-1")]
 fn composition_view_with_work<'p>(
     package: &'p CheckedPackageV2,
     selected: &CheckedNodeId,
