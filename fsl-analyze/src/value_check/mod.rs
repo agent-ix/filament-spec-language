@@ -500,7 +500,7 @@ pub fn value_item<'a>(
 /// package route (FR-940) reads it from its own rows, never from a checked
 /// graph.
 #[implements("FR-286-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn value_item_in<'a>(
     index: RequestIndex,
     family: Option<fsl_semantics::check::DeclarationFamily>,

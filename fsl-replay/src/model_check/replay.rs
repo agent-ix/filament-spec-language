@@ -823,7 +823,7 @@ pub struct StrongFairnessHint {
     pub first_enabled_position: u64,
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn write_hint_constraint<S: serde::Serializer>(
     constraint: &FairnessConstraint,
     writer: S,
@@ -848,7 +848,7 @@ fn read_hint_constraint<'de, D: serde::Deserializer<'de>>(
     Ok(constraint)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn write_hint_identity<S: serde::Serializer>(
     identity: &Option<ModelTransition>,
     writer: S,
@@ -869,7 +869,7 @@ fn read_hint_identity<'de, D: serde::Deserializer<'de>>(
         .map(|identity| identity.map(crate::shared_wire::TransitionIdentity::into_model))
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn write_hint_position<S: serde::Serializer>(position: &u64, writer: S) -> Result<S::Ok, S::Error> {
     use serde::Serialize;
     crate::outcome::accounting::AccountingCount::new(*position)

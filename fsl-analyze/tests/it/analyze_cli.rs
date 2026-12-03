@@ -19,7 +19,7 @@ const DONE: &str = "terminal Done using v on M when { self.value = 3 };\n";
 /// FR-624-AC-1: a malformed document is a named refusal.
 #[trace("TC-1584", "FR-624-AC-1")]
 #[test]
-#[trace("FR-621-AC-34")]
+#[trace("FR-621-AC-38")]
 fn a_malformed_request_is_a_named_refusal() {
     let ws = Workspace::new("cli-malformed");
     let path = ws.write(
@@ -432,7 +432,7 @@ fn store_buffering_separates_sc_and_tso() {
 /// FR-634-AC-1: enumerating the Counter subject reports coverage and traces.
 #[trace("TC-1594", "FR-634-AC-1")]
 #[test]
-#[trace("FR-621-AC-34")]
+#[trace("FR-621-AC-38")]
 fn simulation_enumerates_the_counter_subject() {
     let ws = Workspace::new("cli-simulation");
     let run = analyze(&counter_request(
@@ -1409,7 +1409,7 @@ fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_lim
 }
 
 /// The typed native caller selects the existing fingerprint search configuration.
-#[trace("FR-621-AC-33", "FR-621-AC-34", "FR-126-AC-33")]
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33")]
 #[test]
 fn actual_fingerprint_inputs_survive_native_refuted_and_clean_items() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};

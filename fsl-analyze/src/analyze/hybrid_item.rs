@@ -56,7 +56,7 @@ pub(super) struct Spelling<'a> {
     clippy::too_many_arguments,
     reason = "the item binds the checked claim, provider candidates, spelling, and independent resource limits"
 )]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn hybrid_item<'a>(
     package: &'a CheckedPackage,
     request_index: RequestIndex,

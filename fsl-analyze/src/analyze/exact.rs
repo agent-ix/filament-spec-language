@@ -674,7 +674,7 @@ struct EarlyBoundedRefutation<'a, 'p> {
 /// of a partial product. The complete lower product selects one consistent
 /// scheduler; it is never used as the source of counterexample paths.
 #[implements("FR-203-AC-40")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn try_early_bounded_always_refutation(
     request: EarlyBoundedRefutation<'_, '_>,
     accounting: &mut accounting::Capture,
@@ -1263,7 +1263,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 #[implements("FR-875-AC-11")]
 #[implements("FSpec-FR-421-AC-8")]
 #[implements("FR-940-AC-39")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1873,7 +1873,7 @@ fn run_timed(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
     timed: TimedSystem<'_, '_>,
@@ -2171,7 +2171,7 @@ fn window_witness_rows(
     "FR-204-AC-30",
     "FR-204-AC-34"
 )]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn refute_window_subsystem(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -2455,7 +2455,7 @@ fn same_mean_time_choice(
 #[implements("FR-940-AC-39")]
 #[implements("FR-1042-AC-11")]
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -3042,7 +3042,7 @@ fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
     }
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run_package_exact(
     index: RequestIndex,
     request: ProductRequest<'_>,
@@ -3051,7 +3051,7 @@ pub(super) fn run_package_exact(
     run_accounted(index, request, cancel, None, None, None)
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn run_accounted(
     index: RequestIndex,
     request: ProductRequest<'_>,
@@ -3119,7 +3119,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-201-AC-62")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -5075,7 +5075,7 @@ struct IntervalSubject<'a> {
 /// FR-1042: settle an interval's documents, and when a self-checked document
 /// is rejected raise the precision (doubling, up to `max_precision_bits`) and
 /// try again. The last rejection settles when the cap is reached.
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn raise_until_accepted(
     product: &ProbProduct,
     bound: &Bound,
@@ -5132,7 +5132,7 @@ fn raise_until_accepted(
 /// FR-1042: certify a decided interval with its `lower` and `upper` documents
 /// and settle by the claim's side. Each document is checked before it is
 /// reported, and a rejection of either settles `inconclusive`.
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn settle_interval(
     subject_of: &IntervalSubject<'_>,
     interval: &Interval,
@@ -5739,7 +5739,7 @@ fn witness_charge(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn replay_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6063,7 +6063,7 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 /// subject, replayed independently, including the fairness check (FS-9).
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn replay_fair_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6203,7 +6203,7 @@ fn replay_fair_refutation(
     "FR-203-AC-32",
     "FR-204-AC-56"
 )]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6842,7 +6842,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
     "FR-204-AC-5"
 )]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn replay_timed_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -6942,7 +6942,7 @@ fn replay_timed_refutation(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
 #[implements("FR-202-AC-2", "FR-204-AC-38")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,

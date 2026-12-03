@@ -28,7 +28,7 @@ impl AccountingCount {
     ///
     /// # Errors
     /// Returns `UnsafeCount` above the RFC 8785 exact-integer range.
-    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-38")]
     pub fn new(value: u64) -> Result<Self, AccountingError> {
         (value <= MAX_COUNT)
             .then_some(Self(value))
@@ -440,7 +440,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `UnsafeCount` for an index outside the exact JSON domain.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn new(
         index: RequestIndex,
         settled_by: AccountingSettlement,
@@ -499,7 +499,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_method(
         &mut self,
         method: AccountingMethod,
@@ -516,7 +516,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_sampling(
         &mut self,
         seed: u64,
@@ -533,7 +533,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` or `Fingerprint` for an inapplicable record or width.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_fingerprint(
         &mut self,
         bits: u8,
@@ -556,7 +556,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns an applicability error, or `Fingerprint` for different parameters or overflow.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn add_fingerprint_key_inputs(
         &mut self,
         bits: u8,
@@ -590,7 +590,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns an applicability error, `Collection` for zero or `UnsafeCount` above Count.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_spill_memory_ceiling(&mut self, bytes: u64) -> Result<(), AccountingError> {
         self.result_only()?;
         if bytes == 0 {
@@ -604,7 +604,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns an applicability, name or exact-count violation without modifying it.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_limit(
         &mut self,
         name: impl Into<String>,
@@ -634,7 +634,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns an applicability or name violation without modifying it.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn mark_reached(&mut self, name: impl Into<String>) -> Result<(), AccountingError> {
         self.result_only()?;
         let name = name.into();
@@ -652,7 +652,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` for a disposition.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_constraint(&mut self, constraint: CheckedNodeId) -> Result<(), AccountingError> {
         self.result_only()?;
         self.constraint = Some(constraint);
@@ -663,7 +663,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` for a disposition.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn push_warning(&mut self, warning: W) -> Result<(), AccountingError> {
         self.result_only()?;
         self.warnings.get_or_insert_with(Vec::new).push(warning);
@@ -674,7 +674,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` for a disposition.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn set_tool(&mut self, tool: BackendTool) -> Result<(), AccountingError> {
         self.result_only()?;
         self.tool = Some(tool);
@@ -685,7 +685,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `Identity` for a different index or settlement.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn validate_identity(
         &self,
         index: RequestIndex,
@@ -703,7 +703,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns `UnsafeCount` if the enclosing index cannot be written exactly.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn rebind(&mut self, index: RequestIndex) -> Result<(), AccountingError> {
         self.request_index = AccountingCount::new(
             u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?,
@@ -715,7 +715,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns the violated scalar, collection or settlement condition.
-    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-38")]
     pub fn validate(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition
             && (self.method.is_some()
@@ -771,7 +771,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns a common accounting violation or `SeedRange`.
-    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-38")]
     pub fn validate_native(&self) -> Result<(), AccountingError> {
         self.validate()?;
         self.seed
@@ -787,7 +787,7 @@ impl ItemAccounting {
     ///
     /// # Errors
     /// Returns `DispositionExtras` for a disposition.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn push_warning_once(
         &mut self,
         warning: crate::RecordedWarning,
@@ -806,7 +806,7 @@ impl ItemAccounting {
     ///
     /// # Errors
     /// Returns an exact-index or applicability violation.
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     pub fn from_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition
@@ -839,7 +839,7 @@ impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns the strict decoding, applicability or native seed-domain violation.
-    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-38")]
     pub fn read_native(value: serde_json::Value) -> Result<Self, AccountingReadError> {
         validate_native_node_shapes(&value)?;
         let record = Self::read_provider(value)?;
@@ -848,7 +848,7 @@ impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     }
 }
 
-#[implements("FR-621-AC-34")]
+#[implements("FR-621-AC-38")]
 fn validate_native_node_shapes(value: &serde_json::Value) -> Result<(), AccountingError> {
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
@@ -900,7 +900,7 @@ impl<W: Serialize> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns the shared JSON or graph owner's refusal.
-    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-38")]
     pub fn validate_references_in(
         &self,
         graph: &fsl_semantics::check::wire_id::WireGraph,
@@ -963,7 +963,7 @@ mod tests {
 
     type Record = AccountingRecord<RecordedWarning>;
 
-    #[trace("FR-621-AC-34", "FR-286-AC-32")]
+    #[trace("FR-621-AC-38", "FR-286-AC-32")]
     #[test]
     fn native_seed_domain_is_stricter_than_provider_decimal() {
         for seed in ["0", "7", "18446744073709551615"] {
@@ -986,7 +986,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-621-AC-33", "FR-621-AC-34")]
+    #[trace("FR-621-AC-37", "FR-621-AC-38")]
     #[test]
     fn strict_accounting_rejects_wrong_identity_and_disposition_metadata() {
         let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{"max_task_product_work":7},"reached":["max_task_product_work"]})).expect("actual limit vocabulary");
@@ -1027,7 +1027,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-621-AC-34", "FR-286-AC-32")]
+    #[trace("FR-621-AC-38", "FR-286-AC-32")]
     #[test]
     fn accounting_rejects_null_unknown_unsafe_and_empty_members() {
         for extra in [
@@ -1055,7 +1055,7 @@ mod tests {
         assert!(Record::read_native(json!({"request_index":0})).is_err());
         assert!(Record::read_native(json!({"settled_by":"result"})).is_err());
     }
-    #[trace("FR-621-AC-34", "FR-286-AC-32")]
+    #[trace("FR-621-AC-38", "FR-286-AC-32")]
     #[test]
     fn no_grant_admission_is_closed_and_limit_merges_are_exact() {
         let mut core = Record::new(RequestIndex::new(0), AccountingSettlement::Result).unwrap();
@@ -1098,7 +1098,7 @@ mod tests {
             Err(AccountingError::UnsafeCount)
         );
     }
-    #[trace("FR-621-AC-33", "FR-621-AC-34")]
+    #[trace("FR-621-AC-37", "FR-621-AC-38")]
     #[test]
     fn fingerprint_inputs_accumulate_without_resetting_between_native_attempts() {
         let mut core = Record::new(RequestIndex::new(9), AccountingSettlement::Result).unwrap();

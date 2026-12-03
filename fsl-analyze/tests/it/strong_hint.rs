@@ -332,7 +332,7 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
 /// The same lasso under `strong each` is refused by replay `UnfairLasso`, so
 /// no replay result carries a hint, and its EN-1 settlement carries none.
 #[trace("TC-534", "FR-133-AC-1", "FR-133-AC-5")]
-#[trace("FR-621-AC-33", "FR-621-AC-34")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
 fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let fixture = mutex("fair strong M::Counter::setTo;");

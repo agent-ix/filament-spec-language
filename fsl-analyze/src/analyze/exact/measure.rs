@@ -25,7 +25,7 @@ use ix_trace_rs::implements;
 )]
 #[implements("FR-940-AC-39")]
 #[implements("FR-920-AC-13")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -731,7 +731,7 @@ fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-1042-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn finish_measure_interval(
     bound: &Bound,
     system: &ModelSystem<'_>,
@@ -874,7 +874,7 @@ struct RefutationContext<'a> {
     work: &'a filament_exact::WorkScope,
 }
 
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -1080,7 +1080,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-39")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn refute_mean(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,

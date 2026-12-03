@@ -133,7 +133,7 @@ fn found(artifact: ProtocolAnalysisArtifact) -> EngineReport {
 }
 
 /// Retain one canonical item record across admission, search and final projection.
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 fn accounted(
     index: RequestIndex,
     run: impl FnOnce(&mut dyn FnMut(fsl_replay::protocol_analysis::RunBudget)) -> EngineReport,
