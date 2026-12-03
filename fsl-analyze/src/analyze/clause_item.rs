@@ -1482,7 +1482,11 @@ impl<'a> PackageClauseSubject<'a> {
                 } else {
                     en1::BACKEND_ID
                 },
-                invocation: None,
+                invocation: if timed.is_some() {
+                    self.invocation.as_ref()
+                } else {
+                    None
+                },
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),

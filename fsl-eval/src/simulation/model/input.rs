@@ -1059,7 +1059,7 @@ impl<'p> PackageModelInput<'p> {
     /// step interval read) with the
     /// population domains of the supplied domain packages, and rebuilt as S3
     /// builds it within S3's domain `position_limit`; timed profiles use
-    /// [`fsl_semantics::source::CheckedTemporalClause::of_package_run_form`].
+    /// [`fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form`].
     ///
     /// # Errors
     ///
@@ -1128,10 +1128,12 @@ impl<'p> PackageModelInput<'p> {
         }
         let source = match form.profile {
             fsl_semantics::source::TemporalProfile::Timed => {
-                let source = self.time_sources.iter().find(|source| {
+                let Some(source) = self.time_sources.iter().find(|source| {
                     matches!(&form.over.1, ValueType::Reference(object)
                         if self.model.direct_dense_model_context(&source.model_node).as_ref() == Some(object))
-                }).ok_or(pending("model-time")?)?;
+                }) else {
+                    return Err(pending("model-time")?);
+                };
                 fsl_semantics::source::CheckedTemporalClause::of_package_model_time_form(
                     form,
                     self.model.type_environment(),

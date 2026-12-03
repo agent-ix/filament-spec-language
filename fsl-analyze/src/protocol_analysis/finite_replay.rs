@@ -1192,12 +1192,12 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
         PendingClauseForm::Build(PackageClauseRefusal::Domains(
             fsl_semantics::family::ClassifyFailure::Fault(error),
         )) => EngineReport::Refused(Refusal::Failed(error.catalog_code())),
-        PendingClauseForm::Build(PackageClauseRefusal::Profile(_)) => {
-            EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
-                "unsupported_construct",
-                "not-yet-implemented",
-            )))
-        }
+        PendingClauseForm::Build(
+            PackageClauseRefusal::Profile(_) | PackageClauseRefusal::PunctualSource,
+        ) => EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+            "unsupported_construct",
+            "not-yet-implemented",
+        ))),
         PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(_))
         | PendingClauseForm::Build(
             PackageClauseRefusal::Arena

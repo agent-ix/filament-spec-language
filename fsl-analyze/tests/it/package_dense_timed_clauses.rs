@@ -20,7 +20,7 @@ fn unit(formula: &str) -> String {
     )
 }
 
-#[trace("FR-234-AC-1", "FR-940-AC-6")]
+#[trace("FR-234-AC-1", "FR-940-AC-6", "FR-245-AC-1", "FR-1051-AC-4")]
 #[test]
 fn package_model_clause_retains_timed_binding_and_classification() {
     use fsl_eval::simulation::model::PackageModelInput;
@@ -30,6 +30,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
     for formula in [
         "always holds(c.phase = 0)",
         "eventually[0 ms, 1 ms] holds(c.phase = 0)",
+        "eventually[1 ms, 1 ms] holds(c.phase = 0)",
         "always eventually holds(c.phase = 0)",
     ] {
         let world = crate::timed_world::world(
@@ -78,14 +79,135 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .expect("model clause");
         let source = world.package.graph().temporal_clauses()[0].clause();
         assert!(source.time_binding().is_some());
+        assert!(package.timed());
         assert_eq!(package.time_binding(), source.time_binding(), "{formula}");
         assert_eq!(package.binding_unit(), source.binding_unit(), "{formula}");
         assert_eq!(package.timed_form(), source.timed_form(), "{formula}");
+        for operator in source.operators() {
+            assert_eq!(
+                package.timed_interval_key(operator.node),
+                source.timed_interval_key(operator.node)
+            );
+        }
         assert_eq!(
             package.unsupported_punctual(),
             source.unsupported_punctual(),
             "{formula}"
         );
+        if formula == "always holds(c.phase = 0)" {
+            use fsl_semantics::check::{
+                CheckedTemporalClause, PackageClauseRefusal, TemporalProfile,
+            };
+            let mut form = bare
+                .temporal_clause_run_form(&claim)
+                .expect("canonical form");
+            let binding = source.time_binding().expect("binding").clone();
+            form.clock = "wrong-clock".to_owned();
+            assert!(matches!(
+                CheckedTemporalClause::of_package_model_time_form(
+                    form.clone(),
+                    input.input().types,
+                    1000,
+                    binding.clone()
+                ),
+                Err(PackageClauseRefusal::ClockBinding)
+            ));
+            form.clock = "model-steps".to_owned();
+            form.profile = TemporalProfile::InfiniteTrace;
+            assert!(matches!(
+                CheckedTemporalClause::of_package_model_time_form(
+                    form.clone(),
+                    input.input().types,
+                    1000,
+                    binding
+                ),
+                Err(PackageClauseRefusal::Profile(
+                    TemporalProfile::InfiniteTrace
+                ))
+            ));
+            let untimed = CheckedTemporalClause::of_package_form(form, input.input().types, 1000)
+                .expect("ordinary untimed form");
+            assert!(!untimed.timed());
+            assert!(untimed.time_binding().is_none());
+            assert!(untimed.timed_form().is_none());
+            let run = input
+                .temporal_run_clause_with_source(&claim, 1000)
+                .expect("existing trace form")
+                .0;
+            assert!(!run.timed());
+            assert!(run.time_binding().is_none());
+
+            use fsl_analyze::zone_check::{
+                check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome,
+                ZoneCheckRequest,
+            };
+            use fsl_eval::simulation::model::{ModelSystem, TimedSystem, DEFAULT_MAX_CLOCKS};
+            use fsl_route::deadlock::{ItemObligation, ObligationKind};
+            use fsl_route::reductions::ObligationReductions;
+            let mut simulation = request.clone();
+            simulation.input = input.input();
+            let system = ModelSystem::new(simulation.clone()).expect("package system");
+            let timed = TimedSystem::new(&system, "M").expect("timed subject");
+            let letters = system
+                .package_clause_letters(&package, claim.node())
+                .expect("package letters");
+            let obligation = ItemObligation {
+                subject: (),
+                kind: ObligationKind::Authored(claim.clone()),
+                reductions: ObligationReductions::default(),
+            };
+            let cancel = filament_exact::Cancel::new();
+            let outcome = check_timed_model(
+                ZoneCheckRequest {
+                    subject: &timed,
+                    item: ZoneCheckItem::Clause {
+                        clause: &package,
+                        letters: &letters,
+                    },
+                    obligation: obligation.clone(),
+                    limits: ZoneCheckLimits::default(),
+                    reductions: &ObligationReductions::default(),
+                },
+                &cancel,
+            )
+            .expect("zone search");
+            let ZoneCheckOutcome::Holds { certificate, .. } = outcome else {
+                panic!("expected a genuine proof");
+            };
+            let check_limits = fsl_replay::CertificateCheckLimits::default();
+            let check = |claim, certificate: &fsl_replay::ZoneCertificate<ItemObligation<()>>| {
+                fsl_replay::check_zone_certificate(
+                    fsl_replay::ZoneCertificateRequest {
+                        subject: fsl_replay::checked_subject(&simulation, Vec::new())
+                            .expect("checked package owner"),
+                        model: "M",
+                        max_clocks: DEFAULT_MAX_CLOCKS,
+                        item: fsl_replay::CertifiedItem::Clause { claim },
+                    },
+                    &certificate.obligation,
+                    certificate,
+                    check_limits,
+                    &cancel,
+                )
+            };
+            assert_eq!(
+                check(claim.clone(), &certificate).expect("package proof checked"),
+                fsl_replay::ZoneCertificateVerdict::Accepted
+            );
+            let foreign = filament_semantic_value::provenance::OccurrenceKey::new(
+                claim.node().clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    claim.origin().ordinal() + 1,
+                ),
+            );
+            let mut forged = *certificate;
+            forged.obligation.kind = ObligationKind::Authored(foreign.clone());
+            assert!(matches!(
+                check(foreign, &forged),
+                Err(fsl_replay::ZoneCertificateRefusal::IdentityMismatch { .. })
+            ));
+        }
     }
 }
 
