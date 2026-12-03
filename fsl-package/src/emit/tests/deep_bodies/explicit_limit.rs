@@ -12,7 +12,7 @@ use filament_contract_model::{
 use filament_semantic_value::location::ExpressionLocation;
 use std::cell::Cell;
 
-const READ_STAGES: [(PackageReadStage, &str); 17] = [
+const READ_STAGES: [(PackageReadStage, &str); 18] = [
     (PackageReadStage::Envelope, "envelope"),
     (PackageReadStage::Canonical, "canonical"),
     (PackageReadStage::WireDecode, "wire_decode"),
@@ -29,11 +29,12 @@ const READ_STAGES: [(PackageReadStage, &str); 17] = [
     (PackageReadStage::OperationEffects, "operation_effects"),
     (PackageReadStage::OperationBodies, "operation_bodies"),
     (PackageReadStage::CheckedTermData, "checked_term_data"),
+    (PackageReadStage::TypeInvariantForms, "type_invariant_forms"),
     (PackageReadStage::Retained, "retained"),
 ];
 
 thread_local! {
-    static READ_STAGE_CHARGES: Cell<[u64; 17]> = const { Cell::new([0; 17]) };
+    static READ_STAGE_CHARGES: Cell<[u64; READ_STAGES.len()]> = const { Cell::new([0; READ_STAGES.len()]) };
 }
 
 /// The observer records admitted heap-storage requests without allocating.
@@ -510,7 +511,7 @@ struct EmitHeap {
 struct ReadHeap {
     peak: u64,
     wire: u64,
-    stage_charges: [u64; 17],
+    stage_charges: [u64; READ_STAGES.len()],
 }
 
 fn emit_heap(family: Family, count: usize) -> EmitHeap {
@@ -580,7 +581,7 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
                 .with_read_storage_limit(limits.storage);
             let mut admitted = None;
-            READ_STAGE_CHARGES.with(|charges| charges.set([0; 17]));
+            READ_STAGE_CHARGES.with(|charges| charges.set([0; READ_STAGES.len()]));
             let measured = allocation_counter::measure(|| {
                 std::hint::black_box((&text, &package, &emission, &wire, &evidence));
                 admitted = Some(with_native_budget_observer(observe_read_storage, || {
