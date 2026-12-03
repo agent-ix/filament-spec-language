@@ -1204,7 +1204,7 @@ fn a_step_after_an_any_join_needs_the_observed_branches() {
 }
 
 /// `P` with `Start`, two `await`s `W1` and `W2` after it, and `End`.
-fn await_protocol() -> String {
+pub(crate) fn await_protocol() -> String {
     let wait = |name: &str, seen: &str, binder: &str| {
         format!(
             "await {name} after Start using t0 clock \"c\" within [0,1] \
@@ -1221,7 +1221,7 @@ fn await_protocol() -> String {
 }
 
 /// A closed recording of [`await_protocol`]: events by `w` in local order.
-fn await_recording(nodes: &[&str]) -> Value {
+pub(crate) fn await_recording(nodes: &[&str]) -> Value {
     let observations: Vec<Value> = nodes
         .iter()
         .map(|node| {
