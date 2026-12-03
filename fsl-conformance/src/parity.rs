@@ -33,6 +33,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 
 use crate::call_input::CallSchemas;
+use ix_trace_rs::implements;
 
 /// FR-295's default seed, the ASCII bytes `FSL-JIT1` read as a big-endian
 /// integer.
@@ -1370,6 +1371,7 @@ struct BuiltCase {
 /// The parity cases of the corpus at `path`. Only the corpus document itself
 /// refuses the run, its vector ids included: a selected vector that cannot be
 /// built is listed.
+#[implements("FR-563-AC-12", "FR-563-AC-18")]
 fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefusal> {
     let corpus_path = path.join("complete-v1.json");
     let corpus_bytes = std::fs::read(&corpus_path)
@@ -1457,6 +1459,7 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
 
 /// The bytes of the file a vector names `relative` to the corpus at `root`.
 /// An absolute or parent-traversing path is refused unread.
+#[implements("FR-563-AC-11", "FR-563-AC-17")]
 fn named_file(root: &Path, relative: &str) -> Result<Vec<u8>, UnbuildableCause> {
     let relative_path = Path::new(relative);
     if relative_path
@@ -1491,6 +1494,7 @@ fn names_a_clause(root: &Path, files: &[serde_json::Value]) -> bool {
 /// Build one selected vector's call, or `None` for a clause call. A vector
 /// with several defects has the cause of the first met here.
 #[ix_trace_rs::string_edge]
+#[implements("FR-563-AC-9", "FR-563-AC-11", "FR-563-AC-17")]
 fn build_corpus_case(
     root: &Path,
     schemas: Option<&CallSchemas>,
@@ -1548,6 +1552,7 @@ fn build_corpus_case(
 
 /// Read the call document, compile the sources, admit the observations and
 /// adapt each argument, in that order.
+#[implements("FR-563-AC-9", "FR-563-AC-11", "FR-563-AC-12", "FR-563-AC-15")]
 fn build_call(
     schemas: Option<&CallSchemas>,
     (call_path, call_bytes): (&str, Vec<u8>),
