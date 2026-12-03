@@ -265,7 +265,7 @@ pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertificateCheckLimits,
     CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
-    FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
+    EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
     ZoneCertificate, ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,

@@ -2,6 +2,8 @@
 //! Fixed-priority response-time analysis (ADR-026 RT-4) and `response`
 //! claims.
 
+use crate::task_admission::schedule as admission;
+
 use fsl_replay::{
     ClosedFormEvidence, ClosedFormOutcome, MissEvidence, ScheduleSubject, Task, TaskFixpoint,
 };
@@ -13,15 +15,14 @@ use super::{Analysed, Pace};
 /// The level-`i` recurrence of `task` with every budget at its highest.
 fn level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
     Level {
-        own: task.wcet.hi(),
+        own: admission::high_budget(&task.wcet),
         blocking: &task.blocking,
         constant: int(0),
-        terms: subject
-            .higher_priority(task)
+        terms: admission::higher_priority(subject, task)
             .map(|other| Term {
-                period: other.arrival.interval(),
+                period: admission::interval(&other.arrival),
                 jitter: &other.jitter,
-                budget: other.wcet.hi(),
+                budget: admission::high_budget(&other.wcet),
             })
             .collect(),
     }
@@ -34,8 +35,13 @@ pub(super) fn analyse(
     pace: &mut Pace<'_>,
 ) -> Analysed<ClosedFormOutcome> {
     let mut fixpoints = Vec::new();
-    for task in subject.analysed() {
-        match jobs(task, &level(subject, task), subject.bound(task), pace)? {
+    for task in admission::analysed(subject) {
+        match jobs(
+            task,
+            &level(subject, task),
+            admission::bound(subject, task),
+            pace,
+        )? {
             Jobs::Met(jobs) => fixpoints.push(TaskFixpoint {
                 task: task.name.clone(),
                 jobs,

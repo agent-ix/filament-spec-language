@@ -87,7 +87,7 @@ pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 mod product;
 mod state_graph;
 pub use task_check::{
-    QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    EdgeEffect, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
     TaskProductQuotient,
 };
 mod task_check;
