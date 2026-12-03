@@ -1456,9 +1456,10 @@ fn a_proved_ra_run_states_its_message_bound() {
     );
 }
 
-/// FR-222-AC-5, FR-229-AC-6 and TC-389 AC-13: a relaxed store/load loop
-/// remains proved with one live message when `max_messages` is one.
-#[trace("FR-222-AC-5", "FR-229-AC-6", "TC-389-AC-13")]
+/// FR-222-AC-5 (TC-667): a relaxed store/load loop remains proved with one
+/// live message when `max_messages` is one. FR-229-AC-6 (TC-674): a guarded
+/// store and load are enabled from the messages their views permit.
+#[trace("TC-667", "FR-222-AC-5", "TC-674", "FR-229-AC-6")]
 #[test]
 fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     let loop_body = format!(
@@ -1503,4 +1504,64 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
             reached: false,
         })
     );
+
+    let guarded_body = format!(
+        "parallel Both {{ branch left sequence L {{ parallel Guarded {{ \\
+         branch store sequence Store {{ {} }} branch load sequence Load {{ {} }} \\
+         }} join all [store, load]; }} branch right sequence R {{ {} }} }} \\
+         join all [left, right];",
+        attempt(
+            "S0",
+            "w",
+            "Cell::set",
+            "relaxed",
+            "IsX, IsZero, SetZero",
+        ),
+        load_ordered("L1", "x", 2, "relaxed"),
+        put("S1", "x", "relaxed"),
+    );
+    let guarded_unit = String::from(
+        "pre IsX using v on M::Cell::set { self.id = 0 }\n\\
+         pre IsZero using v on M::Cell::set { self.v = 0 }\n\\
+         post SetZero using v on M::Cell::set { self.v = 0 }\n\\
+         post StoreOne using v on M::Cell::set { self.v = 1 }\n\\
+         pre ReadsX2 using v on M::Core::read2 { c.id = 0 and c.v = 1 }\n\\
+         post Read2 using v on M::Core::read2 { self.r2 = pre(c.v) }\n",
+    ) + &protocol("SB", &guarded_body);
+    let guarded_case = Case::new(&guarded_unit);
+    let guarded_system = guarded_case
+        .system(&ra_both(), Ra::default())
+        .expect("guarded RA system builds");
+    let x = cell_of(&guarded_case, &ra_both(), "x");
+    let at_fork = forked(&guarded_system);
+    let (_, after_second_branch_store) = step(
+        &guarded_system,
+        &at_fork,
+        "Both/right/R/S1",
+        None,
+    );
+    assert_eq!(values(&after_second_branch_store, &x), [0, 1]);
+    let successors = guarded_system
+        .successors(&after_second_branch_store)
+        .expect("guarded successors expand")
+        .successors;
+    let (guarded_store, after_guarded_store) = successors
+        .iter()
+        .find(|(transition, _)| {
+            transition.node().is_some_and(|node| node.ends_with("/S0"))
+                && transition.memory_choice().is_some_and(|choice| choice.slot_depth == Some(1))
+        })
+        .cloned()
+        .expect("the guarded x = 0 store is enabled from the checkpoint");
+    assert_eq!(guarded_store.memory_choice().and_then(|choice| choice.slot_depth), Some(1));
+    assert_eq!(values(&after_guarded_store, &x), [0, 0, 1]);
+    let (guarded_load, after_guarded_load) = successors
+        .into_iter()
+        .find(|(transition, _)| {
+            transition.node().is_some_and(|node| node.ends_with("/L1"))
+                && transition.memory_choice().is_some_and(|choice| choice.read_depth == Some(0))
+        })
+        .expect("the guarded load of x = 1 is enabled from the same checkpoint");
+    assert_eq!(guarded_load.memory_choice().and_then(|choice| choice.read_depth), Some(0));
+    assert_eq!(values(&after_guarded_load, &x), [0, 1]);
 }

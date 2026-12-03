@@ -2181,7 +2181,7 @@ mod tests {
     use filament_checked::key::DeclarationKey;
     use ix_trace_rs::trace;
 
-    #[trace("FR-222-AC-5", "FR-229-AC-6", "TC-389-AC-13")]
+    #[trace("TC-674", "FR-229-AC-6")]
     #[test]
     fn a_view_at_a_collected_message_encodes_as_the_earliest_live_message() {
         let location = Location::AnyField {
