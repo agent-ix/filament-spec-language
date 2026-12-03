@@ -535,7 +535,8 @@ fn non_interference_proves_and_refutes() {
             &unit,
             &model,
             &snapshots,
-            json!({"items": [{"claim": "NonInterference"}]}),
+            json!({"items": [{"claim": "NonInterference"}],
+                "invocation":{"authority":"test","identity":format!("hyper-{expected}")}}),
         ));
         let item = run.item(0);
         assert_eq!(item["record"]["result"], expected, "{}", run.document());

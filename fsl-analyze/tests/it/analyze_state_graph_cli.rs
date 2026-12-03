@@ -302,6 +302,11 @@ fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
         "unsupported-requested-capability"
     );
     assert_eq!(run.exit, 21);
+    assert!(run.document()["registry"]
+        .as_array()
+        .expect("registered engines")
+        .iter()
+        .any(|engine| engine["backend"] == "en-1"));
     assert_eq!(
         item["accounting"],
         json!({"request_index":0,"settled_by":"disposition"})

@@ -1372,6 +1372,40 @@ fn caller_s1_diagnostics_moves_the_syntax_error_cut() {
     }
 }
 
+/// A search horizon is retained independently from a resource-limit stop.
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
+#[test]
+fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_limit() {
+    let ws = Workspace::new("native-depth-accounting");
+    let run = analyze(&counter_request(
+        &ws,
+        &bounded(),
+        json!([{"claim":"Bounded","temporal":{"max_depth":1}}]),
+    ));
+    let item = run.item(0);
+    assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "bound-reached");
+    assert_eq!(item["record"]["cause"]["depth"], 1);
+    let accounting = &item["accounting"];
+    assert_eq!(accounting["request_index"], 0);
+    assert_eq!(accounting["settled_by"], "result");
+    assert_eq!(accounting["method"], "exploration");
+    assert_eq!(accounting["max_depth"], 1);
+    for (limit, value) in fsl_replay::ModelCheckLimits::default().used() {
+        assert_eq!(accounting["limits"][limit.as_str()], value);
+    }
+    for absent in [
+        "reached",
+        "seed",
+        "witness_samples",
+        "load_buffering_diagnostics",
+    ] {
+        assert!(accounting.get(absent).is_none(), "{item}");
+    }
+    assert_eq!(run.exit, 22);
+    fsl_replay::read_outcome_document(&run.stdout).expect("strict native horizon read");
+}
+
 /// The typed native caller selects the existing fingerprint search configuration.
 #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-126-AC-33")]
 #[test]
