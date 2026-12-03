@@ -138,15 +138,30 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
 fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase() {
     for (guard, role, phase) in [
         (
-            "1 div q.phase > 0",
+            "quotient(q.phase) > 0",
             super::super::PredicateRole::Activation,
             "waiting",
         ),
         ("true", super::super::PredicateRole::Target, "active"),
     ] {
-        let world = world(
-            &format!("on each (q: M::Call) when ({guard})"),
-            "1 div q.phase > 0",
+        let profiles = format!(
+            "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            crate::timed_hand_models::PROFILES,
+        );
+        let body = format!(
+            "{}\n\
+            function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+            pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
+            post Armed using v on M::Call::arm {{ self.phase = 1 and self.late = true }}\n\
+            probabilistic Q using inf on M over (c: M::Call) under every scheduler on each (q: M::Call) when ({guard}) {{ \
+            long_run_fraction holds(quotient(q.phase) > 0) weighted by delay >= rational(1,2) }}",
+            crate::timed_world::DENSE,
+        );
+        let world = crate::timed_world::world_with_mode(
+            &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
+            &profiles,
+            &body,
+            filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
         let claim = world
@@ -188,9 +203,24 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase()
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
 #[test]
 fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefined() {
-    let world = world(
-        "on each (q: M::Call) when (1 div (1 - q.phase) > 0)",
-        "q.late",
+    let profiles = format!(
+        "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        crate::timed_hand_models::PROFILES,
+    );
+    let body = format!(
+        "{}\n\
+        function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+        pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
+        post Armed using v on M::Call::arm {{ self.phase = 1 and self.late = true }}\n\
+        probabilistic Q using inf on M over (c: M::Call) under every scheduler on each (q: M::Call) when (quotient(1 - q.phase) > 0) {{ \
+        long_run_fraction holds(q.late) weighted by delay >= rational(1,2) }}",
+        crate::timed_world::DENSE,
+    );
+    let world = crate::timed_world::world_with_mode(
+        &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
+        &profiles,
+        &body,
+        filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
     let claim = world
@@ -242,9 +272,24 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
 #[test]
 fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post() {
-    let world = world(
-        "on each (q: M::Call) when (q.late)",
-        "1 div (q.phase * (1 - q.phase)) > 0",
+    let profiles = format!(
+        "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        crate::timed_hand_models::PROFILES,
+    );
+    let body = format!(
+        "{}\n\
+        function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+        pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
+        post Armed using v on M::Call::arm {{ self.phase = 1 and self.late = true }}\n\
+        probabilistic Q using inf on M over (c: M::Call) under every scheduler on each (q: M::Call) when (q.late) {{ \
+        long_run_fraction holds(quotient(q.phase * (1 - q.phase)) > 0) weighted by delay >= rational(1,2) }}",
+        crate::timed_world::DENSE,
+    );
+    let world = crate::timed_world::world_with_mode(
+        &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
+        &profiles,
+        &body,
+        filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
     let claim = world
