@@ -696,6 +696,7 @@ impl<Post> PhysicalChoice<Post> {
 }
 
 impl PhysicalChoice {
+    #[implements("FR-204-AC-45")]
     fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
         self.fork_with(timed, budget, |posts, budget| {
             Payload::fork_posts(posts, timed, budget)
