@@ -425,12 +425,20 @@ pub(super) fn check(
     Ok(checked)
 }
 
+#[derive(Clone, Copy)]
+enum KeyField {
+    Formula,
+    Pending,
+}
+
 #[implements("FR-196-AC-9")]
-fn formula_monitor_identity(
+fn key_fields<const N: usize>(
     key: &ProbabilityProductKey,
+    positions: [usize; N],
+    kind: KeyField,
     limits: ProbabilityDocumentLimits,
     admission: &mut ProbabilityKeyAdmission<'_>,
-) -> Result<Option<Vec<u8>>, ProbabilityDocumentError> {
+) -> Result<Option<[Vec<u8>; N]>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::ModelKeyError;
     let parsed = quire_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
         .map_err(|error| match error {
@@ -447,35 +455,60 @@ fn formula_monitor_identity(
             }
             _ => ProbabilityDocumentError::MalformedMember("values"),
         })?;
-    let quire_canonical::Node::Array(mut parts) = parsed.root().node() else {
-        return Err(ProbabilityDocumentError::Malformed);
+    let quire_canonical::Node::Array(parts) = parsed.root().node() else {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
     };
-    let monitor = parts.nth(5).ok_or(ProbabilityDocumentError::Malformed)?;
-    let quire_canonical::Node::Array(mut fields) = monitor.node() else {
-        return Ok(None);
-    };
-    if !matches!(
-        fields.next().map(|field| field.node()),
-        Some(quire_canonical::Node::String("formula"))
-    ) {
-        return Ok(None);
+    let mut selected = [None; N];
+    for (index, node) in parts.enumerate() {
+        for (slot, position) in selected.iter_mut().zip(positions) {
+            if index == position {
+                *slot = Some(node);
+            }
+        }
     }
-    writer::encode_admitted(&monitor, limits.bytes, admission)
-        .map(Some)
-        .map_err(|error| match error {
-            quire_canonical::Error::ReservationDenied { .. } => {
-                admission.refusal(ModelKeyError::Denied)
+    let last = selected
+        .last()
+        .copied()
+        .flatten()
+        .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+    match kind {
+        KeyField::Formula => {
+            let formula = match last.node() {
+                quire_canonical::Node::Array(mut fields) => matches!(
+                    fields.next().map(|field| field.node()),
+                    Some(quire_canonical::Node::String("formula"))
+                ),
+                _ => false,
+            };
+            if !formula {
+                return Ok(None);
             }
-            quire_canonical::Error::Allocation { requested } => {
-                ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                )
-            }
-            quire_canonical::Error::Limit(limit) => {
-                exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
-            }
-            _ => ProbabilityDocumentError::MalformedMember("values"),
-        })
+        }
+        KeyField::Pending if matches!(last.node(), quire_canonical::Node::Null) => return Ok(None),
+        KeyField::Pending => {}
+    }
+    let mut encoded = std::array::from_fn(|_| Vec::new());
+    for (output, field) in encoded.iter_mut().zip(selected) {
+        let field = field.ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        *output =
+            writer::encode_admitted(&field, limits.bytes, admission).map_err(
+                |error| match error {
+                    quire_canonical::Error::ReservationDenied { .. } => {
+                        admission.refusal(ModelKeyError::Denied)
+                    }
+                    quire_canonical::Error::Allocation { requested } => {
+                        ProbabilityDocumentError::KeyEncoding(
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        )
+                    }
+                    quire_canonical::Error::Limit(limit) => {
+                        exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+                    }
+                    _ => ProbabilityDocumentError::MalformedMember("values"),
+                },
+            )?;
+    }
+    Ok(Some(encoded))
 }
 
 /// Admit structural monitor identities before looking up complete product keys.
@@ -488,50 +521,93 @@ pub(super) fn formula_keys_admitted(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<bool, ProbabilityDocumentError> {
+    fields_admitted(
+        graph.states.keys(),
+        values.iter().map(|row| &row.state),
+        [5],
+        KeyField::Formula,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )
+}
+
+/// Admit the source/binding/draw relation without testing full product membership.
+pub(super) fn pending_keys_admitted<'a, 'b>(
+    graph_keys: impl Iterator<Item = &'a ProbabilityProductKey>,
+    keys: impl Iterator<Item = &'b ProbabilityProductKey>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
+    fields_admitted(
+        graph_keys,
+        keys,
+        [1, 4, 7],
+        KeyField::Pending,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )
+}
+
+fn fields_admitted<'a, 'b, const N: usize>(
+    graph_keys: impl Iterator<Item = &'a ProbabilityProductKey>,
+    keys: impl Iterator<Item = &'b ProbabilityProductKey>,
+    positions: [usize; N],
+    kind: KeyField,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityDocumentError> {
     use filament_exact::{IntegerDecimalBudget, Reservation};
     use fsl_eval::simulation::model::ModelKeyError;
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-    let mut monitors: Vec<Vec<u8>> = Vec::new();
+    let mut identities: Vec<[Vec<u8>; N]> = Vec::new();
     let mut plain = false;
-    for key in graph.states.keys() {
+    for key in graph_keys {
         poll(cancel)?;
-        let Some(monitor) = formula_monitor_identity(key, limits, &mut admission)? else {
+        let Some(fields) = key_fields(key, positions, kind, limits, &mut admission)? else {
             plain = true;
             continue;
         };
-        let Err(index) = monitor_index(&monitors, &monitor, &mut admission)? else {
+        let Err(index) = fields_index(&identities, &fields, &mut admission)? else {
             continue;
         };
-        if monitors.len() == monitors.capacity() {
-            let requested = monitors
+        if identities.len() == identities.capacity() {
+            let requested = identities
                 .len()
                 .checked_add(1)
-                .and_then(|length| length.checked_mul(std::mem::size_of::<Vec<u8>>()))
+                .and_then(|length| length.checked_mul(std::mem::size_of::<[Vec<u8>; N]>()))
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
             Reservation::reserve(&mut admission, requested)
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            monitors.try_reserve_exact(1).map_err(|_| {
+            identities.try_reserve_exact(1).map_err(|_| {
                 ProbabilityDocumentError::KeyEncoding(
                     fsl_eval::simulation::EncodingRefusal::Allocation { requested },
                 )
             })?;
         }
-        let moved = monitors
+        let moved = identities
             .len()
             .saturating_sub(index)
-            .checked_mul(std::mem::size_of::<Vec<u8>>())
+            .checked_mul(std::mem::size_of::<[Vec<u8>; N]>())
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
         admission
             .work(moved)
             .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-        monitors.insert(index, monitor);
+        identities.insert(index, fields);
     }
-    for row in values {
+    for key in keys {
         poll(cancel)?;
-        match formula_monitor_identity(&row.state, limits, &mut admission)? {
-            Some(monitor) => {
-                if monitor_index(&monitors, &monitor, &mut admission)?.is_err() {
+        match key_fields(key, positions, kind, limits, &mut admission)? {
+            Some(fields) => {
+                if fields_index(&identities, &fields, &mut admission)?.is_err() {
                     return Ok(false);
                 }
             }
@@ -543,37 +619,41 @@ pub(super) fn formula_keys_admitted(
 }
 
 #[implements("FR-196-AC-9")]
-fn monitor_index(
-    monitors: &[Vec<u8>],
-    key: &[u8],
+fn fields_index<const N: usize>(
+    identities: &[[Vec<u8>; N]],
+    key: &[Vec<u8>; N],
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Result<usize, usize>, ProbabilityDocumentError> {
     use filament_exact::IntegerDecimalBudget;
     use fsl_eval::simulation::model::ModelKeyError;
     use std::cmp::Ordering;
     let mut low = 0;
-    let mut high = monitors.len();
+    let mut high = identities.len();
     while low < high {
         admission
             .work(1)
             .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
         let middle = low + (high - low) / 2;
-        let other = &monitors[middle];
         let mut order = Ordering::Equal;
-        for (left, right) in other.iter().zip(key) {
-            admission
-                .work(1)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            order = left.cmp(right);
+        for (other, field) in identities[middle].iter().zip(key) {
+            for (left, right) in other.iter().zip(field) {
+                admission
+                    .work(1)
+                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                order = left.cmp(right);
+                if order != Ordering::Equal {
+                    break;
+                }
+            }
+            if order == Ordering::Equal {
+                admission
+                    .work(1)
+                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                order = other.len().cmp(&field.len());
+            }
             if order != Ordering::Equal {
                 break;
             }
-        }
-        if order == Ordering::Equal {
-            admission
-                .work(1)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            order = other.len().cmp(&key.len());
         }
         match order {
             Ordering::Less => low = middle + 1,
@@ -592,7 +672,8 @@ mod formula_admission_tests {
     #[trace("FR-196-AC-9")]
     #[test]
     fn formula_key_search_keeps_the_original_meter_prefix_and_cancellation() {
-        let monitors = vec![b"original formula".to_vec()];
+        let monitors = vec![[b"original formula".to_vec()]];
+        let key = [b"original formula".to_vec()];
         let cancel = Cancel::new();
         let mut limits = crate::AccountingLimits::default().0;
         limits.work_units = 1;
@@ -604,7 +685,7 @@ mod formula_admission_tests {
         let result = {
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
-            monitor_index(&monitors, b"original formula", &mut admission)
+            fields_index(&monitors, &key, &mut admission)
         };
         let Err(ProbabilityDocumentError::Accounting(error)) = result else {
             panic!("the exhausted original meter refuses the key search: {result:?}");
@@ -634,7 +715,7 @@ mod formula_admission_tests {
             let result = {
                 let mut admission =
                     ProbabilityKeyAdmission::new(&mut meter, &mut storage, 4096, &cancel);
-                monitor_index(&monitors, b"original formula", &mut admission)
+                fields_index(&monitors, &key, &mut admission)
             };
             assert!(
                 matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),

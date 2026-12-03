@@ -1957,6 +1957,13 @@ pub fn conditional_measure_probability_certificate(
     })
 }
 
+fn malformed_values() -> ProbabilityCertificateRejection {
+    ProbabilityCertificateRejection {
+        rule: ProbabilityCertificateRule::Malformed,
+        at: ProbabilityCertificateLocus::Member("values"),
+    }
+}
+
 fn checked_values(
     document: &MeasureProbabilityDocument,
     graph: &Graph,
@@ -2365,19 +2372,33 @@ pub(super) fn check(
         }
         let mut graph = None;
         let mut checked_parts = Vec::new();
-        for (part, part_name) in [
-            (numerator, ProbabilityCertificatePart::Numerator),
-            (denominator, ProbabilityCertificatePart::Denominator),
-        ] {
-            let part_plan = plan_for_part(
+        let plans = [
+            plan_for_part(
                 system,
                 claim,
-                part,
+                numerator,
                 limits,
                 cancel,
                 &mut meter,
                 &mut storage,
-            )?;
+            )?,
+            plan_for_part(
+                system,
+                claim,
+                denominator,
+                limits,
+                cancel,
+                &mut meter,
+                &mut storage,
+            )?,
+        ];
+        for ((part, part_name), part_plan) in [
+            (numerator, ProbabilityCertificatePart::Numerator),
+            (denominator, ProbabilityCertificatePart::Denominator),
+        ]
+        .into_iter()
+        .zip(&plans)
+        {
             if let Err(error) = validate_ranges(part, cancel, &mut meter) {
                 return document_admission_error(error);
             }
@@ -2385,13 +2406,33 @@ pub(super) fn check(
                 graph = Some(enumerate(
                     system,
                     claim,
-                    &part_plan,
+                    part_plan,
                     limits,
                     cancel,
                     &mut meter,
                     &mut storage,
                     Scope::Whole,
                 )?);
+                if !super::timed::pending_keys_admitted(
+                    graph
+                        .as_ref()
+                        .ok_or(ProbabilityDocumentError::Malformed)?
+                        .states
+                        .keys(),
+                    numerator
+                        .values
+                        .iter()
+                        .chain(&denominator.values)
+                        .map(|row| &row.state),
+                    limits,
+                    cancel,
+                    &mut meter,
+                    &mut storage,
+                )? {
+                    return Ok(ExactProbabilityCertificateCheck::Rejected(
+                        malformed_values(),
+                    ));
+                }
             } else {
                 // Both independently checked objectives name the same measure and
                 // therefore the same stopped control, transitions and complete keys.
@@ -2555,6 +2596,18 @@ pub(super) fn check(
     )?;
     let partial_lower =
         partial_lower || (claim_lower && document.values.len() < graph.states.len());
+    if !super::timed::pending_keys_admitted(
+        graph.states.keys(),
+        document.values.iter().map(|row| &row.state),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(ExactProbabilityCertificateCheck::Rejected(
+            malformed_values(),
+        ));
+    }
     // These rules are the claim's, so they hold for an exact document and for
     // either bound alike: a threshold is read at one initial key, and no
     // numeric document stands where activation is unreachable.
@@ -3045,6 +3098,16 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
         &mut storage,
         Scope::Whole,
     )?;
+    if !super::timed::pending_keys_admitted(
+        graph.states.keys(),
+        document.values.iter().map(|row| &row.state),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(MeanRefutationCheck::Rejected(malformed_values()));
+    }
     let values = match checked_values(&document, &graph, limits, cancel, &mut meter, None)? {
         Ok(values) => values,
         Err(ExactProbabilityCertificateCheck::Rejected(rejection)) => {

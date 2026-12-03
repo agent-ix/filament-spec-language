@@ -260,6 +260,16 @@ pub(super) fn check(
             Scope::Whole
         },
     )?;
+    if !super::super::timed::pending_keys_admitted(
+        graph.states.keys(),
+        document.values.iter().map(|row| &row.state),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
+        return Ok(MeanRefutationCheck::Rejected(malformed_values()));
+    }
     if graph.initials.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
