@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::PropertyAutomaton;
-use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Strength};
+use fsl_eval::fairness::{Constraint, EdgeLabel, Identity};
 use fsl_eval::hyper::{
     BodySense, CheckedStepMatch, ComponentStep, CopySwapInputs, HyperFinding, HyperInputs,
     HyperKey, HyperProduct, HyperState, HyperTransition, ParameterBinding, ProjectedInputs,
@@ -1224,7 +1224,7 @@ fn fairness_graph(
             let text = system
                 .operation_text(operation.declaring_type(), operation.name())
                 .ok_or(ProductClosureRefusal::Input("fairness-operation"))?;
-            let strength = Strength::from(constraint.kind());
+            let kind = constraint.kind();
             let mut covered = Vec::new();
             for ((owner, transition), identity) in &enabled_ids {
                 if *owner != component || transition.operation() != text {
@@ -1237,13 +1237,13 @@ fn fairness_graph(
                 covered.push(identities);
             }
             match constraint.granularity() {
-                FairnessGranularity::Whole => {
-                    constraints.push(Constraint::new(strength, covered.into_iter().flatten()))
-                }
+                FairnessGranularity::Whole => constraints.push(
+                    super::fairness::enablement_constraint(kind, covered.into_iter().flatten()),
+                ),
                 FairnessGranularity::Each => constraints.extend(
                     covered
                         .into_iter()
-                        .map(|ids| Constraint::new(strength, ids)),
+                        .map(|ids| super::fairness::enablement_constraint(kind, ids)),
                 ),
             }
         }
