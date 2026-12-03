@@ -6,7 +6,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, package_selection, request_over, Run, Workspace};
-use crate::fill::{contracts, document, unit_text, Documents, PACKAGE};
+use crate::fill::{document, unit_text, Documents, PACKAGE};
 
 fn binding() -> Value {
     json!({"type": "model-binding", "selection": PACKAGE})
@@ -14,37 +14,123 @@ fn binding() -> Value {
 
 fn body(claim: &str) -> String {
     format!(
-        "{}\
-         pre LeftPre using v on M::Cell::inc {{ self.w = 0 }}\n\
-         pre RightPre using v on M::Cell::inc {{ self.w = 1 }}\n\
-         protocol Independent using pp over (k: M::Cell) on origin {{\
-           role left on M::Cell; role right on M::Cell;\
+        "pre LeftPre using v on M::ACell::inc {{ self.w = 0 }}\n\
+         post IncPostA using v on M::ACell::inc {{ self.v - pre(self.v) = 1 }}\n\
+         pre RightPre using v on M::BCell::inc {{ self.w = 1 }}\n\
+         post IncPostB using v on M::BCell::inc {{ self.v - pre(self.v) = 1 }}\n\
+         protocol Independent using pp over (k: M::ACell) on origin {{\
+           role left on M::ACell; role right on M::BCell;\
            scheduling adversarial;\
            run sequence Main {{ parallel Both memory sc {{\
-             branch l sequence L {{ attempt A by left on M::Cell::inc contracts [LeftPre, IncPost] as (a: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
-             branch r sequence R {{ attempt B by right on M::Cell::inc contracts [RightPre, IncPost] as (b: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
+             branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (a: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
+             branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (b: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
            }} join all [l, r]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
-         temporal StableA using t0 over (a: M::Cell) clock \"model-steps\" on origin {{ {claim} }}\n",
-        contracts("true")
+         temporal StableA using t0 over (a: M::ACell) clock \"model-steps\" on origin {{ {claim} }}\n"
+    )
+}
+
+fn replace_text(value: &mut Value, from: &str, to: &str) {
+    match value {
+        Value::String(text) => *text = text.replace(from, to),
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| replace_text(value, from, to)),
+        Value::Object(values) => values
+            .values_mut()
+            .for_each(|value| replace_text(value, from, to)),
+        _ => {}
+    }
+}
+
+fn protocol_documents() -> (Documents, Vec<u8>) {
+    let mut package: Value = serde_json::from_slice(&document()).expect("fixture package");
+    let cell = package["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .find(|ty| ty["identity"] == format!("ix://{PACKAGE}/Cell"))
+        .expect("Cell type")
+        .clone();
+    let cells = package["populations"]
+        .as_array()
+        .expect("populations")
+        .iter()
+        .find(|population| population["identity"] == format!("ix://{PACKAGE}/cells"))
+        .expect("cells population")
+        .clone();
+    for (ty, population) in [("ACell", "a_cells"), ("BCell", "b_cells")] {
+        let mut ty_node = cell.clone();
+        replace_text(
+            &mut ty_node,
+            &format!("ix://{PACKAGE}/Cell"),
+            &format!("ix://{PACKAGE}/{ty}"),
+        );
+        package["types"]
+            .as_array_mut()
+            .expect("types")
+            .push(ty_node);
+        let mut population_node = cells.clone();
+        replace_text(
+            &mut population_node,
+            &format!("ix://{PACKAGE}/cells"),
+            &format!("ix://{PACKAGE}/{population}"),
+        );
+        replace_text(
+            &mut population_node,
+            &format!("ix://{PACKAGE}/Cell"),
+            &format!("ix://{PACKAGE}/{ty}"),
+        );
+        package["populations"]
+            .as_array_mut()
+            .expect("populations")
+            .push(population_node);
+    }
+    let package_bytes = package.to_string().into_bytes();
+    let packages = fsl_semantics::model::intake::package_input([package_bytes.as_slice()])
+        .expect("checked domain package input");
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "protocol-por"},
+        "observation": "current", "model": {"identity": PACKAGE},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [
+            {"population": format!("ix://{PACKAGE}/a_cells"), "complete": true,
+             "objects": [{"key": "a", "type": format!("ix://{PACKAGE}/ACell"),
+               "fields": {"v": {"integer": "0"}, "w": {"integer": "0"}}}]},
+            {"population": format!("ix://{PACKAGE}/b_cells"), "complete": true,
+             "objects": [{"key": "b", "type": format!("ix://{PACKAGE}/BCell"),
+               "fields": {"v": {"integer": "0"}, "w": {"integer": "1"}}}]},
+            {"population": format!("ix://{PACKAGE}/idles"), "complete": true, "objects": []}
+        ]
+    })
+    .to_string()
+    .into_bytes();
+    let reference = fsl_semantics::model::observation::document_reference(&snapshot)
+        .expect("snapshot identifies itself");
+    (
+        Documents {
+            packages,
+            snapshots: std::collections::BTreeMap::from([(reference, snapshot)]),
+        },
+        package_bytes,
     )
 }
 
 fn both_routes(claim: &str, reductions: Value) -> (Run, Run) {
     let ws = Workspace::new("protocol-por");
-    let mut documents = Documents::new();
-    documents.start_cells("initial", &[("a", 0, 0), ("b", 0, 1)]);
+    let (documents, package_document) = protocol_documents();
     let snapshots = documents.snapshots.into_values().collect::<Vec<_>>();
     let source_path = request_over(
         &ws,
         &unit_text(&body(claim)),
-        &document(),
+        &package_document,
         &snapshots,
         json!({
             "subject": {"protocol": {
                 "protocol": "Independent",
-                "over": {"reference": {"population": format!("ix://{PACKAGE}/cells"), "key": "a"}},
+                "over": {"reference": {"population": format!("ix://{PACKAGE}/a_cells"), "key": "a"}},
                 "roles": {"left": binding(), "right": binding()},
             }},
             "items": [{"claim": "StableA", "reductions": reductions}],

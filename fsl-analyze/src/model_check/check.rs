@@ -2901,10 +2901,6 @@ where
         let chosen = best.map_or(enabled, |part| {
             part.into_iter().map(|index| all[index].clone()).collect()
         });
-        if std::env::var_os("QSL4088_DEBUG_POR").is_some() {
-            let names = all.iter().map(ProtocolTransition::node).collect::<Vec<_>>();
-            eprintln!("POR names={names:?} enabled={is_enabled:?} visible={visible:?} chosen_count={} footprints={footprints:?}", chosen.len());
-        }
         Ok(chosen)
     }
 }
