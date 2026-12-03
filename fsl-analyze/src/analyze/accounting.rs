@@ -45,9 +45,6 @@ fn capture(
     if let Some(protocol) = record.protocol_check.as_deref() {
         model_parameters(&mut accounting, protocol)?;
     }
-    if let Some(hyper) = record.hyper_check.as_deref() {
-        hyper_parameters(&mut accounting, hyper)?;
-    }
     if let Some(zone) = record.zone_check.as_deref() {
         reached(&mut accounting, zone.limit_reached)?;
     }
