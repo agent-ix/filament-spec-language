@@ -126,6 +126,14 @@ and refuses an existing output file. Its `package/emit-artifact` row measures
 API return without result destruction and is verification-only. Use ordinary
 `package emit <M>` rows, which include result destruction, for performance.
 
+The optional `emission-probe` feature adds
+`package emit-phases <M> <expected-package>` for separate phase attribution.
+It compares returned bytes with the saved baseline file before reporting
+phase observations, API-return time and result-drop time. These instrumented
+times include observer and protocol-wrapper overhead; phase rows can nest.
+Unpaired events are reported without an invented duration. Keep these rows
+separate from ordinary performance measurements.
+
 The isolated replay RSS probe starts a fixture-preparation child and then a
 fresh replay child. Preparation compiles the checked fixture and writes a
 benchmark-local request artifact. The replay child reconstructs the prepared
