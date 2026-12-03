@@ -428,12 +428,13 @@ fn replay_protocol(
         }
     };
     let (wire, envelope) = replay_wire(inputs, shape, payload)?;
-    replay_protocol_trace_with_temporal_selections(
+    let result = replay_protocol_trace_with_temporal_selections(
         wire,
         trace,
         &envelope,
         letters,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
-    )
+    );
+    result
 }

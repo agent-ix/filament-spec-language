@@ -75,6 +75,7 @@ use crate::simulation::model::{
 };
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
 use crate::simulation::progress::ZeroProgressError;
+use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
 use fsl_semantics::model::observation::Observation;
@@ -3914,6 +3915,23 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         let mut expansion = self.expand_bounded(state)?.0;
         self.canonical_successors(&mut expansion)?;
         Ok(expansion)
+    }
+
+    fn offered_reductions(&self) -> OfferedReductions {
+        OfferedReductions {
+            partial_order: true,
+            ..OfferedReductions::NONE
+        }
+    }
+
+    fn footprint(
+        &self,
+        transition: &Self::TransitionId,
+    ) -> Option<Result<crate::simulation::footprint::Footprint, ExpansionStop>> {
+        Some(self.por_footprint(transition).map_err(|_| ExpansionStop {
+            cause: BROKEN,
+            limit: None,
+        }))
     }
 }
 
