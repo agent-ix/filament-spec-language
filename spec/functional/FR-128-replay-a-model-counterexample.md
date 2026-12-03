@@ -140,6 +140,11 @@ member of its own.
 - For a task-derived `model` trace, the recompiled task-set inputs and release
   declarations; the derived-step identity shape remains FSpec FR-364's.
 
+- The original caller's borrowed `Cancel`. It is an in-process resource input,
+  not a member of the request wire, checked subject or witness. Automatic
+  readmission SHALL forward the analysis invocation's same handle through
+  source and package replay factories; standalone callers supply their own.
+
 ## Outputs
 
 - An FR-072 replay result on the `ModelTrace` arm, holding the evaluated
@@ -157,6 +162,15 @@ member of its own.
   settles `inconclusive`, `NoValue`.
 
 ## Behavior
+
+- Before admission, throughout replayed-position and endpoint traversal, and
+  before returning a reproduced result, replay SHALL poll that original
+  cancellation handle. An already observed denial SHALL preserve its first
+  cause without another poll. Requested and deadline cancellation SHALL return
+  the existing typed `ReplayRefusal::Cancelled` with that cause and no partial
+  result. Replay SHALL NOT construct a replacement handle or convert
+  cancellation to `NoValue`, `ReplayParity`, a graph fault or a reproduced
+  witness. Existing semantic refusal order otherwise remains unchanged.
 
 - The executor SHALL recompile and check the package by FR-098's rules, in
   FR-098's order.
@@ -414,6 +428,8 @@ member of its own.
 | FR-128-AC-16 | Over FR-205-AC-10's `Echo` with `scheduling adversarial`, the clause `on each (q: M::Cell)` with `holds(k.v = 0) implies eventually[1,2] holds(k.v = 0)` is false only from the activation after the counted `send`, since the `send` discharges the origin's debt. The engine's lasso, prefix `send` and loop `duplicate`, `lose`, replays to `reproduced-with-evaluated-witness` with `Truth(false)` and `trace_position` 1, not 0. The counterexample record of that lasso keeps `trace_position` 0. | Test (TC-523) |
 | FR-128-AC-17 | Over FR-125-AC-14's subject, a lasso envelope for `always holds(x.value = 0)` whose `over_binding` names `z`, a universe key no initial state admits, refuses `invalid_runtime_input`/`invalid-value` before any step is re-executed; the same envelope naming `c` is not refused for its binding. | Test (TC-3219) |
 | FR-128-AC-18 | A verification plan selects EN-1 for two untimed temporal clauses over a closed initial-state ConfigVersion subject: `Never` is `always holds(false)` and `Ready` is `always holds(true)`. Its `safe` step is `refuted` with reproduced witness, its independent `ready` step is `proved`, and `timely`, which requires `safe`, is `blocked`. An unused event-position clause over a separate record lacks its configured clock selection. The plan with that selection absent has exactly the same step dispositions and process exit as with the explicit selection; no step becomes an internal failure or loses its proof or replay. | Test |
+
+| FR-128-AC-19 | Source, admitted-package and retained-source model replay receive the caller’s same Cancel. Requested and deadline cancellation before entry return the original typed cancellation and no result; a cancellation observed while replaying positions or timed endpoint components likewise returns that cause. Automatic item replay forwards the invocation handle. Uncancelled honest and forged-step controls retain their original outcomes. | Test |
 
 ## Dependencies
 

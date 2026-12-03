@@ -78,6 +78,9 @@ count.
   `relation-undetermined`. It is not an FSpec `TemporalCounterexample` and
   has no `RefinementFailure` member.
 
+- The original caller's borrowed `Cancel`, retained by the native refinement
+  replay request and forwarded unchanged by automatic readmission.
+
 ## Outputs
 
 - An FR-072 replay result on the `ModelTrace` arm whose arm result names
@@ -87,6 +90,15 @@ count.
   `ReplayRefusal` with no partial result.
 
 ## Behavior
+
+- Replay SHALL poll the original cancellation handle before subject admission,
+  during replay and timed endpoint/component traversal, and before returning
+  evidence. It SHALL preserve an already observed first cause without polling
+  again. Requested or deadline cancellation returns the existing typed
+  `ReplayRefusal::Cancelled` and no mapped trace, reproduced witness or partial
+  result. Neither fresh cancellation handles nor replacement budgets are
+  constructed by this handoff. Existing non-cancellation refusals keep their
+  order.
 
 - The executor SHALL recompile and check the concrete package by FR-098's
   rules and the abstract subject's package with it (the same package, or
@@ -164,6 +176,8 @@ count.
 | FR-145-AC-7 | FR-148's strengthened-assumption paired lasso reproduces `ProtocolAssumptionNotEstablished{reason: strengthened}` only when both paths close in the paired product, every specification assumption holds and the named implementation assumption fails; replay keeps the item inconclusive. A `relation-undetermined` result with no violating paired lasso reproduces only when the exact identities, finite paired prefixes and `ContractUndetermined` fairness-predicate locus agree. A changed identity, path, reason or locus settles `inconclusive`, `ReplayParity`. | Test (TC-553) |
 
 | FR-145-AC-8 | A replayed `Undefined` result reproduces only when its recorded position, row, locus and cause all equal the evaluator's first matching undefined result; changing any one of those fields settles `inconclusive` with `ReplayParity`. | Test |
+| FR-145-AC-9 | Ordinary, timed and free-delay refinement requests borrow the original caller Cancel. Pre-cancellation and cancellation during replay or endpoint components preserve Requested/Deadline as the typed replay refusal with no mapped evidence; automatic readmission uses the invocation handle. The corresponding uncancelled honest and forged witnesses retain their previous results. | Test |
+
 ## Dependencies
 
 - ADR-020 §6 RC-1 to RC-3; ADR-018 §5 CX-3; ADR-015; ADR-027 PX-1 and

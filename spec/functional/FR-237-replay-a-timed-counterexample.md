@@ -87,6 +87,10 @@ refutation.
   `WitnessEnvelope<CounterexampleDocument>` whose payload is the FSpec
   FR-364 counterexample JSON value.
 - For a non-local time-lock: the request's exploration limits.
+- For ordinary timed model and timed/free-delay refinement replay: the original
+  caller's borrowed `Cancel`, forwarded unchanged from FR-128 or FR-145.
+  Endpoint exploration and component discovery use this handle; no local
+  replacement is constructed.
 - For a task-derived model trace: the checked package, native schedulability
   claim occurrence, subject binding and clock bound, together with FSpec
   FR-364's derived-step identities. Replay derives the selected task set,
@@ -118,6 +122,13 @@ refutation.
   - apply the resets and check the target's time invariants, refusing
     `invalid_runtime_input`/`invalid-value` when one fails.
 - Every comparison and sum SHALL be exact.
+- Ordinary timed replay SHALL preserve FR-128's original cancellation cause
+  through finite-prefix replay, non-local time-lock exploration and admitted
+  endpoint checks. Refinement replay SHALL do the same through FR-145's native
+  request. Cancellation during component discovery is a typed cancellation,
+  never a time-lock, an admitted continuation, a generic graph failure or a
+  semantic disagreement. This adds no work allowance and does not activate
+  another model-key or source operation.
 - **Task-derived replay.** For a task automaton, the executor SHALL rebuild
   the product through FR-249 and invoke the FSpec FR-364 replay contract on
   the existing model-trace payload. The replay settles reproduced only when
@@ -266,6 +277,8 @@ refutation.
 | FR-237-AC-13 | For a release-backed schedulability item analyzed from an admitted checked package read from its bytes (FR-850, FR-940), replay derives `TaskProductTransition` from the resolved item as the document form does in AC-11; it does not accept the source-only `ModelTransition` projection. Passing that projection to the byte-route replay refuses `invalid_runtime_input`/`invalid-value` with `ModelTraceRefusal::TraceAlphabet` naming the required and supplied alphabets, before any step replays, and the counterexample is not reproduced. The matching `TaskProductTransition` is replayed under the same task-product alphabet. | Test (TC-704) |
 
 | FR-237-AC-14 | Using an honest finite task prefix from AC-12 and its complete positive-time refutation, standalone replay and analyze automatic readmission retain their ordinary honest and forged-step outcomes. An already cancelled caller handle returns the original cancellation cause and no evidence. A caller meter with zero available work returns its native accounting stop before task execution, with no evidence; a meter already charged by its caller is not reset. A limit reached during later key or loop work remains an accounting or identity refusal, never a transition disagreement. Replaying an honest finite prefix alone does not establish a schedulability refutation. | Test |
+
+| FR-237-AC-15 | An honest timed finite prefix and its non-local endpoint checks retain their outcomes under an uncancelled handle. With the caller cancelled as Requested or Deadline before entry or during endpoint component discovery, ordinary model and timed/free-delay refinement replay return the same typed cause and no evidence. The endpoint checker constructs no cancellation handle or replacement budget. | Test |
 
 ## Dependencies
 
