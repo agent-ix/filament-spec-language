@@ -4,7 +4,9 @@
 use super::*;
 use crate::exact_probabilistic::region::Region;
 use fsl_replay::ClockPlace;
+use ix_trace_rs::implements;
 
+#[implements("FR-204-AC-45")]
 fn lock_places(
     region: &Region,
     admission: &mut ProbabilityKeyAdmission<'_>,

@@ -142,6 +142,7 @@ impl Region {
 
     /// The initializer supplies exactly `caps.len()` Saturated slots. Visits
     /// precede each partition body and each clock access or output overwrite.
+    #[implements("FR-204-AC-45")]
     pub(super) fn places_with<C, E>(
         &self,
         context: &mut C,
