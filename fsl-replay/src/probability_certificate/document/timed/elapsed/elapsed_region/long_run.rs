@@ -985,6 +985,7 @@ impl SourceNode {
 
     /// Fork the original frame and controls for a view that supplies its own
     /// selected actions and does not enumerate expansion payloads.
+    #[implements("FR-204-AC-45")]
     fn fork_controls(
         &self,
         timed: &TimedSystem<'_, '_>,
