@@ -78,6 +78,17 @@ fn trace(identity: &str, states: &[(u64, u64)]) -> Value {
     })
 }
 
+fn canonical_state(inp: &str, res: &str) -> Value {
+    json!({"record": {
+        "type": "ix://test/counter/Obs",
+        "fields": {"inp": {"integer": inp}, "res": {"integer": res}}
+    }})
+}
+
+fn canonical_trace(identity: &str, states: Vec<Value>) -> Value {
+    json!({"identity": identity, "states": states})
+}
+
 const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
     forall trace a forall trace b { (a.inp = b.inp) implies (a.res = b.res) }";
 
@@ -241,4 +252,65 @@ fn missing_aligned_record_is_inconclusive() {
         ),
     );
     assert_eq!(label(&run.item(0)), "inconclusive");
+}
+
+/// FR-898-AC-8 (FSpec FR-739-AC-1): finite populations admit canonical tagged
+/// records of the declared type and reject malformed states and repeated IDs
+/// at their input pointers.
+#[trace("TC-2535", "FR-898-AC-8", "FSpec-FR-739-AC-1")]
+#[test]
+fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() {
+    let ws = Workspace::new("finite-hyper-canonical-record");
+    let canonical = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([
+                canonical_trace("a", vec![canonical_state("0", "0")]),
+                canonical_trace("b", vec![canonical_state("0", "1")]),
+            ]),
+        ),
+    );
+    let item = canonical.item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+
+    let ws = Workspace::new("finite-hyper-canonical-duplicate-id");
+    let repeated = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([
+                canonical_trace("a", vec![canonical_state("0", "0")]),
+                canonical_trace("a", vec![canonical_state("0", "0")]),
+            ]),
+        ),
+    );
+    let item = repeated.item(0);
+    assert_eq!(item["record"]["cause"]["code"], "invalid_runtime_input", "{item}");
+    assert_eq!(item["record"]["diagnostic"]["detail"]["pointer"], "/traces/1/identity", "{item}");
+
+    let ws = Workspace::new("finite-hyper-canonical-extra-field");
+    let mut bad_fields = canonical_state("0", "0");
+    bad_fields["record"]["fields"]["unexpected"] = json!({"integer": "0"});
+    let invalid = request(
+        &ws,
+        DET,
+        population("closed", json!([canonical_trace("a", vec![bad_fields])])),
+    );
+    let item = invalid.item(0);
+    assert_eq!(item["record"]["cause"]["code"], "invalid_runtime_input", "{item}");
+    assert_eq!(item["record"]["diagnostic"]["detail"]["pointer"], "/traces/0/states/0/record/fields/unexpected", "{item}");
+
+    let ws = Workspace::new("finite-hyper-canonical-empty-trace");
+    let empty = request(
+        &ws,
+        DET,
+        population("closed", json!([canonical_trace("a", vec![])])),
+    );
+    let item = empty.item(0);
+    assert_eq!(item["record"]["cause"]["code"], "invalid_runtime_input", "{item}");
+    assert_eq!(item["record"]["diagnostic"]["detail"]["pointer"], "/traces/0/states", "{item}");
 }
