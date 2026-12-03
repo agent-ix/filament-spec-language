@@ -834,6 +834,7 @@ fn write_hint_constraint<S: serde::Serializer>(
         .serialize(writer)
 }
 
+#[implements("FR-621-AC-38")]
 fn read_hint_constraint<'de, D: serde::Deserializer<'de>>(
     reader: D,
 ) -> Result<FairnessConstraint, D::Error> {
@@ -859,6 +860,7 @@ fn write_hint_identity<S: serde::Serializer>(
         .serialize(writer)
 }
 
+#[implements("FR-621-AC-38")]
 fn read_hint_identity<'de, D: serde::Deserializer<'de>>(
     reader: D,
 ) -> Result<Option<ModelTransition>, D::Error> {
@@ -875,6 +877,7 @@ fn write_hint_position<S: serde::Serializer>(position: &u64, writer: S) -> Resul
         .serialize(writer)
 }
 
+#[implements("FR-621-AC-38")]
 fn read_hint_position<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<u64, D::Error> {
     use serde::Deserialize;
     crate::outcome::accounting::AccountingCount::deserialize(reader)
