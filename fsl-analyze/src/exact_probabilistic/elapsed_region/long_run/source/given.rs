@@ -73,27 +73,30 @@ where
         }
         self.reserve_region(&geometry.region)?;
         self.reserve_corners(&geometry.region)?;
-        let mut places = geometry
+        let mut places = Vec::new();
+        for (place, cap) in geometry
             .region
             .places()
             .into_iter()
             .zip(geometry.region.caps())
-            .map(|(place, cap)| {
-                let translated = match place {
-                    ClockPlace::Integer(value) => value.checked_add(ticks).map(ClockPlace::Integer),
-                    ClockPlace::Open { integer, class } => integer
-                        .checked_add(ticks)
-                        .map(|integer| ClockPlace::Open { integer, class }),
-                    ClockPlace::Saturated => Some(ClockPlace::Saturated),
-                }
-                .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
-                Ok(match translated {
-                    ClockPlace::Integer(value) if value >= *cap => ClockPlace::Saturated,
-                    ClockPlace::Open { integer, .. } if integer >= cap - 1 => ClockPlace::Saturated,
-                    other => other,
-                })
-            })
-            .collect::<Result<Vec<_>, fsl_replay::ProbabilityDocumentError>>()?;
+        {
+            self.work(1)?;
+            let translated = match place {
+                ClockPlace::Integer(value) => value.checked_add(ticks).map(ClockPlace::Integer),
+                ClockPlace::Open { integer, class } => integer
+                    .checked_add(ticks)
+                    .map(|integer| ClockPlace::Open { integer, class }),
+                ClockPlace::Saturated => Some(ClockPlace::Saturated),
+            }
+            .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+            let translated = match translated {
+                ClockPlace::Integer(value) if value >= *cap => ClockPlace::Saturated,
+                ClockPlace::Open { integer, .. } if integer >= cap - 1 => ClockPlace::Saturated,
+                other => other,
+            };
+            Self::reserve_capacity(&mut self.admission, &mut places, 1)?;
+            places.push(translated);
+        }
         let classes = places
             .iter()
             .filter_map(|place| match place {
@@ -114,22 +117,21 @@ where
         let region = Region::of(geometry.region.caps(), &places).ok_or(
             fsl_replay::ProbabilityDocumentError::MalformedMember("clocks"),
         )?;
-        let corner = geometry
-            .corner
-            .iter()
-            .zip(geometry.region.caps())
-            .map(|(value, cap)| {
-                value
-                    .checked_add(ticks)
-                    .map(|value| value.min(cap - 1))
-                    .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut corner = Vec::new();
+        for (value, cap) in geometry.corner.iter().zip(geometry.region.caps()) {
+            self.work(1)?;
+            let value = value
+                .checked_add(ticks)
+                .map(|value| value.min(cap - 1))
+                .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+            Self::reserve_capacity(&mut self.admission, &mut corner, 1)?;
+            corner.push(value);
+        }
         if !region.corners().contains(&corner) {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("corner").into());
         }
         Ok(Some(Geometry {
-            live: geometry.live.clone(),
+            live: Self::copied_scalars(&mut self.admission, &geometry.live)?,
             region,
             corner,
         }))
@@ -197,40 +199,38 @@ where
             }
             let mut support = Vec::new();
             for (ticks, probability) in eligible {
-                self.reserve(std::mem::size_of::<(u64, Rational)>())?;
-                support.push((
+                let retained = (
                     ticks,
                     self.arithmetic(RationalArithmetic::Divide(&probability, &mass))?,
-                ));
+                );
+                Self::reserve_capacity(&mut self.admission, &mut support, 1)?;
+                support.push(retained);
             }
-            self.reserve(std::mem::size_of::<(
-                &super::planner::Window,
-                Vec<(u64, Rational)>,
-            )>())?;
+            Self::reserve_capacity(&mut self.admission, &mut racers, 1)?;
             racers.push((window, support));
         }
         let Some((representative, _)) = racers.first() else {
             return Ok(false);
         };
         let representative = representative.identity.clone();
-        self.reserve(racers.len().saturating_mul(std::mem::size_of::<usize>()))?;
-        let mut indices = vec![0; racers.len()];
+        let mut indices = Self::retained_buffer(&mut self.admission, racers.len())?;
+        Self::collection_work(&mut self.admission, Some(racers.len()))?;
+        indices.resize(racers.len(), 0);
         loop {
             self.work(1)?;
             self.reserve(
                 racers
                     .iter()
-                    .map(|(window, _)| {
-                        window.schedule.as_bytes().len()
-                            + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
-                    })
+                    .map(|(window, _)| window.schedule.as_bytes().len())
                     .sum(),
             )?;
             let mut given = Vec::new();
             let mut probability = one();
             for ((window, support), index) in racers.iter().zip(&indices) {
                 let (ticks, weight) = &support[*index];
-                given.push((window.schedule.clone(), *ticks));
+                let retained = (window.schedule.clone(), *ticks);
+                Self::reserve_capacity(&mut self.admission, &mut given, 1)?;
+                given.push(retained);
                 probability =
                     self.arithmetic(RationalArithmetic::Multiply(&probability, weight))?;
             }
@@ -283,16 +283,21 @@ where
         else {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
         };
-        let (held, ready, given) = (*held, ready.clone(), given.clone());
+        let (held, ready, given) = (
+            *held,
+            fsl_replay::ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
+                &mut self.admission,
+                ready.as_bytes(),
+            )?),
+            given.clone(),
+        );
         self.reserve(
-            ready.as_bytes().len()
-                + given
-                    .iter()
-                    .map(|(schedule, _)| {
-                        schedule.as_bytes().len()
-                            + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
-                    })
-                    .sum::<usize>(),
+            given
+                .iter()
+                .map(|(schedule, _)| {
+                    schedule.as_bytes().len() + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
+                })
+                .sum::<usize>(),
         )?;
         let bound = given.iter().map(|(_, delay)| *delay).min().ok_or(
             fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
@@ -301,13 +306,16 @@ where
         let count = geometry.live.len();
         self.reserve_region(&geometry.region)?;
         self.reserve_corners(&geometry.region)?;
-        let mut caps = geometry.region.caps().to_vec();
-        caps.push(
-            bound
-                .checked_add(1)
-                .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?,
-        );
-        let mut origins = (0..count).map(Some).collect::<Vec<_>>();
+        let mut caps = Self::copied_scalars(&mut self.admission, geometry.region.caps())?;
+        let cap = bound
+            .checked_add(1)
+            .ok_or(fsl_replay::ProbabilityDocumentError::KeySizeOverflow)?;
+        Self::reserve_capacity(&mut self.admission, &mut caps, 1)?;
+        caps.push(cap);
+        let mut origins = Self::retained_buffer(&mut self.admission, count)?;
+        Self::collection_work(&mut self.admission, Some(count))?;
+        origins.extend((0..count).map(Some));
+        Self::reserve_capacity(&mut self.admission, &mut origins, 1)?;
         origins.push(None);
         let (region, corner) = geometry
             .region
@@ -338,14 +346,13 @@ where
                 self.reserve_region(&geometry.region)?;
                 self.reserve_corners(&geometry.region)?;
                 self.reserve(
-                    ready.as_bytes().len()
-                        + given
-                            .iter()
-                            .map(|(schedule, _)| {
-                                schedule.as_bytes().len()
-                                    + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
-                            })
-                            .sum::<usize>(),
+                    given
+                        .iter()
+                        .map(|(schedule, _)| {
+                            schedule.as_bytes().len()
+                                + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
+                        })
+                        .sum::<usize>(),
                 )?;
                 let fire = Position {
                     model: std::rc::Rc::clone(&model),
@@ -353,7 +360,9 @@ where
                     phase: self.source.positions[at].phase,
                     control: GeneralLongRunControl::Fire {
                         held,
-                        ready: ready.clone(),
+                        ready: fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+                            Self::copy_key_bytes(&mut self.admission, ready.as_bytes())?,
+                        ),
                         given: given.clone(),
                         tie,
                     },

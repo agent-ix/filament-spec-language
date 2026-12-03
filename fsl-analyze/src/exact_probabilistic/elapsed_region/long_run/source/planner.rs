@@ -47,16 +47,14 @@ where
             GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => at,
             _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
         };
-        let (key_bytes, schedules) = match &self.source.positions[physical].control {
-            GeneralLongRunControl::Fire { tie, .. } => (0, tie),
-            GeneralLongRunControl::Tied {
-                fire, remaining, ..
-            } => (fire.as_bytes().len(), remaining),
+        let schedules = match &self.source.positions[physical].control {
+            GeneralLongRunControl::Fire { tie, .. } => tie,
+            GeneralLongRunControl::Tied { remaining, .. } => remaining,
             _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
         };
         let bytes = schedules
             .iter()
-            .try_fold(key_bytes, |bytes, schedule| {
+            .try_fold(0_usize, |bytes, schedule| {
                 bytes
                     .checked_add(std::mem::size_of::<Schedule>())?
                     .checked_add(schedule.as_bytes().len())
@@ -80,7 +78,11 @@ where
             else {
                 return Err(ProbabilityDocumentError::MalformedMember("state").into());
             };
-            Ok((fire.clone(), remaining.clone()))
+            let fire = ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
+                &mut self.admission,
+                fire.as_bytes(),
+            )?);
+            Ok((fire, remaining.clone()))
         }
     }
 
@@ -97,11 +99,10 @@ where
     ) -> Result<(), Error> {
         let geometry = self.cloned_geometry(at)?;
         self.reserve(
-            fire.as_bytes().len()
-                + remaining
-                    .iter()
-                    .map(|schedule| std::mem::size_of::<Schedule>() + schedule.as_bytes().len())
-                    .sum::<usize>(),
+            remaining
+                .iter()
+                .map(|schedule| std::mem::size_of::<Schedule>() + schedule.as_bytes().len())
+                .sum::<usize>(),
         )?;
         let mut target = Position {
             model: std::rc::Rc::clone(&self.source.positions[at].model),
@@ -109,7 +110,10 @@ where
             phase: self.source.positions[at].phase,
             control: GeneralLongRunControl::Tied {
                 held: self.source.positions[at].control.held(),
-                fire: fire.clone(),
+                fire: ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
+                    &mut self.admission,
+                    fire.as_bytes(),
+                )?),
                 remaining: remaining
                     .iter()
                     .filter(|schedule| *schedule != skipped)
@@ -137,8 +141,9 @@ where
         }
         self.reserve_region(&old.region)?;
         self.reserve_corners(&old.region)?;
-        self.reserve(count.saturating_mul(std::mem::size_of::<Option<usize>>()))?;
-        let origins = (0..count).map(Some).collect::<Vec<_>>();
+        let mut origins = Self::retained_buffer(&mut self.admission, count)?;
+        Self::collection_work(&mut self.admission, Some(count))?;
+        origins.extend((0..count).map(Some));
         let (region, corner) = old
             .region
             .post_at_corner(&old.corner, &old.region.caps()[..count], &origins, &[])
@@ -194,15 +199,22 @@ where
                     if window.selected != law.selected || window.identity != law.identity {
                         return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
                     }
-                    window.regions.push(geometry.region.clone());
+                    let region = geometry.region.clone();
+                    Self::reserve_capacity(&mut self.admission, &mut window.regions, 1)?;
+                    window.regions.push(region);
                 } else {
-                    self.reserve(std::mem::size_of::<Window>())?;
-                    windows.push(Window {
+                    let region = geometry.region.clone();
+                    let mut regions = Vec::new();
+                    Self::reserve_capacity(&mut self.admission, &mut regions, 1)?;
+                    regions.push(region);
+                    let retained = Window {
                         identity: law.identity,
                         selected: law.selected,
                         schedule: law.schedule,
-                        regions: vec![geometry.region.clone()],
-                    });
+                        regions,
+                    };
+                    Self::reserve_capacity(&mut self.admission, &mut windows, 1)?;
+                    windows.push(retained);
                 }
             }
             if urgent {
@@ -254,32 +266,28 @@ where
     ) -> Result<Vec<Vec<Schedule>>, Error> {
         let ready_key = self.key_at(ready)?;
         let original_windows = self.current_windows(ready)?;
-        self.reserve(
-            original_windows
-                .len()
-                .saturating_mul(std::mem::size_of::<&Window>()),
-        )?;
-        let windows: Vec<_> = original_windows
-            .iter()
-            .filter(|window| {
-                let declared =
-                    self.system
-                        .input()
-                        .probabilistic
-                        .delays()
-                        .iter()
-                        .any(|declaration| {
-                            let operation = declaration.operation();
-                            self.system
-                                .operation_text(operation.declaring().clone(), operation.name())
-                                == Some(window.identity.operation.as_str())
-                        });
-                !declared
-                    || given
-                        .iter()
-                        .any(|(schedule, _)| schedule == &window.schedule)
-            })
-            .collect();
+        let system = self.system;
+        let filtered = original_windows.iter().filter(|window| {
+            let declared = system
+                .input()
+                .probabilistic
+                .delays()
+                .iter()
+                .any(|declaration| {
+                    let operation = declaration.operation();
+                    system.operation_text(operation.declaring().clone(), operation.name())
+                        == Some(window.identity.operation.as_str())
+                });
+            !declared
+                || given
+                    .iter()
+                    .any(|(schedule, _)| schedule == &window.schedule)
+        });
+        let mut windows = Vec::new();
+        for window in filtered {
+            Self::reserve_capacity(&mut self.admission, &mut windows, 1)?;
+            windows.push(window);
+        }
         if windows.is_empty() {
             return Ok(Vec::new());
         }
@@ -311,8 +319,9 @@ where
         given: &[(Schedule, u64)],
         actual: &[Law<E>],
     ) -> Result<Vec<Vec<Schedule>>, Error> {
-        self.reserve(windows.len().saturating_mul(std::mem::size_of::<bool>()))?;
-        let mut tied = vec![false; windows.len()];
+        let mut tied = Self::retained_buffer(&mut self.admission, windows.len())?;
+        Self::collection_work(&mut self.admission, Some(windows.len()))?;
+        tied.resize(windows.len(), false);
         let mut result = Vec::new();
         loop {
             self.work(1)?;
@@ -324,7 +333,7 @@ where
                 if let Some(tie) =
                     self.complete_assignment(ready, geometry, ready_key, windows, &tied, given)?
                 {
-                    self.reserve(std::mem::size_of::<Vec<Schedule>>())?;
+                    Self::reserve_capacity(&mut self.admission, &mut result, 1)?;
                     result.push(tie);
                 }
             }
@@ -354,12 +363,7 @@ where
         given: &[(Schedule, u64)],
     ) -> Result<Option<Vec<Schedule>>, Error> {
         let ready_geometry = self.cloned_geometry(ready)?;
-        self.reserve(windows.len().saturating_mul(
-            std::mem::size_of::<usize>()
-                + std::mem::size_of::<law_cell::Proposal<'_>>()
-                + 2 * std::mem::size_of::<Schedule>(),
-        ))?;
-        let mut racers = Vec::with_capacity(windows.len());
+        let mut racers = Self::retained_buffer(&mut self.admission, windows.len())?;
         let mut tie = Vec::new();
         for (window, due) in windows.iter().zip(tied) {
             self.work(1)?;
@@ -372,14 +376,19 @@ where
             )?;
             racers.push(window.schedule.clone());
             if *due {
-                tie.push(window.schedule.clone());
+                let copied = window.schedule.clone();
+                Self::reserve_capacity(&mut self.admission, &mut tie, 1)?;
+                tie.push(copied);
             }
         }
-        let mut indices = vec![0_usize; windows.len()];
+        let mut indices = Self::retained_buffer(&mut self.admission, windows.len())?;
+        Self::collection_work(&mut self.admission, Some(windows.len()))?;
+        indices.resize(windows.len(), 0_usize);
         loop {
             self.work(1)?;
-            let mut proposals = Vec::with_capacity(windows.len());
+            let mut proposals = Self::retained_buffer(&mut self.admission, windows.len())?;
             for ((window, index), due) in windows.iter().zip(&indices).zip(tied) {
+                self.work(1)?;
                 proposals.push(law_cell::Proposal {
                     schedule: &window.schedule,
                     region: window
@@ -394,13 +403,12 @@ where
                 });
             }
             self.reserve(
-                ready_key.as_bytes().len()
-                    + given
-                        .iter()
-                        .map(|(schedule, _)| {
-                            schedule.as_bytes().len() + std::mem::size_of::<(Schedule, u64)>()
-                        })
-                        .sum::<usize>()
+                given
+                    .iter()
+                    .map(|(schedule, _)| {
+                        schedule.as_bytes().len() + std::mem::size_of::<(Schedule, u64)>()
+                    })
+                    .sum::<usize>()
                     + tie
                         .iter()
                         .map(|schedule| schedule.as_bytes().len() + std::mem::size_of::<Schedule>())
@@ -408,7 +416,10 @@ where
             )?;
             let fire = GeneralLongRunControl::Fire {
                 held: self.source.positions[ready].control.held(),
-                ready: ready_key.clone(),
+                ready: ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
+                    &mut self.admission,
+                    ready_key.as_bytes(),
+                )?),
                 given: given.to_vec(),
                 tie: tie.clone(),
             };
@@ -466,12 +477,11 @@ where
         self.reserve_region(&geometry.region)?;
         self.reserve_corners(&geometry.region)?;
         let geometry = Geometry {
-            live: geometry.live.clone(),
+            live: Self::copied_scalars(&mut self.admission, &geometry.live)?,
             region: geometry.region.clone(),
-            corner: geometry.corner.clone(),
+            corner: Self::copied_scalars(&mut self.admission, &geometry.corner)?,
         };
         self.reserve_due(tie)?;
-        self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
         let initial = Position {
             model: std::rc::Rc::clone(&self.source.positions[ready].model),
             geometry,
@@ -483,7 +493,10 @@ where
             selected: None,
             pending: None,
         };
-        let mut pending = std::collections::VecDeque::from([(initial, tie.to_vec())]);
+        let due = tie.to_vec();
+        let mut pending = std::collections::VecDeque::new();
+        Self::reserve_queue_capacity(&mut self.admission, &mut pending, 1)?;
+        pending.push_back((initial, due));
         while let Some((position, remaining)) = pending.pop_front() {
             self.work(1)?;
             if remaining.is_empty() {
@@ -557,11 +570,10 @@ where
                 self.reserve_region(&position.geometry.region)?;
                 self.reserve_corners(&position.geometry.region)?;
                 self.reserve_due(remaining)?;
-                self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
                 let geometry = Geometry {
-                    live: position.geometry.live.clone(),
+                    live: Self::copied_scalars(&mut self.admission, &position.geometry.live)?,
                     region: position.geometry.region.clone(),
-                    corner: position.geometry.corner.clone(),
+                    corner: Self::copied_scalars(&mut self.admission, &position.geometry.corner)?,
                 };
                 let post = Position {
                     model: std::rc::Rc::clone(&position.model),
@@ -579,6 +591,7 @@ where
                     .filter(|schedule| *schedule != due)
                     .cloned()
                     .collect();
+                Self::reserve_queue_capacity(&mut self.admission, pending, 1)?;
                 pending.push_back((post, next));
             }
         }
@@ -596,12 +609,12 @@ where
                 for post in draw.posts {
                     self.work(1)?;
                     self.reserve_due(remaining)?;
-                    self.reserve(std::mem::size_of::<(Position, Vec<Schedule>)>())?;
                     let next = remaining
                         .iter()
                         .filter(|schedule| *schedule != &law.schedule)
                         .cloned()
                         .collect();
+                    Self::reserve_queue_capacity(&mut self.admission, pending, 1)?;
                     pending.push_back((post, next));
                 }
             }

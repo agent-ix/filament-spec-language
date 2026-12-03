@@ -296,8 +296,7 @@ where
         let ready = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?
             .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
         let windows = self.current_windows(ready)?;
-        self.reserve(windows.len().saturating_mul(std::mem::size_of::<usize>()))?;
-        let mut eligible = Vec::with_capacity(windows.len());
+        let mut eligible = Self::retained_buffer(&mut self.admission, windows.len())?;
         for (index, window) in windows.iter().enumerate() {
             self.work(1)?;
             let declared = self.given_operation(&window.identity.operation)?;
@@ -333,12 +332,8 @@ where
         laws: &[Law<E>],
         eligible: impl Clone + ExactSizeIterator<Item = &'window planner::Window>,
     ) -> Result<Vec<Rational>, Error> {
-        self.reserve(
-            remaining
-                .len()
-                .saturating_mul(std::mem::size_of::<Rational>()),
-        )?;
-        let mut weights = Vec::with_capacity(remaining.len());
+        let mut weights = Self::retained_buffer(&mut self.admission, remaining.len())?;
+        Self::collection_work(&mut self.admission, Some(remaining.len()))?;
         weights.resize_with(remaining.len(), zero);
         original_ready_probabilities(
             self,

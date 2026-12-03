@@ -590,6 +590,25 @@ where
         result.map_err(|error| Error::Document(admission.refusal(error)))
     }
 
+    fn retained_buffer<T>(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        count: usize,
+    ) -> Result<Vec<T>, Error> {
+        let mut values = Vec::new();
+        Self::reserve_capacity(admission, &mut values, count)?;
+        Ok(values)
+    }
+
+    fn copied_scalars<T: Copy>(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        original: &[T],
+    ) -> Result<Vec<T>, Error> {
+        let mut values = Self::retained_buffer(admission, original.len())?;
+        Self::collection_work(admission, Some(original.len()))?;
+        values.extend_from_slice(original);
+        Ok(values)
+    }
+
     #[implements("FR-204-AC-45")]
     fn collection_work(
         admission: &mut ProbabilityKeyAdmission<'_>,
@@ -1726,12 +1745,8 @@ where
                 self.work(1)?;
                 let full = selected_draw(self.system, &draw.transition, &selected)?;
                 let mut posts = Vec::new();
-                let mut distinct = BTreeSet::new();
-                self.reserve(steps.len().saturating_mul(std::mem::size_of::<
-                    &fsl_eval::simulation::model::GuardedStep,
-                >()))?;
-                let mut physical_classes: Vec<&fsl_eval::simulation::model::GuardedStep> =
-                    Vec::with_capacity(steps.len());
+                let mut distinct = SourceSet::new(true);
+                let mut physical_classes = Self::retained_buffer(&mut self.admission, steps.len())?;
                 for step in steps.iter().filter(|step| step.transition() == &full) {
                     self.work(1)?;
                     if !step.parts().iter().any(|part| {
@@ -1793,8 +1808,21 @@ where
                         pending: None,
                     };
                     let key = (self.key)(&position, &mut self.admission)?;
-                    self.reserve(key.as_bytes().len() + std::mem::size_of::<Position>())?;
-                    if distinct.insert(key.as_bytes().to_vec()) {
+                    let copied = Self::copy_key_bytes(&mut self.admission, key.as_bytes())?;
+                    let fresh = distinct
+                        .insert_by_with(
+                            copied,
+                            (),
+                            &mut self.admission,
+                            Self::collection_work,
+                            Self::reserve_capacity,
+                            |admission, left, right| {
+                                Self::compare_key_bytes(admission, left, right)
+                            },
+                        )?
+                        .is_none();
+                    if fresh {
+                        Self::reserve_capacity(&mut self.admission, &mut posts, 1)?;
                         posts.push(position);
                     }
                 }
@@ -1811,14 +1839,15 @@ where
                     )?;
                 }
                 any_post |= !posts.is_empty();
-                self.reserve(std::mem::size_of::<Draw<E>>())?;
-                draws.push(Draw {
+                let retained = Draw {
                     transition: full,
                     random: self.copied_values(&draw.random)?,
                     probability: self.copied_probability(&draw.probability)?,
                     posts,
                     effect: finish_effect(self, draw, &mut physical_classes)?,
-                });
+                };
+                Self::reserve_capacity(&mut self.admission, &mut draws, 1)?;
+                draws.push(retained);
             }
             if !any_post {
                 continue;
@@ -1834,13 +1863,15 @@ where
                     )?;
                 }
             }
-            self.reserve(std::mem::size_of::<Law<E>>() + selected.retained_bytes())?;
-            laws.push(Law {
+            self.reserve(selected.retained_bytes())?;
+            let retained = Law {
                 identity: self.identity(&action.identity)?,
                 selected,
                 schedule,
                 draws,
-            });
+            };
+            Self::reserve_capacity(&mut self.admission, laws, 1)?;
+            laws.push(retained);
         }
         Ok(())
     }
@@ -1933,12 +1964,7 @@ where
             )
             .map_err(|error| Error::Document(self.admission.refusal(error)))?;
         let examples = if let Some(classes) = classes {
-            self.reserve(
-                classes
-                    .len()
-                    .saturating_mul(std::mem::size_of::<fsl_eval::simulation::StateKey>()),
-            )?;
-            let mut examples = Vec::with_capacity(classes.len());
+            let mut examples = Self::retained_buffer(&mut self.admission, classes.len())?;
             for step in classes {
                 let bytes = self
                     .system
@@ -2019,18 +2045,10 @@ where
     fn cloned_geometry(&mut self, at: usize) -> Result<Geometry, Error> {
         let old = &self.source.positions[at].geometry;
         let cells = old.region.caps().len();
-        let bytes = crate::exact_probabilistic::region::Region::construction_storage_bound(cells)
-            .checked_add(
-                old.live
-                    .len()
-                    .checked_mul(std::mem::size_of::<usize>())
-                    .ok_or(ProbabilityDocumentError::KeySizeOverflow)?,
-            )
-            .and_then(|bytes| {
-                bytes.checked_add(old.corner.len().checked_mul(std::mem::size_of::<u64>())?)
-            })
-            .filter(|bytes| *bytes != usize::MAX)
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        let bytes = crate::exact_probabilistic::region::Region::construction_storage_bound(cells);
+        if bytes == usize::MAX {
+            return Err(ProbabilityDocumentError::KeySizeOverflow.into());
+        }
         let work = cells
             .checked_add(old.live.len())
             .and_then(|count| count.checked_add(old.corner.len()))
@@ -2040,9 +2058,9 @@ where
         self.reserve(bytes)?;
         let old = &self.source.positions[at].geometry;
         Ok(Geometry {
-            live: old.live.clone(),
+            live: Self::copied_scalars(&mut self.admission, &old.live)?,
             region: old.region.clone(),
-            corner: old.corner.clone(),
+            corner: Self::copied_scalars(&mut self.admission, &old.corner)?,
         })
     }
 
@@ -2062,24 +2080,8 @@ where
                 return Err(ProbabilityDocumentError::MalformedMember("state").into());
             }
         };
-        let length = key.as_bytes().len();
-        self.reserve(length)?;
-        self.work(u64::try_from(length).unwrap_or(u64::MAX))?;
-        Ok(match &self.source.positions[at].control {
-            GeneralLongRunControl::Free { ready, .. } => ready.clone(),
-            GeneralLongRunControl::Ready { .. } => self.source.product.states[at]
-                .certificate_state
-                .as_ref()
-                .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
-                .clone(),
-            GeneralLongRunControl::Given { .. }
-            | GeneralLongRunControl::Fire { .. }
-            | GeneralLongRunControl::Wait { .. }
-            | GeneralLongRunControl::Tied { .. }
-            | GeneralLongRunControl::Operation { .. } => {
-                return Err(ProbabilityDocumentError::MalformedMember("state").into());
-            }
-        })
+        let copied = Self::copy_key_bytes(&mut self.admission, key.as_bytes())?;
+        Ok(ProbabilityProductKey::from_canonical_bytes(copied))
     }
 
     #[implements("FR-196-AC-30")]
@@ -2090,10 +2092,14 @@ where
         action: Option<ProductAction>,
     ) -> Result<(), Error> {
         let mut geometry = self.cloned_geometry(at)?;
-        let mut caps = geometry.region.caps().to_vec();
+        let mut caps = Self::copied_scalars(&mut self.admission, geometry.region.caps())?;
         let physical = geometry.live.len();
+        Self::reserve_capacity(&mut self.admission, &mut caps, 1)?;
         caps.push(1);
-        let mut origins = (0..physical).map(Some).collect::<Vec<_>>();
+        let mut origins = Self::retained_buffer(&mut self.admission, physical)?;
+        Self::collection_work(&mut self.admission, Some(physical))?;
+        origins.extend((0..physical).map(Some));
+        Self::reserve_capacity(&mut self.admission, &mut origins, 1)?;
         origins.push(None);
         let (region, corner) = geometry
             .region
