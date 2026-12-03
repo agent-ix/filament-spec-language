@@ -1892,6 +1892,7 @@ impl<'a> Typer<'a> {
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
     #[implements("FR-063-AC-7")]
+    #[implements("FR-104-AC-7", "FR-104-AC-8")]
     #[ix_trace_rs::string_edge]
     fn infer_form<'e, 'r>(
         &mut self,
@@ -2455,6 +2456,12 @@ impl<'a> Typer<'a> {
             }
             ExprNode::Pre(operand) => {
                 let operand = expression.at(*operand);
+                // An immediately enclosing `pre` checked this same subtree
+                // before pushing its frame; no binding boundary has changed.
+                let enclosing_pre_checked = matches!(
+                    frames.last(),
+                    Some(Frame::Unary(frame)) if matches!(&frame.form, Unary::Pre)
+                );
                 // FR-153/FR-042 (FR-208 applies FR-042 to invariants and
                 // preconditions, naming this same cause explicitly): `pre(...)`
                 // is legal only in an operation's postcondition -- every other
@@ -2487,7 +2494,13 @@ impl<'a> Typer<'a> {
                 // FR-104: a state clause's `pre(e)` also reads `self` and
                 // fields through `self` or a parameter reference.
                 let eligible = if relation_body {
-                    relation_pre_eligible(operand, self.hyper.as_ref().expect("relation body"))
+                    enclosing_pre_checked
+                        || relation_pre_eligible(
+                            operand,
+                            self.hyper.as_ref().expect("relation body"),
+                        )
+                } else if matches!(operand.node(), ExprNode::Pre(_)) {
+                    true
                 } else if self.in_state_clause() {
                     self.state_pre_eligible(operand)
                 } else {
@@ -2504,7 +2517,7 @@ impl<'a> Typer<'a> {
                 // its population operand from a `let` local captured before
                 // this `pre(...)` was reached -- see
                 // `contains_captured_pre_alias`'s own doc.
-                if self.contains_captured_pre_alias(operand, self.slots) {
+                if !enclosing_pre_checked && self.contains_captured_pre_alias(operand, self.slots) {
                     return Err(refuse(
                         &location,
                         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),

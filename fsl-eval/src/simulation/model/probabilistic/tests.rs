@@ -1941,7 +1941,7 @@ fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-101-AC-2")]
+#[trace("FR-101-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
 #[test]
 fn each_generated_successor_is_encoded_once_across_key_consumers() {
     let world = World::new(&world::link());
@@ -1980,21 +1980,54 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
             )
             .expect("reference key")
         );
-        let small = filament_semantic_value::identity_limits::IdentityLimits {
-            input_bytes: u64::try_from(bytes.len() - 1).expect("small key length"),
-        };
-        let warm_refusal = system
-            .state_key(state, small)
-            .expect_err("custom bound is still enforced after memo warming");
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        let exact = u64::try_from(bytes.len()).expect("complete key length");
+        let shared = system
+            .canonical_state_key_ref_with_identity(state, IdentityLimits { input_bytes: exact })
+            .expect("exact allowance");
+        let pointer = shared.as_bytes().as_ptr();
+        let warm_count = system.canonical_encode_count();
+        for allowance in [exact, u64::MAX, IdentityLimits::default().input_bytes] {
+            let key = system
+                .canonical_state_key_ref_with_identity(
+                    state,
+                    IdentityLimits {
+                        input_bytes: allowance,
+                    },
+                )
+                .expect("fitting cached key");
+            assert_eq!(key.as_bytes(), bytes);
+            assert_eq!(
+                key.as_bytes().as_ptr(),
+                pointer,
+                "fitting memo reads share bytes"
+            );
+        }
+        assert_eq!(system.canonical_encode_count(), warm_count);
         let cold = super::super::ModelSimState::restored(state.state().clone());
+        for allowance in [exact - 1, 0] {
+            let limit = IdentityLimits {
+                input_bytes: allowance,
+            };
+            let before_refusal = system.canonical_encode_count();
+            let warm_refusal = system
+                .state_key(state, limit)
+                .expect_err("warm allowance enforced");
+            let cold_refusal = system
+                .state_key(&cold, limit)
+                .expect_err("cold allowance enforced");
+            assert_eq!(warm_refusal, cold_refusal, "the same first denied write");
+            assert_eq!(system.canonical_encode_count(), before_refusal + 2);
+        }
         assert_eq!(
-            warm_refusal,
             system
-                .state_key(&cold, small)
-                .expect_err("the cold key has the same refusal")
+                .state_key(&cold, IdentityLimits { input_bytes: exact })
+                .expect("denials never poison the memo")
+                .0,
+            bytes
         );
     }
-    let custom_limit_attempts = u64::try_from(generated.len()).unwrap() * 2;
+    let custom_limit_attempts = u64::try_from(generated.len()).unwrap() * 5;
     let encodes = system.canonical_encode_count() - before - custom_limit_attempts;
     println!(
         "generated_successors={} raw_state_encodes={encodes}",
@@ -3292,4 +3325,47 @@ fn restored_large_declared_field_index_retains_the_nonzero_caller_work_stop() {
         ],
         "canonical input admission succeeds before the declaration index is charged"
     );
+}
+
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-1")]
+#[test]
+fn transition_identity_memo_readmits_smaller_allowances_without_losing_shared_bytes() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    let world = World::new(&world::link());
+    let mut system = world.system();
+    let state = initial(&system);
+    let expansion = system.successors(&state).expect("successors");
+    let transition = &expansion
+        .successors
+        .first()
+        .expect("an enabled transition")
+        .0;
+    let shared = system
+        .shared_transition_key(transition)
+        .expect("warm transition memo");
+    let exact = u64::try_from(shared.len()).expect("complete transition length");
+    for allowance in [exact - 1, 0] {
+        let identity = IdentityLimits {
+            input_bytes: allowance,
+        };
+        system = system.with_identity_limits(identity);
+        let refused = system
+            .shared_transition_key(transition)
+            .expect_err("cached bytes re-admitted");
+        let error = quire_canonical::to_vec(transition, quire_canonical::Limits::new(allowance))
+            .expect_err("cold writer denial");
+        assert_eq!(
+            refused,
+            crate::simulation::EncodingRefusal::of(&error, identity)
+        );
+    }
+    for allowance in [exact, u64::MAX, IdentityLimits::default().input_bytes] {
+        system = system.with_identity_limits(IdentityLimits {
+            input_bytes: allowance,
+        });
+        let admitted = system
+            .shared_transition_key(transition)
+            .expect("fitting memo");
+        assert!(std::sync::Arc::ptr_eq(&shared, &admitted));
+    }
 }

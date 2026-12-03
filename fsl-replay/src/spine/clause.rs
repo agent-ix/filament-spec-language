@@ -1380,6 +1380,9 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// Canonical identity encoding preserved the selected caller allowance.
+    #[error(transparent)]
+    Encoding(fsl_eval::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -1448,6 +1451,7 @@ impl TemporalTraceRefusal {
     /// `unsupported_construct`/`expression-form` for a profile or trace shape
     /// the evaluator does not read, and
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
@@ -1463,6 +1467,9 @@ impl TemporalTraceRefusal {
             | Self::LassoUnderBoundedProfile { .. }
             | Self::ProfileNotEvaluated { .. } => {
                 CatalogCode::new("unsupported_construct", "expression-form")
+            }
+            Self::Encoding(error) => {
+                fsl_eval::temporal::TemporalRefusal::Encoding(error.clone()).catalog_code()
             }
             Self::Fault(fault) => fault.catalog_code(),
         }
