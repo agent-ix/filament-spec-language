@@ -4356,6 +4356,7 @@ fn equality_fact_witness_rows(
         .map(|node| (node.key(), node))
         .collect::<HashMap<_, _>>();
     let mut witnesses = Vec::new();
+    let mut wire_nodes_by_id = None;
     for row in rows {
         let mut add = |key: &NodeKey,
                        fact: EqualityFactWitness,
@@ -4371,10 +4372,14 @@ fn equality_fact_witness_rows(
                     application: row.application().clone(),
                 });
             };
-            let Some(wire_node) = wire_nodes
-                .iter()
-                .find(|node| node.node_id == structural_node)
-            else {
+            let indexed = wire_nodes_by_id.get_or_insert_with(|| {
+                let mut indexed = BTreeMap::new();
+                for node in wire_nodes {
+                    indexed.entry(&node.node_id).or_insert(node);
+                }
+                indexed
+            });
+            let Some(wire_node) = indexed.get(&structural_node) else {
                 if key.package() != row.application().package() {
                     return Ok(());
                 }
@@ -7870,7 +7875,7 @@ fn replace_term_data_node(
 /// sidecar once regardless of the number of timed substitutions.
 fn replace_term_data_nodes_by_key(
     data: &mut filament_contract_model::CheckedTermDataV2,
-    changes: &BTreeMap<CheckedNodeId, (usize, CheckedNodeId)>,
+    changes: &NodeReplacements<'_>,
 ) {
     map_term_data_node_ids(data, |id| {
         if let Some(replacement) = mapped_node_id(id, changes) {
@@ -7983,10 +7988,9 @@ fn rekey_timed_model_nodes(
             CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
         }) {
             node.dependencies = body_reference_targets(&node.body);
-            let old = node.node_id.clone();
             let new = timed_model_node_id(ids, &mut keys, node)?;
-            if new != old {
-                changes.push((old, new));
+            if new != node.node_id {
+                changes.push((node.node_id.clone(), new));
             }
         }
         if changes.is_empty() {
@@ -8036,15 +8040,14 @@ fn apply_renames(
             .map(|(index, (old, _))| (old.clone(), index))
             .collect();
         for node in nodes.iter() {
-            let mut rekeyed = seed_map
+            let candidate = seed_map
                 .get(&node.node_id)
-                .map(|(_, replacement)| replacement)
-                .unwrap_or(&node.node_id)
-                .clone();
-            if let Some(replacement) = with_keyed_operands(&rekeyed, &previous_map) {
-                rekeyed = replacement;
-            }
-            if rekeyed != node.node_id {
+                .map(|(_, replacement)| *replacement)
+                .unwrap_or(&node.node_id);
+            let replacement = with_keyed_operands(candidate, &previous_map);
+            let rekeyed = replacement.as_ref().unwrap_or(candidate);
+            if rekeyed != &node.node_id {
+                let rekeyed = replacement.unwrap_or_else(|| candidate.clone());
                 match change_positions.get(&node.node_id).copied() {
                     Some(index) => changes[index].1 = rekeyed,
                     None => {
@@ -8215,27 +8218,23 @@ fn producer_node_ids_after_timed_rekey(
     Ok(producer_ids)
 }
 
-/// Index old node ids once so graph references use ordered lookup rather
-/// than a scan over all substitutions.
-fn keyed_node_replacements(
-    changes: &[(CheckedNodeId, CheckedNodeId)],
-) -> BTreeMap<CheckedNodeId, (usize, CheckedNodeId)> {
+type NodeReplacements<'a> = BTreeMap<&'a CheckedNodeId, (usize, &'a CheckedNodeId)>;
+
+/// Index an immutable replacement snapshot, retaining the last duplicate old ID.
+fn keyed_node_replacements(changes: &[(CheckedNodeId, CheckedNodeId)]) -> NodeReplacements<'_> {
     changes
         .iter()
         .enumerate()
-        .map(|(index, (old, new))| (old.clone(), (index, new.clone())))
+        .map(|(index, (old, new))| (old, (index, new)))
         .collect()
 }
 
 /// Resolve one exact node-id replacement chain by checked node id.
-fn mapped_node_id(
-    id: &CheckedNodeId,
-    changes: &BTreeMap<CheckedNodeId, (usize, CheckedNodeId)>,
-) -> Option<CheckedNodeId> {
-    let mut current = id.clone();
+fn mapped_node_id(id: &CheckedNodeId, changes: &NodeReplacements<'_>) -> Option<CheckedNodeId> {
+    let mut current = id;
     let mut next_index = 0;
     for _ in 0..=changes.len() {
-        let Some((index, replacement)) = changes.get(&current) else {
+        let Some((index, replacement)) = changes.get(current) else {
             break;
         };
         // The prior implementation visited replacements once in their
@@ -8243,35 +8242,40 @@ fn mapped_node_id(
         if *index < next_index {
             break;
         }
-        current = replacement.clone();
+        current = replacement;
         next_index = *index + 1;
     }
-    (current != *id).then_some(current)
+    (current != id).then(|| current.clone())
 }
 
 /// Replace each direct operand using keyed substitutions, or `None` when the
 /// id holds no changed operand.
 fn with_keyed_operands(
     id: &CheckedNodeId,
-    changes: &BTreeMap<CheckedNodeId, (usize, CheckedNodeId)>,
+    changes: &NodeReplacements<'_>,
 ) -> Option<CheckedNodeId> {
     use filament_contract_model::CheckedNodePathSegment as Segment;
-    let mut changed = false;
-    let path = id
-        .path
-        .iter()
-        .map(|segment| match segment {
-            Segment::Node(operand) => match mapped_node_id(operand, changes) {
-                Some(replacement) => {
-                    changed = true;
-                    Segment::Node(std::sync::Arc::new(replacement))
-                }
-                None => segment.clone(),
-            },
-            other => other.clone(),
-        })
-        .collect();
-    changed.then(|| CheckedNodeId {
+    let mut path: Option<Vec<Segment>> = None;
+    for (at, segment) in id.path.iter().enumerate() {
+        let replacement = match segment {
+            Segment::Node(operand) => mapped_node_id(operand, changes),
+            Segment::Name(_)
+            | Segment::Index(_)
+            | Segment::Operand(_)
+            | Segment::Dependency { .. } => None,
+        };
+        if let Some(replacement) = replacement {
+            let path = path.get_or_insert_with(|| {
+                let mut path = Vec::with_capacity(id.path.len());
+                path.extend_from_slice(&id.path[..at]);
+                path
+            });
+            path.push(Segment::Node(std::sync::Arc::new(replacement)));
+        } else if let Some(path) = &mut path {
+            path.push(segment.clone());
+        }
+    }
+    path.map(|path| CheckedNodeId {
         package: id.package.clone(),
         path,
         ordinal: id.ordinal,

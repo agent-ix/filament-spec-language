@@ -159,6 +159,7 @@ mod receiver_frames;
 mod reference_sets;
 mod refinement_rows;
 mod refused_package;
+mod rekey_allocations;
 mod reserved_slot;
 mod retained_rows;
 mod schedulability_claims;
