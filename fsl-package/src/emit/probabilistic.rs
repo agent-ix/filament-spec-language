@@ -730,7 +730,7 @@ impl<'t> Fold for StatementFold<'_, 't> {
 ///
 /// A claim that is not keyed, or that reads a workload, reward or other node
 /// that has no emitted node.
-#[implements("FR-254-AC-14")]
+#[implements("FR-254-AC-14", "FR-940-AC-39")]
 pub(super) fn write_claim_bodies(
     ids: &StructuralIds,
     graph: &CheckedGraph,
