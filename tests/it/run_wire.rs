@@ -1345,12 +1345,10 @@ fn a_monitor_request_supplies_the_integer_division_law() {
     assert_eq!(span["end"]["byte"], div_start + 7, "{refused}");
 }
 
-/// FR-645, QSL-2138: a window aggregate over a record trace subject is read
-/// only by the closed finite trace of the event-position profile. A
-/// `progressed` sample trace is not that route, so the run refuses with a
-/// typed refusal naming the gap, never an internal fault.
+/// A position window has the same definite value on a progressed trace.
 #[test]
-fn a_window_aggregate_over_a_progressed_sample_trace_refuses_and_never_faults() {
+#[trace("FR-194-AC-2", "FR-641-AC-9")]
+fn a_window_aggregate_over_a_progressed_sample_trace_matches_the_finite_verdict() {
     let directory = tempfile::tempdir().unwrap();
     let unit = trace_unit()
         + "temporal Count using e over (r: Reading) clock \"events\" on origin \
@@ -1374,18 +1372,11 @@ fn a_window_aggregate_over_a_progressed_sample_trace_refuses_and_never_faults() 
         let document = result(&output);
         let category = &document["disposition"]["category"];
         assert_ne!(category, "internal-failure", "{document}");
-        if trace.get("progressed").is_some() {
-            assert_eq!(output.status.code(), Some(20), "{document}");
-            assert_eq!(
-                find(&document, "reason"),
-                Some(&json!("unsupported-window-aggregate")),
-                "{document}"
-            );
-            let message = find(&document, "message")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            assert!(message.contains("QSL-2138"), "{document}");
-        }
+        assert_eq!(output.status.code(), Some(0), "{document}");
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], "holds",
+            "{document}"
+        );
     }
 }
 
