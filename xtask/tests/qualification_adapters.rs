@@ -222,11 +222,143 @@ fn qualify(
         matrix: None,
         parity: None,
         parity_count: Some(8),
+        inventory: None,
+        policy_bindings: None,
     })
 }
 
 fn report(execution: &xtask::qualification::Execution) -> Value {
     serde_json::from_str(&execution.outcome.stdout).unwrap()
+}
+
+/// A structurally valid Required exception cannot target an ordinary oracle.
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-350-AC-29", "FR-353-AC-8", "FSpec-FR-336-AC-14")]
+fn required_policy_nonunsupported_target_refuses_before_vector_execution() {
+    use filament_specification::{
+        CapabilityClass, ConformancePolicyBinding, CorpusConsumerType, CorpusSubject, TicketKey,
+        UnsupportedVectorPolicy,
+    };
+
+    const CORPUS: &str = "proposals/conformance-corpus-v1/fixtures/complete-v1.json";
+    // The existing class-count fixture's real, unsupported finite-profile form.
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile t = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Watch using t over (r: Reading) clock \"events\" on origin { eventually holds(r.level = 2) }\n";
+    let mut fixture = Fixture::new(
+        "language",
+        "compile",
+        SOURCE,
+        json!({"disposition":"refusal", "code":"unsupported_construct", "cause":"expression-form"}),
+    );
+    let capability = filament_specification::V1_CAPABILITIES
+        .iter()
+        .find(|capability| capability.id == "V1-TEMP-001")
+        .copied()
+        .expect("the selected standard publishes the Required eventually capability");
+    assert_eq!(capability.class, CapabilityClass::Required);
+
+    // A real public compile establishes the baseline pair independently of
+    // qualification policy, reports, parity and this test's oracle mutation.
+    let compile = json!({"format":"native-compile/1", "request":{
+        "models":[], "program":{"source":{
+            "file":"inputs/unit.native", "authority":"fixture",
+            "identity":"required-policy-source", "document":"RequiredPolicy",
+            "formal_revision":1
+        }}
+    }});
+    let compile_path = fixture.corpus.join("baseline-compile.json");
+    fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
+    let refusal = match fsl_command::command::compile_outcome(&compile_path) {
+        Err(refusal) => refusal.value().expect("the public refusal serializes"),
+        Ok(_) => panic!("the finite profile cannot admit this unbounded eventually form"),
+    };
+    assert_eq!(refusal["code"], "unsupported_construct", "{refusal}");
+    assert_eq!(refusal["cause"], "expression-form", "{refusal}");
+    assert!(fsl_foundation::diagnostic::Code::from_code("unsupported_construct")
+        .unwrap()
+        .is_unsupported());
+
+    // Put the fixture at the binding's exact repository-relative corpus path.
+    fixture.corpus = fixture.fspec.join(CORPUS).parent().unwrap().to_path_buf();
+    fs::create_dir_all(fixture.corpus.join("inputs")).unwrap();
+    fs::write(fixture.corpus.join("inputs/unit.native"), SOURCE).unwrap();
+    fixture.value["vectors"][0]["id"] = json!("required-unsupported");
+    fixture.value["vectors"][0]["capability_id"] = json!(capability.id);
+    fixture.value["vectors"][0]["class"] = json!("refusal");
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!(capability.id);
+
+    // Only the expected disposition changes: it is still closed schema data,
+    // but the operation catalog classifies it as an ordinary typed refusal.
+    fixture.value["vectors"][0]["expected"] =
+        json!({"disposition":"refusal", "code":"ill_typed", "cause":"type-mismatch"});
+    let schema: Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/conformance-corpus-v1/schema.json")
+            .unwrap(),
+    )
+    .unwrap();
+    let package: Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/checked-package-v2/schema.json")
+            .unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .with_document("urn:filament:checked-package:v2".to_owned(), package)
+        .compile(&schema)
+        .unwrap();
+    assert!(validator.is_valid(&fixture.value), "the fixture must be well formed");
+    assert!(!fsl_foundation::diagnostic::Code::from_code("ill_typed")
+        .unwrap()
+        .is_unsupported());
+    fixture.write();
+
+    let inventory = [capability];
+    let bindings = [ConformancePolicyBinding {
+        corpus: CORPUS,
+        vector_id: "required-unsupported",
+        capability_id: capability.id,
+        subject: CorpusSubject {
+            consumer_type: CorpusConsumerType::Language,
+            operation: "compile",
+        },
+        policy: UnsupportedVectorPolicy::RequiredException {
+            ticket: TicketKey::parse("QSL-2049").unwrap(),
+        },
+    }];
+    let interpreter = fsl_eval::execution::Interpreter;
+    let result = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+        fspec: fixture.fspec.clone(),
+        operands: vec![
+            "--corpus".into(),
+            fixture.corpus.as_os_str().to_owned(),
+            "--capability".into(),
+            capability.id.into(),
+        ],
+        matrix: Some(Vec::new()),
+        parity: Some(xtask::qualify::ParityTestOverride {
+            reference: &interpreter,
+            backends: Vec::new(),
+        }),
+        parity_count: Some(8),
+        inventory: Some(&inventory),
+        policy_bindings: Some(&bindings),
+    });
+    let error = match result {
+        Err(error) => error,
+        Ok(execution) => panic!(
+            "non-unsupported policy target executed instead of refusing preflight: {}",
+            execution.outcome.stdout
+        ),
+    };
+    assert_eq!(error.code(), xtask::error::Code::Qualification);
+    assert_eq!(error.exit_code(), 2);
+    let diagnostic: Value = serde_json::from_str(&error.to_string())
+        .expect("the policy preflight refusal retains its diagnostic assessment");
+    assert_eq!(diagnostic["cause"], "non-unsupported-policy-target");
+    assert_eq!(diagnostic["locus"], format!("{CORPUS}#required-unsupported"));
+    assert!(diagnostic.get("assessment").is_some());
+    assert!(diagnostic.get("verdict").is_none());
+    assert!(diagnostic.get("coverage").is_none());
 }
 
 #[test]

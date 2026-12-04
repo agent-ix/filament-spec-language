@@ -39,6 +39,10 @@ fn inputs<'a>() -> (TempDir, QualifyInputs<'a>) {
         parity: None,
         #[cfg(feature = "test-support")]
         parity_count: Some(FEW_UNITS),
+        #[cfg(feature = "test-support")]
+        inventory: None,
+        #[cfg(feature = "test-support")]
+        policy_bindings: None,
         #[cfg(not(feature = "test-support"))]
         _marker: std::marker::PhantomData,
     };

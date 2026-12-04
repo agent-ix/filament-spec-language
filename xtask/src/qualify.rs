@@ -116,6 +116,12 @@ pub struct QualifyInputs<'a> {
     pub fspec: PathBuf,
     /// The `qualify` command's operands.
     pub operands: Vec<OsString>,
+    /// Fixture inventory metadata; omitted calls use the published inventory.
+    #[cfg(feature = "test-support")]
+    pub inventory: Option<&'a [filament_specification::InventoryCapability<'a>]>,
+    /// Raw fixture policy metadata, subject to normal consumer preflight.
+    #[cfg(feature = "test-support")]
+    pub policy_bindings: Option<&'a [filament_specification::ConformancePolicyBinding<'a>]>,
     /// A replacement matrix cell set. A test may make the `lifecycle-matrix`
     /// part fail with it; the command line offers none.
     #[cfg(feature = "test-support")]

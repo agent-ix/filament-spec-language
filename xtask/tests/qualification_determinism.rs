@@ -165,6 +165,8 @@ fn run_sample(fspec: &Path, corpus: &Path) -> xtask::qualification::Execution {
         matrix: None,
         parity: None,
         parity_count: Some(8),
+        inventory: None,
+        policy_bindings: None,
     });
     #[cfg(not(feature = "test-support"))]
     let execution = xtask::qualification::execute_with_fspec(fspec, &arguments);

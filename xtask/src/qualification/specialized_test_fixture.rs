@@ -180,6 +180,8 @@ impl SpecializedFixture {
                 matrix: None,
                 parity: None,
                 parity_count: Some(8),
+                inventory: None,
+                policy_bindings: None,
             },
             host,
         )
