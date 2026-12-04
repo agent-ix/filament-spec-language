@@ -253,7 +253,7 @@ fn parity_report_part(report: fsl_conformance::ParityReport) -> PartReport {
         .flat_map(|backend| {
             backend.findings.iter().map(move |finding| {
                 format!(
-                    "parity/{}: {:?}: unit={} entry={} arguments={:?} reference={:?} result={:?}",
+                    "parity/{}: {:?}: unit={} entry={} arguments={:?} reference={:?} result={:?} prepare={:?}",
                     format!("{:?}", backend.backend).to_ascii_lowercase(),
                     finding.kind,
                     finding.unit,
@@ -261,6 +261,7 @@ fn parity_report_part(report: fsl_conformance::ParityReport) -> PartReport {
                     finding.arguments,
                     finding.reference,
                     finding.result,
+                    finding.prepare_failure,
                 )
             })
         })
