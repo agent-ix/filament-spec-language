@@ -491,13 +491,10 @@ pub(super) fn run_bytes(
                     // package bytes. The package route owns admission and
                     // evaluation; this batch layer only preserves selection
                     // order and result framing.
-                    if kind == "call" {
-                        if let (Some(parameter), Some(object)) =
-                            (population_parameters.get(&index), object.as_ref())
-                        {
-                            package
-                                .bind_population_argument(parameter, selected_object(object)?)?;
-                        }
+                    if let (Some(parameter), Some(object)) =
+                        (population_parameters.get(&index), object.as_ref())
+                    {
+                        package.bind_population_argument(parameter, selected_object(object)?)?;
                     }
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
                         *package, settle,

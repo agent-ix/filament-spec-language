@@ -1090,6 +1090,7 @@ invariant Low using P on M::Node at current { self.rank < 2 }
 invariant Origin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
 invariant Forward using P on M::Node at current { exists(n in M::nodes : n.rank = 2 and reaches(self, n, next)) }
 function large using v(x: Int[0, 9]): Boolean pure { x > 4 }
+function high using v(n: M::Node): Boolean pure { deref(n).rank > 1 }
 ";
 
 /// The `nodes` snapshot: `a -> b -> c`, with ranks 0, 1 and 2.
@@ -1468,4 +1469,132 @@ fn a_verification_plan_over_a_package_refuses_typed() {
         message.contains("verification-plan-package-core"),
         "{message}"
     );
+}
+
+/// FR-1039-AC-15: each argument form a function selection reads (a bare
+/// canonical integer, a typed integer, an object reference, an object absent
+/// from the snapshot, a name the function does not declare) writes the
+/// report the source route writes.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-15")]
+fn function_claim_arguments_over_a_package_equal_the_source_report() {
+    let node = |identity: &str| {
+        json!({"type": "reference",
+            "universe": {"package": "example/graph",
+                "path": ["model", "object_type", "ix://example/graph/Node"], "ordinal": 0},
+            "object_type": {"owner_effective_type": null, "original": {
+                "package": "example/graph", "node": "ix://example/graph/Node"}},
+            "identity": identity})
+    };
+    let cases = [
+        ("large", "x", json!(7)),
+        ("large", "x", json!({"type": "integer", "value": "7"})),
+        ("large", "y", json!({"type": "integer", "value": "7"})),
+        ("high", "n", node("63")),
+        ("high", "n", node("61")),
+        ("high", "n", node("6d697373696e67")),
+        (
+            "high",
+            "n",
+            json!({"reference": {"population": "ix://example/graph/nodes", "key": "c"}}),
+        ),
+    ];
+    for (function, parameter, value) in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let clause = json!({"selection": {"function": {"name": function,
+            "arguments": [{"parameter": parameter, "value": value}],
+            "snapshot": "current"}},
+            "observations": {"current": "data/current.json"}});
+        let (from_source, from_package) =
+            from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+        assert_eq!(
+            from_package, from_source,
+            "{function}({parameter}: {value})"
+        );
+    }
+}
+
+/// FR-1039-AC-16: a function item expanded from a population selector binds
+/// each object of the population over a package, as the source route does,
+/// and the items document is the same whatever order the selections run in.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-16")]
+fn population_expanded_function_items_over_a_package_equal_the_source_items() {
+    let function = |name: &str, argument: Value| {
+        json!({"function": {"name": name,
+            "arguments": [{"parameter": if name == "large" { "x" } else { "n" }, "value": argument}],
+            "snapshot": "current"}})
+    };
+    let each = json!({"each": {"population": "ix://example/graph/nodes"}});
+    let seven = json!({"type": "integer", "value": "7"});
+    let observations = json!({"current": "data/current.json"});
+    let mut documents = Vec::new();
+    for selections in [
+        vec![
+            function("high", each.clone()),
+            function("large", seven.clone()),
+        ],
+        vec![
+            function("large", seven.clone()),
+            function("high", each.clone()),
+        ],
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let items = json!({"items": {"selections": selections, "observations": observations}});
+        let (mut from_source, from_package) =
+            from_source_then_package(directory.path(), &models, items);
+        assert_eq!(
+            from_source.1["items"].as_array().unwrap().len(),
+            4,
+            "{from_source:?}"
+        );
+        from_source.1["source"] = Value::Null;
+        assert_eq!(from_package, from_source);
+        documents.push(from_package);
+    }
+    // The same selections in either order report the same results.
+    let mut first: Vec<_> = documents[0].1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["result"].clone())
+        .collect();
+    let mut second: Vec<_> = documents[1].1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["result"].clone())
+        .collect();
+    first.sort_by_key(ToString::to_string);
+    second.sort_by_key(ToString::to_string);
+    assert_eq!(first, second);
+}
+
+/// FR-1039-AC-15: a snapshot FR-106 refuses gives a function claim the
+/// source route's `SnapshotAdmission` report.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-15")]
+fn a_function_claim_over_a_refused_snapshot_equals_the_source_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let mut snapshot = graph_snapshot();
+    snapshot["model"] = json!({"identity": "example/other"});
+    std::fs::write(
+        directory.path().join("data/current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let clause = json!({"selection": {"function": {"name": "large",
+        "arguments": [{"parameter": "x", "value": {"type": "integer", "value": "7"}}],
+        "snapshot": "current"}},
+        "observations": {"current": "data/current.json"}});
+    let (from_source, from_package) =
+        from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+    assert_eq!(
+        from_source.1["disposition"]["stage"], "admit",
+        "{from_source:?}"
+    );
+    assert_eq!(from_package, from_source);
 }

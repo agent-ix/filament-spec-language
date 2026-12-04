@@ -141,19 +141,31 @@ impl PreparedPackageRun {
         parameter: &str,
         object: fsl_semantics::model::observation::SelectedObject,
     ) -> Result<()> {
-        let Work::Call(call, _) = &mut self.work else {
-            return Err(invalid(
-                "call",
-                "a population argument belongs to a call selection",
-            ));
+        let bind = |arguments: &mut [fsl_replay::spine::WireArgument]| {
+            arguments
+                .iter_mut()
+                .find(|argument| argument.parameter == parameter)
+                .map(|argument| argument.selected_object = Some(object.clone()))
+                .ok_or_else(|| invalid("parameter", "the expanded argument names its parameter"))
         };
-        let argument = call
-            .wire_arguments
-            .iter_mut()
-            .find(|argument| argument.parameter == parameter)
-            .ok_or_else(|| invalid("parameter", "the expanded argument names its parameter"))?;
-        argument.selected_object = Some(object);
-        Ok(())
+        match &mut self.work {
+            Work::Call(call, _) => bind(&mut call.wire_arguments),
+            // The claim echoes the selection it ran, which names the same
+            // object the call resolves.
+            Work::Claim(work) => {
+                bind(&mut work.call.wire_arguments)?;
+                match &mut work.selection {
+                    fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+                        arguments, ..
+                    } => bind(arguments),
+                    _ => Ok(()),
+                }
+            }
+            _ => Err(invalid(
+                "call",
+                "a population argument belongs to a call or function selection",
+            )),
+        }
     }
 
     pub(super) fn sources(&self) -> crate::Sources {
@@ -1007,7 +1019,8 @@ pub(super) fn admit_files(
                 dependent_bytes,
             )?;
             intake.remaining = core.remaining;
-            (core, stage.imports.native_join_budget(), intake)
+            let budget = admitted_budget(stage, core.consumed)?;
+            (core, budget, intake)
         }
         None => {
             let (core, budget, intake) = admit_core(
@@ -1078,6 +1091,8 @@ struct AdmissionCore {
     sources: Vec<fsl_foundation::Source>,
     /// The intake bytes left after the package and its inputs were read.
     remaining: usize,
+    /// The work and storage the package read charged to its budget.
+    consumed: filament_contract_model::NativeJoinCharge,
 }
 
 /// FR-1039-AC-16: the one admission of an items request's package, shared by
@@ -1285,6 +1300,7 @@ fn admit_core<'d>(
             .collect(),
         sources,
         remaining: intake.remaining,
+        consumed: budget.consumed(),
     };
     Ok((core, budget, intake))
 }
@@ -1556,53 +1572,70 @@ fn execute_inner(
             snapshot.observation.reference.clone(),
             snapshot.observation.bytes.clone(),
         )]);
-        bare.admit_call_snapshot_with_provenance(
+        let admitted = bare.admit_call_snapshot_with_provenance(
             &packages,
             model_limits,
             &provision,
             &snapshot.observation.reference,
             snapshot.limits,
-        )
-        .map(|(objects, usage, views)| (objects, Some(views), usage))
-        .map_err(|failure| {
-            use fsl_semantics::model::observation::AdmissionFailure;
-            match failure {
-                AdmissionFailure::Refused(record) => {
-                    if record.catalog.cause() == "wrong-role-mapping" {
-                        if let (Some(navigation), Some(extents)) = (
-                            snapshot.relationship_navigation.as_ref(),
-                            snapshot.relationship_extents.as_ref(),
-                        ) {
-                            if let Some(relationship) = record.fields.get("relationship") {
-                                if !navigation.contains(relationship) {
-                                    if let Some(member) =
-                                        fsl_replay::spine::snapshot_relationship_member(
-                                            Some(extents),
-                                            relationship,
-                                        )
-                                    {
-                                        return RunCause::SpineRun(Box::new(
+        );
+        // The source route writes a function claim's snapshot refusal as the
+        // clause report's `SnapshotAdmission`.
+        let admitted = match (admitted, claim_selection.as_ref()) {
+            (Err(failure), Some(claim)) => {
+                let report = fsl_replay::spine::package_function_claim_snapshot_refusal(
+                    failure,
+                    snapshot.observation.reference.clone(),
+                    snapshot.observation.path.clone(),
+                    bare.package(),
+                );
+                let mut result = output::clause_report(*report, claim)?;
+                result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+                return Ok(result);
+            }
+            (admitted, _) => admitted,
+        };
+        admitted
+            .map(|(objects, usage, views)| (objects, Some(views), usage))
+            .map_err(|failure| {
+                use fsl_semantics::model::observation::AdmissionFailure;
+                match failure {
+                    AdmissionFailure::Refused(record) => {
+                        if record.catalog.cause() == "wrong-role-mapping" {
+                            if let (Some(navigation), Some(extents)) = (
+                                snapshot.relationship_navigation.as_ref(),
+                                snapshot.relationship_extents.as_ref(),
+                            ) {
+                                if let Some(relationship) = record.fields.get("relationship") {
+                                    if !navigation.contains(relationship) {
+                                        if let Some(member) =
+                                            fsl_replay::spine::snapshot_relationship_member(
+                                                Some(extents),
+                                                relationship,
+                                            )
+                                        {
+                                            return RunCause::SpineRun(Box::new(
                                             fsl_replay::spine::RunRefusal::RelationshipRequest {
                                                 member,
                                             },
                                         ));
+                                        }
                                     }
                                 }
                             }
                         }
+                        RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::ObjectEnvironment(record),
+                        ))
                     }
-                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::ObjectEnvironment(
-                        record,
-                    )))
+                    AdmissionFailure::Incomplete(record) => RunCause::SpineRun(Box::new(
+                        fsl_replay::spine::RunRefusal::ObjectEnvironment(record),
+                    )),
+                    AdmissionFailure::Fault(fault) => {
+                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
+                    }
                 }
-                AdmissionFailure::Incomplete(record) => RunCause::SpineRun(Box::new(
-                    fsl_replay::spine::RunRefusal::ObjectEnvironment(record),
-                )),
-                AdmissionFailure::Fault(fault) => {
-                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
-                }
-            }
-        })?
+            })?
     } else {
         (
             fsl_semantics::model::object_environment::ObjectEnvironment::default(),
@@ -2058,24 +2091,8 @@ fn prepare_claim(
         supplied,
         population_admission,
     } = parts;
-    let wire_arguments = arguments
-        .iter()
-        .map(|(parameter, raw)| {
-            let value: serde_json::Value = serde_json::from_str(raw.get())
-                .map_err(|error| invalid("clause.selection", error.to_string()))?;
-            if !value.is_object() {
-                return Err(invalid(
-                    "clause.selection",
-                    format!("the argument {parameter} is not a typed canonical value object"),
-                ));
-            }
-            Ok(fsl_replay::spine::WireArgument {
-                parameter: parameter.clone(),
-                value,
-                selected_object: None,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
+        .map_err(|error| invalid(&error.member, error.reason))?;
     let cancel = filament_exact::Cancel::new();
     let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
@@ -2113,4 +2130,58 @@ fn prepare_claim(
         models: admitted.models,
         sources: admitted.sources,
     })
+}
+
+/// The budget a selection starts with after the package it runs over was
+/// read: the stage's native-join allowance with the work and storage that
+/// read charged, so every selection of an items request runs under the budget
+/// a standalone run holds after its own read.
+fn admitted_budget(
+    stage: &fsl_replay::spine::SpineLimits,
+    consumed: filament_contract_model::NativeJoinCharge,
+) -> Result<filament_contract_model::NativeJoinBudget> {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "admitted-package-read",
+    };
+    let mut budget = stage.imports.native_join_budget();
+    for (kind, amount) in [
+        (NativeJoinChargeKind::Work, consumed.work),
+        (NativeJoinChargeKind::Storage, consumed.storage),
+    ] {
+        budget
+            .accounted_charge(kind, u128::from(amount), locus)
+            .map_err(|_| {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "native-join",
+                        "admitted-read-charge-fits-its-own-allowance",
+                    ),
+                )))
+            })?;
+    }
+    Ok(budget)
+}
+
+#[cfg(test)]
+mod admitted_budget_tests {
+    use super::*;
+
+    /// FR-1039-AC-16: the budget a later selection of an items request
+    /// starts with holds the same limits and charges as the one the package
+    /// read left.
+    #[test]
+    fn a_rebuilt_budget_holds_the_charges_of_the_read() {
+        let stage = fsl_replay::spine::SpineLimits::default();
+        let consumed = filament_contract_model::NativeJoinCharge {
+            work: 11,
+            storage: 7,
+        };
+        let budget = admitted_budget(&stage, consumed).expect("the charge fits the allowance");
+        let fresh = stage.imports.native_join_budget();
+        assert_eq!(budget.consumed(), consumed);
+        assert_eq!(budget.work_limit(), fresh.work_limit());
+        assert_eq!(budget.storage_limit(), fresh.storage_limit());
+    }
 }

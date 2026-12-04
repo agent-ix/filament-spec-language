@@ -59,7 +59,8 @@ pub use correction::{
 pub use ledger_wire::{read_ledger, write_ledger, LedgerReadError};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use package_state::{
-    package_function_claim_refusal, package_function_claim_report, run_package_state_clause,
+    package_function_claim_refusal, package_function_claim_report,
+    package_function_claim_snapshot_refusal, run_package_state_clause,
     PackageStateClauseRequest,
 };
 pub use package_authentication::{

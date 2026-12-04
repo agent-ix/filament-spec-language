@@ -278,6 +278,7 @@ pub use clause::{
     run_clause_with_source_map, run_clause_with_temporal_selections, run_package_behaviours,
     run_package_sampled, run_package_sampled_authenticated,
     package_function_claim_refusal, package_function_claim_report,
+    package_function_claim_snapshot_refusal,
     run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_state_clause,
     run_package_temporal,
     run_package_temporal_bounded, run_package_trace_subject, run_package_valuation,
@@ -356,7 +357,7 @@ pub use quire_rs::semantic::{
 pub mod query_proof;
 mod request;
 pub use request::{
-    read_canonical_clause_run_request, read_clause_run_request, read_clause_selection, read_cover,
+    canonical_function_arguments, read_canonical_clause_run_request, read_clause_run_request, read_clause_selection, read_cover,
     read_lower_boundary, read_progress_assertion, read_sample_text, read_trace_binding, AnchorWire,
     BindingWire, ClauseArgumentWire, ClauseRequestParts, ClauseRequestReadError,
     ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind, ClauseSelectionWire,

@@ -439,3 +439,22 @@ pub fn package_function_claim_report(
     report.binding = Some(Box::new(RunBinding::of_admitted_package(package)));
     Box::new(report)
 }
+
+/// FR-109, FR-1039: the report of a function claim whose snapshot FR-106
+/// refused: the source route's `SnapshotAdmission` disposition, naming the
+/// document and the caller's path for it.
+#[implements("FR-1039-AC-15")]
+pub fn package_function_claim_snapshot_refusal(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+    document: DocumentRef,
+    path: Option<String>,
+    package: &filament_contract_model::CheckedPackageV2,
+) -> Box<ClauseRunReport> {
+    let mut report = undecided_report(ClauseDisposition::SnapshotAdmission {
+        failure,
+        document,
+        path,
+    });
+    report.binding = Some(Box::new(RunBinding::of_admitted_package(package)));
+    Box::new(report)
+}
