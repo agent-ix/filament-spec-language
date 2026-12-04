@@ -1422,7 +1422,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         plan.steps[0].operation().to_owned(),
         plan.steps[0].receiver().map(str::to_owned),
         plan.steps[1].arguments().to_vec(),
-        quire_canonical::Limits::new(4096),
+        filament_canonical::Limits::new(4096),
     )
     .unwrap();
     let mut inconsistent = plan.clone();
@@ -2570,7 +2570,7 @@ fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
         plan.steps[0].operation().to_owned(),
         Some(receiver.to_string()),
         plan.steps[0].arguments().to_vec(),
-        quire_canonical::Limits::new(4096),
+        filament_canonical::Limits::new(4096),
     )
     .expect("the forged foreign receiver remains canonical typed JSON");
     let mut foreign = plan.clone();

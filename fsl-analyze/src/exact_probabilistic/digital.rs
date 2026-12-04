@@ -4174,7 +4174,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let formula = self.formula()?;
         let member = residual::encode(residual);
         let read = residual::read_key(formula, &member, &classes);
-        quire_canonical::drop_value(member);
+        filament_canonical::drop_value(member);
         read.map(|_| ())
             .map_err(|_| fault("a-window-key-reads-back-in-normal-form").into())
     }

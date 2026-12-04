@@ -2,7 +2,7 @@
 //! Convert the shared stack-backed JSON admission without recursive serde reads.
 
 use super::{Admission, ModelKeyError, Provision};
-use quire_canonical::{Items, Members, Node, NodeRef, ReadError};
+use filament_canonical::{Items, Members, Node, NodeRef, ReadError};
 use serde_json::{Map, Value};
 
 pub(super) const MALFORMED: &str = "malformed admitted JSON";
@@ -161,8 +161,8 @@ impl Admission<'_> {
     pub(super) fn json_value(&self, bytes: &[u8]) -> Result<Value, ModelKeyError> {
         self.work(bytes.len())?;
         let document =
-            quire_canonical::read_with_reservation(bytes, u64::MAX, &mut Provision(self)).map_err(
-                |error| match error {
+            filament_canonical::read_with_reservation(bytes, u64::MAX, &mut Provision(self))
+                .map_err(|error| match error {
                     ReadError::Allocation { requested } => {
                         ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
                             requested,

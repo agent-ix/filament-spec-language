@@ -81,7 +81,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             diagnostics: 10000,
             work: 1000000000,
         },
-        order: quire_canonical::Limits::new(1048576),
+        order: filament_canonical::Limits::new(1048576),
     };
     let mut ledger = NativeJoinBudget::new(100000000, 100000000).with_read_storage_limit(100000000);
     let direct = fixture

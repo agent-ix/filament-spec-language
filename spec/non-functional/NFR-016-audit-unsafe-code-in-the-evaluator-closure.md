@@ -56,7 +56,7 @@ and it takes each dependency without `std`, so this is the closure that links
 into the `no_std` evaluator. It contains `filament-checked`
 ([FR-400](../functional/FR-400-separate-checked-terms-from-the-checker.md)),
 the shared leaves `filament-semantic-value`, `filament-exact`, `filament-walk` and
-`quire-canonical`, and every third-party crate those reach.
+`filament-canonical`, and every third-party crate those reach.
 
 These are outside the closure:
 
@@ -236,7 +236,7 @@ inventory equal to the closure, so a reader can take it as the complete
 list.
 
 First-party crates are judged on shipped source because their tests may
-need unsafe code that never links into the evaluator (`quire-canonical`'s
+need unsafe code that never links into the evaluator (`filament-canonical`'s
 counting test allocator), and the scan's per-package counts cannot separate
 those files; the checker's own parse of the shipped module tree can.
 Third-party crates are judged on every file because the gate does not

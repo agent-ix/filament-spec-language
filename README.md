@@ -374,7 +374,7 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ecosystem-dark.svg">
-  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, quire-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
+  <img alt="The Filament repositories. The main chain runs from the standard, filament-specification, to the compiler, filament-spec-language, then filament-contract-ir, filament-contract-codegen and filament-contract-runtime. filament-spec-language also feeds filament-protocol, and filament-contract-ir feeds filament-analyze. filament-observation feeds filament-protocol and filament-mltl. Above the chain, filament-driver runs it, filament-integration tests it and filament-verification plans verification. Below it, shared libraries used throughout: filament-eval, filament-exact, filament-semantic-value, filament-walk, filament-canonical and filament-verification-contracts." src="docs/images/ecosystem-light.svg">
 </picture>
 
 | Repository | Role | Relation to FSL |
@@ -383,7 +383,7 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 | [filament-exact](https://github.com/agent-ix/filament-exact) | Exact numbers and closed outcomes; `no_std`. | FSL depends on it. |
 | [filament-semantic-value](https://github.com/agent-ix/filament-semantic-value) | Semantic values with their origin, built on filament-exact; `no_std`. | FSL depends on it. |
 | [filament-walk](https://github.com/agent-ix/filament-walk) | Walks deep trees on a heap stack; `no_std`. | FSL depends on it. |
-| [quire-canonical](https://github.com/agent-ix/quire-canonical) | Canonical JSON (RFC 8785). | FSL depends on it. |
+| [filament-canonical](https://github.com/agent-ix/filament-canonical) | Canonical JSON (RFC 8785). | FSL depends on it. |
 | [filament-contract-ir](https://github.com/agent-ix/filament-contract-ir) | The target-neutral contract model that backends use. | FSL depends on its model crate; IR reads FSL's checked packages. |
 | [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen) | Generates Rust, property tests, bounded proofs and evidence from contracts. | Depends on FSL to replay counterexamples. |
 | [filament-contract-runtime](https://github.com/agent-ix/filament-contract-runtime) | The `no_std` runtime for generated checks. | Used by codegen's output. |
@@ -407,7 +407,7 @@ The cross-repository check runs separately with
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/layers-dark.svg">
-  <img alt="The FSL workspace in layers, bottom to top: the shared no_std libraries filament-exact, filament-semantic-value, filament-walk and quire-canonical; fsl-foundation; fsl-cst; fsl-forms; fsl-semantics; fsl-package; then fsl-eval and fsl-route; and at the top fsl-replay, fsl-analyze and the filament-driver command line." src="docs/images/layers-light.svg">
+  <img alt="The FSL workspace in layers, bottom to top: the shared no_std libraries filament-exact, filament-semantic-value, filament-walk and filament-canonical; fsl-foundation; fsl-cst; fsl-forms; fsl-semantics; fsl-package; then fsl-eval and fsl-route; and at the top fsl-replay, fsl-analyze and the filament-driver command line." src="docs/images/layers-light.svg">
 </picture>
 
 | Crate | Contents |

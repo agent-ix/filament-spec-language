@@ -65,9 +65,9 @@ pub fn guard_stop(findings: &[ModelFinding]) -> Option<GuardStop> {
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::Limits;
     use filament_exact::Undefined;
     use filament_semantic_value::model_transition::ModelTransition;
-    use quire_canonical::Limits;
 
     use ix_trace_rs::trace;
 

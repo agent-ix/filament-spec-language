@@ -187,7 +187,8 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Ledger
 #[ix_trace_rs::string_edge]
 pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LedgerReadError> {
     // The canonical reader refuses duplicate members before serde sees them.
-    quire_canonical::read(bytes, u64::MAX).map_err(|error| invalid("ledger", error.to_string()))?;
+    filament_canonical::read(bytes, u64::MAX)
+        .map_err(|error| invalid("ledger", error.to_string()))?;
     let document: Document =
         serde_json::from_slice(bytes).map_err(|error| invalid("ledger", error.to_string()))?;
     if document.format != LEDGER_FORMAT {

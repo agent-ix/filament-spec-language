@@ -256,7 +256,7 @@ fn hint(state: &Value, action: &Value) -> Value {
     else {
         panic!("an identity action: {action}");
     };
-    let limits = quire_canonical::Limits::new(1_000_000);
+    let limits = filament_canonical::Limits::new(1_000_000);
     let transition = schedule.transition_identity(limits).unwrap();
     let choice: Value =
         serde_json::from_slice(&transition.canonical_bytes(limits).unwrap()).unwrap();

@@ -782,7 +782,7 @@ fn tidy<M: Clone>(owed: &Owed<M>) -> Owed<M> {
                 (Owed::All(inner), true) | (Owed::Any(inner), false) => pending.append(inner),
                 _ => {
                     let (value, bytes) = write_member(&item);
-                    quire_canonical::drop_value(value);
+                    filament_canonical::drop_value(value);
                     kept.entry(bytes).or_insert(item);
                 }
             }
@@ -1652,7 +1652,7 @@ fn idle_bytes(idle: &Idle) -> Vec<u8> {
         member(&idle.owed),
     ]);
     let bytes = bytes_of(&value);
-    quire_canonical::drop_value(value);
+    filament_canonical::drop_value(value);
     bytes
 }
 

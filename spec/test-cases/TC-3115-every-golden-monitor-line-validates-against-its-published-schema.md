@@ -18,7 +18,7 @@ FR-644-AC-12.
 
 1. Rerun each stream of `fsl-command/tests/fixtures/monitor-golden/`;
    compare each event and the summary, canonically encoded, with the file's
-   lines; re-encode each line through `quire-canonical`; validate event
+   lines; re-encode each line through `filament-canonical`; validate event
    lines against `MONITOR_EVENT_SCHEMA_1` and the summary line against
    `MONITOR_SUMMARY_SCHEMA_1`.
 2. Mutate FR-644-AC-7's record-2 event: remove `settlement`; set

@@ -111,7 +111,7 @@ struct Mutant {
 /// Canonical RFC 8785 bytes for a mutated document, checked by every byte-route closure.
 #[implements("FR-1051-AC-11")]
 pub fn canonical_bytes(value: &Value) -> Result<Vec<u8>, HarnessError> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(16 * 1024 * 1024))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(16 * 1024 * 1024))
         .map_err(|error| HarnessError::Canonical(error.to_string()))
 }
 
@@ -758,7 +758,7 @@ mod tests {
         }
         assert_eq!(
             canonical_bytes(&doc).expect("canonical encoding"),
-            quire_canonical::to_vec(&doc, quire_canonical::Limits::new(4096))
+            filament_canonical::to_vec(&doc, filament_canonical::Limits::new(4096))
                 .expect("canonical encoding")
         );
     }

@@ -212,7 +212,7 @@ fn semantic_mutations_cannot_obtain_a_reproduced_token() {
             "\"disabled\"".to_owned(),
             None,
             vec![],
-            quire_canonical::Limits::new(1024),
+            filament_canonical::Limits::new(1024),
         )
         .expect("canonical syntax with a disabled semantic identity"),
     );

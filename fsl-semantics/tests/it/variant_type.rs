@@ -927,7 +927,7 @@ fn an_empty_and_mis_shaped_variant_type_reports_both() {
 }
 
 #[cfg(feature = "test-support")]
-fn lifted(values: &[&str]) -> Result<Vec<u8>, fsl_semantics::model::intake::LiftFailure> {
+fn lifted(values: &[&str]) -> Result<Vec<u8>, crate::lift_document::LiftFailure> {
     let fixtures = crate::model_intake::fcd_fixtures_dir();
     let bundle = tempfile::tempdir().expect("tempdir");
     let functional = bundle.path().join("spec/functional");
@@ -949,10 +949,7 @@ fn lifted(values: &[&str]) -> Result<Vec<u8>, fsl_semantics::model::intake::Lift
         ),
     )
     .expect("write enumeration");
-    fsl_semantics::model::intake::lift_document(
-        bundle.path(),
-        &[fixtures.join("modules/fixture-domain")],
-    )
+    crate::lift_document::lift_document(bundle.path(), &[fixtures.join("modules/fixture-domain")])
 }
 
 /// TC-994 step 1 through the real lift: the lifted enumeration is a variant
@@ -992,7 +989,7 @@ fn a_lifted_enumeration_is_admitted_as_a_variant_type() {
 #[cfg(feature = "test-support")]
 fn enumeration_rows_that_slug_alike_are_refused_by_the_lift() {
     let refused = lifted(&["Snap_Shot", "Snap__Shot"]).expect_err("slug-alike rows are refused");
-    let fsl_semantics::model::intake::LiftFailure::Blocked(diagnostics) = refused else {
+    let crate::lift_document::LiftFailure::Blocked(diagnostics) = refused else {
         panic!("a blocking diagnostic, got {refused:?}");
     };
     assert!(

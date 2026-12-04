@@ -1828,9 +1828,9 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     assert!(std::sync::Arc::ptr_eq(&key, &repeated_key));
     assert_eq!(
         &*key,
-        quire_canonical::to_vec(
+        filament_canonical::to_vec(
             transition,
-            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+            filament_canonical::Limits::new(super::super::identity_limits().input_bytes)
         )
         .expect("reference encoding")
     );
@@ -1928,9 +1928,9 @@ fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
     );
     assert_eq!(
         &*first,
-        quire_canonical::to_vec(
+        filament_canonical::to_vec(
             transition,
-            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+            filament_canonical::Limits::new(super::super::identity_limits().input_bytes)
         )
         .expect("reference identity")
     );
@@ -1976,9 +1976,9 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
         );
         assert_eq!(
             bytes,
-            quire_canonical::to_vec(
+            filament_canonical::to_vec(
                 &system.key(state),
-                quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+                filament_canonical::Limits::new(super::super::identity_limits().input_bytes)
             )
             .expect("reference key")
         );
@@ -3356,8 +3356,9 @@ fn transition_identity_memo_readmits_smaller_allowances_without_losing_shared_by
         let refused = system
             .shared_transition_key(transition)
             .expect_err("cached bytes re-admitted");
-        let error = quire_canonical::to_vec(transition, quire_canonical::Limits::new(allowance))
-            .expect_err("cold writer denial");
+        let error =
+            filament_canonical::to_vec(transition, filament_canonical::Limits::new(allowance))
+                .expect_err("cold writer denial");
         assert_eq!(
             refused,
             crate::simulation::EncodingRefusal::of(&error, identity)

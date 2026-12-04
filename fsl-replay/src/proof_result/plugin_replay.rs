@@ -342,7 +342,7 @@ fn dependency_lock(
 pub enum PluginReplayRefusal {
     /// The emitted package could not be retained under the caller's replay-input ceiling.
     #[error(transparent)]
-    PackageRead(quire_canonical::ReadError),
+    PackageRead(filament_canonical::ReadError),
     /// The occurrence key is neither the `declaration` occurrence of a
     /// checked function declaration nor the occurrence of a requirement
     /// record of the package.
@@ -403,15 +403,15 @@ impl PluginReplayRefusal {
     /// closed table. `item_index` is the result item's index.
     pub fn diagnostic(&self, item_index: usize) -> OutcomeDiagnostic {
         let (code, cause) = match self {
-            Self::PackageRead(quire_canonical::ReadError::Limit(_)) => {
+            Self::PackageRead(filament_canonical::ReadError::Limit(_)) => {
                 (Code::StageLimitExceeded, Some("replay.input_bytes"))
             }
-            Self::PackageRead(quire_canonical::ReadError::Allocation { .. }) => {
+            Self::PackageRead(filament_canonical::ReadError::Allocation { .. }) => {
                 (Code::ResourceExhausted, Some("storage"))
             }
             Self::PackageRead(
-                quire_canonical::ReadError::Malformed { .. }
-                | quire_canonical::ReadError::NumberOutOfRange { .. },
+                filament_canonical::ReadError::Malformed { .. }
+                | filament_canonical::ReadError::NumberOutOfRange { .. },
             ) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
             Self::PackageRead(_) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
             Self::UnknownOccurrence { .. } => (Code::MissingDeclaration, Some("missing-name")),

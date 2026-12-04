@@ -1094,7 +1094,7 @@ pub enum RefinementV2EncodingError {
     /// A row literal's value could not be built as a checked JSON value.
     Literal(filament_contract_model::CheckedJsonError),
     /// A row term could not be canonically encoded.
-    Term(quire_canonical::Error),
+    Term(filament_canonical::Error),
     /// The refinement's structural node id is not a valid node key.
     Identity(filament_exact::InvalidNodeKey),
 }

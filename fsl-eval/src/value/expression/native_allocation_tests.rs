@@ -24,7 +24,7 @@ use ix_trace_rs::trace;
 
 use super::{CallFailure, CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 
-fn observations(
+pub(super) fn observations(
     clause_name: &str,
     package: &CheckedPackage,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -53,7 +53,7 @@ fn observations(
     )
 }
 
-fn observations_from(
+pub(super) fn observations_from(
     clause_name: &str,
     models: ModelSelections<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,

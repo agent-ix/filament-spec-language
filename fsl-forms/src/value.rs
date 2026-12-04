@@ -1113,13 +1113,15 @@ impl Shape {
             },
             Self::Map => {
                 let values = operands.rest();
-                if values.len() % 2 != 0 {
+                if !values.len().is_multiple_of(2) {
                     return None;
                 }
                 ExprNode::Map {
                     entries: values
-                        .chunks_exact(2)
-                        .map(|pair| (pair[0], pair[1]))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|[key, value]| (*key, *value))
                         .collect(),
                 }
             }

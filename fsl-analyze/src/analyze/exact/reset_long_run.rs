@@ -744,7 +744,7 @@ fn full_schedule(
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     Schedule::read_transition(
         &bytes,
-        quire_canonical::Limits::new(
+        filament_canonical::Limits::new(
             filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
         ),
     )

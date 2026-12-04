@@ -69,10 +69,10 @@ impl RetainedTransitionSystem for RelationSystem<'_, '_> {
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        quire_canonical::to_vec(
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
+        filament_canonical::to_vec(
             &self.system.key(state),
-            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+            filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
         )
     }
 

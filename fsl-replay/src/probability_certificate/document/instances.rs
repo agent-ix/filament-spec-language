@@ -21,11 +21,11 @@
 //! `eventually`, timed claims and fairness sets.
 
 use super::*;
+use filament_canonical::Encode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
 use fsl_semantics::check::{ActivationGuard, ClaimActivation, StatePredicate};
 use ix_trace_rs::implements;
-use quire_canonical::Encode;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -3346,11 +3346,11 @@ struct Events<'a> {
 }
 
 impl Events<'_> {
-    fn head<S: quire_canonical::Sink + ?Sized>(
+    fn head<S: filament_canonical::Sink + ?Sized>(
         &self,
         kind: &str,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
         writer.name("node_id")?;
@@ -3374,14 +3374,14 @@ impl Events<'_> {
         writer.string(kind)
     }
 
-    fn part<S: quire_canonical::Sink + ?Sized>(
+    fn part<S: filament_canonical::Sink + ?Sized>(
         &self,
         kind: &str,
         rows: &[ExactProbabilityValue],
         ranking: &[(Key, u64)],
         policy: Option<&[(Key, serde_json::Value)]>,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head(kind, writer)?;
         writer.name("values")?;
@@ -3428,11 +3428,11 @@ impl Events<'_> {
     }
 }
 
-impl quire_canonical::Encode for Events<'_> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+impl filament_canonical::Encode for Events<'_> {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head("conditional", writer)?;
         if self.parts.is_none() {
@@ -3492,11 +3492,11 @@ struct OptimumEvents<'a> {
 }
 
 impl OptimumEvents<'_> {
-    fn head<S: quire_canonical::Sink + ?Sized>(
+    fn head<S: filament_canonical::Sink + ?Sized>(
         &self,
         kind: &str,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
         writer.name("node_id")?;
@@ -3520,14 +3520,14 @@ impl OptimumEvents<'_> {
         writer.string(kind)
     }
 
-    fn part<S: quire_canonical::Sink + ?Sized>(
+    fn part<S: filament_canonical::Sink + ?Sized>(
         &self,
         kind: &str,
         rows: &[ExactProbabilityValue],
         ranking: &[(Key, u64)],
         policy: Option<&[(Key, serde_json::Value)]>,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head(kind, writer)?;
         writer.name("values")?;
@@ -3574,11 +3574,11 @@ impl OptimumEvents<'_> {
     }
 }
 
-impl quire_canonical::Encode for OptimumEvents<'_> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+impl filament_canonical::Encode for OptimumEvents<'_> {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head("conditional", writer)?;
         writer.name("conditional")?;

@@ -5,11 +5,11 @@
 
 use std::borrow::Cow;
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use std::collections::BTreeSet;
 
@@ -255,7 +255,7 @@ pub trait MemoryModel {
     #[implements("FR-255-AC-42")]
     fn retained_component_bytes(&self, component: &Self::Component) -> usize {
         std::mem::size_of::<Self::Component>().saturating_add(
-            quire_canonical::to_vec(component, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(component, filament_canonical::Limits::new(u64::MAX))
                 .map_or(0, |bytes| bytes.len()),
         )
     }
@@ -273,7 +273,7 @@ pub trait MemoryModel {
         _canonical: &Canonicalizer,
         limits: Limits,
     ) -> Option<Vec<u8>> {
-        quire_canonical::to_vec(component, limits).ok()
+        filament_canonical::to_vec(component, limits).ok()
     }
 
     /// The resolved models (FR-219) this memory model implements: a

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The original scalar ledger for policy representation and instance storage.
 use crate::automaton::PolicyStateError;
+use filament_canonical::{Error, Reservation, ReservationDenied, Sink};
 use filament_exact::{Charge, ChargePoint, Integer, Meter};
-use quire_canonical::{Error, Reservation, ReservationDenied, Sink};
 use std::cell::RefCell;
 use std::mem::size_of;
 pub(crate) struct Budget<'a> {
@@ -202,9 +202,9 @@ pub(crate) fn declaration_bytes(
         bytes: Vec::new(),
     };
     let mut reservation = Provision(budget);
-    let mut writer = quire_canonical::Writer::with_reservation(
+    let mut writer = filament_canonical::Writer::with_reservation(
         &mut output,
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
         &mut reservation,
     );
     let result = (|| {

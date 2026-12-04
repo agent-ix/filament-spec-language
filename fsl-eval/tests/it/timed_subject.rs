@@ -8083,7 +8083,7 @@ fn clock_reference_candidates_follow_the_selector_maxima_and_keep_seeds() {
     assert_eq!(two.len(), 4, "x, y, q[0], q[1]: {:?}", identity_texts(&two));
     assert_eq!(three.len(), 5, "x, y, q[0], q[1], q[2]");
     let decode = |text: &str| {
-        PlaceIdentity::decode(text, quire_canonical::Limits::new(1 << 16))
+        PlaceIdentity::decode(text, filament_canonical::Limits::new(1 << 16))
             .expect("a canonical identity")
     };
     let mut selectors: Vec<String> = three
@@ -8123,7 +8123,7 @@ fn clock_reference_candidates_follow_the_selector_maxima_and_keep_seeds() {
         }],
         ..q
     }
-    .encode(quire_canonical::Limits::new(1 << 16))
+    .encode(filament_canonical::Limits::new(1 << 16))
     .expect("canonical seed");
     let mut snapshot: Json =
         serde_json::from_slice(world.snapshots.get(&world.initial).expect("snapshot"))

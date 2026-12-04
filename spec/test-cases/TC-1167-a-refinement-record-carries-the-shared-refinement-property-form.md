@@ -20,7 +20,7 @@ Scope: FR-144-AC-8.
 
 1. Check `CasRefinesCounter` and the same unit with its `ensure` row
    removed; read each requirement record's property form and encode it
-   with `quire_canonical::to_vec`.
+   with `filament_canonical::to_vec`.
 2. Compare `PropertyForm::Liveness`, `Refinement{liveness: false}` and
    `Refinement{liveness: true}`.
 

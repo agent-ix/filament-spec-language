@@ -856,56 +856,56 @@ struct WireRank<S = String, R = u64> {
 /// once is read by deserializing it and written by filling it with borrowed leaves
 /// and calling `emit`, so the writer cannot drift from the reader's member set.
 trait Emit {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error>;
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error>;
 }
-fn member<S: quire_canonical::Sink + ?Sized, T: Emit + ?Sized>(
-    writer: &mut quire_canonical::Writer<'_, S>,
+fn member<S: filament_canonical::Sink + ?Sized, T: Emit + ?Sized>(
+    writer: &mut filament_canonical::Writer<'_, S>,
     name: &str,
     value: &T,
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     writer.name(name)?;
     value.emit(writer)
 }
 impl Emit for str {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.string(self)
     }
 }
 impl Emit for u64 {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.integer(i128::from(*self))
     }
 }
 impl Emit for u32 {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.integer(i128::from(*self))
     }
 }
 impl<T: Emit + ?Sized> Emit for &T {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         (**self).emit(writer)
     }
 }
 impl<T: Emit> Emit for Option<T> {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         match self {
             Some(value) => value.emit(writer),
             None => writer.null(),
@@ -913,10 +913,10 @@ impl<T: Emit> Emit for Option<T> {
     }
 }
 impl<A: Emit, B: Emit> Emit for (A, B) {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         self.0.emit(writer)?;
         self.1.emit(writer)?;
@@ -924,10 +924,10 @@ impl<A: Emit, B: Emit> Emit for (A, B) {
     }
 }
 impl<N: Emit, M: Emit, O: Emit> Emit for WireIdentity<N, M, O> {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         member(writer, "node_id", &self.node_id)?;
         member(writer, "model", &self.model)?;
@@ -936,10 +936,10 @@ impl<N: Emit, M: Emit, O: Emit> Emit for WireIdentity<N, M, O> {
     }
 }
 impl<N: Emit, D: Emit> Emit for WireRational<N, D> {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         member(writer, "numerator", &self.numerator)?;
         member(writer, "denominator", &self.denominator)?;
@@ -947,10 +947,10 @@ impl<N: Emit, D: Emit> Emit for WireRational<N, D> {
     }
 }
 impl<St: Emit, V: Emit> Emit for WireValue<St, V> {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         member(writer, "state", &self.state)?;
         member(writer, "value", &self.value)?;
@@ -958,10 +958,10 @@ impl<St: Emit, V: Emit> Emit for WireValue<St, V> {
     }
 }
 impl<St: Emit, R: Emit> Emit for WireRank<St, R> {
-    fn emit<S: quire_canonical::Sink + ?Sized>(
+    fn emit<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         member(writer, "state", &self.state)?;
         member(writer, "rank", &self.rank)?;
@@ -1124,9 +1124,9 @@ fn profile_dispatch(
             u64::try_from(bytes.len()).unwrap_or(u64::MAX),
         ));
     }
-    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes).map_err(
-        |error| match error {
-            quire_canonical::ReadError::Limit(limit) => exceeded(
+    let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        .map_err(|error| match error {
+            filament_canonical::ReadError::Limit(limit) => exceeded(
                 ProbabilityDocumentLimit::StorageBytes,
                 limit.bound,
                 limit.required,
@@ -1141,11 +1141,11 @@ fn profile_dispatch(
             .and_then(|node| node.get("profile"))
             .map(|node| node.node())
         {
-            Some(quire_canonical::Node::String(profile)) if long_run::is_profile(profile) => {
+            Some(filament_canonical::Node::String(profile)) if long_run::is_profile(profile) => {
                 ProfileDispatch::LongRun
             }
-            Some(quire_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
-            Some(quire_canonical::Node::String(TIMED_PROFILE)) => {
+            Some(filament_canonical::Node::String(measure::PROFILE)) => ProfileDispatch::Measure,
+            Some(filament_canonical::Node::String(TIMED_PROFILE)) => {
                 if matches!(
                     parsed
                         .root()
@@ -1153,12 +1153,14 @@ fn profile_dispatch(
                         .and_then(|node| node.get("timed"))
                         .and_then(|node| node.get("projection"))
                         .map(|node| node.node()),
-                    Some(quire_canonical::Node::String("region-corner-envelope/v1"))
+                    Some(filament_canonical::Node::String(
+                        "region-corner-envelope/v1"
+                    ))
                 ) {
                     ProfileDispatch::GeneralLongRun
                 } else if matches!(
                     parsed.root().get("kind").map(|node| node.node()),
-                    Some(quire_canonical::Node::String("long-run"))
+                    Some(filament_canonical::Node::String("long-run"))
                 ) && matches!(
                     parsed
                         .root()
@@ -1166,27 +1168,27 @@ fn profile_dispatch(
                         .and_then(|node| node.get("timed"))
                         .and_then(|node| node.get("form"))
                         .map(|node| node.node()),
-                    Some(quire_canonical::Node::String("delay-weighted-long-run"))
+                    Some(filament_canonical::Node::String("delay-weighted-long-run"))
                 ) {
                     ProfileDispatch::ResetLongRun
                 } else {
                     ProfileDispatch::Timed
                 }
             }
-            Some(quire_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
-            Some(quire_canonical::Node::String(instances::WINDOW_PROFILE)) => {
+            Some(filament_canonical::Node::String(instances::PROFILE)) => ProfileDispatch::OnEach,
+            Some(filament_canonical::Node::String(instances::WINDOW_PROFILE)) => {
                 ProfileDispatch::OnEachWindow
             }
-            Some(quire_canonical::Node::String(CYCLIC_MDP_PROFILE | CYCLIC_MDP_STATE_PROFILE)) => {
-                ProfileDispatch::CyclicMdp
-            }
-            Some(quire_canonical::Node::String(CYCLIC_MDP_REWARD_PROFILE)) => {
+            Some(filament_canonical::Node::String(
+                CYCLIC_MDP_PROFILE | CYCLIC_MDP_STATE_PROFILE,
+            )) => ProfileDispatch::CyclicMdp,
+            Some(filament_canonical::Node::String(CYCLIC_MDP_REWARD_PROFILE)) => {
                 ProfileDispatch::CyclicMdpReward
             }
-            Some(quire_canonical::Node::String(BOUNDED_FAIR_PROFILE)) => {
+            Some(filament_canonical::Node::String(BOUNDED_FAIR_PROFILE)) => {
                 ProfileDispatch::BoundedFair
             }
-            Some(quire_canonical::Node::String(FAIR_MDP_PROFILE)) => ProfileDispatch::FairMdp,
+            Some(filament_canonical::Node::String(FAIR_MDP_PROFILE)) => ProfileDispatch::FairMdp,
             _ => ProfileDispatch::Exact,
         },
     )
@@ -1218,11 +1220,11 @@ fn canonical<T: Serialize>(value: &T, bytes: u64) -> Result<Vec<u8>, Probability
         });
     }
     let encoded = serde_json::to_vec(value).map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let parsed = quire_canonical::read(&encoded, u64::MAX)
+    let parsed = filament_canonical::read(&encoded, u64::MAX)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(bytes)).map_err(|error| {
+    filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(bytes)).map_err(|error| {
         match error {
-            quire_canonical::Error::Limit(limit) => {
+            filament_canonical::Error::Limit(limit) => {
                 exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
             }
             _ => ProbabilityDocumentError::Malformed,
@@ -1303,13 +1305,13 @@ impl<T> KeyParts<T> {
 
 struct KeyTransport {
     bytes: Vec<u8>,
-    document: quire_canonical::Document,
-    parts: KeyParts<quire_canonical::NodeId>,
+    document: filament_canonical::Document,
+    parts: KeyParts<filament_canonical::NodeId>,
 }
 
 impl KeyTransport {
     #[implements("FR-196-AC-9", "FR-196-AC-18")]
-    fn parts(&self) -> KeyParts<quire_canonical::NodeRef<'_>> {
+    fn parts(&self) -> KeyParts<filament_canonical::NodeRef<'_>> {
         self.parts.map(|id| {
             self.document
                 .node(id)
@@ -1328,7 +1330,7 @@ impl KeyTransport {
 fn decode_key_admitting(
     text: &str,
     limits: ProbabilityDocumentLimits,
-    admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
+    admit: impl FnOnce(&[filament_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let transport = read_key_transport(text, limits)?;
     admit(transport.parts().as_slice())?;
@@ -1347,15 +1349,15 @@ fn read_key_transport(
     if URL_SAFE_NO_PAD.encode(&bytes) != text {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    let key = quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
+    let key = filament_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
         .map_err(key_transport_read_error)?;
-    if quire_canonical::to_vec(&key, quire_canonical::Limits::new(limits.bytes))
+    if filament_canonical::to_vec(&key, filament_canonical::Limits::new(limits.bytes))
         .map_err(key_transport_write_error)?
         != bytes
     {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
-    let quire_canonical::Node::Array(parts) = key.root().node() else {
+    let filament_canonical::Node::Array(parts) = key.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let part_ids = {
@@ -1369,7 +1371,7 @@ fn read_key_transport(
             .expect("the checked transport has at least eight parts");
         if !matches!(
             first.node(),
-            quire_canonical::Node::String("filament.probability-product-key/v1")
+            filament_canonical::Node::String("filament.probability-product-key/v1")
         ) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
@@ -1389,10 +1391,10 @@ fn read_key_transport(
 }
 
 #[implements("FR-259-AC-8", "FR-259-AC-7")]
-fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDocumentError {
+fn key_transport_read_error(error: filament_canonical::ReadError) -> ProbabilityDocumentError {
     match error {
-        quire_canonical::ReadError::Limit(limit) => exceeded(
-            if limit.kind == quire_canonical::LimitKind::InputBytes {
+        filament_canonical::ReadError::Limit(limit) => exceeded(
+            if limit.kind == filament_canonical::LimitKind::InputBytes {
                 ProbabilityDocumentLimit::Bytes
             } else {
                 ProbabilityDocumentLimit::StorageBytes
@@ -1400,7 +1402,7 @@ fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDoc
             limit.bound,
             limit.required,
         ),
-        quire_canonical::ReadError::Allocation { requested } => {
+        filament_canonical::ReadError::Allocation { requested } => {
             ProbabilityDocumentError::KeyEncoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested },
             )
@@ -1410,14 +1412,16 @@ fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDoc
 }
 
 #[implements("FR-259-AC-8", "FR-259-AC-7")]
-fn key_transport_write_error(error: quire_canonical::Error) -> ProbabilityDocumentError {
+fn key_transport_write_error(error: filament_canonical::Error) -> ProbabilityDocumentError {
     match error {
-        quire_canonical::Error::Limit(limit) => {
+        filament_canonical::Error::Limit(limit) => {
             exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
         }
-        quire_canonical::Error::Allocation { requested } => ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-        ),
+        filament_canonical::Error::Allocation { requested } => {
+            ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            )
+        }
         _ => ProbabilityDocumentError::Malformed,
     }
 }
@@ -1572,17 +1576,17 @@ struct CancellableReadReservation<'a> {
     refused: Option<u64>,
 }
 
-impl quire_canonical::Reservation for CancellableReadReservation<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+impl filament_canonical::Reservation for CancellableReadReservation<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         if self.cancel.poll() {
-            return Err(quire_canonical::ReservationDenied);
+            return Err(filament_canonical::ReservationDenied);
         }
         let required = self
             .charged
             .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if required > self.bound {
             self.refused = Some(required);
-            return Err(quire_canonical::ReservationDenied);
+            return Err(filament_canonical::ReservationDenied);
         }
         self.charged = required;
         Ok(())
@@ -1656,18 +1660,15 @@ fn read_document_profile_in_role(
             charged: 0,
             refused: None,
         };
-        let parsed =
-            match quire_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation) {
-                Ok(parsed) => parsed,
-                Err(quire_canonical::ReadError::ReservationDenied { .. }) => {
-                    if let Some(cause) = cancel.cause() {
-                        return Err(ProbabilityDocumentError::Cancelled(cause));
-                    }
-                    return Err(exceeded(
-                        ProbabilityDocumentLimit::StorageBytes,
-                        limits.storage_bytes,
-                        reservation.refused.unwrap_or(u64::MAX),
-                    ));
+        let parsed = match filament_canonical::read_with_reservation(
+            bytes,
+            limits.bytes,
+            &mut reservation,
+        ) {
+            Ok(parsed) => parsed,
+            Err(filament_canonical::ReadError::ReservationDenied { .. }) => {
+                if let Some(cause) = cancel.cause() {
+                    return Err(ProbabilityDocumentError::Cancelled(cause));
                 }
                 Err(_) => return Err(ProbabilityDocumentError::Malformed),
             };
@@ -1683,34 +1684,34 @@ fn read_document_profile_in_role(
             objective
                 .and_then(|node| node.get("profile"))
                 .map(|node| node.node()),
-            Some(quire_canonical::Node::String(TIMED_PROFILE))
+            Some(filament_canonical::Node::String(TIMED_PROFILE))
         )
         && matches!(
             objective
                 .and_then(|node| node.get("timed"))
                 .and_then(|node| node.get("form"))
                 .map(|node| node.node()),
-            Some(quire_canonical::Node::String("expected-elapsed"))
+            Some(filament_canonical::Node::String("expected-elapsed"))
         );
     let empty_array = |name: &str| match root.get(name).map(|node| node.node()) {
-        Some(quire_canonical::Node::Array(mut values)) => values.next().is_none(),
+        Some(filament_canonical::Node::Array(mut values)) => values.next().is_none(),
         _ => false,
     };
     let vacuous_elapsed = matches!(
         root.get("kind").map(|node| node.node()),
-        Some(quire_canonical::Node::String("conditional"))
+        Some(filament_canonical::Node::String("conditional"))
     ) && matches!(
         root.get("conditional")
             .and_then(|node| node.get("mode"))
             .map(|node| node.node()),
-        Some(quire_canonical::Node::String("vacuous"))
+        Some(filament_canonical::Node::String("vacuous"))
     ) && empty_array("values")
         && empty_array("ranking")
         && match objective
             .and_then(|node| node.get("targets"))
             .map(|node| node.node())
         {
-            Some(quire_canonical::Node::Array(mut targets)) => targets.next().is_none(),
+            Some(filament_canonical::Node::Array(mut targets)) => targets.next().is_none(),
             _ => false,
         }
         && matches!(
@@ -1718,24 +1719,24 @@ fn read_document_profile_in_role(
                 .and_then(|node| node.get("timed"))
                 .and_then(|node| node.get("form"))
                 .map(|node| node.node()),
-            Some(quire_canonical::Node::String("elapsed-quantile"))
+            Some(filament_canonical::Node::String("elapsed-quantile"))
         );
-    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(quire_canonical::Node::String(kind)) if kind != "exact" && kind != "upper" && !(kind == "conditional" && vacuous_elapsed))
-        || matches!(objective.and_then(|node| node.get("profile")).map(|node| node.node()), Some(quire_canonical::Node::String(profile)) if if cyclic_mdp { !matches!(profile, CYCLIC_MDP_PROFILE | CYCLIC_MDP_REWARD_PROFILE | CYCLIC_MDP_STATE_PROFILE) } else { !(allow_fair && matches!(profile, BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE)) && profile != PROFILE && profile != STATE_PROFILE && profile != REWARD_PROFILE && profile != CYCLIC_PROFILE && profile != CYCLIC_REWARD_PROFILE && profile != CYCLIC_STATE_PROFILE && profile != TIMED_PROFILE })
-        || matches!(objective.and_then(|node| node.get("event")).map(|node| node.node()), Some(quire_canonical::Node::String(event)) if !matches!(event, "until" | "always"))
-        || matches!(objective.and_then(|node| node.get("optimization")).map(|node| node.node()), Some(quire_canonical::Node::String(operator)) if !matches!(operator, "minimum" | "maximum" | "workload" | "workload-minimum" | "workload-maximum"))
+    let outside_profile = matches!(root.get("kind").map(|node| node.node()), Some(filament_canonical::Node::String(kind)) if kind != "exact" && kind != "upper" && !(kind == "conditional" && vacuous_elapsed))
+        || matches!(objective.and_then(|node| node.get("profile")).map(|node| node.node()), Some(filament_canonical::Node::String(profile)) if if cyclic_mdp { !matches!(profile, CYCLIC_MDP_PROFILE | CYCLIC_MDP_REWARD_PROFILE | CYCLIC_MDP_STATE_PROFILE) } else { !(allow_fair && matches!(profile, BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE)) && profile != PROFILE && profile != STATE_PROFILE && profile != REWARD_PROFILE && profile != CYCLIC_PROFILE && profile != CYCLIC_REWARD_PROFILE && profile != CYCLIC_STATE_PROFILE && profile != TIMED_PROFILE })
+        || matches!(objective.and_then(|node| node.get("event")).map(|node| node.node()), Some(filament_canonical::Node::String(event)) if !matches!(event, "until" | "always"))
+        || matches!(objective.and_then(|node| node.get("optimization")).map(|node| node.node()), Some(filament_canonical::Node::String(operator)) if !matches!(operator, "minimum" | "maximum" | "workload" | "workload-minimum" | "workload-maximum"))
         || match objective
             .and_then(|node| node.get("fairness"))
             .map(|node| node.node())
         {
-            Some(quire_canonical::Node::Array(mut items)) => {
+            Some(filament_canonical::Node::Array(mut items)) => {
                 items.next().is_some()
                     && !(allow_fair
                         && matches!(
                             objective
                                 .and_then(|node| node.get("profile"))
                                 .map(|node| node.node()),
-                            Some(quire_canonical::Node::String(
+                            Some(filament_canonical::Node::String(
                                 BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE
                             ))
                         ))
@@ -1745,7 +1746,7 @@ fn read_document_profile_in_role(
         };
     if outside_profile {
         let canonical =
-            quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+            filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
                 .map_err(|_| ProbabilityDocumentError::Malformed)?;
         return Err(if canonical == bytes {
             ProbabilityDocumentError::Unsupported
@@ -1770,7 +1771,7 @@ fn read_document_profile_in_role(
     ]
     .into_iter()
     .filter_map(|node| match node?.node() {
-        quire_canonical::Node::Array(items) => Some(items.count()),
+        filament_canonical::Node::Array(items) => Some(items.count()),
         _ => None,
     })
     .max()
@@ -1786,7 +1787,7 @@ fn read_document_profile_in_role(
         objective
             .and_then(|node| node.get("profile"))
             .map(|node| node.node()),
-        Some(quire_canonical::Node::String(
+        Some(filament_canonical::Node::String(
             BOUNDED_FAIR_PROFILE | FAIR_MDP_PROFILE
         ))
     ) || timed_fair_profile;
@@ -1814,7 +1815,7 @@ fn read_document_profile_in_role(
             objective
                 .and_then(|node| node.get("profile"))
                 .map(|node| node.node()),
-            Some(quire_canonical::Node::String(PROFILE))
+            Some(filament_canonical::Node::String(PROFILE))
         )
     {
         return Err(ProbabilityDocumentError::MalformedMember("policy"));
@@ -2136,10 +2137,10 @@ fn read_document_profile_in_role(
             general_activation,
         )?;
         let choice = row.choice.get().as_bytes().to_vec();
-        let parsed = quire_canonical::read_bounded(&choice, limits.bytes, limits.storage_bytes)
+        let parsed = filament_canonical::read_bounded(&choice, limits.bytes, limits.storage_bytes)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         let canonical =
-            quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+            filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         if canonical != choice {
             return Err(ProbabilityDocumentError::Noncanonical);
@@ -4223,7 +4224,7 @@ mod tests {
             let parts = transport.parts();
             assert_eq!(parts.as_slice().len(), 9);
             assert!(
-                matches!(parts.as_slice()[8].node(), quire_canonical::Node::Number(number) if number.text() == root.to_string())
+                matches!(parts.as_slice()[8].node(), filament_canonical::Node::Number(number) if number.text() == root.to_string())
             );
             assert_eq!(decode_key(&text, limits()).unwrap(), rooted);
         }
@@ -4252,39 +4253,39 @@ mod tests {
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested },
             );
             assert_eq!(
-                key_transport_read_error(quire_canonical::ReadError::Allocation { requested }),
+                key_transport_read_error(filament_canonical::ReadError::Allocation { requested }),
                 expected
             );
             assert_eq!(
-                key_transport_write_error(quire_canonical::Error::Allocation { requested }),
+                key_transport_write_error(filament_canonical::Error::Allocation { requested }),
                 expected
             );
         }
-        let denied = quire_canonical::LimitExceeded {
-            kind: quire_canonical::LimitKind::WorkingBytes,
+        let denied = filament_canonical::LimitExceeded {
+            kind: filament_canonical::LimitKind::WorkingBytes,
             bound: 33,
             required: 34,
         };
         assert_eq!(
-            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            key_transport_read_error(filament_canonical::ReadError::Limit(denied)),
             exceeded(ProbabilityDocumentLimit::StorageBytes, 33, 34)
         );
-        let denied = quire_canonical::LimitExceeded {
-            kind: quire_canonical::LimitKind::InputBytes,
+        let denied = filament_canonical::LimitExceeded {
+            kind: filament_canonical::LimitKind::InputBytes,
             bound: 17,
             required: 18,
         };
         assert_eq!(
-            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            key_transport_read_error(filament_canonical::ReadError::Limit(denied)),
             exceeded(ProbabilityDocumentLimit::Bytes, 17, 18)
         );
-        let denied = quire_canonical::LimitExceeded {
-            kind: quire_canonical::LimitKind::CanonicalBytes,
+        let denied = filament_canonical::LimitExceeded {
+            kind: filament_canonical::LimitKind::CanonicalBytes,
             bound: 42,
             required: 43,
         };
         assert_eq!(
-            key_transport_write_error(quire_canonical::Error::Limit(denied)),
+            key_transport_write_error(filament_canonical::Error::Limit(denied)),
             exceeded(ProbabilityDocumentLimit::Bytes, 42, 43)
         );
     }

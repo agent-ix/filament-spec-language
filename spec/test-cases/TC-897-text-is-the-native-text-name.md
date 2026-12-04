@@ -84,9 +84,11 @@ Start from a domain package whose object type `Note` declares a field
 
 - Step 1: admitted each time; `label`'s value type is `Text[0, 64; p]` for
   the profile `p` set.
-- Step 2: refused `unsupported_construct`/`declaration-form` at `Label`,
-  naming `nfx`; then, for each pair of bounds, refused
-  `unsupported_construct`/`declaration-form` at `Label`, naming the bounds.
+- Step 2: `nfx` and the bounds `65` and `64` are admitted with `Label` having
+  no checked type, and a member typed by it refuses `ill_typed`/
+  `operator-ineligible` at field typing (FSpec FR-322-AC-44, TC-280 MA-14/15);
+  the bounds `-1` and `64` are refused `invalid_model_binding`/
+  `malformed-declaration` at `Label` by the semantic-IR validator.
 - Step 3: admitted, `label` with no checked type and no refusal.
 - Step 4: refused `invalid_model_binding`/`malformed-declaration` at
   `label`, naming `ix://filament/native/UnknownText`.

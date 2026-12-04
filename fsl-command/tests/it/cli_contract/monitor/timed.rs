@@ -159,7 +159,7 @@ fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
 
 #[test]
 #[trace("FR-644-AC-6", "FR-644-AC-2")]
-fn timed_records_require_canonical_nonnegative_stamps() {
+fn timed_records_refilament_canonical_nonnegative_stamps() {
     let (_case, path) = timed_case();
     let mut records = vec![observation(true, false, "0")];
     for invalid in [

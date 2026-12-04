@@ -298,11 +298,11 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
     assert_eq!(read.code(), "unknown_edition");
     assert!(matches!(
         read.details().get("phase").unwrap().node(),
-        quire_canonical::Node::String("profile")
+        filament_canonical::Node::String("profile")
     ));
     assert!(matches!(
         read.details().get("path").unwrap().node(),
-        quire_canonical::Node::String("program.native")
+        filament_canonical::Node::String("program.native")
     ));
     let literal = program.find("\"9-draft\"").unwrap();
     assert_eq!(error["details"]["span"]["start"]["byte"], literal);

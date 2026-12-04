@@ -11,7 +11,7 @@
 
 use std::collections::VecDeque;
 
-use quire_canonical::{Items, Node, NodeRef};
+use filament_canonical::{Items, Node, NodeRef};
 
 use super::{Carry, ClauseStream, Ended, Open, Res};
 use crate::temporal::engine::Tri;
@@ -447,7 +447,7 @@ fn read_open(node: NodeRef<'_>) -> Option<Open> {
 
 /// The state form `bytes` hold; `None` when they are not one.
 pub(super) fn decode(bytes: &[u8]) -> Option<Carried> {
-    let document = quire_canonical::read(bytes, u64::try_from(bytes.len()).ok()?).ok()?;
+    let document = filament_canonical::read(bytes, u64::try_from(bytes.len()).ok()?).ok()?;
     let [admitted, carries, cells, failed, insufficient, len, opens, stopped, unknown, violated, window_limit] =
         members(document.root(), FIELDS)?;
     Some(Carried {

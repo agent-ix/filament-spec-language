@@ -82,7 +82,7 @@ impl DeclaredClockPlaces {
         let text = reference.object().as_str();
         let limit = u64::try_from(text.len()).unwrap_or(u64::MAX);
         let Ok(identity) =
-            identity::PlaceIdentity::decode(text, quire_canonical::Limits::new(limit))
+            identity::PlaceIdentity::decode(text, filament_canonical::Limits::new(limit))
         else {
             return false;
         };
@@ -227,7 +227,7 @@ pub(crate) fn references_in<'a>(
 pub fn encode_identity(
     owner: &ObjectReference,
     identity: &identity::PlaceIdentity,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
 ) -> Result<ObjectReference, identity::IdentityError> {
     if identity.owner != owner.object().as_str() {
         return Err(identity::IdentityError::Malformed);

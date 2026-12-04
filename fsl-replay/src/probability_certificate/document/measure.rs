@@ -2,6 +2,7 @@
 //! Finite-horizon measure proofs, independently reconstructed from checked input.
 
 use super::*;
+use filament_canonical::{Error, Node};
 use filament_exact::OrderingOperator as Order;
 use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
@@ -9,7 +10,6 @@ use fsl_eval::probabilistic::{
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
 use fsl_semantics::check::{BoundedMeasure, CheckedPredicate, Event, Weighting};
 use ix_trace_rs::implements;
-use quire_canonical::{Error, Node};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -464,12 +464,15 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
     let result = {
         let scope = RefCell::new(&mut admission as &mut dyn ModelKeyBudget);
         struct Reserve<'a, 'b>(&'a RefCell<&'b mut dyn ModelKeyBudget>);
-        impl quire_canonical::Reservation for Reserve<'_, '_> {
-            fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+        impl filament_canonical::Reservation for Reserve<'_, '_> {
+            fn reserve(
+                &mut self,
+                bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
                 self.0
                     .borrow_mut()
                     .reserve(bytes)
-                    .map_err(|_| quire_canonical::ReservationDenied)
+                    .map_err(|_| filament_canonical::ReservationDenied)
             }
         }
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
@@ -478,7 +481,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 .borrow_mut()
                 .work(u64::try_from(raw.len()).unwrap_or(u64::MAX))
                 .map_err(|_| ModelKeyError::Denied)?;
-            let model = quire_canonical::read_with_reservation(
+            let model = filament_canonical::read_with_reservation(
                 raw,
                 identity.input_bytes,
                 &mut Reserve(&scope),
@@ -495,7 +498,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
             }
             let pending = pending
                 .map(|bytes| {
-                    quire_canonical::read_with_reservation(
+                    filament_canonical::read_with_reservation(
                         bytes,
                         identity.input_bytes,
                         &mut Reserve(&scope),
@@ -606,12 +609,12 @@ fn restore_named(
     poll(cancel)?;
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
     let parsed =
-        quire_canonical::read_with_reservation(key.as_bytes(), limits.bytes, &mut admission)
+        filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, &mut admission)
             .map_err(|error| match error {
-                quire_canonical::ReadError::ReservationDenied { .. } => {
+                filament_canonical::ReadError::ReservationDenied { .. } => {
                     admission.refusal(ModelKeyError::Denied)
                 }
-                quire_canonical::ReadError::Limit(limit) => {
+                filament_canonical::ReadError::Limit(limit) => {
                     exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
                 }
                 _ => malformed(),
@@ -1487,7 +1490,7 @@ fn decode_state(
         cancel,
         *storage,
     ));
-    let parsed = quire_canonical::read_with_reservation(
+    let parsed = filament_canonical::read_with_reservation(
         &bytes,
         limits.bytes,
         &mut writer::Reserve(&admission),
@@ -2915,15 +2918,15 @@ impl MeasurePayoffKind {
 }
 
 fn key_parse_error(
-    error: quire_canonical::ReadError,
+    error: filament_canonical::ReadError,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> ModelKeyError {
     match error {
-        quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-        quire_canonical::ReadError::Allocation { requested } => {
+        filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
+        filament_canonical::ReadError::Allocation { requested } => {
             ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested })
         }
-        quire_canonical::ReadError::Limit(limit) => {
+        filament_canonical::ReadError::Limit(limit) => {
             ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
