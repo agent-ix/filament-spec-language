@@ -402,9 +402,8 @@ fn nested_members() -> MemberTerm {
     )
 }
 
-/// An aggregate whose members refuse in two ways: a bytes literal (refused
-/// as not emitted) and an execution point outside an operation-anchor body.
-/// `bytes_first` orders them, so the first refusal in member order shows.
+/// An aggregate with a native bytes literal and an execution point outside
+/// an operation-anchor body. Both member orders retain the point's refusal.
 fn refusing_members(bytes_first: bool) -> MemberTerm {
     use fsl_semantics::value::AcceptedPoint;
     let bytes = MemberTerm::Leaf(LeafTerm::Literal {

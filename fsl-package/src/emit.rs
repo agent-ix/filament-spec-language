@@ -505,15 +505,6 @@ pub enum EmitRefusal {
         /// The exact checked application key retained by FSL lowering.
         application: NodeKey,
     },
-    /// The pinned checked-package/v2 literal vocabulary has no form for this
-    /// native construct yet (QSL-2242).
-    #[error(
-        "{construct} literals are not supported by the pinned checked-package/v2 contract IR yet (QSL-2242)"
-    )]
-    NativeLiteralNotEmitted {
-        /// The native construct without a checked-package/v2 literal form.
-        construct: &'static str,
-    },
     /// A checked requirement names a fact without an emitted package form.
     #[error("requirement kind {kind} has unsupported package shape {shape}")]
     RequirementNotEmitted {
@@ -867,9 +858,7 @@ impl EmitRefusal {
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
             }
-            Self::NativeLiteralNotEmitted { .. } | Self::RequirementNotEmitted { .. } => {
-                Code::UnsupportedConstruct
-            }
+            Self::RequirementNotEmitted { .. } => Code::UnsupportedConstruct,
             Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
             Self::MonitorBaseRefused(read) => read.code(),
             Self::ClockSelection(_) => Code::InvalidRequest,
@@ -934,9 +923,7 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => None,
-            Self::NativeLiteralNotEmitted { .. } | Self::RequirementNotEmitted { .. } => {
-                Some("not-yet-implemented")
-            }
+            Self::RequirementNotEmitted { .. } => Some("not-yet-implemented"),
             Self::MissingTemporalClockSelection { .. } => Some("missing-selection"),
             Self::SurplusTemporalClockSelection { .. }
             | Self::DuplicateTemporalClockSelection { .. }
@@ -2876,17 +2863,10 @@ fn extension_term(
     })
 }
 
+#[implements("FR-093-AC-19")]
 fn leaf_term(ids: &StructuralIds, leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
     Ok(match leaf {
-        LeafTerm::Literal { ty, value } => {
-            let (value_kind, value) = literal_value(value)?;
-            let value = checked_literal_json(&value)?;
-            CheckedTerm::Literal {
-                type_id: admitted_id(ids, ty)?,
-                value_kind,
-                value,
-            }
-        }
+        LeafTerm::Literal { ty, value } => literal_value(admitted_id(ids, ty)?, value)?,
         LeafTerm::Reference { target } => CheckedTerm::Reference {
             target: admitted_id(ids, target)?,
         },
@@ -3022,7 +3002,8 @@ fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, 
     )
 }
 
-fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value), EmitRefusal> {
+#[implements("FR-093-AC-19")]
+fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<CheckedTerm, EmitRefusal> {
     use serde_json::json;
     fn rational(value: &filament_exact::Rational) -> String {
         if value.is_integer() {
@@ -3050,18 +3031,20 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
         LiteralValue::Uuid(value) => (LiteralKind::Uuid, json!(value.to_string())),
         LiteralValue::Timestamp(value) => (LiteralKind::Timestamp, json!(value.to_string())),
-        LiteralValue::Bytes(_) => {
-            return Err(EmitRefusal::NativeLiteralNotEmitted { construct: "Bytes" });
+        LiteralValue::Bytes(value) => {
+            return Ok(CheckedTerm::literal_bytes(type_id, value.as_str()));
         }
-        LiteralValue::JsonObject(_) => {
-            return Err(EmitRefusal::NativeLiteralNotEmitted {
-                construct: "JsonObject",
-            });
+        LiteralValue::JsonObject(value) => {
+            return Ok(CheckedTerm::literal_json_object(type_id, value.as_str()));
         }
         LiteralValue::None => (LiteralKind::None, serde_json::Value::Null),
         LiteralValue::Enum(value) => (LiteralKind::Enum, json!(value)),
     };
-    Ok(value)
+    Ok(CheckedTerm::Literal {
+        type_id,
+        value_kind: value.0,
+        value: checked_literal_json(&value.1)?,
+    })
 }
 
 fn application_operator(operator: Operator) -> ApplicationOperator {
