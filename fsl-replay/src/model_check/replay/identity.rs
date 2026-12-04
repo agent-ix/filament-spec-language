@@ -60,28 +60,36 @@ pub(crate) fn admitted_clause_occurrence(
     Ok(resolve_clause_root(package, &triple)?.occurrence().clone())
 }
 
-/// The state-graph claim's occurrence, read from the package's emitted
-/// `filament.checked-package/v2` bytes through the I2 state-graph lookup.
+/// Whether the package's emitted `filament.checked-package/v2` bytes carry the
+/// state-graph claim at `expected`, the occurrence the replayed envelope
+/// names: the checked claim holds that occurrence, and the I2 state-graph
+/// lookup of `expected` finds a root at it. The occurrence under test is the
+/// request's, looked up in the package; it is not read from the claim and
+/// handed back.
 ///
 /// # Errors
 ///
 /// [`ClauseRootRefusal`] when `claim` carries no occurrence, the package does
-/// not emit or read back, or the lookup does not find the claim's triple; or
-/// `cancel` stopped the emission.
+/// not emit or read back, or the lookup does not find `expected`; or `cancel`
+/// stopped the emission.
 #[implements("FR-621-AC-31")]
-pub(crate) fn state_graph_occurrence(
+pub(crate) fn confirms_state_graph(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     claim: &CheckedStateGraphClaim,
+    expected: &OccurrenceKey,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
-) -> Result<OccurrenceKey, ClauseRootRefusal> {
-    let triple = claim
+) -> Result<bool, ClauseRootRefusal> {
+    let held = claim
         .occurrence()
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: claim.name().to_owned(),
         })?;
+    if held != expected {
+        return Ok(false);
+    }
     let read = read_back(
         package,
         domain_packages,
@@ -89,32 +97,34 @@ pub(crate) fn state_graph_occurrence(
         cancel,
         emit,
     )?;
-    match read.lookup(EmissionIdentityKind::StateGraph, triple)? {
-        Lookup::Retained => Ok(triple.clone()),
-        Lookup::Admitted(package) => {
-            let root = resolve_state_graph_root(package, triple)
+    match read.lookup(EmissionIdentityKind::StateGraph, expected)? {
+        Lookup::Retained => Ok(true),
+        Lookup::Admitted(admitted) => {
+            let root = resolve_state_graph_root(admitted, expected)
                 .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??;
-            Ok(root.occurrence().clone())
+            Ok(root.occurrence() == expected)
         }
     }
 }
 
-/// The hyper clause's assembled claim occurrence, resolved through the
-/// emitted package's I2 reader and the hyper-root lookup.
+/// Whether the package's emitted bytes carry the hyper clause at `expected`:
+/// the package assembles the clause at that occurrence, and the I2 hyper-root
+/// lookup of `expected` finds a root at it.
 ///
 /// # Errors
 ///
-/// [`ClauseRootRefusal`] when the package does not assemble the clause or
-/// read back its claim root, or when `cancel` stops emission.
+/// [`ClauseRootRefusal`] when the package does not assemble the clause or read
+/// back its claim root, or when `cancel` stops emission.
 #[implements("FR-621-AC-31")]
-pub(crate) fn hyper_occurrence(
+pub(crate) fn confirms_hyper(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     clause: &CheckedHyperClause,
+    expected: &OccurrenceKey,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
-) -> Result<OccurrenceKey, ClauseRootRefusal> {
+) -> Result<bool, ClauseRootRefusal> {
     let undeclared = || ClauseRootRefusal::Undeclared {
         name: clause.name().to_owned(),
     };
@@ -127,14 +137,13 @@ pub(crate) fn hyper_occurrence(
                 && candidate.assembled_occurrence() == clause.assembled_occurrence()
         })
         .ok_or_else(undeclared)?;
-    let occurrence = assembled
-        .assembled_occurrence()
-        .cloned()
-        .ok_or_else(undeclared)?;
+    if assembled.assembled_occurrence() != Some(expected) {
+        return Ok(false);
+    }
     // A pending reference literal stays in its checked representation: the
     // checked assembled occurrence is package-owned, not the request's.
     if hyper_clause_has_reference_literal(package.graph(), clause) {
-        return Ok(occurrence);
+        return Ok(true);
     }
     let read = read_back(
         package,
@@ -143,17 +152,12 @@ pub(crate) fn hyper_occurrence(
         cancel,
         emit,
     )?;
-    match read.lookup(EmissionIdentityKind::Hyper, &occurrence)? {
-        Lookup::Retained => Ok(occurrence),
-        Lookup::Admitted(package) => {
-            let root = resolve_hyper_root(package, &occurrence)
+    match read.lookup(EmissionIdentityKind::Hyper, expected)? {
+        Lookup::Retained => Ok(true),
+        Lookup::Admitted(admitted) => {
+            let root = resolve_hyper_root(admitted, expected)
                 .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?;
-            if root.occurrence() != &occurrence {
-                return Err(ClauseRootRefusal::Package(
-                    "the I2 hyper root changed the checked occurrence".to_owned(),
-                ));
-            }
-            Ok(occurrence)
+            Ok(root.occurrence() == expected)
         }
     }
 }

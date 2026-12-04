@@ -69,6 +69,31 @@ pub(crate) fn node(index: usize) -> CertificateLocus {
     }
 }
 
+/// A node zone the writer stored without closing it is a forged member: the
+/// checker refuses it as malformed at its node, whatever the claim.
+#[trace("FR-245-AC-7")]
+#[test]
+fn a_node_zone_that_is_not_its_own_closure_is_malformed_at_its_node() {
+    let (world, certificate) = no_late_reply();
+    assert_eq!(verdict(&world, &certificate), ZoneCertificateVerdict::Accepted);
+    let target = certificate.nodes.len() - 1;
+    let mut forged = certificate.clone();
+    let zone = &mut forged.nodes[target].zone;
+    let cell = zone
+        .cells
+        .iter()
+        .position(Option::is_some)
+        .expect("a zone with a finite bound");
+    zone.cells[cell] = zone.cells[cell]
+        .clone()
+        .map(|encoded| encoded.sub(&filament_exact::Integer::from(1000_i64)));
+    assert!(!forged.nodes[target].zone.is_canonical());
+    assert_eq!(
+        verdict(&world, &forged),
+        rejected(CertificateRule::Malformed, node(target))
+    );
+}
+
 /// The least source of an edge into `target`.
 fn first_source(certificate: &Certificate, target: usize) -> usize {
     certificate

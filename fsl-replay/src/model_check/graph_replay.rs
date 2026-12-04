@@ -31,7 +31,7 @@ use crate::model_check::graph_evidence_read::{
 };
 use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::model_check::replay::identity::{hyper_occurrence, state_graph_occurrence};
+use crate::model_check::replay::identity::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
@@ -151,31 +151,33 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         });
     }
     if let Some(claim) = claim {
-        let occurrence = state_graph_occurrence(
+        let confirmed = confirms_state_graph(
             package,
             &compiled.packages,
             claim,
+            envelope.occurrence_key(),
             temporal_clock_selections,
             cancel,
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
         .map_err(claim_root_refusal)?;
-        if &occurrence != envelope.occurrence_key() {
+        if !confirmed {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });
         }
     } else if let Some(clause) = hyper_clause {
-        let occurrence = hyper_occurrence(
+        let confirmed = confirms_hyper(
             package,
             &compiled.packages,
             clause,
+            envelope.occurrence_key(),
             temporal_clock_selections,
             cancel,
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
         .map_err(claim_root_refusal)?;
-        if &occurrence != envelope.occurrence_key() {
+        if !confirmed {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });

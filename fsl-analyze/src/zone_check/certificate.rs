@@ -291,7 +291,11 @@ pub(super) fn stored_zone(
         .map(|bound| {
             bound.map(|(value, strict)| {
                 let twice = value * BigInt::from(2);
-                Integer::from_big(if strict { twice } else { twice + BigInt::from(1) })
+                Integer::from_big(if strict {
+                    twice
+                } else {
+                    twice + BigInt::from(1)
+                })
             })
         })
         .collect();
@@ -311,8 +315,7 @@ pub(super) fn core_zone(zone: &Dbm) -> Result<Zone, Halt> {
             });
         }
     }
-    stored_zone(dim, bounds)
-        .ok_or(|_| Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
+    stored_zone(dim, bounds).ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
 }
 
 /// TD-6's witness over the certificate's edges: `witness`'s moves followed

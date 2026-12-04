@@ -85,6 +85,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -114,11 +115,10 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
-    ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions,
-    Permutation, RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
+    RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;

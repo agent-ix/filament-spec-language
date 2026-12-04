@@ -397,14 +397,6 @@ judgment, and supplies no collection-allocation owner, budget or cancellation
 handle. Caller allocation and cancellation obligations remain separate.
 `fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
-`fsl_replay::certificate::zone::Zone::from_canonical_matrix` is C-2 supplied-member
-assembly, parallel to the `Identity::new` and `LoopStep::new` constructors above:
-it stores the caller's bounds unchanged as the zone's cells and derives no
-bound. It accepts a matrix only when the matrix is already its own
-shortest-path closure and refuses any other with `ZoneError::NotCanonical`;
-the check compares a copy and never replaces what the caller supplied. A zone
-producer closes its own DBM with its own code and supplies the result; the
-constructor admits no zone operation, closure result or other `Zone` method.
 The value entries retain only supplied collection/composite state and typed
 outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.

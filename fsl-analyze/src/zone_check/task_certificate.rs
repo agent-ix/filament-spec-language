@@ -149,7 +149,10 @@ fn looser(left: &Cell, right: &Cell) -> Cell {
 
 /// The all-zero zone a node holds until its hull replaces it.
 fn placeholder_zone(dim: usize) -> Option<Zone> {
-    stored_zone(dim, vec![Some((BigInt::from(0), false)); dim.checked_mul(dim)?])
+    stored_zone(
+        dim,
+        vec![Some((BigInt::from(0), false)); dim.checked_mul(dim)?],
+    )
 }
 
 fn core_zone(dim: usize, cells: Vec<Cell>) -> Option<Zone> {

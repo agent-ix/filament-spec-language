@@ -840,32 +840,25 @@ fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
     ]
 }
 
-/// A writer's own closed matrix is accepted unchanged, the same zone the
-/// closing reader makes of it; a self-consistent matrix the writer left open
-/// (the bound `x2 - x0 <= 5` missing, or looser than its closure) is refused.
-#[trace("FR-1051-AC-3", "FR-1051-AC-10")]
+/// A zone a writer stores as its own matrix is canonical exactly when it is
+/// its own shortest-path closure: the hand-closed matrix is, the same matrix
+/// with the implied bound `x2 - x0 <= 5` missing or loosened to `9` is not,
+/// and neither is a matrix of the wrong cell count.
 #[test]
-fn a_written_matrix_is_accepted_only_when_it_is_already_canonical() {
-    let honest = closed_three_clock_matrix();
-    assert_eq!(
-        Zone::<Integer>::from_canonical_matrix(3, honest.clone()),
-        Zone::<Integer>::from_matrix(3, honest.clone())
-    );
-    for forged in [None, Some((Integer::from(9_i64), false))] {
-        let mut open = honest.clone();
-        open[6] = forged;
-        assert_eq!(
-            Zone::<Integer>::from_canonical_matrix(3, open),
-            Err(ZoneError::NotCanonical { dim: 3 })
-        );
-    }
-    assert_eq!(
-        Zone::<Integer>::from_canonical_matrix(3, [None]),
-        Err(ZoneError::MatrixShape { cells: 1, dim: 3 })
-    );
-    let zero = vec![Some((Integer::from(0_i64), false)); 4];
-    assert_eq!(
-        Zone::<Integer>::from_canonical_matrix(2, zero),
-        Ok(Zone::<Integer>::zero(2))
-    );
+fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
+    let honest = Zone::<Integer>::from_matrix(3, closed_three_clock_matrix()).expect("3 x 3");
+    assert!(honest.is_canonical());
+    let stored = |cell: Option<Integer>| {
+        let mut zone = honest.clone();
+        zone.cells[6] = cell;
+        zone
+    };
+    // `x2 - x0 <= 5` is the cell `(2, 0)`, stored as `2 * 5 + 1`.
+    assert_eq!(honest.cells[6], Some(Integer::from(11_i64)));
+    assert!(stored(Some(Integer::from(11_i64))).is_canonical());
+    assert!(!stored(None).is_canonical());
+    assert!(!stored(Some(Integer::from(19_i64))).is_canonical());
+    let mut short = honest;
+    short.cells.pop();
+    assert!(!short.is_canonical());
 }
