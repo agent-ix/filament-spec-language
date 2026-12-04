@@ -6748,6 +6748,15 @@ impl<'a> Lowering<'a> {
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
+            // FR-828: FSL's source checker constructs no step-identity read,
+            // so a checked body holding one is refused until the lowering
+            // that writes it into the IR exists.
+            NodeKind::StepRead { .. } => {
+                return Err(refuse(
+                    node.location(),
+                    CheckCause::IllTyped(filament_exact::IllTypedCause::OperatorIneligible),
+                ));
+            }
             // FR-063/S3 seam: no arm for `NodeKind::__SeamProbe`
             // under `--cfg seam_probe` alone -- this match (already
             // `#[deny(clippy::wildcard_enum_match_arm)]`, this function's own
