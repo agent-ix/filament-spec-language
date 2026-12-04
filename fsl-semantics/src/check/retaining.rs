@@ -1150,3 +1150,396 @@ pub(super) fn stage_signatures_and_models(
     checkin!(cx; contract_meter,limits,refusals,scope,self_dimension_equivalences,self_functions,self_held_extensions,self_hybrids,self_hyper_clauses,self_probabilistic,self_profile_selections,self_refinements,self_resolved_signatures,self_source_owners,self_state_clauses,self_synthesis_forms,self_temporal_clauses,self_time_sources,checked_syntheses,clause_declaration_spans,declaration_keys,dispatch_tables,drafts,embedding,extension_definitions,extension_selections,form_spans,function_parameter_spans,header_layers,model_clauses,model_inputs,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,model_versions,models,object_nodes,object_types,operation_bodies,operation_effects,owner,owner_types,package_name,pending_types,population_bounds,population_keys,population_targets,predicate_names,protocol_population_types,protocol_profile,result_population_targets,signatures,site_spans,source,source_object_identity_fields,source_owners,source_packages,synthesis_nodes,synthesized_spans,temporal_subject_aliases,type_spans);
     Ok(())
 }
+
+pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
+    let cancel = &cx.cancel.get().clone();
+    checkout!(cx; contract_meter,contract_meter_limits,dispatch_tables,drafts,limits,mode,model_clauses,model_function_bodies,models,owner,package_name,protocol_profile,refusals,regions,scope,self_clock_reading,self_function_modes,self_function_selections,self_function_sources,self_functions,self_hybrid_claims,self_hybrids,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,signatures,source_owners,synthesis_nodes);
+    // ADR-012 §13.5, ADR-011 E7: every admitted declaration's claims,
+    // read from the contract's `Checked` value before it is unpacked
+    // into `drafts` below, and keyed by occurrence once lowering has
+    // recorded every occurrence (`requirements`, below).
+    let mut claims: Vec<claims::ValueClaim> = Vec::new();
+    // Identity, the real typing/definedness verdict and one
+    // success diagnostic are all produced through one call into the
+    // checked-family contract's own `check` hook
+    // (`family::ValueFunctionFamily::check`) -- not, as before this
+    // ticket, identity alone through the contract with the real
+    // typing/definedness verdict made separately by a `Typer` this loop
+    // constructed and drove directly on the side. `check` itself now
+    // calls `family::check_declaration_body`; this loop calls the
+    // contract exactly once per declaration and reaches that verdict
+    // only through it. Termination stays below, over every declaration's
+    // own `calls` this loop collects: see `check_declaration_body`'s
+    // own doc for why that one part cannot move the same way.
+    // ADR-013 O-14/C-26: every admitted enum declaration becomes a
+    // `CheckedTypeNode::Sum` identified by its `AdmittedEnumDeclaration::key()`,
+    // and every admitted composite (below, once lowering has keyed it)
+    // a `CheckedTypeNode::Composite` identified by its FR-092 key.
+    // FR-092-AC-12: a declared composite's checked type node takes its
+    // FR-092 key, which `check` mints below, and carries the caller's
+    // handle as the declaration's kernel key.
+    // Collected unordered and ranked once below ([`key_order`]), so no
+    // insertion compares node keys.
+    let mut type_nodes = Vec::new();
+    for enum_binding in scope.enums() {
+        let node = enum_binding.declaration.key();
+        // Every case name here was already validated as
+        // `^[A-Za-z_][A-Za-z0-9_]*$` and checked distinct from its
+        // siblings when this `EnumBinding`'s own `AdmittedEnumDeclaration`/
+        // `EnumMemberPreimage` were admitted (`value/enumeration.rs`'s
+        // `EnumDeclarationPreimage::from_json`/`AdmittedEnumDeclaration::
+        // admit_member`) -- an `EnumBinding` reaching `check` at all
+        // already carries that guarantee, so re-deriving an
+        // `Identifier`/`SumVariants` here cannot fail in production.
+        // PR #300 review round 2 (HIGH-2): `expect` rather than a
+        // silent `continue`/skip, so a genuine violation of that
+        // upstream invariant is loud, not a quietly missing checked
+        // type node (the review's own "or `expect`, if truly
+        // unreachable" alternative for this exact site).
+        let variants: Vec<identity::SumVariant> = enum_binding
+            .members
+            .iter()
+            .map(|member| {
+                Identifier::new(member.case().to_owned())
+                    .map(identity::SumVariant::new)
+                    .expect(
+                        "an EnumBinding's own AdmittedEnumDeclaration/EnumMemberPreimage \
+                             admission already validated every case name as an \
+                             identifier before this declaration ever reached `check`",
+                    )
+            })
+            .collect();
+        let variants = identity::SumVariants::new(
+            variants,
+            enum_binding.declaration.declaration().is_ordered(),
+        )
+        .expect(
+            "an EnumBinding's own AdmittedEnumDeclaration admission already refuses two \
+                 members sharing one declared case name, and already refuses an \
+                 unordered declaration whose members are not sorted by case, before \
+                 this declaration ever reaches `check`",
+        );
+        type_nodes.push((
+            node.clone(),
+            identity::CheckedTypeNode::Sum { node, variants },
+        ));
+    }
+    // `node_count` reads the same `CheckingLimits.nodes()` the `Typer`
+    // below honors: it is the ceiling claim classification walks under,
+    // not a stage-entry check. `Typer`'s counter (seeded from
+    // `nodes_used` below) accumulates across every declaration in the
+    // package against that bound and stops at the node whose entry
+    // crosses it. `input_bytes` reads `CheckingLimits`' own dedicated
+    // knob (`with_input_bytes`). `work_budget` has no `StageLimits`
+    // field at all (PR #302 review finding 3): it is charged against
+    // `contract_meter`'s own `work_units` bound instead, read from
+    // `CheckingLimits::work_budget`. All three are NFR-011's finite
+    // defaults unless a caller sets them. The mechanism is real
+    // (`CheckContext::check_input_bytes` and a `cx.meter` charge for
+    // `work_budget`) and is exercised directly against tight fixtures in
+    // `fsl-eval/src/value/expression/family.rs`'s `family_contract_tests`.
+    let contract_limits = crate::family::StageLimits {
+        input_bytes: limits.input_bytes(),
+        node_count: limits.nodes(),
+    };
+    // FR-319: a body's equality over a union is typed against the sealed
+    // declaration, so each union is sealed under the node id of its type
+    // node before any body is typed. A union's type closure needs no
+    // body: a throwaway lowering over the declarations keys it. The
+    // lowering below keys the same content, so it reaches the same ids.
+    {
+        let mut sealing_meter =
+            filament_exact::Meter::new(contract_meter_limits).with_cancel(cancel.clone());
+        let mut sealing_occurrences = family::OccurrenceMap::default();
+        let mut sealing = lowering::Lowering::new_with_source_owners(
+            &scope,
+            &owner,
+            &source_owners,
+            &models,
+            &dispatch_tables,
+            scope.types().units().clone(),
+            protocol_profile.as_ref(),
+            0,
+            &mut sealing_occurrences,
+            &mut sealing_meter,
+            &package_name,
+        );
+        let mut sealed_refusals = Vec::new();
+        for declaration in scope.types().composites() {
+            if matches!(
+                declaration.shape(),
+                filament_semantic_value::declaration::CompositeShape::Union(_)
+            ) {
+                if let Err(refusal) = sealing.composite_node(declaration.key()) {
+                    sealed_refusals.push(refusal);
+                }
+            }
+        }
+        let nodes = sealing
+            .finish(&lowering::generated_location())
+            .map_err(|refusal| vec![refusal])?
+            .composites;
+        if !sealed_refusals.is_empty() {
+            return Err(sealed_refusals);
+        }
+        if let Err(refusal) = scope.seal_unions(&nodes) {
+            return Err(vec![refusal]);
+        }
+    }
+    let mut contract_diagnostics = crate::family::DiagnosticSink::default();
+    let mut contract_scopes = crate::family::ScopeStack::default();
+    // PR #303 review round 3, finding F1: the running total of
+    // `Expression` nodes every declaration admitted so far in this
+    // package has consumed -- this loop's own state, read by each
+    // iteration's `ValueDeclarations::nodes_used` and advanced from each
+    // admitted declaration's own `CheckedDeclarationBody::nodes_used`,
+    // restoring `CheckingLimits::new`'s documented, package-wide `nodes`
+    // bound (see `check::family::check_declaration_body`'s own doc for
+    // why this, not a `Cell` or a second call, is the mechanism).
+    // The synthesis claim bodies are checked first and count against the
+    // same package-wide bound (FR-255-AC-54).
+    let mut nodes_used = seed_nodes_used(synthesis_nodes);
+    // FR-218 "Requirements": each function's name and keyword, which a
+    // `requires temporal` name that resolves to it names.
+    let function_kinds: Vec<_> = self_functions
+        .iter()
+        .map(|function| (function.name.clone(), function.kind()))
+        .collect();
+    // FR-447: the bodies a hybrid term's calls are validated against,
+    // kept before the function loop consumes the declarations.
+    let hybrid_bodies: Vec<fsl_forms::Expression> =
+        if self_hybrids.is_empty() && self_hybrid_claims.is_empty() {
+            Vec::new()
+        } else {
+            self_functions
+                .iter()
+                .map(|function| function.body.clone())
+                .collect()
+        };
+    // FR-952: a declared clause function is checked under `Linked`
+    // whatever the requested mode; a function body, an operation `body`
+    // clause function included, under the requested mode.
+    let function_check_modes: BTreeMap<usize, CheckMode> = (0..self_functions.len())
+        .map(|index| {
+            let declared_clause = model_clauses
+                .get(&index)
+                .is_some_and(|clause| clause.kind != fsl_forms::DeclaredClauseKind::Body);
+            (
+                index,
+                if declared_clause {
+                    CheckMode::Linked
+                } else {
+                    self_function_modes
+                        .get(&self_functions[index].name)
+                        .copied()
+                        .unwrap_or(mode)
+                },
+            )
+        })
+        .collect();
+    for (index, function) in self_functions.into_iter().enumerate() {
+        // FR-092 "Function nodes": the kind travels with the draft to
+        // lowering, which keys a predicate's node `predicate`.
+        let kind = function.kind();
+        let location = body_location(index, &function.name);
+        let measure_location = root(Origin::Measure {
+            function: function.name.clone(),
+            index,
+        });
+        let declarations = family::ValueDeclarations {
+            scope: &scope,
+            signatures: &signatures,
+            own_signature: &signatures.as_slice()[index],
+            dispatch_tables: &dispatch_tables,
+            checking_limits: limits,
+            complete_value: self_function_selections
+                .get(&index)
+                .is_some_and(state_clause::is_complete_value),
+            mode: function_check_modes.get(&index).copied().unwrap_or(mode),
+            model_scope: model_function_bodies
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+                .then(|| {
+                    check::NamedScope::of(
+                        &models,
+                        &scope,
+                        self_function_sources.get(&index).and_then(Option::as_ref),
+                    )
+                }),
+            // A model operation in the body selects the model family's
+            // typing for that body, whether the function's declared
+            // profile is value-complete or model-complete.
+            derived_model_family: model_function_bodies.get(index).copied().unwrap_or(false),
+            location: &location,
+            measure_location: &measure_location,
+            nodes_used,
+            source_owner: self_function_sources.get(&index).cloned().flatten(),
+            regions: Some(&regions),
+            cancel: Some(cancel),
+        };
+        let mut contract_cx = crate::family::CheckContext::new(
+            &declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        );
+        match family::ValueFunctionFamily::check(&function, &mut contract_cx) {
+            Ok(staged) => {
+                // The real typing/definedness verdict travels out
+                // through `Staged::into_value` itself (a `CheckedDeclaration`
+                // carrying both the minted identity and the real checked
+                // body -- PR #303 review, finding N3), not a side
+                // channel: no `.expect(...)` unwrap of a slot `check`
+                // might not have filled.
+                let checked = staged.into_value();
+                nodes_used = checked.body.nodes_used;
+                if let Some(refusal) = layer::typed_equalities(
+                    &checked.body.body,
+                    self_function_selections.get(&index),
+                    scope.types(),
+                    function.spans().map(|spans| &spans.body),
+                )
+                .or_else(|| {
+                    layer::typed_equalities(
+                        checked.body.measure.as_ref()?,
+                        self_function_selections.get(&index),
+                        scope.types(),
+                        function.spans().and_then(|spans| spans.measure.as_ref()),
+                    )
+                }) {
+                    refusals.push(refusal);
+                    continue;
+                }
+                // ADR-012 §13.5: read this declaration's claims before
+                // `checked` is unpacked below.
+                claims.extend(
+                    family::ValueFunctionFamily::requirements(&checked)
+                        .into_iter()
+                        .map(|claim| claim.owned_by(&function.name)),
+                );
+                drafts.push((signatures.as_slice()[index].clone(), checked.body, kind));
+            }
+            // NFR-011: a reached stage limit stops checking.
+            Err(StageFailure::Limit(limit)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                return Err(refusals);
+            }
+            Err(StageFailure::LimitWithPayload(limit, _)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                return Err(refusals);
+            }
+            Err(StageFailure::Cancelled(_)) => return Err(refusals),
+            Err(StageFailure::Fault(fault)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        fault,
+                    )))),
+                });
+                return Err(refusals);
+            }
+            Err(StageFailure::Refused(refusal)) => {
+                let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                refusals.push(refusal);
+                if exhausted {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::RefusedWithPayload(refusal, _)) => {
+                let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                refusals.push(*refusal);
+                if exhausted {
+                    return Err(refusals);
+                }
+            }
+        }
+    }
+    if !refusals.is_empty() {
+        // FR-136-AC-11: the function gate stops the unit before its
+        // protocol clauses, but it does not suppress model-only
+        // refinement refusals. Check every refinement in source order
+        // without clause views; abstract protocol resolution and
+        // protocol coverage remain deferred.
+        let declared_refinements: std::collections::BTreeSet<&str> = self_refinements
+            .iter()
+            .map(|refinement| refinement.form.name.name.as_str())
+            .collect();
+        let internal_lists = refinement::ParsedLists::parse(
+            self_refinement_internals.as_ref(),
+            &declared_refinements,
+        );
+        for (owner, defect) in &internal_lists.defects {
+            refusals.push(SemanticCheckRefusal {
+                location: Location::root(Origin::Expression),
+                cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
+                    refinement: owner.clone().unwrap_or_default(),
+                    span: fsl_foundation::Span { start: 0, end: 0 },
+                    cause: RefinementCause::InternalList(defect.clone()),
+                }))),
+            });
+        }
+        for refinement in &self_refinements {
+            let location = Location::root(Origin::Expression);
+            let declarations = state_clause::ClauseDeclarations {
+                unit: None,
+                scope: &scope,
+                signatures: &signatures,
+                dispatch_tables: &dispatch_tables,
+                models: &models,
+                checking_limits: limits,
+                location: &location,
+                nodes_used,
+                cancel: Some(cancel),
+                staged: None,
+                preconditions: &[],
+            };
+            let mut contract_cx = crate::family::CheckContext::new(
+                &declarations,
+                contract_limits,
+                &mut contract_meter,
+                &mut contract_diagnostics,
+                &mut contract_scopes,
+            )
+            .with_source_owner(self_source_owners.get(&refinement.form.name.name).cloned());
+            let env = refinement::RefinementEnv {
+                support: self_refinement_support,
+                lists: &internal_lists,
+                protocols: &[],
+                defer_abstract_protocol_resolution: true,
+                clock_reading: &self_clock_reading,
+            };
+            let (checked, used) = refinement::check_refinement(
+                refinement,
+                &self_protocols,
+                &declarations,
+                &mut contract_cx,
+                &env,
+            );
+            nodes_used = used;
+            let found = match checked {
+                refinement::RefinementCheck::Checked(_) => Vec::new(),
+                refinement::RefinementCheck::Protocol(pending) => pending.into_refusals(),
+                refinement::RefinementCheck::Refused(found) => found,
+            };
+            let stop = cancel.tripped().is_some()
+                || found.iter().any(|refusal| {
+                    matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_))
+                });
+            refusals.extend(found);
+            if stop {
+                break;
+            }
+        }
+        return Err(refusals);
+    }
+    checkin!(cx; contract_meter,contract_meter_limits,dispatch_tables,drafts,limits,mode,model_clauses,model_function_bodies,models,owner,package_name,protocol_profile,refusals,regions,scope,self_clock_reading,self_function_modes,self_function_selections,self_function_sources,self_hybrid_claims,self_hybrids,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,signatures,source_owners,synthesis_nodes,claims,contract_diagnostics,contract_limits,contract_scopes,function_check_modes,function_kinds,hybrid_bodies,nodes_used,type_nodes);
+    Ok(())
+}

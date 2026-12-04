@@ -56,6 +56,13 @@ impl<T> Late<T> {
         Self(Some(value))
     }
 
+    /// The value, for a field no stage moves or changes.
+    pub(in crate::check) fn get(&self) -> &T {
+        self.0
+            .as_ref()
+            .expect("a stage field is read once it is set and before it is moved on")
+    }
+
     pub(in crate::check) fn take(&mut self) -> T {
         self.0
             .take()
@@ -238,6 +245,15 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) synthesized_spans: Late<BTreeMap<usize, Span>>,
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
+    pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) contract_diagnostics: Late<crate::family::DiagnosticSink>,
+    pub(in crate::check) contract_limits: Late<crate::family::StageLimits>,
+    pub(in crate::check) contract_scopes: Late<crate::family::ScopeStack>,
+    pub(in crate::check) function_check_modes: Late<BTreeMap<usize, CheckMode>>,
+    pub(in crate::check) function_kinds: Late<Vec<(String, fsl_forms::DeclarationKind)>>,
+    pub(in crate::check) hybrid_bodies: Late<Vec<fsl_forms::Expression>>,
+    pub(in crate::check) nodes_used: Late<u64>,
+    pub(in crate::check) type_nodes: Late<Vec<(NodeKey, identity::CheckedTypeNode)>>,
 }
 
 impl<'a> Cx<'a> {
