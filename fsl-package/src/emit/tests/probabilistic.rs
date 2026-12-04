@@ -2731,7 +2731,7 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
     }
 }
 
-#[trace("FR-940-AC-39")]
+#[trace("FR-940-AC-39", "FR-531-AC-79")]
 #[test]
 fn a_long_run_claim_retains_its_selected_event_position_profile() {
     use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
@@ -2775,15 +2775,94 @@ fn a_long_run_claim_retains_its_selected_event_position_profile() {
             Some(Locus::Artifact { pointer: actual, .. }) if actual.as_str() == pointer
         ));
     }
-    // Both lock selections admit the claim's profile; projection still requires
-    // one global temporal profile.
-    assert!(matches!(
-        projected_bounded_claim(body, Some(&[EventPositionFalseExtension, InfiniteTrace])),
-        Err(crate::BareClauseRefusal::Pending {
-            fact: "probabilistic-measure-profile",
-            ..
-        })
-    ));
+    // Both lock selections admit the claim's profile; the claim reads its own
+    // retained selection, not a lock-wide choice (FR-531-AC-79).
+    let both =
+        projected_bounded_claim(body, Some(&[EventPositionFalseExtension, InfiniteTrace])).unwrap();
+    assert_eq!(
+        both.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+}
+
+/// [`claims_package`] with both `ev` and `inf` declared, so each claim
+/// states its own `using`.
+fn mixed_profile_package(declarations: &[&str]) -> CheckedPackage {
+    let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let unit = config_version_unit::unit_text().replace(
+        "profile v = \"filament.model.complete/v1\";\n",
+        "profile v = \"filament.model.complete/v1\";\n\
+         profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
+         profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+    );
+    let unit = format!("{unit}{}\n", declarations.join("\n"));
+    check_linked_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
+}
+
+/// Source declares `Claim using inf` and `Other using ev`; the package route
+/// returns each claim's own selection in either lock order and either
+/// declaration order (FR-640-AC-16, FR-322-AC-661), not a lock-wide choice.
+#[trace("FR-531-AC-79")]
+#[trace("FR-640-AC-16", "FR-322-AC-661")]
+#[test]
+fn mixed_long_run_profiles_read_each_claims_own_selection() {
+    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    let claim = "probabilistic Claim using inf on Config under Steady on origin \
+                 { long_run_fraction holds(true) >= 0.5 }";
+    let other = "probabilistic Other using ev on Config under Steady on origin \
+                 { long_run_fraction holds(true) >= 0.5 }";
+    for declarations in [[STEADY, claim, other], [STEADY, other, claim]] {
+        for reversed in [false, true] {
+            let package = mixed_profile_package(&declarations);
+            let emission = emit_checked(&package).unwrap();
+            let mut document = wire(&emission);
+            if reversed {
+                document["lock"]["profile_selections"]
+                    .as_array_mut()
+                    .unwrap()
+                    .reverse();
+            }
+            let bytes = wire_bytes(&document).unwrap();
+            let mut evidence = read_evidence(&emission);
+            let domain = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+            evidence
+                .insert_domain_package_document(package_identity(domain), domain)
+                .unwrap();
+            let read = read_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
+            let (admitted, _) = admitted_of(read);
+            let mut budget = V2ReadLimits::fixture().native_join_budget();
+            let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
+            let bare = crate::BarePackage::new(&admitted)
+                .with_supply(
+                    crate::BareSupply {
+                        identities: &identities,
+                        equality: None,
+                    },
+                    &mut budget,
+                )
+                .unwrap();
+            let claims = package.graph().probabilistic_model().claims();
+            assert_eq!(claims.len(), 2);
+            for claim in claims {
+                let occurrence = claim.occurrence().unwrap();
+                let expected = if claim.name == "Claim" {
+                    InfiniteTrace
+                } else {
+                    EventPositionFalseExtension
+                };
+                let form = bare
+                    .probability_claim_form(occurrence)
+                    .unwrap_or_else(|refusal| {
+                        panic!("{} reversed={reversed}: {refusal:?}", claim.name)
+                    });
+                assert_eq!(form.profile.identity(), expected.identity());
+            }
+        }
+    }
 }
 
 /// The path of the claim `name` after its `form` binding, each text segment
