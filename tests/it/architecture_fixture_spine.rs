@@ -25,7 +25,7 @@ use fsl_replay::DependencyInput;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::domain_package::{DomainPackageRecord, PortDirection};
 use fsl_semantics::model::index::ModelIndex;
-use fsl_semantics::model::intake::lift_document;
+use crate::support::lift_document::lift_document;
 use fsl_semantics::model::systems::{
     check_connection, classify, ConnectionCheckOutcome, ConnectionOutcome,
 };

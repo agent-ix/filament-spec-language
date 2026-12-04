@@ -1014,6 +1014,7 @@ dependencies = [
 name = "filament-spec-language"
 version = "0.3.0"
 dependencies = [
+ "agent-ix-extraction-frontend",
  "arch-lint",
  "base64 0.22.1",
  "filament-checked",
@@ -1060,7 +1061,6 @@ dependencies = [
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde_json",
 ]
-
 
 [[package]]
 name = "filament-verification-contracts"

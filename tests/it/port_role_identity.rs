@@ -12,7 +12,8 @@ use std::sync::OnceLock;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::DependencyInput;
-use fsl_semantics::model::intake::{lift_document, package_input};
+use crate::support::lift_document::lift_document;
+use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "agent-ix/architecture";

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-154: lift a spec-bundle to Semantic IR 2.0.0 bytes, admit them as a
-//! domain package selection, and read the admitted document's IR nodes into
+//! FR-154: admit Semantic IR 2.0.0 bytes as a domain package selection, and
+//! read the admitted document's IR nodes into
 //! [`super::domain_package::DomainPackageRecord`]s.
 //!
-//! Three parts. [`lift_document`] wraps
-//! `agent_ix_extraction_frontend::lift::lift`, the sole entry point that
-//! turns a spec bundle plus its module roots into IR 2.0.0 document bytes
-//! (FCD FR-091..097). [`admit`] runs FR-154's own four-check admission
+//! Two parts. [`admit`] runs FR-154's own four-check admission
 //! table (`model-complete.md:58`) over a selection and a byte map, and
 //! returns the package parsed once as a [`PackageDocument`], the only place
 //! intake parses package bytes. [`read_records`] is the per-node reader:
@@ -46,7 +43,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 pub use agent_ix_extraction_frontend::ArtifactInput;
 use agent_ix_extraction_frontend::{
     assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
@@ -361,26 +357,6 @@ pub mod native {
     }
 }
 
-/// FCD `agent_ix_extraction_frontend::lift` did not produce a document.
-///
-/// Wraps FCD's own outcome types rather than stringifying them (matching
-/// `crate::command::extraction::ExtractionError`'s `Context(Vec<SemanticFailure>)`):
-/// the caller's diagnostics stay FCD-owned and typed.
-#[derive(Debug, thiserror::Error)]
-pub enum LiftFailure {
-    /// A scratch directory for `lift`'s required output path could not be
-    /// created.
-    #[error("could not create a scratch directory for lift output: {0}")]
-    Scratch(#[source] std::io::Error),
-    /// FCD refused the bundle outright (parse, manifest or module failure).
-    #[error("bundle refused: {0}")]
-    Refused(Refusal),
-    /// FCD produced at least one blocking diagnostic (schema or rules
-    /// failure); no document was written.
-    #[error("{} blocking diagnostic(s)", .0.len())]
-    Blocked(Vec<Diagnostic>),
-}
-
 /// A supplied inventory could not be lowered to one admitted Semantic IR package.
 #[derive(Debug, thiserror::Error)]
 pub enum InventoryPackageFailure {
@@ -610,26 +586,6 @@ fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure
         }
     }
     Ok(())
-}
-
-/// Lift one spec bundle to Semantic IR 2.0.0 document bytes.
-///
-/// `lift` (FCD FR-099) always writes its document to a required output
-/// path; the diagnostics sidecar is skipped (`None`).
-/// The scratch directory is removed when this function returns.
-pub fn lift_document(bundle_root: &Path, module_roots: &[PathBuf]) -> Result<Vec<u8>, LiftFailure> {
-    let scratch = tempfile::tempdir().map_err(LiftFailure::Scratch)?;
-    let request = LiftRequest {
-        bundle_root: bundle_root.to_path_buf(),
-        module_roots: module_roots.to_vec(),
-        out: scratch.path().join("document.json"),
-        diagnostics: None,
-    };
-    match lift(&request) {
-        LiftOutcome::Refused(refusal) => Err(LiftFailure::Refused(refusal)),
-        LiftOutcome::Blocked { diagnostics } => Err(LiftFailure::Blocked(diagnostics)),
-        LiftOutcome::Written { document, .. } => Ok(document),
-    }
 }
 
 /// One admitted domain-package document.

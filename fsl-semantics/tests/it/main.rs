@@ -9,6 +9,8 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
+#[path = "../../../tests/support/lift_document.rs"]
+mod lift_document;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 #[path = "../support/reward_evaluator.rs"]
