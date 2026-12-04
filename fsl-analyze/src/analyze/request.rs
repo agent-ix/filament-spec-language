@@ -870,12 +870,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
                     .map(|outcome| (record.request_index, outcome.clone()))
             })
             .collect();
+        let item_diagnostics = settled
+            .iter()
+            .filter(|record| !record.item_diagnostics.is_empty())
+            .map(|record| (record.request_index, record.item_diagnostics.clone()))
+            .collect();
         let (records, counterexamples) = super::split_records(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
             records,
             counterexamples,
             aggregate,
             details,
+            item_diagnostics,
             protocol_conformance,
             closed_form,
             graphs: super::DocumentGraphs {

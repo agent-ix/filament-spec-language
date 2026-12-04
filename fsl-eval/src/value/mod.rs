@@ -86,6 +86,7 @@ pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;
 pub(crate) use expression::evaluate_capture_with_reference_bindings;
 pub(crate) use expression::evaluate_generated_package_protocol_proof;
 pub use expression::evaluate_holds_traced_at_claim;
+pub(crate) use expression::evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use expression::evaluate_over_admitted_environment;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;

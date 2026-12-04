@@ -1710,6 +1710,7 @@ mod tests {
             Refusal::ReferenceOutput(cause) => Some(cause.catalog_code().to_string()),
             Refusal::Declined(_, _, code)
             | Refusal::DeclinedWithDetail(_, _, code, _)
+            | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
             | Refusal::Unsupported(code)
             | Refusal::UnsupportedWithDetail(code, _)
             | Refusal::FailedWithDetail(code, _)

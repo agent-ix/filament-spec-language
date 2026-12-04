@@ -1467,6 +1467,8 @@ pub struct AnalyzeOutcome {
     /// What each record's engine reported beside its terminal record, in
     /// request order (FR-621 `exploration` and `certificate`).
     pub details: Vec<ItemDetail>,
+    /// Canonical source diagnostics owned by each item, keyed by request index.
+    pub item_diagnostics: std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     /// The FR-990 global-conformance output for each settled conformance item.
     pub protocol_conformance:
         std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
@@ -2132,6 +2134,7 @@ impl AnalyzeOutcome {
             &self.counterexamples,
             &std::collections::BTreeMap::new(),
             &self.protocol_conformance,
+            &self.item_diagnostics,
         )
     }
 }
@@ -2183,6 +2186,7 @@ pub fn analyze_document_routed(
         counterexamples,
         routes,
         &std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
     )
 }
 
@@ -2191,15 +2195,22 @@ fn analyze_document_routed_with_conformance(
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
+    item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     let items = records
         .iter()
         .map(|record| {
             let item = analyze_item(record, counterexamples)?;
-            Ok::<_, OutcomeItemError>(match conformance.get(&record.request_index()) {
+            let item = match conformance.get(&record.request_index()) {
                 Some(output) => item.with_protocol_conformance(output.clone()),
                 None => item,
-            })
+            };
+            Ok::<_, OutcomeItemError>(item.with_outcome_diagnostics(
+                item_diagnostics
+                    .get(&record.request_index())
+                    .cloned()
+                    .unwrap_or_default(),
+            ))
         })
         .collect::<Result<Vec<_>, _>>()?;
     // FR-286: a cancelled request names no stage.
@@ -2796,6 +2807,13 @@ pub(crate) enum Refusal {
         CatalogCode,
         Box<serde_json::Map<String, serde_json::Value>>,
     ),
+    /// A declined input with its canonical item diagnostic and source locus.
+    DeclinedWithOutcomeDiagnostic(
+        ProofRefusalCause,
+        DeclineCode,
+        CatalogCode,
+        OutcomeDiagnostic,
+    ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
     /// An operation-contract extent whose bound availability is request data.
@@ -3262,6 +3280,9 @@ pub struct AnalyzeRecord {
     /// (FR-290): the item is `inconclusive`/`replay-parity` and writes one
     /// item diagnostic with this reason (FR-621 `diagnostics`).
     pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
+    /// Canonical source diagnostics owned by this item, separate from the
+    /// terminal record's disposition diagnostic.
+    pub item_diagnostics: Vec<OutcomeDiagnostic>,
 }
 
 /// How an item settled.
@@ -3311,6 +3332,7 @@ impl AnalyzeRecord {
             finite_hyper_counterexample: None,
             state_graph: None,
             unusable_counterexample: None,
+            item_diagnostics: Vec::new(),
         }
     }
 
@@ -3603,7 +3625,8 @@ impl AnalyzeRecord {
                 .map(|item| match &self.protocol_conformance {
                     Some(output) => item.with_protocol_conformance(output.clone()),
                     None => item,
-                }),
+                })
+                .map(|item| item.with_outcome_diagnostics(self.item_diagnostics.clone())),
         )
     }
 }
@@ -4586,6 +4609,21 @@ fn settle(
             };
             record(terminal(terminal_record), None)
         }
+        EngineReport::Refused(Refusal::DeclinedWithOutcomeDiagnostic(
+            cause,
+            code,
+            catalog,
+            diagnostic,
+        )) => {
+            let mut record = record(
+                terminal(TerminalRecord::declined_with(
+                    index, backend, cause, code, catalog,
+                )),
+                None,
+            );
+            record.item_diagnostics.push(diagnostic);
+            record
+        }
         EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
             use fsl_eval::simulation::model::ModelKeyError;
             use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
@@ -4958,6 +4996,7 @@ mod tests {
             &[],
             &std::collections::BTreeMap::new(),
             &[(index, output)].into_iter().collect(),
+            &std::collections::BTreeMap::new(),
         )
         .expect("the settled item serializes");
         let wire: serde_json::Value =
