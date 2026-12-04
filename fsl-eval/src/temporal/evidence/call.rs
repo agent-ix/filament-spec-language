@@ -2367,6 +2367,8 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
         TemporalRefusal::NegativeStamp { position: at } => ("negative-stamp", position(at)),
         TemporalRefusal::DecreasingStamp { position: at } => ("decreasing-stamp", position(at)),
         TemporalRefusal::ThroughBeforeLastStamp => ("through-before-last-stamp", Vec::new()),
+        TemporalRefusal::LockBeforeLastStamp => ("lock-before-last-stamp", Vec::new()),
+        TemporalRefusal::LockedLasso => ("locked-lasso", Vec::new()),
         TemporalRefusal::Position(inner) => (
             "position-refusal",
             pair(

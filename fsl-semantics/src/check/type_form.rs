@@ -75,6 +75,14 @@ pub(crate) trait TypeNames {
         None
     }
 
+    /// The admitted nominal dimension or unit metadata retained by its owner.
+    fn nominal_unit_node(
+        &self,
+        _key: &filament_exact::NodeKey,
+    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
+        None
+    }
+
     /// Record a newly formed unit, or identify one already held by this scope.
     fn retain_unit(
         &self,
@@ -95,6 +103,13 @@ impl TypeNames for SourceScope<'_> {
 
     fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
         self.scope.types().units().get(id).cloned()
+    }
+
+    fn nominal_unit_node(
+        &self,
+        key: &filament_exact::NodeKey,
+    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
+        self.scope.types().units().nominal_node(key).cloned()
     }
 
     fn unit_named(&self, name: &str) -> Option<UnitId> {
@@ -301,14 +316,57 @@ pub(crate) fn native_scalar_named(name: &str) -> Option<ValueType> {
     }
 }
 
+/// Whether a source name has a native type candidate, including contextual Duration.
+#[ix_trace_rs::string_edge]
+#[implements("FR-091-AC-79")]
+pub(crate) fn is_native_scalar_name(name: &str) -> bool {
+    name == "Duration" || native_scalar_named(name).is_some()
+}
+
+/// Duration is the compilation unit's declared seconds unit, with no new value type.
+#[implements("FR-091-AC-79")]
+fn duration_type(names: &impl TypeNames, form: &TypeForm) -> Result<ValueType, TypeFormError> {
+    use filament_semantic_value::quantity::QuantityUnit;
+    let seconds = TypeForm::new(TypeFormHead::Name(NameForm::new("s", form.span)), form.span);
+    let id = quantity_unit(names, &seconds)?;
+    let ineligible = || {
+        fault(
+            form,
+            TypeFormFault::UnitArithmetic(IllTypedCause::OperatorIneligible),
+        )
+    };
+    let Some(QuantityUnit::Declared(unit)) = names.unit_value(id.clone()) else {
+        return Err(ineligible());
+    };
+    let dimension = names
+        .nominal_unit_node(&unit.dimension_node())
+        .ok_or_else(ineligible)?;
+    if !super::time_units::is_base_time_dimension(&dimension)
+        || dimension.key.package() != unit.key().package()
+        || *unit.canonical().scale() != filament_exact::Rational::from_integer(Integer::from(1_i64))
+        || !unit.canonical().offset().is_zero()
+    {
+        return Err(ineligible());
+    }
+    Ok(ValueType::Quantity(id))
+}
+
 /// Resolve a qualified type name against `names`: an alias, a record or
 /// tuple, an enum, a model object type, or one of the native scalar
 /// spellings. A name that binds more than one of these is ambiguous.
+#[implements("FR-091-AC-79")]
 fn named_type(
     names: &impl TypeNames,
     name: &fsl_forms::NameForm,
     form: &TypeForm,
 ) -> Result<ValueType, TypeFormError> {
+    if name.name == "Duration" {
+        return if names.named_types(&name.name).is_empty() {
+            duration_type(names, form)
+        } else {
+            Err(fault(form, TypeFormFault::AmbiguousName(name.name.clone())))
+        };
+    }
     let native = native_scalar_named(&name.name);
     match (names.named_types(&name.name), native) {
         ([], None) if name.is_qualified() => Err(fault(

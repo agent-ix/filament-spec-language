@@ -22,6 +22,7 @@
 //! (PA-19). A forced refutation settles `refuted` only after the
 //! counterexample replay arm re-walks it over the arena (PA-20).
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
@@ -621,7 +622,16 @@ pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, &|_| {})
+    realize_accounted(package, request, &mut |_| {})
+}
+
+#[implements("FR-621-AC-37")]
+pub(super) fn realize_accounted(
+    package: &CheckedPackageV2,
+    request: RealizabilityRequest<'_>,
+    capture: &mut dyn FnMut(RunBudget),
+) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
+    decide(package, request, &|_| {}, capture)
 }
 
 /// [`realize`] with each forced refutation passed through `edit` before the
@@ -637,7 +647,7 @@ pub fn realize_tampered(
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, edit)
+    decide(package, request, edit, &mut |_| {})
 }
 
 /// `settled`, with an evaluation-meter stop settled `failed`, naming the
@@ -662,6 +672,7 @@ fn decide(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
+    capture: &mut dyn FnMut(RunBudget),
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     let budget = request.budget;
     let meter = request.subject.model.simulation.meter;
@@ -669,7 +680,7 @@ fn decide(
     let key = admitted.key.clone();
     Ok(result(
         &key,
-        metered(&meter, search(admitted, budget, edit))?,
+        metered(&meter, search(admitted, budget, edit, capture))?,
     ))
 }
 
@@ -677,6 +688,7 @@ fn search(
     admitted: Admitted<'_>,
     budget: RunBudget,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
+    capture: &mut dyn FnMut(RunBudget),
 ) -> Result<Settled, RealizabilityRefusal> {
     let key = &admitted.key;
     let root = &admitted.root;
@@ -684,6 +696,7 @@ fn search(
         Ok(system) => system,
         Err(outcome) => return Ok(outcome),
     };
+    capture(budget);
     let game = Game {
         arena: Arena {
             system: &system,

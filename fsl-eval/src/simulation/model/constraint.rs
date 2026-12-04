@@ -29,11 +29,7 @@ impl ModelSystem<'_> {
     /// key (FR-158). Invariants, preconditions and postconditions are not
     /// valid constraint selections.
     pub fn constraint_node(&self, name: &str) -> Option<filament_exact::NodeKey> {
-        self.input
-            .state_clauses
-            .iter()
-            .find(|clause| clause.name == name && !clause.invariant && clause.operation.is_none())
-            .map(|clause| clause.identity.clone())
+        self.input.constraint_node(name)
     }
 
     /// Whether the package declares a checked `at current` state clause

@@ -5,14 +5,13 @@
 //!
 //! Each equality vector is run as an `=` / `!=` pair and the result of `!=`
 //! must be the negation of `=`, so a constant-true or constant-false
-//! evaluator cannot satisfy it. The Bytes and JsonObject source forms are
-//! reported unimplemented (QSL-2242) by strict `#[ignore]`d tests that state
-//! the specified outcome; nothing here fakes them.
+//! evaluator cannot satisfy it.
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    FieldValue, Meter, Outcome, ScalarLimits, TextPayload, TextProfile, TextType, Uuid, Value,
+    FieldValue, Integer, JsonObject, Meter, Outcome, ScalarLimits, TextPayload, TextProfile,
+    TextType, Uuid, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -80,7 +79,7 @@ fn package(functions: &str) -> CheckedPackage {
 }
 
 fn run(
-    package: &CheckedPackage,
+    package: &dyn CheckedPackageEvaluation,
     name: &str,
     arguments: Vec<Value>,
 ) -> Result<Outcome<Value>, CallFailure> {
@@ -302,9 +301,8 @@ fn durations_are_quantities_of_seconds_and_compare_after_explicit_conversion() {
 }
 
 /// E1 to E13 and the L literals over `Bytes`.
-#[trace("TC-1231")]
+#[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78")]
 #[test]
-#[ignore = "QSL-2242: native Bytes source type, literal and eq/length/concat operations do not exist yet"]
 fn bytes_equality_length_concat_and_literals() {
     let package = package(
         "function eqb using v(a: Bytes, b: Bytes): Boolean pure { a = b }\n\
@@ -314,6 +312,7 @@ fn bytes_equality_length_concat_and_literals() {
          function lit using v(): Boolean pure { eqb(Bytes(\"00ff\"), Bytes(\"00ff\")) }\n",
     );
     let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    assert_pair(&package, ("eqb", "neb"), bytes(&[]), bytes(&[]), true);
     assert_pair(
         &package,
         ("eqb", "neb"),
@@ -329,18 +328,38 @@ fn bytes_equality_length_concat_and_literals() {
         false,
     );
     assert_pair(&package, ("eqb", "neb"), bytes(&[]), bytes(&[0]), false);
+    assert_pair(
+        &package,
+        ("eqb", "neb"),
+        bytes(&[0, 255]),
+        bytes(&[0, 255, 0]),
+        false,
+    );
+    for (octets, expected) in [(&[][..], 0), (&[222, 173, 190, 239][..], 4)] {
+        let outcome = run(&package, "lenb", vec![bytes(octets)]).unwrap();
+        assert!(
+            matches!(&outcome, Outcome::Completed(Value::Integer(value)) if *value == Integer::from(i64::from(expected))),
+            "{outcome:?}"
+        );
+    }
     let joined = run(&package, "catb", vec![bytes(&[0, 255]), bytes(&[16])]).unwrap();
     assert!(
         matches!(joined, Outcome::Completed(Value::Bytes(ref octets)) if octets == &[0, 255, 16]),
         "{joined:?}"
     );
+    for (left, right) in [(&[][..], &[0, 255][..]), (&[0, 255][..], &[][..])] {
+        let outcome = run(&package, "catb", vec![bytes(left), bytes(right)]).unwrap();
+        assert!(
+            matches!(&outcome, Outcome::Completed(Value::Bytes(value)) if value == &[0, 255]),
+            "{outcome:?}"
+        );
+    }
     assert!(truth(&package, "lit", vec![]));
 }
 
 /// E14 to E21 and the L literals over `JsonObject`.
-#[trace("TC-1231")]
+#[trace("TC-1231", "FR-091-AC-56")]
 #[test]
-#[ignore = "QSL-2242: native JsonObject source type, literal and equality operations do not exist yet"]
 fn json_object_equality_and_literals() {
     let package = package(
         "function eqj using v(x: JsonObject, y: JsonObject): Boolean pure { x = y }\n\
@@ -348,4 +367,281 @@ fn json_object_equality_and_literals() {
          function lit using v(): Boolean pure { JsonObject(\"{\\\"a\\\":1}\") = JsonObject(\"{\\\"a\\\":1}\") }\n",
     );
     assert!(truth(&package, "lit", vec![]));
+    let json = |text| Value::JsonObject(JsonObject::from_json_text(text).unwrap());
+    for (left, right, expected) in [
+        (
+            r#"{"a":1,"b":[true,null]}"#,
+            r#"{"a":1,"b":[true,null]}"#,
+            true,
+        ),
+        (
+            r#"{"a":1,"b":[true,null]}"#,
+            r#"{"a":1,"b":[null,true]}"#,
+            false,
+        ),
+        (
+            r#"{"a":1,"b":[true,null]}"#,
+            r#"{"a":2,"b":[true,null]}"#,
+            false,
+        ),
+        (r#"{"a":1,"b":[true,null]}"#, r#"{"a":1}"#, false),
+        ("{}", "{}", true),
+        ("[]", "{}", false),
+        ("null", "0", false),
+    ] {
+        assert_pair(&package, ("eqj", "nej"), json(left), json(right), expected);
+    }
+}
+
+fn debug_of(result: &Result<Outcome<Value>, CallFailure>) -> String {
+    format!("{result:?}")
+}
+
+/// `entry` over `arguments` on the source route and on the package route over
+/// the strictly admitted emitted bytes, as the debug form of each result.
+fn both_routes(functions: &str, entry: &str, arguments: &[Value]) -> (String, String) {
+    use fsl_semantics::library::LibraryName;
+    use fsl_semantics::model::intake::package_input;
+    let package = package(functions);
+    let source = debug_of(&run(&package, entry, arguments.to_vec()));
+    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
+        .expect("the checked package emits its native literals");
+    let no_models = package_input(std::iter::empty::<&[u8]>()).expect("no model imports");
+    let read = fsl_package::read_evaluation_emission(
+        &package,
+        &emission,
+        LibraryName::new(crate::TEST_PACKAGE_NAME).expect("library name"),
+        &no_models,
+        fsl_package::V2ReadLimits::fixture(),
+        fsl_package::EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("strict checked-package/v2 admission accepts the native literals");
+    let admitted = read.admitted();
+    let budget = || fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = emission
+        .identity_rows(admitted, &mut budget())
+        .expect("identity rows");
+    let equality = emission
+        .equality_witness(admitted, &mut budget())
+        .expect("equality witness");
+    let bare = fsl_package::BarePackage::new(admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget(),
+        )
+        .expect("the fixture budget admits the supply");
+    let packaged = debug_of(&run(&bare, entry, arguments.to_vec()));
+    (source, packaged)
+}
+
+const BYTES_ROUTES: &str = "\
+    record Blob { data: Bytes; }\n\
+    function eqb using v(a: Bytes, b: Bytes): Boolean pure { a = b }\n\
+    function lenb using v(a: Bytes): Integer pure { length(a) }\n\
+    function catb using v(a: Bytes, b: Bytes): Bytes pure { concat(a, b) }\n\
+    function via_record using v(): Boolean pure { Blob { data: Bytes(\"00ff\") }.data = Bytes(\"00ff\") }\n\
+    function via_call using v(): Boolean pure { eqb(Bytes(\"00ff\"), Bytes(\"00ff\")) }\n\
+    function via_let using v(): Boolean pure { let b = Bytes(\"00ff\") in b = Bytes(\"00ff\") }\n\
+    function lit_len using v(): Integer pure { length(Bytes(\"deadbeef\")) }\n\
+    function lit_cat using v(): Bytes pure { concat(Bytes(\"00ff\"), Bytes(\"10\")) }\n\
+    function e12 using v(a: Bytes, b: Bytes): Boolean pure { length(concat(a, b)) = length(a) + length(b) }\n\
+    function e13 using v(a: Bytes, b: Bytes, c: Bytes): Boolean pure { concat(concat(a, b), c) = concat(a, concat(b, c)) }\n";
+
+const JSON_ROUTES: &str = "\
+    record Doc { data: JsonObject; }\n\
+    function eqj using v(x: JsonObject, y: JsonObject): Boolean pure { x = y }\n\
+    function via_record using v(): Boolean pure { Doc { data: JsonObject(\"{\\\"a\\\":1,\\\"b\\\":[true,null]}\") }.data = JsonObject(\"{\\\"a\\\":1,\\\"b\\\":[true,null]}\") }\n\
+    function via_call using v(): Boolean pure { eqj(JsonObject(\"[]\"), JsonObject(\"[]\")) }\n\
+    function via_let using v(): Boolean pure { let x = JsonObject(\"null\") in x = JsonObject(\"null\") }\n\
+    function differs using v(): Boolean pure { JsonObject(\"3\") != JsonObject(\"{}\") }\n\
+    function nej using v(x: JsonObject, y: JsonObject): Boolean pure { x != y }\n\
+    function echo using v(x: JsonObject): JsonObject pure { x }\n";
+
+/// FR-091-AC-56, FR-093-AC-78, TC-1231 E12, E13, L11: Bytes composition holds,
+/// and `length` of a literal is its octet count.
+#[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78")]
+#[test]
+fn bytes_composition_and_literal_length() {
+    let package = package(BYTES_ROUTES);
+    let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    assert!(truth(
+        &package,
+        "e12",
+        vec![bytes(&[0]), bytes(&[255, 238])]
+    ));
+    let outcome = run(&package, "lit_len", vec![]).unwrap();
+    assert!(
+        matches!(&outcome, Outcome::Completed(Value::Integer(value)) if *value == Integer::from(4_i64)),
+        "{outcome:?}"
+    );
+    assert!(truth(
+        &package,
+        "e13",
+        vec![bytes(&[1]), bytes(&[2]), bytes(&[3])]
+    ));
+    let left = run(&package, "catb", vec![bytes(&[1, 2]), bytes(&[3])]).unwrap();
+    assert!(
+        matches!(&left, Outcome::Completed(Value::Bytes(value)) if value == &[1, 2, 3]),
+        "{left:?}"
+    );
+}
+
+/// FR-091-AC-56, TC-1231 E22: Bytes and JsonObject literals compare equal over
+/// record fields, call results and `let` bindings.
+#[trace("TC-1231", "FR-091-AC-56")]
+#[test]
+fn native_literals_compare_over_record_call_and_let_routes() {
+    let bytes = package(BYTES_ROUTES);
+    let json = package(JSON_ROUTES);
+    for name in ["via_record", "via_call", "via_let"] {
+        assert!(truth(&bytes, name, vec![]), "Bytes {name}");
+        assert!(truth(&json, name, vec![]), "JsonObject {name}");
+    }
+    assert!(truth(&json, "differs", vec![]));
+}
+
+/// FR-091-AC-56, TC-1231 P6 and E14 to E21: every canonical JSON root is a
+/// `JsonObject`, equal only to the same value and kind.
+#[trace("TC-1231", "FR-091-AC-56")]
+#[test]
+fn json_object_admits_every_canonical_root_and_compares_by_value() {
+    let package = package(JSON_ROUTES);
+    let json = |text| Value::JsonObject(JsonObject::from_json_text(text).unwrap());
+    let roots = [
+        "{}",
+        "[]",
+        "3",
+        r#""x""#,
+        "null",
+        "true",
+        r#"{"z":2,"é":1}"#,
+    ];
+    for (index, left) in roots.iter().enumerate() {
+        for (other, right) in roots.iter().enumerate() {
+            assert_pair(
+                &package,
+                ("eqj", "nej"),
+                json(left),
+                json(right),
+                index == other,
+            );
+        }
+        let echoed = run(&package, "echo", vec![json(left)]).unwrap();
+        assert!(
+            matches!(&echoed, Outcome::Completed(Value::JsonObject(value)) if value.canonical_text() == *left),
+            "{left}: {echoed:?}"
+        );
+    }
+}
+
+/// FR-091-AC-56, FR-091-AC-78, FR-093-AC-78, FR-940-AC-70, TC-1231 step 6: the
+/// source route and the strict checked-package/v2 route give the same result
+/// for every Bytes and JsonObject literal, comparison, length and concat.
+#[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78", "FR-940-AC-70")]
+#[test]
+fn source_and_strict_package_routes_agree_on_native_literals_and_operations() {
+    let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    let cases: Vec<(&str, &str, Vec<Value>)> = vec![
+        (BYTES_ROUTES, "via_record", vec![]),
+        (BYTES_ROUTES, "via_call", vec![]),
+        (BYTES_ROUTES, "via_let", vec![]),
+        (BYTES_ROUTES, "lit_len", vec![]),
+        (BYTES_ROUTES, "lit_cat", vec![]),
+        (
+            BYTES_ROUTES,
+            "eqb",
+            vec![bytes(&[0, 255]), bytes(&[0, 255])],
+        ),
+        (BYTES_ROUTES, "eqb", vec![bytes(&[]), bytes(&[0])]),
+        (BYTES_ROUTES, "lenb", vec![bytes(&[222, 173])]),
+        (BYTES_ROUTES, "catb", vec![bytes(&[]), bytes(&[0, 255])]),
+        (BYTES_ROUTES, "catb", vec![bytes(&[0, 255]), bytes(&[])]),
+        (BYTES_ROUTES, "e12", vec![bytes(&[0]), bytes(&[255, 238])]),
+        (JSON_ROUTES, "via_record", vec![]),
+        (JSON_ROUTES, "via_call", vec![]),
+        (JSON_ROUTES, "via_let", vec![]),
+        (JSON_ROUTES, "differs", vec![]),
+    ];
+    for (functions, entry, arguments) in cases {
+        let (source, packaged) = both_routes(functions, entry, &arguments);
+        assert!(source.contains("Completed"), "{entry}: {source}");
+        assert_eq!(source, packaged, "{entry}");
+    }
+}
+
+/// FR-091-AC-79, TC-1231 D1 to D3, D8: a `Duration` parameter takes the type
+/// and values of a `Quantity<s>` parameter and compares, converts, adds and
+/// orders as one.
+#[trace("TC-1231", "FR-091-AC-79")]
+#[test]
+fn a_duration_parameter_is_the_seconds_quantity_in_equality_conversion_and_arithmetic() {
+    use filament_exact::{Quantity, Rational, ValueType};
+    let package = package(&format!(
+        "{TIME}\
+         function dur using v(d: Duration): Boolean pure {{ d = rational(3, 2) s }}\n\
+         function qty using v(d: Quantity<s>): Boolean pure {{ d = rational(3, 2) s }}\n\
+         function via_ms using v(d: Duration, m: Quantity<ms>): Boolean pure {{ d = convert<Quantity<s>>(m) }}\n\
+         function plus using v(d: Duration, e: Duration): Boolean pure {{ d + e = rational(2, 1) s }}\n\
+         function before using v(d: Duration, e: Duration): Boolean pure {{ d < e }}\n"
+    ));
+    let parameter = |name: &str, index: usize| {
+        let callable = package.graph().callable(name).expect("a callable");
+        let ValueType::Quantity(unit) = &callable.parameters[index].1 else {
+            panic!("{name} takes a quantity");
+        };
+        unit.clone()
+    };
+    assert_eq!(
+        parameter("dur", 0),
+        parameter("qty", 0),
+        "D1: Duration is the type of a Quantity<s> parameter"
+    );
+    let rational = |numerator: i64, denominator: i64| {
+        Rational::from_integer(Integer::from(numerator))
+            .div(&Rational::from_integer(Integer::from(denominator)))
+            .expect("a nonzero denominator")
+    };
+    let seconds = |name: &str, index: usize, value: Rational| {
+        Value::Quantity(Quantity::new(value, parameter(name, index)))
+    };
+    // D2.
+    for (value, expected) in [(rational(3, 2), true), (rational(2, 1), false)] {
+        assert_eq!(
+            truth(&package, "dur", vec![seconds("dur", 0, value.clone())]),
+            expected
+        );
+        assert_eq!(
+            truth(&package, "qty", vec![seconds("qty", 0, value)]),
+            expected
+        );
+    }
+    // D3.
+    for (milliseconds, expected) in [(1500, true), (1501, false)] {
+        assert_eq!(
+            truth(
+                &package,
+                "via_ms",
+                vec![
+                    seconds("via_ms", 0, rational(3, 2)),
+                    seconds("via_ms", 1, rational(milliseconds, 1)),
+                ]
+            ),
+            expected
+        );
+    }
+    // D8.
+    let pair = |left, right| {
+        vec![
+            seconds("plus", 0, rational(left, 2)),
+            seconds("plus", 1, rational(right, 2)),
+        ]
+    };
+    assert!(truth(&package, "plus", pair(1, 3)));
+    assert!(!truth(&package, "plus", pair(1, 2)));
+    assert!(truth(&package, "before", pair(1, 3)));
+    assert!(!truth(&package, "before", pair(3, 1)));
 }

@@ -5332,6 +5332,11 @@ impl<'a> Typer<'a> {
                     ValueType::Quantity(self.units.form(unit)),
                 )
             }
+            _ if matches!(left_type, ValueType::Bytes | ValueType::JsonObject)
+                && left_type == right_type =>
+            {
+                return Err(ineligible(location));
+            }
             _ => {
                 let operator = match operator {
                     ArithmeticOperator::Add => BinaryOperator::Add,
@@ -6432,6 +6437,9 @@ impl<'a> Typer<'a> {
         member_span: Option<Span>,
         location: &Location,
     ) -> Result<Node, SemanticCheckRefusal> {
+        if matches!(operand.value_type, ValueType::Bytes | ValueType::JsonObject) {
+            return Err(ineligible(location));
+        }
         let ValueType::Composite(key) = &operand.value_type else {
             return Err(mismatch(location));
         };

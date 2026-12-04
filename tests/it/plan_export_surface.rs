@@ -1820,6 +1820,78 @@ fn run_with_providers(
     }
 }
 
+#[test]
+#[trace("FR-1037-AC-4")]
+fn native_plan_grammar_refusals_retain_completed_package_stage() {
+    let state_plan = plan_unit("Int[0, 1]", "", "Reach.length >= 0");
+    let hybrid = tank_unit("Reach.final.mode = Tank::Mode::Drain");
+    for (unit, with_model, member, cause, path, hint) in [
+        (
+            &state_plan,
+            true,
+            json!({"declaration": "Reach"}),
+            "missing-member",
+            "/request/synthesis/initial",
+            "Add the required member to the request document.",
+        ),
+        (
+            &hybrid,
+            false,
+            tank_member(None),
+            "missing-member",
+            "/request/synthesis/dwell_grid",
+            "Add the required member to the request document.",
+        ),
+        (
+            &hybrid,
+            false,
+            json!({"declaration": "Reach", "initial": "must-not-be-read.json", "dwell_grid": rational("1", "1")}),
+            "unknown-member",
+            "/request/synthesis/initial",
+            "Remove the member that this request format does not define.",
+        ),
+    ] {
+        let directory = tempfile::tempdir().expect("request directory");
+        spine::write(directory.path(), Case::Healthy).expect("original model fixtures");
+        std::fs::write(directory.path().join("unit.native"), unit).expect("program file");
+        let models = if with_model {
+            json!([{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}])
+        } else {
+            json!([])
+        };
+        let request = json!({"format": "native-run/1", "request": {
+            "models": models, "program": {"source": source("unit.native")}, "synthesis": member
+        }});
+        let request_path = directory.path().join("request.json");
+        std::fs::write(
+            &request_path,
+            serde_json::to_vec(&request).expect("request JSON"),
+        )
+        .expect("request file");
+        let error = fsl_command::command::run(&request_path, &crate::negotiation::Fr290)
+            .expect_err("form admission refuses before any engine");
+        assert_eq!(error.category().exit_code(), 20);
+        let bytes = error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .expect("public native refusal");
+        let document: Value = serde_json::from_slice(&bytes).expect("native JSON");
+        assert_eq!(
+            document,
+            json!({
+                "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+                "category": "refusal", "items": [], "artifacts": [], "result": null,
+                "diagnostics": [{
+                    "code": "invalid_runtime_input", "cause": cause, "details": {"path": path},
+                    "hint": hint, "locus": null,
+                    "message": format!("invalid synthesis request member {path}: {cause}: invalid_runtime_input/{cause}: {path}")
+                }]
+            }),
+            "{document}"
+        );
+    }
+}
+
 fn rational(numerator: &str, denominator: &str) -> Value {
     json!({"type": "rational", "numerator": numerator, "denominator": denominator})
 }

@@ -32,6 +32,7 @@
 //! A cancelled [`Cancel`] settles every item that would run `incomplete`,
 //! with the cancellation cause kept.
 
+pub(crate) mod accounting;
 mod clause_item;
 mod derived_item;
 mod digital_item;
@@ -146,55 +147,11 @@ use crate::provider::{
 use crate::zone_check::ZoneCheckRecord;
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
 
-/// FSpec FR-331 "Backend tool": the closed `{name, version}` naming the code
-/// that decides a backend's results. A linked FSL engine is a pure
-/// in-process engine: its tool is the crate that implements it at its
-/// package version. An external provider names the executable it fronts.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BackendTool {
-    name: String,
-    version: String,
-}
+pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
 
-/// A [`BackendTool`] with an empty `name` or `version` (FSpec FR-331-AC-37).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a backend tool names a nonempty name and version")]
-pub struct EmptyToolMember;
-
-impl BackendTool {
-    /// The tool `name` at `version`.
-    ///
-    /// # Errors
-    ///
-    /// [`EmptyToolMember`] when either is empty.
-    pub fn new(
-        name: impl Into<String>,
-        version: impl Into<String>,
-    ) -> Result<Self, EmptyToolMember> {
-        let (name, version) = (name.into(), version.into());
-        if name.is_empty() || version.is_empty() {
-            return Err(EmptyToolMember);
-        }
-        Ok(Self { name, version })
-    }
-
-    /// The tool of an engine linked into this crate.
-    fn linked() -> Self {
-        Self {
-            name: env!("CARGO_PKG_NAME").to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-        }
-    }
-
-    /// The tool's name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The tool's version.
-    pub fn version(&self) -> &str {
-        &self.version
-    }
+fn linked_tool() -> BackendTool {
+    BackendTool::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+        .expect("Cargo package identity is nonempty")
 }
 
 /// One layer-A engine as `analyze` runs it: its backend identity and the
@@ -276,7 +233,7 @@ impl Engine {
     pub(crate) fn new(descriptor: BackendDescriptor) -> Self {
         Self {
             descriptor,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: None,
             hybrid_exchange: None,
@@ -307,7 +264,7 @@ impl Engine {
         }
         Ok(Self {
             descriptor,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: Some(provider.into()),
             hybrid_exchange: None,
@@ -325,7 +282,7 @@ impl Engine {
         let descriptor = hybrid_reference_descriptor()?;
         Ok(Self {
             descriptor,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
@@ -343,7 +300,7 @@ impl Engine {
     pub fn combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
         Ok(Self {
             descriptor: combined_value_hybrid_descriptor()?,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
@@ -1344,6 +1301,28 @@ impl AnalyzeLimits {
             .collect()
     }
 
+    /// Replay reader limits plus certificate-check bounds, when a replay
+    /// carries a zone certificate that consumes them.
+    #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+    pub(crate) fn replay_stage_limits_with_zone_certificate(
+        &self,
+        has_zone_certificate: bool,
+    ) -> std::collections::BTreeMap<String, u64> {
+        let mut limits = self.replay_stage_limits();
+        if has_zone_certificate {
+            for setting in [
+                Setting::CertificateCheckMaxCertificateEdges,
+                Setting::CertificateCheckMaxCertificateBytes,
+                Setting::ZoneCheckMaxCheckWork,
+            ] {
+                if let Some(bound) = self.engines.get(setting) {
+                    limits.insert(setting.name().to_owned(), bound);
+                }
+            }
+        }
+        limits
+    }
+
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
     #[implements("FR-281-AC-26")]
@@ -1460,6 +1439,8 @@ pub struct AnalyzeOutcome {
     pub records: Vec<TerminalRecord>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
     pub counterexamples: Vec<ItemCounterexample>,
+    /// Diagnostics associated with individual provider-settled items.
+    pub diagnostics: Vec<(RequestIndex, OutcomeDiagnostic)>,
     /// Aggregate availability joined from the settled records to the
     /// request's required indices (FR-507-AC-5); a gap when the request
     /// repeats an index.
@@ -1632,6 +1613,13 @@ impl std::fmt::Debug for DocumentGraphs {
 pub struct ItemDetail {
     /// The item's request index.
     pub request_index: RequestIndex,
+    /// The actual non-diagnostic accounting captured before route settlement.
+    pub accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    /// The admitted recording identity, retained even if correspondence declines.
+    pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// The states, transitions and automaton states an explicit-state
     /// engine explored; `None` for an engine that explores no states.
     pub exploration: Option<fsl_replay::RunStats>,
@@ -1678,11 +1666,14 @@ pub struct FiniteReplayDetail {
 }
 
 impl ItemDetail {
+    #[implements("FR-621-AC-37")]
     fn of(record: &AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
             request_index: record.request_index,
+            accounting: record.accounting.clone(),
+            recording_identity: record.recording_identity.clone(),
             exploration: model
                 .and_then(|model| model.exploration)
                 .or_else(|| {
@@ -2136,6 +2127,9 @@ impl AnalyzeOutcome {
             &self.protocol_conformance,
             &self.item_diagnostics,
         )
+        .map(|document| {
+            document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
+        })
     }
 }
 
@@ -2703,6 +2697,21 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// Actual route parameters captured before their original report is consumed.
+    Accounted {
+        original: Box<EngineReport>,
+        accounting: Box<
+            Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    },
+    /// Provenance admitted before a recording assessment's terminal result.
+    RecordingIdentity {
+        original: Box<EngineReport>,
+        identity: fsl_replay::ConformanceRecordingIdentity,
+    },
     /// One original native report with an exact consuming-use refusal.
     /// Only consuming_use constructs this, at most once per report.
     ConsumingUse {
@@ -2784,6 +2793,52 @@ pub(crate) struct FiniteHyperReport {
     pub terminal: TerminalRecord,
     /// The FR-898 false-tuple witness, when refuted.
     pub counterexample: Option<serde_json::Value>,
+}
+
+impl EngineReport {
+    /// Transform the retained report without dropping its original accounting.
+    #[implements("FR-621-AC-37")]
+    pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
+        match self {
+            Self::Accounted {
+                original,
+                accounting,
+            } => (*original).map_report(map).with_accounting(*accounting),
+            report => map(report),
+        }
+    }
+
+    /// Carry the shared accounting owner through the existing settlement path.
+    #[implements("FR-621-AC-37")]
+    pub(crate) fn with_accounting(
+        self,
+        accounting: Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+    ) -> Self {
+        Self::Accounted {
+            original: Box::new(self),
+            accounting: Box::new(accounting),
+        }
+    }
+
+    /// Retain a provisioned recording identity after its header was admitted.
+    pub(crate) fn with_recording_identity(
+        self,
+        identity: Option<&fsl_semantics::model::observation::DocumentRef>,
+    ) -> Self {
+        match identity {
+            Some(identity) => Self::RecordingIdentity {
+                original: Box::new(self),
+                identity: fsl_replay::ConformanceRecordingIdentity {
+                    authority: identity.authority.clone(),
+                    identity: identity.identity.clone(),
+                },
+            },
+            None => self,
+        }
+    }
 }
 
 /// The FR-281 "Engine refusals" table's rows.
@@ -3193,6 +3248,13 @@ fn unsupported_kind(kind: Capability) -> Diagnostic {
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord {
+    /// The actual route's accounting core, without a fabricated diagnostic stream.
+    pub accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    /// The provisioned identity admitted before recording correspondence.
+    pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// Backend counterexample spelling prepared against the actual runtime.
     pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
     /// The original typed backend output refusal, when conversion stopped.
@@ -3285,6 +3347,8 @@ pub struct AnalyzeRecord {
     /// Canonical source diagnostics owned by this item, separate from the
     /// terminal record's disposition diagnostic.
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
+    /// Item-associated provider diagnostic retained for the outcome document.
+    pub provider_diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
 }
 
 /// How an item settled.
@@ -3298,9 +3362,26 @@ pub enum Settlement {
 
 impl AnalyzeRecord {
     /// A record of `settlement` that holds no engine record.
+    #[implements("FR-621-AC-37")]
     fn of(request_index: RequestIndex, settlement: Settlement) -> Self {
+        let settled_by = match &settlement {
+            Settlement::Disposed(_) => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            Settlement::Terminal(record) if record.settled_by_disposition() => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            Settlement::Terminal(_) => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Result
+            }
+        };
         Self {
             request_index,
+            accounting: fsl_replay::outcome::accounting::ItemAccounting::new(
+                request_index,
+                settled_by,
+            ),
+            recording_identity: None,
             backend_counterexample: None,
             reference_output_error: None,
             hyper_check: None,
@@ -3335,6 +3416,7 @@ impl AnalyzeRecord {
             state_graph: None,
             unusable_counterexample: None,
             item_diagnostics: Vec::new(),
+            provider_diagnostic: None,
         }
     }
 
@@ -3950,6 +4032,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 
 #[implements("FR-281-AC-1")]
 #[implements("FR-226-AC-13", "FR-276-AC-4")]
+#[implements("FR-621-AC-37")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
@@ -4078,16 +4161,31 @@ fn run(
         _ => cancel.tripped(),
     };
     if let Some(source) = verdict_cancel {
-        return record(terminal(TerminalRecord::incomplete(
+        // The engine ran: keep its accounting owner so the incomplete item
+        // still reports its limits, warnings and tool (FR-621-AC-37).
+        let ran = settle(index, kind, engine, report);
+        let mut cancelled = record(terminal(TerminalRecord::incomplete(
             index,
             backend,
             IncompleteCause::Cancelled { source },
         )));
+        // Only a result-settled owner carries over: a report `settle` turned
+        // into a disposition holds disposition identity, which the cancelled
+        // (result-settled) item must not inherit.
+        if let Ok(owner) = ran.accounting {
+            if owner.settled_by() == fsl_replay::outcome::accounting::AccountingSettlement::Result {
+                cancelled.accounting = Ok(owner);
+            }
+        }
+        accounting::finish(&mut cancelled, engine);
+        return cancelled;
     }
-    AnalyzeRecord {
+    let mut record = AnalyzeRecord {
         claim,
         ..settle(index, kind, engine, report)
-    }
+    };
+    accounting::finish(&mut record, engine);
+    record
 }
 
 fn terminal(record: TerminalRecord) -> Settlement {
@@ -4171,6 +4269,7 @@ fn claim_terminal(
 /// `Engine` trait must report the backend from the engine that ran, not from
 /// the item.
 #[implements("FR-286-AC-43")]
+#[implements("FR-281-AC-27")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -4193,6 +4292,21 @@ fn settle(
         )
     };
     match report {
+        EngineReport::Accounted {
+            original,
+            accounting,
+        } => {
+            let mut record = settle(index, kind, engine, *original);
+            record.accounting = *accounting;
+            record
+        }
+        EngineReport::RecordingIdentity { original, identity } => {
+            let mut record = settle(index, kind, engine, *original);
+            if !matches!(&record.settlement, Settlement::Disposed(_)) {
+                record.recording_identity = Some(identity);
+            }
+            record
+        }
         EngineReport::ConsumingUse {
             original,
             failure,
@@ -4252,21 +4366,25 @@ fn settle(
             settled
         }
         EngineReport::Provider(report) => {
-            let (settled_record, counterexample) =
-                crate::provider::settle_record(*report, index, backend, engine.descriptor.origin());
-            let mut settled = record(terminal(settled_record), None);
-            match counterexample {
+            let provider =
+                crate::provider::settle_report(*report, index, backend, engine.descriptor.origin());
+            let mut settled = record(terminal(provider.record), None);
+            settled.provider_diagnostic = provider.diagnostic;
+            if let Some(accounting) = provider.accounting {
+                settled.accounting = Ok(accounting);
+            }
+            match provider.counterexample {
                 Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
-                    settled.value_check = Some(found);
+                    settled.value_check = Some(found)
                 }
                 Some(crate::provider::ProviderCounterexample::Contract(found)) => {
-                    settled.contract_check = Some(found);
+                    settled.contract_check = Some(found)
                 }
                 Some(crate::provider::ProviderCounterexample::Mismatch(found)) => {
-                    settled.interface_mismatch = Some(found);
+                    settled.interface_mismatch = Some(found)
                 }
                 Some(crate::provider::ProviderCounterexample::Unusable(reason)) => {
-                    settled.unusable_counterexample = Some(reason);
+                    settled.unusable_counterexample = Some(reason)
                 }
                 None => {}
             }
@@ -4789,6 +4907,38 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+    #[test]
+    fn zone_certificate_replay_carries_only_its_caller_certificate_bounds() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Milliseconds(1));
+        for (setting, bound) in [
+            (Setting::CertificateCheckMaxCertificateEdges, 11),
+            (Setting::CertificateCheckMaxCertificateBytes, 12),
+            (Setting::ZoneCheckMaxCheckWork, 13),
+        ] {
+            assert!(limits.engines.set(setting, bound));
+        }
+
+        let without_certificate = limits.replay_stage_limits_with_zone_certificate(false);
+        let with_certificate = limits.replay_stage_limits_with_zone_certificate(true);
+        for setting in [
+            Setting::CertificateCheckMaxCertificateEdges,
+            Setting::CertificateCheckMaxCertificateBytes,
+            Setting::ZoneCheckMaxCheckWork,
+        ] {
+            assert!(!without_certificate.contains_key(setting.name()));
+        }
+        assert_eq!(
+            with_certificate.get("certificate_check.max_certificate_edges"),
+            Some(&11)
+        );
+        assert_eq!(
+            with_certificate.get("certificate_check.max_certificate_bytes"),
+            Some(&12)
+        );
+        assert_eq!(with_certificate.get("zone_check.max_check_work"), Some(&13));
+    }
 
     /// Routed supplied-record regression: the point comes from the real checked
     /// graph; this is not an injected allocator or full CLI execution control.
@@ -6182,6 +6332,97 @@ mod tests {
         assert_eq!(records[1].terminal().map(TerminalRecord::value), cancelled);
         assert_eq!(records[2].terminal().map(TerminalRecord::value), cancelled);
         assert!(!third_ran.get());
+    }
+    /// FR-621-AC-37: an engine refusal that settles as a disposition, followed
+    /// by a verdict-phase cancel, still yields a valid result-settled accounting.
+    #[trace("FR-621-AC-37")]
+    #[test]
+    fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_result_accounting() {
+        let mut engines = Engines::default();
+        engines.with(engine_all("test-all")).expect("one engine");
+        let item = AnalyzeItem::new(
+            RequestIndex::new(0),
+            Capability::OperationContract,
+            Some(DeclarationFamily::StateModel),
+            Mode::Bounded,
+            "test-all",
+            |cancel: &Cancel| {
+                cancel.cancel(CancelCause::Requested);
+                assert!(cancel.poll(), "the item's last charge sees the cancel");
+                EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                    "unsupported_construct",
+                    "not-yet-implemented",
+                )))
+            },
+        );
+        let records = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
+
+        assert_eq!(
+            records[0].terminal().map(TerminalRecord::value),
+            Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }))
+        );
+        let accounting = records[0].accounting.as_ref().expect("valid accounting");
+        assert_eq!(
+            accounting.settled_by(),
+            fsl_replay::outcome::accounting::AccountingSettlement::Result
+        );
+        assert!(accounting.tool().is_some());
+    }
+    /// FR-621-AC-37: a cancellation observed after the engine ran settles the
+    /// item incomplete but keeps the engine's limits and tool in its accounting.
+    #[trace("FR-621-AC-37")]
+    #[test]
+    fn a_verdict_phase_cancel_keeps_the_engine_accounting() {
+        let mut engines = Engines::default();
+        engines.with(engine_all("test-all")).expect("one engine");
+        let item = AnalyzeItem::new(
+            RequestIndex::new(0),
+            Capability::OperationContract,
+            Some(DeclarationFamily::StateModel),
+            Mode::Bounded,
+            "test-all",
+            |cancel: &Cancel| {
+                cancel.cancel(CancelCause::Requested);
+                assert!(cancel.poll(), "the item's last charge sees the cancel");
+                let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+                    RequestIndex::new(0),
+                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                );
+                if let Ok(owner) = accounting.as_mut() {
+                    owner.set_limit("max_states", 7).expect("a valid limit");
+                }
+                EngineReport::Accounted {
+                    original: Box::new(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))),
+                    accounting: Box::new(accounting),
+                }
+            },
+        );
+        let records = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
+
+        assert_eq!(
+            records[0].terminal().map(TerminalRecord::value),
+            Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }))
+        );
+        let accounting = records[0].accounting.as_ref().expect("accounting");
+        assert_eq!(accounting.configured_limit("max_states"), Some(7));
+        assert!(accounting.tool().is_some());
     }
     /// FR-276 Behavior: the operation reads the handle's `tripped()` cause. A
     /// handle cancelled after an item's last charge is not tripped, so that

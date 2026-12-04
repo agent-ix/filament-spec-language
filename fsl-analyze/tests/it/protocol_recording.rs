@@ -1338,7 +1338,7 @@ fn fanout_choice_guard_uses_the_binder_for_its_role_instance() {
 
 /// Repeated observations of the same case are assessed independently; a
 /// later false guard must refute the choice even when its first guard held.
-#[trace("FR-895-AC-1")]
+#[trace("FR-895-AC-1", "FR-990-AC-12", "FR-990-AC-13")]
 #[test]
 fn repeated_same_case_checks_each_guard_observation() {
     let mut source = crate::analyze_cli_support::order_protocol(true).replace(
@@ -1381,6 +1381,42 @@ fn repeated_same_case_checks_each_guard_observation() {
         "{:#?}",
         assessed.obligations
     );
+    let ws = crate::analyze_cli_support::Workspace::new("native-repeated-constraint-order");
+    let mut run = run;
+    run["identity"] = json!({"authority":"test","identity":"recording"});
+    ws.write("recording.json", run.to_string().as_bytes());
+    let path = crate::analyze_cli_support::litmus_request(
+        &ws,
+        &source,
+        json!({"items":[{"claim":"Flow","kind":"global-conformance","recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
+    );
+    let result = crate::analyze_cli_support::analyze(&path);
+    let item = result.item(0);
+    assert_eq!(
+        crate::analyze_cli_support::label(&item),
+        assessed.global.label,
+        "{}",
+        result.document()
+    );
+    assert_eq!(item["global"]["complete"], assessed.global.complete);
+    assert_eq!(
+        item["counterexample"]["trace_position"],
+        json!(assessed.trace_position)
+    );
+    let rows = item["obligations"]
+        .as_array()
+        .expect("native repeated obligations");
+    let constraints: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["obligation"]["kind"] == "constraint"
+                && row["obligation"]["node"] == "Flow::Main::Loop::Body::Got"
+        })
+        .collect();
+    assert_eq!(constraints.len(), 2);
+    assert_eq!(constraints[0]["witness"], json!([1]));
+    assert_eq!(constraints[1]["witness"], json!([4]));
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
 }
 
 /// Trace: control obligations.
@@ -1610,4 +1646,131 @@ fn an_inactive_requirement_is_satisfied_when_closed_and_pending_when_open() {
     );
     assert_eq!(global.cause.as_deref(), Some("open-history"));
     assert!(!global.complete);
+}
+
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[test]
+fn native_compensation_publication_retains_earliest_registration_and_window_occurrences() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+
+    let mut attempt_a = compensation_attempt("attempt-a", "successful", None);
+    attempt_a["keys"]["registration"] = json!("z-first");
+    attempt_a["clocks"] = json!({"c":130});
+    let mut effect_b = paid_effect_at("effect-b", "charge-b", 1);
+    effect_b["keys"]["registration"] = json!("a-later");
+    let mut effect_a = paid_effect_at("effect-a", "charge-a", 2);
+    effect_a["keys"]["registration"] = json!("z-first");
+    let mut attempt_b = compensation_attempt("attempt-b", "successful", None);
+    attempt_b["keys"]["registration"] = json!("a-later");
+    attempt_b["clocks"] = json!({"c":1});
+    // Effect collection sees group B before A; attempt collection must retain A's earlier position.
+    let mut recording = paid_recording(json!([
+        attempt_a,
+        effect_b,
+        effect_a.clone(),
+        attempt_b,
+        effect_a
+    ]));
+    recording["identity"] = json!({"authority":"test", "identity":"recording"});
+    let ws = Workspace::new("native-compensation-publication-order");
+    ws.write("recording.json", recording.to_string().as_bytes());
+    let body =
+        crate::protocol_compensation::pay("true").replace("within [0, 10]", "within [0, 120]");
+    let mut documents = crate::fill::Documents::new();
+    documents.start("s0", &[("c", 0)]);
+    let snapshots: Vec<_> = documents.snapshots.into_values().collect();
+    let path = request_over(
+        &ws,
+        &crate::fill::unit_text(&body),
+        &crate::fill::document(),
+        &snapshots,
+        json!({"items":[{"claim":"Pay", "kind":"global-conformance", "recording":{"authority":"test","identity":"recording"}}], "documents":[{"file":"recording.json"}]}),
+    );
+    let run = analyze(&path);
+    let item = run.item(0);
+    assert_eq!(label(&item), "refuted", "{}", run.document());
+    let rows = item["obligations"]
+        .as_array()
+        .expect("real native obligations");
+    let registrations: Vec<_> = rows
+        .iter()
+        .filter(|row| row["obligation"]["kind"] == "compensation")
+        .collect();
+    assert_eq!(registrations.len(), 2);
+    assert_eq!(registrations[0]["witness"], json!([0]));
+    assert_eq!(registrations[1]["witness"], json!([3]));
+    let windows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["obligation"]["kind"] == "window")
+        .collect();
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0]["witness"], json!([0]));
+    assert_eq!(windows[0]["verdict"], "violated");
+    assert_eq!(windows[1]["witness"], json!([3]));
+    assert_eq!(windows[1]["verdict"], "satisfied");
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
+    let mut payload = recording;
+    payload
+        .as_object_mut()
+        .expect("recording object")
+        .remove("identity");
+    let assessment = assess_recording(&crate::fill::package(&body), payload.to_string().as_bytes())
+        .expect("same actual assessment before publication");
+    assert_eq!(item["global"]["label"], assessment.global.label);
+    assert_eq!(item["global"]["complete"], assessment.global.complete);
+    assert_eq!(
+        item["counterexample"]["trace_position"],
+        json!(assessment.trace_position)
+    );
+}
+
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[test]
+fn native_await_window_publication_retains_observation_and_absence_keys() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+    let body = crate::protocol_replay_mode::await_protocol();
+    let mut recording =
+        crate::protocol_replay_mode::await_recording(&["Start", "W1::Seen1", "W1::Seen1", "End"]);
+    recording["closure"] = json!({"state":"open","premises":[]});
+    recording["identity"] = json!({"authority":"test","identity":"recording"});
+    recording["observations"][1]["clocks"] = json!({"c":2});
+    recording["observations"][2]["clocks"] = json!({"c":0});
+    let ws = Workspace::new("native-await-publication-order");
+    ws.write("recording.json", recording.to_string().as_bytes());
+    let mut documents = crate::fill::Documents::new();
+    documents.start("s0", &[("c", 0)]);
+    let snapshots: Vec<_> = documents.snapshots.into_values().collect();
+    let path = request_over(
+        &ws,
+        &crate::fill::unit_text(&body),
+        &crate::fill::document(),
+        &snapshots,
+        json!({"items":[{"claim":"P","kind":"global-conformance","recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
+    );
+    let result = analyze(&path);
+    let item = result.item(0);
+    assert_eq!(label(&item), "refuted", "{}", result.document());
+    let rows = item["obligations"]
+        .as_array()
+        .expect("native await obligations");
+    let observed: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["obligation"]["kind"] == "window" && row["obligation"]["node"] == "P::Main::W1"
+        })
+        .collect();
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed[0]["witness"], json!([1]));
+    assert_eq!(observed[0]["verdict"], "violated");
+    assert_eq!(observed[1]["witness"], json!([2]));
+    assert_eq!(observed[1]["verdict"], "satisfied");
+    let absent = rows
+        .iter()
+        .find(|row| {
+            row["obligation"]["kind"] == "window" && row["obligation"]["node"] == "P::Main::W2"
+        })
+        .expect("unobserved await window remains");
+    assert!(absent.get("witness").is_none());
+    assert_eq!(absent["verdict"], "pending");
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
 }

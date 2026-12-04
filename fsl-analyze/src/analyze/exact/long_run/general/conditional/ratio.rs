@@ -136,6 +136,7 @@ pub(super) fn prepare(
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     candidate: &mut CandidateBudget<'_>,
+    accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let identity = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityDocumentError::IdentityMismatch)?;
@@ -163,6 +164,7 @@ pub(super) fn prepare(
             candidate,
             cancel,
             objective,
+            accounting,
         )?;
         let active = phase_mask(&source, candidate)?;
         let can_activate = predecessors(&source.product, active, candidate)?;

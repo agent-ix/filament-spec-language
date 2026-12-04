@@ -5,7 +5,9 @@ use alloc::{boxed::Box, string::String};
 use core::fmt;
 use ix_trace_rs::implements;
 
-use filament_exact::NodeKey;
+use alloc::vec::Vec;
+use filament_exact::{NodeKey, Origin, Role};
+use fsl_foundation::bound::ProofBound;
 
 /// The identity of the domain package that owns an obligation.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -42,6 +44,9 @@ pub enum ObligationIdentityError {
         /// The original source occurrence ordinal.
         ordinal: u64,
     },
+    /// Two declared domains of a `process-provider` identity name one domain
+    /// key.
+    DuplicateDomainKey,
 }
 
 impl fmt::Display for ObligationIdentityError {
@@ -49,6 +54,9 @@ impl fmt::Display for ObligationIdentityError {
         match self {
             Self::ClaimOrdinalOutOfRange { ordinal } => {
                 write!(f, "claim occurrence ordinal {ordinal} exceeds u32::MAX")
+            }
+            Self::DuplicateDomainKey => {
+                write!(f, "two declared domains name one domain key")
             }
         }
     }
@@ -61,6 +69,14 @@ struct ObligationParts {
     node: NodeKey,
     model: Option<ModelIdentity>,
     ordinal: u32,
+    process_provider: Option<ProcessProviderParts>,
+}
+
+/// The members of a `process-provider` identity beyond node and ordinal.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+struct ProcessProviderParts {
+    role: Role,
+    declared_domains: Vec<ProofBound>,
 }
 
 impl ObligationIdentity {
@@ -86,7 +102,64 @@ impl ObligationIdentity {
             node,
             model,
             ordinal,
+            process_provider: None,
         }))
+    }
+
+    /// The `process-provider` identity of `node` at `origin` over the
+    /// item's declared domains `domains` (FSL FR-290-AC-13): the tuple
+    /// `declared_domains`, `node`, `obligation_kind` `value-validity`,
+    /// `occurrence_key` (role, ordinal) and `subject_kind`
+    /// `process-provider`. The domains are held ascending by domain key, so
+    /// the order given does not matter. No domain gives an empty list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ObligationIdentityError::ClaimOrdinalOutOfRange`] when the
+    /// occurrence ordinal exceeds `u32::MAX`, and
+    /// [`ObligationIdentityError::DuplicateDomainKey`] when two domains name
+    /// one key.
+    #[implements("FR-290-AC-13")]
+    pub fn process_provider(
+        node: NodeKey,
+        origin: &Origin,
+        domains: &[ProofBound],
+    ) -> Result<Self, ObligationIdentityError> {
+        let ordinal = origin.ordinal();
+        let ordinal = u32::try_from(ordinal)
+            .map_err(|_| ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal })?;
+        let mut declared_domains = domains.to_vec();
+        declared_domains.sort_by(|left, right| left.domain().cmp(right.domain()));
+        if declared_domains
+            .windows(2)
+            .any(|pair| pair[0].domain() == pair[1].domain())
+        {
+            return Err(ObligationIdentityError::DuplicateDomainKey);
+        }
+        Ok(Self(Box::new(ObligationParts {
+            node,
+            model: None,
+            ordinal,
+            process_provider: Some(ProcessProviderParts {
+                role: origin.role().clone(),
+                declared_domains,
+            }),
+        })))
+    }
+
+    /// The declared domains of a `process-provider` identity, ascending by
+    /// domain key; `None` for every other identity.
+    pub fn declared_domains(&self) -> Option<&[ProofBound]> {
+        self.0
+            .process_provider
+            .as_ref()
+            .map(|parts| parts.declared_domains.as_slice())
+    }
+
+    /// The occurrence role of a `process-provider` identity; `None` for
+    /// every other identity.
+    pub fn occurrence_role(&self) -> Option<&Role> {
+        self.0.process_provider.as_ref().map(|parts| &parts.role)
     }
 
     /// The claim or obligation node.

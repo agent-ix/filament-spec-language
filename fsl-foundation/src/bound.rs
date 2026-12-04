@@ -145,6 +145,31 @@ pub enum FiniteBound {
     },
 }
 
+impl Ord for FiniteBound {
+    /// Variants order by [`FiniteBoundKind`]; within one variant, by its
+    /// members (an integer range by lower then upper bound).
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.kind()
+            .cmp(&other.kind())
+            .then_with(|| match (self, other) {
+                (Self::Cardinality { maximum: a }, Self::Cardinality { maximum: b }) => a.cmp(b),
+                (Self::IntegerRange(a), Self::IntegerRange(b)) => a
+                    .lower()
+                    .cmp(b.lower())
+                    .then_with(|| a.upper().cmp(b.upper())),
+                (Self::Depth { maximum: a }, Self::Depth { maximum: b }) => a.cmp(b),
+                (Self::Variants { members: a }, Self::Variants { members: b }) => a.cmp(b),
+                _ => core::cmp::Ordering::Equal,
+            })
+    }
+}
+
+impl PartialOrd for FiniteBound {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// A [`FiniteBound`] constructor was given an empty or inverted range.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EmptyFiniteBound {
@@ -223,7 +248,7 @@ impl FiniteBound {
 /// Its `kind` (FSpec FR-331 `kind`) pairs with its bound: [`ProofBound::new`]
 /// refuses a bound whose kind is not the one [`DomainKind::finite_kind`]
 /// names, so no `ProofBound` exists with a missing or mispaired kind.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProofBound {
     domain: DomainKey,
     kind: Option<DomainKind>,

@@ -1889,7 +1889,10 @@ fn scale_of_in(
                 note(constant)?;
             }
         }
-        Form::MeanTime { bound, .. } => note(bound)?,
+        // The threshold is compared with the solved value as a rational; on the
+        // region route it is no clock constant and adds no region unit (FR-922).
+        Form::MeanTime { bound, .. } if !region => note(bound)?,
+        Form::MeanTime { .. } => {}
         Form::Elapsed {
             threshold, window, ..
         } => {
@@ -6930,8 +6933,8 @@ impl<'c> Builder<'_, '_, 'c> {
     /// first region the walk reaches that differs from the one `state` is in,
     /// both read under the tail `tail`.
     ///
-    /// Interim: a walk over a finer grid, not the symbolic region MDP of
-    /// ADR-038 RL-3 (QSL-3495), and no claim of exactness.
+    /// A walk over a finer grid, not the symbolic region MDP of
+    /// ADR-038 RL-3; it remains for the forms of QSL-4211 and the windows of QSL-4210.
     #[implements("FR-922-AC-4")]
     fn successor_delay(
         &mut self,
@@ -7501,6 +7504,32 @@ impl<'c> Builder<'_, '_, 'c> {
         self.picked_edges_scaled(at, state, action, one(), rest, &choice, true, planned)
     }
 
+    /// The identities of `rest` still enabled at `state`, in order: a tie
+    /// decision state keeps only the tied identities not yet applied that
+    /// remain enabled there, as the checker's own tie expansion does.
+    #[implements("FR-204-AC-35")]
+    fn still_enabled(
+        &mut self,
+        state: &DState,
+        rest: &[ScheduledIdentity],
+    ) -> Step<Vec<ScheduledIdentity>> {
+        if rest.is_empty() {
+            return Ok(self.source_buffer(0)?);
+        }
+        let local = self.local(&state.model)?;
+        let enabled = self.enabled(&local, &state.model, &state.clocks)?;
+        let mut kept = self.source_buffer(rest.len())?;
+        for identity in rest {
+            if enabled
+                .iter()
+                .any(|candidate| candidate.identity == *identity)
+            {
+                kept.push(self.copy_schedule(identity)?);
+            }
+        }
+        Ok(kept)
+    }
+
     #[implements("FR-922-AC-5")]
     fn mean_time_post_corner(&self, state: &DState, post: &EnabledPost) -> Step<Option<Vec<u64>>> {
         let Some(corner) = state.corner.as_ref() else {
@@ -7596,7 +7625,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     residual: state.residual.clone(),
                     window: state.window.clone(),
                 };
-                reached.tied = self.copy_source_schedules(rest)?;
+                reached.tied = self.still_enabled(&reached, rest)?;
                 if let Some(weight) = self.window_weight(&draw.rewards)? {
                     self.step_weights = Some(vec![weight]);
                 }

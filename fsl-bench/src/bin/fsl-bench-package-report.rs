@@ -1706,9 +1706,10 @@ fn complete_probe_report(report: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
-        scaling_exponent, session_noise, Axis, Cell, CriterionEstimate, LoadAverage, Measurement,
-        ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, ROUNDS, SIZES,
+        AXES, Axis, Cell, CriterionEstimate, LoadAverage, Measurement, ProbeEstimate, ROUNDS,
+        RoundResult, SIZES, Side, SideResults, TargetKind, complete_probe_report,
+        exponent_summary_line, median, metric_summary_line, report_ab_files, scaling_exponent,
+        session_noise,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;

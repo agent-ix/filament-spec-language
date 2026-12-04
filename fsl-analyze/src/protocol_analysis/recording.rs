@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
@@ -68,6 +69,8 @@ pub struct RecordingObligationId {
 /// The result for one obligation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RecordingObligation {
+    #[serde(skip)]
+    pub(super) publication_key: PublicationKey,
     /// The obligation being decided.
     pub obligation: RecordingObligationId,
     /// Its verdict.
@@ -244,6 +247,7 @@ pub struct RecordingRefusal {
     detail: String,
     position: Option<usize>,
     kind: RefusalKind,
+    header_admitted: bool,
 }
 
 /// Who a [`RecordingRefusal`] blames.
@@ -268,6 +272,7 @@ impl RecordingRefusal {
             detail: detail.into(),
             position,
             kind: RefusalKind::Recording,
+            header_admitted: false,
         }
     }
 
@@ -279,6 +284,7 @@ impl RecordingRefusal {
             detail: detail.into(),
             position: None,
             kind: RefusalKind::Limit,
+            header_admitted: false,
         }
     }
 
@@ -290,6 +296,7 @@ impl RecordingRefusal {
             detail: detail.into(),
             position: None,
             kind: RefusalKind::Fault,
+            header_admitted: false,
         }
     }
 
@@ -301,6 +308,12 @@ impl RecordingRefusal {
     /// Whether the evaluator, not the recording, is why it was refused.
     pub fn is_fault(&self) -> bool {
         self.kind == RefusalKind::Fault
+    }
+
+    /// Whether the typed recording header and selected protocol were admitted
+    /// before correspondence or assessment refused the item.
+    pub(crate) fn header_admitted(&self) -> bool {
+        self.header_admitted
     }
 
     /// The catalog code: `invalid_runtime_input` for a recording admission
@@ -675,16 +688,21 @@ pub(super) fn assess_selected_recording(
 pub(crate) fn package_recording_supported(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     name: &str,
-) -> bool {
-    CheckedProtocol::package(input, name).is_some()
+) -> Result<bool, RecordingRefusal> {
+    CheckedProtocol::package(input, name).map(|protocol| protocol.is_some())
 }
 
 /// The checked protocol `name` of `package`, from source or package facts.
-fn resolve_protocol<'a>(package: &CheckedPackage<'a>, name: &str) -> Option<CheckedProtocol<'a>> {
+fn resolve_protocol<'a>(
+    package: &CheckedPackage<'a>,
+    name: &str,
+) -> Result<Option<CheckedProtocol<'a>>, RecordingRefusal> {
     match package {
-        CheckedPackage::Source(package) => {
-            package.graph().protocol(name).map(CheckedProtocol::source)
-        }
+        CheckedPackage::Source(package) => package
+            .graph()
+            .protocol(name)
+            .map(|protocol| CheckedProtocol::source(protocol, package))
+            .transpose(),
         CheckedPackage::Package(input) => CheckedProtocol::package(input, name),
     }
 }
@@ -703,7 +721,9 @@ fn join_tables_of(
     let Some(name) = selected_protocol.map(str::to_owned).or(named) else {
         return Ok(None);
     };
-    let Some(protocol) = resolve_protocol(package, &name) else {
+    let Some(protocol) =
+        resolve_protocol(package, &name).map_err(|refusal| PrefixRefusal { prefix: 0, refusal })?
+    else {
         return Ok(None);
     };
     predicate_join_tables(package, &protocol)
@@ -719,7 +739,7 @@ fn assess_with_input(
     population: Option<&[ActivatedRolePopulation]>,
     join_tables: Option<&JoinTables>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    let mut document: RecordingDocument = serde_json::from_slice(bytes)
+    let document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
     if document.format != FORMAT {
         return Err(RecordingRefusal::new(
@@ -740,7 +760,7 @@ fn assess_with_input(
             ));
         }
     }
-    let protocol = resolve_protocol(package, &document.protocol).ok_or_else(|| {
+    let protocol = resolve_protocol(package, &document.protocol)?.ok_or_else(|| {
         RecordingRefusal::new(
             "invalid-value",
             format!(
@@ -750,7 +770,21 @@ fn assess_with_input(
             None,
         )
     })?;
-    let protocol = &protocol;
+    assess_admitted_input(package, &protocol, document, population, join_tables).map_err(
+        |mut refusal| {
+            refusal.header_admitted = true;
+            refusal
+        },
+    )
+}
+
+fn assess_admitted_input(
+    package: &CheckedPackage<'_>,
+    protocol: &CheckedProtocol<'_>,
+    mut document: RecordingDocument,
+    population: Option<&[ActivatedRolePopulation]>,
+    join_tables: Option<&JoinTables>,
+) -> Result<RecordingAssessment, RecordingRefusal> {
     document.join_tables = match join_tables {
         Some(tables) => tables.clone(),
         None => predicate_join_tables(package, protocol)?,
@@ -832,8 +866,8 @@ fn assess_with_input(
     validate_identities(&document)?;
     validate_observed_population_members(protocol, &document, population)?;
 
-    let mut obligations = assess_obligations(package, protocol, &document, closure_scope_complete);
-    add_fanout_control_obligations(protocol, &document, population, &mut obligations);
+    let mut obligations = assess_obligations(package, protocol, &document, closure_scope_complete)?;
+    add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
     let trace_position = obligations
         .iter()
         .find(|entry| {
@@ -1756,14 +1790,49 @@ fn validate_identities(document: &RecordingDocument) -> Result<(), RecordingRefu
     Ok(())
 }
 
+fn observation_subject(
+    protocol: &CheckedProtocol<'_>,
+    name: &str,
+) -> Result<super::obligation_order::NodeSubject, RecordingRefusal> {
+    let node = protocol_node_ids(protocol)
+        .get(name)
+        .copied()
+        .ok_or_else(|| {
+            RecordingRefusal::fault(
+                "obligation-subject",
+                "admitted observation has no checked subject",
+            )
+        })?;
+    protocol.order_keys.subject(node)
+}
+
+#[implements("FR-990-AC-13", "FR-990-AC-14")]
+pub(super) fn edge_publication_key(
+    protocol: &CheckedProtocol<'_>,
+    edge: &fsl_semantics::check::CausalEdge,
+    occurrence: Occurrence,
+) -> Result<PublicationKey, RecordingRefusal> {
+    Ok(PublicationKey::new(
+        Subject::CompiledEdge {
+            source: protocol.order_keys.subject(edge.from.node)?,
+            source_port: edge.from.port,
+            target: protocol.order_keys.subject(edge.to.node)?,
+            target_port: edge.to.port,
+            kind: edge.kind,
+        },
+        occurrence,
+    ))
+}
+
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-42")]
+#[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     closure_scope_complete: bool,
-) -> Vec<RecordingObligation> {
+) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
     let mut obligations = Vec::new();
     let closure_closed = document.closure.state == "closed";
     let mut observed_nodes = BTreeMap::<String, Vec<usize>>::new();
@@ -1774,6 +1843,10 @@ fn assess_obligations(
             .push(position);
         let enabled = observation_enabled(protocol, document, position);
         obligations.push(RecordingObligation {
+            publication_key: PublicationKey::new(
+                Subject::Enabledness(observation_subject(protocol, &observation.node)?),
+                Occurrence::Observed(position),
+            ),
             obligation: RecordingObligationId {
                 kind: "enabledness".to_owned(),
                 node: Some(observation.node.clone()),
@@ -1797,6 +1870,16 @@ fn assess_obligations(
         let misordered = correctly_correlated
             && causally_after(protocol, document, correlation.send, correlation.receive);
         obligations.push(RecordingObligation {
+            publication_key: PublicationKey::new(
+                Subject::Communication {
+                    source: observation_subject(protocol, &send.node)?,
+                    target: observation_subject(protocol, &receive.node)?,
+                },
+                Occurrence::Communication {
+                    send: correlation.send,
+                    receive: correlation.receive,
+                },
+            ),
             obligation: RecordingObligationId {
                 kind: "causal-order".to_owned(),
                 node: Some(format!("{} -> {}", send.node, receive.node)),
@@ -1898,6 +1981,11 @@ fn assess_obligations(
                     (RecordingVerdict::Pending, None)
                 };
                 obligations.push(RecordingObligation {
+                    publication_key: edge_publication_key(
+                        protocol,
+                        edge,
+                        Occurrence::NoObservation,
+                    )?,
                     obligation: RecordingObligationId {
                         kind: "causal-edge".to_owned(),
                         node: Some(format!("{source_name} -> {target_name}")),
@@ -1919,6 +2007,14 @@ fn assess_obligations(
                     );
                 let misordered = causally_after(protocol, document, source_pos, target_pos);
                 obligations.push(RecordingObligation {
+                    publication_key: edge_publication_key(
+                        protocol,
+                        edge,
+                        Occurrence::EdgeObserved {
+                            source: source_pos,
+                            target: target_pos,
+                        },
+                    )?,
                     obligation: RecordingObligationId {
                         kind: "causal-edge".to_owned(),
                         node: Some(format!("{source_name} -> {target_name}")),
@@ -2270,6 +2366,10 @@ fn assess_obligations(
                 None => (RecordingVerdict::Pending, None, Vec::new()),
             };
             obligations.push(RecordingObligation {
+                publication_key: PublicationKey::new(
+                    Subject::Control(protocol.order_keys.subject(control.node)?),
+                    Occurrence::Static,
+                ),
                 obligation: RecordingObligationId {
                     kind: if control.kind.label() == "parallel" {
                         "join"
@@ -2288,7 +2388,7 @@ fn assess_obligations(
         }
     }
 
-    for template in &protocol.obligations.compensations {
+    for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
         let effect_name = protocol_node_name(protocol, template.effect.0);
         let attempts: Vec<_> = document
             .observations
@@ -2315,6 +2415,13 @@ fn assess_obligations(
                 None => (RecordingVerdict::Pending, None),
             };
             obligations.push(RecordingObligation {
+                publication_key: PublicationKey::new(
+                    Subject::Window {
+                        node: protocol.order_keys.subject(template.effect)?,
+                        declaring: protocol.order_keys.compensation(template_index)?,
+                    },
+                    Occurrence::Observed(position),
+                ),
                 obligation: RecordingObligationId {
                     kind: "window".to_owned(),
                     node: Some(effect_name.clone()),
@@ -2346,6 +2453,13 @@ fn assess_obligations(
                 .collect();
             if observed.is_empty() {
                 obligations.push(RecordingObligation {
+                    publication_key: PublicationKey::new(
+                        Subject::Window {
+                            node: protocol.order_keys.subject(await_clause.node)?,
+                            declaring: protocol.order_keys.subject(await_clause.node)?.anchor,
+                        },
+                        Occurrence::NoObservation,
+                    ),
                     obligation: RecordingObligationId {
                         kind: "window".to_owned(),
                         node: Some(node.clone()),
@@ -2381,6 +2495,13 @@ fn assess_obligations(
                     None => (RecordingVerdict::Pending, None),
                 };
                 obligations.push(RecordingObligation {
+                    publication_key: PublicationKey::new(
+                        Subject::Window {
+                            node: protocol.order_keys.subject(await_clause.node)?,
+                            declaring: protocol.order_keys.subject(await_clause.node)?.anchor,
+                        },
+                        Occurrence::Observed(position),
+                    ),
                     obligation: RecordingObligationId {
                         kind: "window".to_owned(),
                         node: Some(node.clone()),
@@ -2395,13 +2516,13 @@ fn assess_obligations(
         }
     }
 
-    for template in &protocol.obligations.compensations {
+    for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
         let effect_name = protocol_node_name(protocol, template.effect.0);
         let mut registrations = BTreeMap::<
             (Option<String>, String),
-            (serde_json::Value, Option<String>, Vec<usize>),
+            (serde_json::Value, Option<String>, Vec<usize>, usize),
         >::new();
-        for observation in &document.observations {
+        for (position, observation) in document.observations.iter().enumerate() {
             if observation.kind != ObservationKind::Effect || observation.node != effect_name {
                 continue;
             }
@@ -2410,11 +2531,13 @@ fn assess_obligations(
             };
             registrations
                 .entry((observation.instance.clone(), registration.to_string()))
+                .and_modify(|group| group.3 = group.3.min(position))
                 .or_insert_with(|| {
                     (
                         registration.clone(),
                         observation.instance.clone(),
                         Vec::new(),
+                        position,
                     )
                 });
         }
@@ -2429,17 +2552,19 @@ fn assess_obligations(
             };
             registrations
                 .entry((observation.instance.clone(), registration.to_string()))
+                .and_modify(|group| group.3 = group.3.min(position))
                 .or_insert_with(|| {
                     (
                         registration.clone(),
                         observation.instance.clone(),
                         Vec::new(),
+                        position,
                     )
                 })
                 .2
                 .push(position);
         }
-        for (_, (registration, instance, attempts)) in registrations {
+        for (_, (registration, instance, attempts, registration_position)) in registrations {
             let effect_position = document
                 .observations
                 .iter()
@@ -2510,6 +2635,13 @@ fn assess_obligations(
                 .chain(recoveries.iter().map(|(position, _)| *position))
                 .collect();
             obligations.push(RecordingObligation {
+                publication_key: PublicationKey::new(
+                    Subject::Compensation {
+                        effect: protocol.order_keys.subject(template.effect)?,
+                        template: protocol.order_keys.compensation(template_index)?,
+                    },
+                    Occurrence::Observed(registration_position),
+                ),
                 obligation: RecordingObligationId {
                     kind: "compensation".to_owned(),
                     node: Some(effect_name.clone()),
@@ -2541,7 +2673,7 @@ fn assess_obligations(
         }
     }
 
-    for requirement in &protocol.requirements {
+    for (requirement_index, requirement) in protocol.requirements.iter().enumerate() {
         let source = match package {
             CheckedPackage::Source(source) => Some(*source),
             CheckedPackage::Package(_) => None,
@@ -2628,6 +2760,10 @@ fn assess_obligations(
             _ => (RecordingVerdict::Pending, None),
         };
         obligations.push(RecordingObligation {
+            publication_key: PublicationKey::new(
+                Subject::Requirement(protocol.order_keys.requirement(requirement_index)?),
+                Occurrence::Static,
+            ),
             obligation: RecordingObligationId {
                 kind: "requirement".to_owned(),
                 node: Some(format!("temporal:{}", requirement.temporal)),
@@ -2640,7 +2776,7 @@ fn assess_obligations(
         });
     }
 
-    for channel in &protocol.channels {
+    for (channel_index, channel) in protocol.channels.iter().enumerate() {
         let mut sends = document
             .observations
             .iter()
@@ -2892,6 +3028,10 @@ fn assess_obligations(
             (RecordingVerdict::Satisfied, None)
         };
         obligations.push(RecordingObligation {
+            publication_key: PublicationKey::new(
+                Subject::Channel(protocol.order_keys.channel(channel_index)?),
+                Occurrence::Static,
+            ),
             obligation: RecordingObligationId {
                 kind: "channel-premise".to_owned(),
                 node: Some(channel.name.clone()),
@@ -2927,6 +3067,10 @@ fn assess_obligations(
                         (RecordingVerdict::Pending, None)
                     };
                 obligations.push(RecordingObligation {
+                    publication_key: PublicationKey::new(
+                        Subject::Constraint(protocol.order_keys.subject(body.node)?),
+                        Occurrence::NoObservation,
+                    ),
                     obligation: RecordingObligationId {
                         kind: "constraint".to_owned(),
                         node: Some(node.clone()),
@@ -2956,6 +3100,10 @@ fn assess_obligations(
                     None => (RecordingVerdict::Pending, None),
                 };
                 obligations.push(RecordingObligation {
+                    publication_key: PublicationKey::new(
+                        Subject::Constraint(protocol.order_keys.subject(body.node)?),
+                        Occurrence::Observed(position),
+                    ),
                     obligation: RecordingObligationId {
                         kind: "constraint".to_owned(),
                         node: Some(node.clone()),
@@ -3003,6 +3151,7 @@ fn assess_obligations(
             (RecordingVerdict::Pending, None, Vec::new())
         };
         obligations.push(RecordingObligation {
+            publication_key: PublicationKey::new(Subject::Closure, Occurrence::Static),
             obligation: RecordingObligationId {
                 kind: "closure".to_owned(),
                 node: None,
@@ -3014,16 +3163,17 @@ fn assess_obligations(
             witness,
         });
     }
-    obligations
+    Ok(obligations)
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-14")]
 fn add_fanout_control_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     population: Option<&[ActivatedRolePopulation]>,
     obligations: &mut Vec<RecordingObligation>,
-) {
+) -> Result<(), RecordingRefusal> {
     let on_each = protocol.on_each;
     let instances = recording_instances(document);
     for control in &protocol.controls.controls {
@@ -3086,6 +3236,10 @@ fn add_fanout_control_obligations(
                         (RecordingVerdict::Pending, None)
                     };
                     obligations.push(RecordingObligation {
+                        publication_key: PublicationKey::new(
+                            Subject::Control(protocol.order_keys.subject(control.node)?),
+                            Occurrence::Static,
+                        ),
                         obligation: RecordingObligationId {
                             kind: "control".to_owned(),
                             node: Some(node.clone()),
@@ -3100,6 +3254,7 @@ fn add_fanout_control_obligations(
             }
         }
     }
+    Ok(())
 }
 
 fn recording_instances(document: &RecordingDocument) -> BTreeSet<Option<String>> {
@@ -3510,7 +3665,7 @@ pub fn recording_predicate_source(
     node: &str,
     position: usize,
     meter: &mut Meter,
-) -> Option<Value> {
+) -> Result<Option<Value>, RecordingRefusal> {
     recording_predicate(
         &CheckedPackage::Source(package),
         bytes,
@@ -3528,7 +3683,7 @@ pub fn recording_predicate_package(
     node: &str,
     position: usize,
     meter: &mut Meter,
-) -> Option<Value> {
+) -> Result<Option<Value>, RecordingRefusal> {
     recording_predicate(
         &CheckedPackage::Package(Box::new(input.clone())),
         bytes,
@@ -3545,42 +3700,43 @@ fn recording_predicate(
     node: &str,
     position: usize,
     meter: &mut Meter,
-) -> Option<Value> {
-    let document: RecordingDocument = serde_json::from_slice(bytes).ok()?;
-    let protocol = match input {
-        CheckedPackage::Source(package) => {
-            CheckedProtocol::source(package.graph().protocol(&document.protocol)?)
-        }
-        CheckedPackage::Package(package) => CheckedProtocol::package(package, &document.protocol)?,
+) -> Result<Option<Value>, RecordingRefusal> {
+    let Ok(document) = serde_json::from_slice::<RecordingDocument>(bytes) else {
+        return Ok(None);
     };
-    let observation = document.observations.get(position)?;
-    let body = protocol
-        .slots
-        .bodies
-        .iter()
-        .find(|body| protocol_node_name(&protocol, body.node.0) == node)
-        .map(|body| &body.body)
-        .or_else(|| {
-            protocol.slots.choices.iter().find_map(|choice| {
-                let name = protocol_node_name(&protocol, choice.node.0);
-                choice
-                    .cases
-                    .iter()
-                    .find(|case| format!("{name}::{}", case.name) == node)
-                    .map(|case| &case.guard)
-            })
-        })?;
-    evaluate_body_value_with_meter(
-        input,
-        &protocol,
-        &document,
-        body,
-        observation.instance.as_deref(),
-        &observation.role,
-        observation.role_instance.as_ref(),
-        position,
-        meter,
-    )
+    let Some(protocol) = resolve_protocol(input, &document.protocol)? else {
+        return Ok(None);
+    };
+    Ok((|| {
+        let observation = document.observations.get(position)?;
+        let body = protocol
+            .slots
+            .bodies
+            .iter()
+            .find(|body| protocol_node_name(&protocol, body.node.0) == node)
+            .map(|body| &body.body)
+            .or_else(|| {
+                protocol.slots.choices.iter().find_map(|choice| {
+                    let name = protocol_node_name(&protocol, choice.node.0);
+                    choice
+                        .cases
+                        .iter()
+                        .find(|case| format!("{name}::{}", case.name) == node)
+                        .map(|case| &case.guard)
+                })
+            })?;
+        evaluate_body_value_with_meter(
+            input,
+            &protocol,
+            &document,
+            body,
+            observation.instance.as_deref(),
+            &observation.role,
+            observation.role_instance.as_ref(),
+            position,
+            meter,
+        )
+    })())
 }
 
 #[allow(
@@ -5441,6 +5597,7 @@ mod walk_tests {
     /// first control is the root.
     fn protocol(controls: Vec<CheckedControl>) -> CheckedProtocol<'static> {
         CheckedProtocol {
+            order_keys: Default::default(),
             name: "P".to_owned(),
             on_each: false,
             obligations: Obligations {

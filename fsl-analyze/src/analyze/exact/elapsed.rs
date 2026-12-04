@@ -52,11 +52,13 @@ fn objective(
 #[implements("FR-877-AC-19")]
 #[implements("FR-877-AC-10", "FR-202-AC-4")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+#[implements("FR-621-AC-37")]
 fn refute_symbolic(
     request: Refutation<'_>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if solution.initial != request.start {
         return broken();
@@ -86,6 +88,7 @@ fn refute_symbolic(
                 request.subject,
                 request.tamper_witness,
                 request.work,
+                accounting,
             )
         }
         Ok(None) => {}
@@ -178,7 +181,7 @@ fn refute_symbolic(
         ProbabilityDocumentLimits::for_exact(request.limits, request.system.meter_limits());
     let bytes = match fsl_replay::write_elapsed_quantile_subsystem(
         &document,
-        document_limits,
+        accounting::document(accounting, document_limits),
         request.cancel,
     ) {
         Ok(bytes) => bytes,
@@ -186,7 +189,7 @@ fn refute_symbolic(
     };
     let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
         &bytes,
-        document_limits,
+        accounting::document(accounting, document_limits),
         request.cancel,
     ) {
         Ok(subsystem) => subsystem,
@@ -208,14 +211,17 @@ fn refute_symbolic(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_state =
-        match super::model_initial_state(request.system, request.product, request.start) {
-            Ok(Some(initial)) => initial,
-            Ok(None) => return broken(),
-            Err(stop) => {
-                return EngineReport::Refused(crate::analyze::items::native_construction(stop))
-            }
-        };
+    let initial_state = match super::model_initial_state(
+        request.system,
+        request.product,
+        request.start,
+    ) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let initial_key = match key_of(&request.product.states[request.start.index()]) {
         Ok(key) => key,
         Err(error) => return document_failure(error, request.subject),
@@ -237,7 +243,7 @@ fn refute_symbolic(
         request.checker.replay_witness_with_work_scope(
             &identity,
             &witness,
-            request.limits,
+            accounting::replay(accounting, request.limits),
             request.cancel,
             Some(request.work),
         ),
@@ -278,11 +284,13 @@ fn refute_symbolic(
 #[implements("FR-877-AC-19")]
 #[implements("FR-203-AC-27")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::Quantile { q, threshold, .. } = &claim.form else {
@@ -337,7 +345,7 @@ pub(super) fn run(
     if timed.carries_clocks() {
         return not_yet();
     }
-    let route = timed_route(&system, &timed, claim, &limits, cancel);
+    let route = crate::exact_probabilistic::timed_route(&system, &timed, claim, &limits, cancel);
     match route {
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
             stop,
@@ -397,7 +405,7 @@ pub(super) fn run(
             &system,
             build_timed,
             claim,
-            &limits,
+            accounting::timed_model(accounting, &limits),
             cancel,
             region_route,
         ) {
@@ -405,11 +413,17 @@ pub(super) fn run(
             Err(refusal) => return build_refusal(refusal, subject),
         }
     } else {
-        match build_retaining_monitor_routed(product_request, work.clone(), region_route, cancel) {
+        match build_retaining_monitor_routed(
+            accounting::timed_product(accounting, product_request),
+            work.clone(),
+            region_route,
+            cancel,
+        ) {
             Ok((built, monitor)) => (built, monitor, None),
             Err(refusal) => return build_refusal(refusal, subject),
         }
     };
+    accounting::built(accounting, &built);
     let product = match built {
         ProbBuild::Built(product) => product,
         ProbBuild::Partial { .. } => return not_yet(),
@@ -425,6 +439,7 @@ pub(super) fn run(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
     };
@@ -480,13 +495,17 @@ pub(super) fn run(
             policy: None,
         };
         let checked = (|| {
-            let bytes = write_probability_certificate(&document, document_limits, cancel)?;
+            let bytes = write_probability_certificate(
+                &document,
+                accounting::document(accounting, document_limits),
+                cancel,
+            )?;
             checker.check_document_as_with_work_scope(
                 claims,
                 &identity,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )
@@ -510,7 +529,7 @@ pub(super) fn run(
         q,
         at_least,
         region_analysis.as_ref(),
-        &limits,
+        accounting::solver(accounting, &limits),
         cancel,
         &work,
     ) {
@@ -559,7 +578,7 @@ pub(super) fn run(
                     q,
                     at_least,
                     region_analysis.as_ref(),
-                    &limits,
+                    accounting::solver(accounting, &limits),
                     cancel,
                     &work,
                 ) {
@@ -582,7 +601,7 @@ pub(super) fn run(
             q,
             at_least,
             region_analysis.as_ref(),
-            &limits,
+            accounting::solver(accounting, &limits),
             cancel,
             &work,
         ) {
@@ -616,7 +635,13 @@ pub(super) fn run(
             work: &work,
         };
         drop(values);
-        return refute_symbolic(refutation, &solved, region_route, certificate_scale);
+        return refute_symbolic(
+            refutation,
+            &solved,
+            region_route,
+            certificate_scale,
+            accounting,
+        );
     }
     let values = values
         .into_iter()
@@ -634,10 +659,13 @@ pub(super) fn run(
         &product,
         None,
         &values,
-        fsl_replay::ProbabilityDocumentIoLimits {
-            bytes: document_limits.bytes,
-            storage_bytes: document_limits.storage_bytes,
-        },
+        accounting::io(
+            accounting,
+            fsl_replay::ProbabilityDocumentIoLimits {
+                bytes: document_limits.bytes,
+                storage_bytes: document_limits.storage_bytes,
+            },
+        ),
         cancel,
     ) {
         Ok(certificate) => certificate,
@@ -678,13 +706,17 @@ pub(super) fn run(
         policy: None,
     };
     let checked = (|| {
-        let bytes = write_probability_certificate(&document, document_limits, cancel)?;
+        let bytes = write_probability_certificate(
+            &document,
+            accounting::document(accounting, document_limits),
+            cancel,
+        )?;
         checker.check_document_as_with_work_scope(
             claims,
             &identity,
             &bytes,
             fsl_replay::CertificateRole::Claim,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         )

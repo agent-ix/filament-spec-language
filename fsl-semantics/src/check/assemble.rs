@@ -67,7 +67,8 @@ use super::state_clause::{
 use super::state_graph_claim::StateGraphDeclaration;
 use super::terminal::{TerminalClauseDeclaration, TerminalClauseKind};
 use super::type_form::{
-    native_scalar_named, parse_rounding_mode, resolve_form, TypeFormError, TypeFormFault, TypeNames,
+    is_native_scalar_name, parse_rounding_mode, resolve_form, TypeFormError, TypeFormFault,
+    TypeNames,
 };
 use super::type_invariant::{TypeInvariantDeclaration, TypeSlot};
 use crate::library::{ImportView, LibraryName};
@@ -1344,6 +1345,13 @@ impl TypeNames for UnitNames<'_> {
         id: filament_exact::UnitId,
     ) -> Option<filament_semantic_value::quantity::QuantityUnit> {
         self.names.unit_table.borrow().get(id).cloned()
+    }
+
+    fn nominal_unit_node(
+        &self,
+        key: &NodeKey,
+    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
+        self.names.unit_table.borrow().nominal_node(key).cloned()
     }
 
     fn retain_unit(
@@ -3470,6 +3478,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
 /// one object, record or event type of an admitted domain package. A
 /// `Reference<Q>` target must name an object type, and a floating type's
 /// rounding mode must be spellable (FR-091-OQ-4: floating types are admitted).
+#[implements("FR-091-AC-79")]
 fn check_names(
     unit: &Unit,
     names: &Names,
@@ -3555,7 +3564,7 @@ fn check_names(
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
                 // FR-091: a native spelling is a candidate beside the unit's
                 // own forms, so it resolves only when the unit declares none.
-                None | Some(0) if native_scalar_named(&name.name).is_some() => {}
+                None | Some(0) if is_native_scalar_name(&name.name) => {}
                 None | Some(0) if spellings.declares(source, &name.name) => {}
                 None | Some(0)
                     if name
@@ -3576,12 +3585,12 @@ fn check_names(
                     },
                     span: form.span,
                 }),
-                Some(1) if native_scalar_named(&name.name).is_none() => {}
+                Some(1) if !is_native_scalar_name(&name.name) => {}
                 Some(_) => errors.push(AssemblyError {
                     cause: AssemblyCause::AmbiguousTypeName {
                         name: name.name.clone(),
                         candidates: unit.candidates(&name.name),
-                        native: native_scalar_named(&name.name).is_some(),
+                        native: is_native_scalar_name(&name.name),
                     },
                     span: form.span,
                 }),
@@ -3621,6 +3630,7 @@ fn named_aliases(unit: &Unit, form: &TypeForm) -> Vec<usize> {
 
 /// A resolution error as an assembler error.
 #[implements("FR-091-AC-44")]
+#[implements("FR-091-AC-79")]
 fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
     let cause = match error.fault {
         TypeFormFault::MissingName(name) => AssemblyCause::UnresolvedTypeName { name },
@@ -3637,7 +3647,7 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         },
         TypeFormFault::AmbiguousName(name) => AssemblyCause::AmbiguousTypeName {
             candidates: unit.candidates(&name),
-            native: native_scalar_named(&name).is_some(),
+            native: is_native_scalar_name(&name),
             name,
         },
         fault @ (TypeFormFault::Malformed

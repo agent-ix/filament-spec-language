@@ -248,6 +248,14 @@ pub enum ProtocolDefinition<'a> {
 }
 
 impl<'a> ModelCheckInput<'a> {
+    /// The original checked identity of a selectable current-state constraint.
+    pub fn constraint_node(&self, name: &str) -> Option<NodeKey> {
+        self.state_clauses
+            .iter()
+            .find(|clause| clause.name == name && !clause.invariant && clause.operation.is_none())
+            .map(|clause| clause.identity.clone())
+    }
+
     /// Carry the invocation's original native-join ledger and identity ceiling
     /// to every runtime cloned from this input. Resource metadata grants no
     /// declaration or evaluator authority.

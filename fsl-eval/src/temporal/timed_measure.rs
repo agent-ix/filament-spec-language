@@ -114,6 +114,14 @@ impl Reader<'_> {
         }
     }
 
+    /// Where the trace ends in a time-lock: whether it stops time before the
+    /// window closing at `close` completes. `None` for a trace with no lock.
+    /// A strict bound at `close` is only approached, so it stops the window.
+    fn lock_against(&self, close: &Rational) -> Option<bool> {
+        let (stamp, reached) = self.trace.locked.as_ref()?;
+        Some(stamp < close || (stamp == close && !reached))
+    }
+
     fn end_of_prefix(&self, origin: &Rational, horizon: &Rational) -> Missed {
         if self
             .trace
@@ -309,6 +317,7 @@ enum Weigh<'w> {
     Delay,
 }
 
+#[implements("FSpec-FR-407-AC-27")]
 fn fraction(
     trace: &TimedTrace,
     activation: TemporalPosition,
@@ -323,11 +332,19 @@ fn fraction(
         let close = origin.add(horizon);
         let zero = Rational::from_integer(Integer::zero());
         let one = Rational::from_integer(Integer::one());
-        let (mut held, mut total) = (zero.clone(), zero);
+        let (mut held, mut total) = (zero.clone(), zero.clone());
         let mut read = false;
         let mut k = start;
         loop {
             let Some((image, stamp)) = reader.at(k)? else {
+                // A time-lock before the window completes counts 0, weighted
+                // or not (FR-407-AC-27); one at or past its close leaves the
+                // window as read.
+                match reader.lock_against(&close) {
+                    Some(true) => return Ok(MeasureReading::Value(zero)),
+                    Some(false) => break,
+                    None => {}
+                }
                 if matches!(reader.end_of_prefix(&origin, horizon), Missed::Open) {
                     return Ok(MeasureReading::Pending);
                 }

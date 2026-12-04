@@ -261,12 +261,12 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
-pub use run_value::{
-    admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
-};
 pub(crate) use run_value::{
     catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
     reference_error_code, reference_error_pointer,
+};
+pub use run_value::{
+    admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
 };
 
 pub(crate) mod clause;
@@ -313,6 +313,7 @@ pub use refinement::{
     RefinementClass, RefusalCause, RunClassification,
 };
 mod native_result;
+pub(crate) use native_result::fairness_wire;
 mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;
@@ -322,10 +323,10 @@ pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
-    read_outcome_diagnostics, read_route_result, temporal_disposition_json,
-    write_clause_run_result, write_clause_run_result_for, CallLocation, CallLocusRecord,
-    CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
-    DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
+    read_outcome_diagnostics, read_route_result, same_clause_run_disposition,
+    temporal_disposition_json, write_clause_run_result, write_clause_run_result_for, CallLocation,
+    CallLocusRecord, CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord,
+    CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
     Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits,
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,

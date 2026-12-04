@@ -27,6 +27,7 @@ pub mod limit_literals;
 pub mod merge_gate_recipe;
 pub mod parity;
 pub mod pin_check;
+pub mod proofs;
 pub mod published_fspec;
 pub mod qualification;
 pub use qualification::backend_agreement;
@@ -64,11 +65,15 @@ mod ci_feature_lane_tests;
 mod ci_spec_validation_tests;
 
 #[cfg(test)]
+mod proofs_tests;
+
+#[cfg(test)]
 mod ignored_reason_tests;
 pub use error::{Error, Result};
 
 /// What a command produced: the text it writes to stdout and the exit code
 /// it ends with. `main`'s one exit function turns it into the process exit.
+#[derive(Debug)]
 pub struct Outcome {
     /// The text written to stdout.
     pub stdout: String,

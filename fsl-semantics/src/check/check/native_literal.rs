@@ -22,6 +22,7 @@ use crate::check::ir::Node;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::type_form::{IntegerOutsideI128, IntegerSite};
 use fsl_forms::{ExprNode, ExprRef};
+use ix_trace_rs::implements;
 
 /// The native types that have a call-shaped literal.
 #[derive(Clone, Copy)]
@@ -56,6 +57,7 @@ impl NativeConstructor {
 impl Typer<'_> {
     /// The checked literal of the call `call` of the native constructor
     /// `constructor`, written `name(arguments)`.
+    #[implements("FR-091-AC-56")]
     pub(super) fn native_literal(
         &self,
         constructor: NativeConstructor,
@@ -165,19 +167,25 @@ impl Typer<'_> {
                     return Err(mismatch(&argument_location));
                 };
                 let text = literal.text();
+                let malformed = || SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::MalformedBytesLiteral {
+                        argument: text.to_owned(),
+                    }),
+                };
                 if text.len() % 2 != 0 {
-                    return Err(mismatch(location));
+                    return Err(malformed());
                 }
                 let mut octets = Vec::with_capacity(text.len() / 2);
                 for pair in text.as_bytes().as_chunks::<2>().0 {
-                    let pair = std::str::from_utf8(pair).map_err(|_| mismatch(location))?;
+                    let pair = std::str::from_utf8(pair).map_err(|_| malformed())?;
                     if !pair
                         .bytes()
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
                     {
-                        return Err(mismatch(location));
+                        return Err(malformed());
                     }
-                    let octet = u8::from_str_radix(pair, 16).map_err(|_| mismatch(location))?;
+                    let octet = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
                     octets.push(octet);
                 }
                 Ok(node(
@@ -190,8 +198,17 @@ impl Typer<'_> {
                 let ExprNode::String(literal) = argument.node() else {
                     return Err(mismatch(&argument_location));
                 };
-                let value =
-                    JsonObject::from_json_text(literal.text()).map_err(|_| mismatch(location))?;
+                let text = literal.text();
+                let malformed = || SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::MalformedJsonObjectLiteral {
+                        argument: text.to_owned(),
+                    }),
+                };
+                let value = JsonObject::from_json_text(text).map_err(|_| malformed())?;
+                if value.canonical_text() != text {
+                    return Err(malformed());
+                }
                 Ok(node(
                     NodeKind::Literal(CheckedLiteral(Value::JsonObject(value))),
                     ValueType::JsonObject,

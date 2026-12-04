@@ -143,7 +143,11 @@ pub trait NativeAnalysis {
     /// preflight. Mixed or ordinary outcomes return `Some(false)`; unavailable
     /// owner classification returns `None`, never permission.
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
-    fn classify_expected(&self, subject: &Subject, expected: &Expected) -> Option<bool>;
+    fn classify_expected(
+        &self,
+        subject: &Subject,
+        expected: &Expected,
+    ) -> Option<bool>;
 
     /// Analyze one staged request through the host's public operation.
     ///
