@@ -364,7 +364,7 @@ fn seed_qsl_3324_a_value_one_at_the_initial_key_is_rejected_for_the_closed_step(
 /// closed `Step`: it reads `not late` at the 2 ms instant, so every state the
 /// true monitor keys `reject` is keyed `accept`, and every state is worth 1.
 /// The checker's own product does not reach those keys: `Malformed`.
-#[trace("FR-204-AC-21")]
+#[trace("FR-204-AC-21", "FR-921-AC-3")]
 #[test]
 fn rows_of_a_monitor_reading_inside_a_delay_name_keys_the_checker_does_not_reach() {
     let world = closed_step("NoTarget", ">= 0.99");
@@ -466,7 +466,7 @@ fn with_origin_residual(document: &Value, residual: &Value) -> Value {
 /// unchanged, is refused `Malformed` when the key is read. A residual in
 /// normal form that the product does not reach is instead rejected after the
 /// rebuild, so the refusal is the reader's.
-#[trace("FR-196-AC-19", "FR-921-AC-5")]
+#[trace("FR-196-AC-9", "FR-921-AC-3")]
 #[test]
 fn a_non_normal_window_residual_is_refused_by_the_checkers_own_key_reader() {
     let world = closed_step("NoTarget", "<= 0.01");

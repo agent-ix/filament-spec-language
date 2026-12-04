@@ -38,6 +38,7 @@ mod window;
 pub use admission::timed_certificate_route;
 
 #[implements(
+    "FR-921-AC-3",
     "FR-203-AC-30",
     "FR-204-AC-21",
     "FR-921-AC-16",
