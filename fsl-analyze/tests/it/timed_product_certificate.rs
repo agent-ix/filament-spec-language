@@ -3999,3 +3999,257 @@ fn forged_tie_keys_are_rejected() {
         }
     }
 }
+
+// --- FR-198 fairness over an expected elapsed claim (TC-633) ----------------
+
+/// `Retx` with a chosen loss law, `send` guard and post, extra operations and
+/// declarations; `send` takes `[1, 2] ms` and resets `x` unless `post` says not.
+fn fair_world(
+    law: &str,
+    send_pre: &str,
+    send_post: &str,
+    extra: &[(&str, &[&str])],
+    declarations: &str,
+    claims: &str,
+) -> World {
+    let mut operations = vec![("send", &["late", "x"][..])];
+    operations.extend_from_slice(extra);
+    let mut document: Value =
+        serde_json::from_slice(&timed_world::document(&["x"], &operations)).expect("JSON");
+    document["types"][1]["operations"][0]["params"] = json!([{
+        "identity": timed_world::ident("Call/send/lost"),
+        "name": "lost",
+        "typeRef": "ix://filament/native/Boolean",
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let body = format!(
+        "{}pre Send using v on M::Call::send {{ {send_pre} }}\n\
+         post Sent using v on M::Call::send {{ {send_post} }}\n\
+         random M::Call::send(lost) ~ {law};\n\
+         time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+         {declarations}{claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &serde_json::to_vec(&document).expect("serializes"),
+        PROFILES,
+        &body,
+    )
+}
+
+const SEND_PRE: &str = "not self.late and self.x >= 1 ms";
+const SEND_POST: &str = "self.late = not lost and self.x = 0 ms";
+const LOSS_TENTH: &str = "{ true: 1, false: 9 }";
+const LOSS_HALF: &str = "{ true: 1, false: 1 }";
+
+fn mean_claim(name: &str, fair: bool, form: &str) -> String {
+    let fair = if fair { "fair strong Call::send " } else { "" };
+    format!(
+        "probabilistic {name} using inf on M over (c: M::Call) under every scheduler {fair}on origin \
+         {{ expected elapsed until holds(c.late) {form} }}\n"
+    )
+}
+
+/// FR-198 "settles as its fairness-free twin": the fair minimum and maximum
+/// equal the hand values of the twin's route (10/9 and 20/9), and the document
+/// states the twin's route and scale.
+#[trace("TC-633", "FR-198-AC-11")]
+#[test]
+fn fair_expected_elapsed_is_its_fairness_free_twin() {
+    let claims = format!(
+        "{}{}{}{}",
+        mean_claim("FairLow", true, ">= 1 ms"),
+        mean_claim("FairHigh", true, "<= 3 ms"),
+        mean_claim("TwinLow", false, ">= 1 ms"),
+        mean_claim("TwinHigh", false, "<= 3 ms"),
+    );
+    let world = fair_world(LOSS_TENTH, SEND_PRE, SEND_POST, &[], "", &claims);
+    for (fair, twin, value) in [("FairLow", "TwinLow", 10), ("FairHigh", "TwinHigh", 20)] {
+        let fair_record = settle(&world, fair);
+        let twin_record = settle(&world, twin);
+        assert_eq!(proved_value(&fair_record), ratio(value, 9), "{fair}");
+        assert_eq!(proved_value(&twin_record), ratio(value, 9), "{twin}");
+        let (fair_doc, twin_doc) = (document(&fair_record), document(&twin_record));
+        assert_eq!(
+            fair_doc["objective"]["timed"]["route"], twin_doc["objective"]["timed"]["route"],
+            "{fair}"
+        );
+        assert_eq!(
+            fair_doc["objective"]["timed"]["scale"], twin_doc["objective"]["timed"]["scale"],
+            "{fair}"
+        );
+        assert!(accepted(&world, fair, &fair_doc), "{fair}");
+    }
+}
+
+/// FR-198-AC-11: with success 1/2 a constant delay `d` has value `d + V/2`, so
+/// `V = 2d`: the minimum is 2 ms and the maximum 4 ms.
+#[trace("TC-633", "FR-198-AC-11")]
+#[test]
+fn fair_reset_fixture_has_the_hand_extrema() {
+    let claims = format!(
+        "{}{}",
+        mean_claim("Low", true, ">= 1 ms"),
+        mean_claim("High", true, "<= 5 ms")
+    );
+    let world = fair_world(LOSS_HALF, SEND_PRE, SEND_POST, &[], "", &claims);
+    assert_eq!(proved_value(&settle(&world, "Low")), ratio(2, 1));
+    assert_eq!(proved_value(&settle(&world, "High")), ratio(4, 1));
+}
+
+fn assert_fairness_stop(world: &World, claim: &str, case: &str) {
+    let record = settle(world, claim);
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
+        "{case}: {record:#?}"
+    );
+    assert_eq!(
+        record.region_cause,
+        Some(fsl_eval::simulation::model::RegionCause::Fairness),
+        "{case}"
+    );
+    assert!(record.exact_probabilistic.is_none(), "{case}");
+}
+
+/// FR-198-AC-11..14 and AC-15's failing bound: each failed premise keeps the
+/// typed `Fairness` stop, never a value, `unsupported` or an internal fault.
+#[trace("TC-633", "FR-198-AC-12")]
+#[test]
+fn a_failed_premise_keeps_the_typed_fairness_stop() {
+    let retry = "pre Retry using v on M::Call::retry { not self.late and self.x >= 1 ms }\n\
+         post Retried using v on M::Call::retry { self.x = 0 ms }\n";
+    let cases: [(&str, World); 6] = [
+        (
+            "an unreset clock",
+            fair_world(
+                LOSS_TENTH,
+                SEND_PRE,
+                "self.late = not lost",
+                &[],
+                "",
+                &mean_claim("Probe", true, ">= 1 ms"),
+            ),
+        ),
+        (
+            "a retry that never leaves the root",
+            fair_world(
+                LOSS_TENTH,
+                SEND_PRE,
+                SEND_POST,
+                &[("retry", &["x"][..])],
+                retry,
+                &mean_claim("Probe", true, ">= 1 ms"),
+            ),
+        ),
+        (
+            "an operation enabled at the goal",
+            fair_world(
+                LOSS_TENTH,
+                "self.x >= 1 ms",
+                SEND_POST,
+                &[],
+                "",
+                &mean_claim("Probe", true, ">= 1 ms"),
+            ),
+        ),
+        (
+            "a waiting lock",
+            fair_world(
+                LOSS_TENTH,
+                "not self.late and self.x >= 1 ms and self.x <= 1 ms",
+                SEND_POST,
+                &[],
+                "",
+                &mean_claim("Probe", true, ">= 1 ms"),
+            ),
+        ),
+        (
+            "a bound that fails",
+            fair_world(
+                LOSS_TENTH,
+                SEND_PRE,
+                SEND_POST,
+                &[],
+                "",
+                &mean_claim("Probe", true, "<= 2 ms"),
+            ),
+        ),
+        (
+            "a strict window, where the twin searches a chain",
+            fair_world(
+                LOSS_TENTH,
+                "not self.late and self.x > 1 ms",
+                SEND_POST,
+                &[],
+                "",
+                &mean_claim("Probe", true, ">= 1 ms"),
+            ),
+        ),
+    ];
+    for (case, world) in &cases {
+        assert_fairness_stop(world, "Probe", case);
+    }
+}
+
+/// FR-921-AC-37: the checker's own scan refuses the route of a subject whose
+/// premises fail, though the document is an honest one for the passing model.
+#[trace("TC-633", "FR-921-AC-37")]
+#[test]
+fn the_checker_scan_refuses_a_failed_premise() {
+    let claim = mean_claim("Probe", true, ">= 1 ms");
+    let honest = fair_world(LOSS_TENTH, SEND_PRE, SEND_POST, &[], "", &claim);
+    let doc = document(&settle(&honest, "Probe"));
+    assert!(accepted(&honest, "Probe", &doc), "the honest document");
+    let retry = "pre Retry using v on M::Call::retry { not self.late and self.x >= 1 ms }\n\
+         post Retried using v on M::Call::retry { self.x = 0 ms }\n";
+    for (case, world) in [
+        (
+            "an unreset clock",
+            fair_world(LOSS_TENTH, SEND_PRE, "self.late = not lost", &[], "", &claim),
+        ),
+        (
+            "a retry that never leaves the root",
+            fair_world(
+                LOSS_TENTH,
+                SEND_PRE,
+                SEND_POST,
+                &[("retry", &["x"][..])],
+                retry,
+                &claim,
+            ),
+        ),
+        (
+            "an operation enabled at the goal",
+            fair_world(LOSS_TENTH, "self.x >= 1 ms", SEND_POST, &[], "", &claim),
+        ),
+        (
+            "a waiting lock",
+            fair_world(
+                LOSS_TENTH,
+                "not self.late and self.x >= 1 ms and self.x <= 1 ms",
+                SEND_POST,
+                &[],
+                "",
+                &claim,
+            ),
+        ),
+    ] {
+        assert!(
+            matches!(
+                check(&world, "Probe", &doc),
+                Err(ProbabilityDocumentError::ObjectiveMismatch)
+            ),
+            "{case}"
+        );
+    }
+}
