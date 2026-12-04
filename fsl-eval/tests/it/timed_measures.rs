@@ -213,3 +213,136 @@ fn a_weighted_fraction_weighs_the_step_or_the_delay_that_leaves_a_position() {
         value(1, 4)
     );
 }
+
+fn value(numerator: u64, denominator: u64) -> MeasureReading {
+    Value(
+        number(numerator)
+            .div(&number(denominator))
+            .expect("a non-zero divisor"),
+    )
+}
+
+#[trace("FSpec-FR-407-AC-19")]
+#[test]
+fn a_delay_weight_clips_the_step_that_crosses_the_horizon() {
+    // Stamps 0, 1 and 6, P only at the second, over [0, 4]: the first
+    // position weighs 1, the second 4 - 1 = 3, the third (stamp 6) nothing.
+    let trace = complete(&[0, 1, 6], 9);
+    let delay = |holds: &[bool]| {
+        timed_delay_fraction(
+            &trace,
+            TemporalPosition::new(0),
+            holds,
+            &number(4),
+            &mut meter(),
+        )
+        .expect("a represented position")
+    };
+    assert_eq!(delay(&only(3, &[1])), value(3, 4));
+    // The weights sum to the window's duration 4: P everywhere reads 4/4.
+    assert_eq!(delay(&only(3, &[0, 1, 2])), value(1, 1));
+}
+
+#[trace("FSpec-FR-407-AC-24")]
+#[test]
+fn a_tick_pins_the_positions_of_a_fraction() {
+    // `time tick O period 2`: positions stamped 0, 0, 2, 4, 6, ...; P is
+    // false only at the first.
+    let trace = TimedTrace::lasso(stamps(&[0, 0, 2, 4]), 3, number(2)).expect("a tick behaviour");
+    let holds = only(4, &[1, 2, 3]);
+    assert_eq!(fraction(&trace, 0, &holds, 5), value(3, 4));
+    assert_eq!(fraction(&trace, 0, &holds, 4), value(3, 4));
+    assert_eq!(fraction(&trace, 0, &holds, 1), value(1, 2));
+}
+
+#[trace("FSpec-FR-407-AC-25")]
+#[test]
+fn stutter_positions_move_a_fraction_between_one_half_and_one() {
+    // Positions stamped 0 and 2, P true from the second on, then `m` stutter
+    // positions inside [0, 5] and an idle tail past it: (1 + m) / (2 + m).
+    for (all, expected) in [
+        (&[0_u64, 2][..], (1, 2)),
+        (&[0, 2, 3], (2, 3)),
+        (&[0, 2, 3, 4], (3, 4)),
+    ] {
+        let last = all[all.len() - 1];
+        let trace = TimedTrace::lasso(
+            stamps(all),
+            u64::try_from(all.len() - 1).expect("a few positions"),
+            number(6 - last),
+        )
+        .expect("an idle tail");
+        let holds: Vec<bool> = (0..all.len()).map(|position| position > 0).collect();
+        assert_eq!(
+            fraction(&trace, 0, &holds, 5),
+            value(expected.0, expected.1),
+            "{} stutter positions",
+            all.len() - 2
+        );
+    }
+}
+
+#[trace("FSpec-FR-407-AC-27")]
+#[test]
+fn a_time_lock_before_the_window_completes_counts_zero() {
+    // Positions stamped 0 and 2, the second a time-lock; P only at the first
+    // and the step leaving it costs 1, the lock's stutter step 0.
+    let trace = TimedTrace::new(stamps(&[0, 2]))
+        .and_then(|trace| trace.locked_at(number(2), true))
+        .expect("a locked trace");
+    let holds = only(2, &[0]);
+    let weighted = |horizon: u64| {
+        timed_weighted_fraction(
+            &trace,
+            TemporalPosition::new(0),
+            &holds,
+            &stamps(&[1, 0]),
+            &number(horizon),
+            &mut meter(),
+        )
+        .expect("a represented position")
+    };
+    let delay = |horizon: u64| {
+        timed_delay_fraction(
+            &trace,
+            TemporalPosition::new(0),
+            &holds,
+            &number(horizon),
+            &mut meter(),
+        )
+        .expect("a represented position")
+    };
+    // [0, 5]: the lock at 2 comes before the window completes.
+    assert_eq!(fraction(&trace, 0, &holds, 5), value(0, 1));
+    assert_eq!(weighted(5), value(0, 1));
+    assert_eq!(delay(5), value(0, 1));
+    // [0, 1]: the step leaving the first lands at 2, so the window completes
+    // before the lock.
+    assert_eq!(fraction(&trace, 0, &holds, 1), value(1, 1));
+    assert_eq!(weighted(1), value(1, 1));
+    // [0, 2]: the lock is reached as the window completes.
+    assert_eq!(fraction(&trace, 0, &holds, 2), value(1, 2));
+    assert_eq!(weighted(2), value(1, 1));
+}
+
+#[trace("FSpec-FR-407-AC-28")]
+#[test]
+fn a_window_of_no_weight_has_no_value_but_its_unweighted_fraction_does() {
+    // Positions stamped 0 and 2, P only at the first, the step leaving it
+    // costs 0: over [0, 1] the window is the first position alone.
+    let trace = complete(&[0, 2], 3);
+    let holds = only(2, &[0]);
+    assert_eq!(fraction(&trace, 0, &holds, 1), value(1, 1));
+    assert_eq!(
+        timed_weighted_fraction(
+            &trace,
+            TemporalPosition::new(0),
+            &holds,
+            &stamps(&[0, 0]),
+            &number(1),
+            &mut meter(),
+        )
+        .expect("a represented position"),
+        NoWeight
+    );
+}
