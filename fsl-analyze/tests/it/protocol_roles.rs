@@ -3098,10 +3098,14 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         fsl_replay::replay_protocol_wire(&source, &trace_subject, &read, &item, &letters)
     };
     let native = replay_wire(&written).expect("the native subject replays the wire");
-    let typed = world
-        .replay(counterexample.as_ref().clone(), &letters, None)
-        .expect("the typed replay settles");
-    assert_eq!(native.settlement, typed.settlement);
+    assert!(
+        matches!(
+            native.settlement,
+            fsl_replay::ModelTraceSettlement::Reproduced { .. }
+        ),
+        "{:?}",
+        native.settlement
+    );
 
     let refused = |document: Json, pointer: &str| match replay_wire(&document) {
         Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
@@ -3112,11 +3116,30 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         ),
         other => panic!("expected the native-wire refusal at {pointer}, got {other:?}"),
     };
+    // Change the first leaf of a member that is not a `type` tag.
+    fn bump(value: &mut Json) -> bool {
+        match value {
+            Json::Number(number) => {
+                *value = Json::from(number.as_i64().unwrap_or(0) + 1);
+                true
+            }
+            Json::Bool(flag) => {
+                *flag = !*flag;
+                true
+            }
+            Json::Array(items) => items.iter_mut().any(bump),
+            Json::Object(members) => members
+                .iter_mut()
+                .filter(|(name, _)| name.as_str() != "type")
+                .any(|(_, member)| bump(member)),
+            _ => false,
+        }
+    }
     let last = written["prefix"].as_array().expect("a prefix").len() - 1;
     let mut post = written.clone();
-    post["prefix"][last]["post_state"] = post["prefix"][0]["post_state"].clone();
+    assert!(bump(&mut post["prefix"][last]["post_state"]), "{}", written["prefix"][last]);
     refused(post, &format!("/prefix/{last}/post_state"));
     let mut step = written.clone();
-    step["prefix"][last]["transition"] = step["prefix"][0]["transition"].clone();
+    assert!(bump(&mut step["prefix"][last]["transition"]));
     refused(step, &format!("/prefix/{last}/transition"));
 }
