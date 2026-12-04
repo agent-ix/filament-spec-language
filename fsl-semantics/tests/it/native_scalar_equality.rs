@@ -325,6 +325,30 @@ fn a_uuid_against_a_reference_refuses_type_mismatch() {
     assert!(refusals[0].location.path().is_empty());
 }
 
+/// TC-1231 R14: a `Bytes` against a `Reference<T>` refuses
+/// `ill_typed`/`type-mismatch`.
+#[trace("FR-056-AC-36", "TC-1231")]
+#[test]
+fn bytes_against_a_reference_refuses_type_mismatch() {
+    let declarations = admit_and_assemble_with_body(
+        &tc465_document(),
+        "function bad using v(a: Bytes, b: Reference<Config::ConfigVersion>): Boolean pure { a = b }",
+    )
+    .expect("the unit assembles");
+    let refusals = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .expect_err("the unit does not check");
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(
+        *refusals[0].cause,
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    );
+}
+
 /// FSpec FR-143-AC-11 (the "no other source" clause): a `String`, `Integer`,
 /// `UUID` or `Timestamp` is no source of a `Reference<T>`, so each against a
 /// reference, on either side, refuses `ill_typed`/`type-mismatch`.

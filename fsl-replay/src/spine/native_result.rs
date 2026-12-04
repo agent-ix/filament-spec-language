@@ -931,18 +931,22 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             }
         }
         (Stage::Compile | Stage::Select | Stage::Admit, _) => {
-            if value.refusal.is_none()
-                || value.internal_fault.is_some()
-                || value.outcome.is_some()
-                || value.truth.is_some()
-            {
-                return Err(invalid(
-                    "disposition.refusal",
-                    "pre-evaluation result needs one refusal record",
-                ));
-            }
+            let refusal = match value.refusal.as_ref() {
+                Some(refusal)
+                    if value.internal_fault.is_none()
+                        && value.outcome.is_none()
+                        && value.truth.is_none() =>
+                {
+                    refusal
+                }
+                _ => {
+                    return Err(invalid(
+                        "disposition.refusal",
+                        "pre-evaluation result needs one refusal record",
+                    ));
+                }
+            };
             if matches!(value.stage, Stage::Select) {
-                let refusal = value.refusal.as_ref().expect("checked above");
                 if refusal.cause.is_none() {
                     return Err(invalid(
                         "disposition.refusal.cause",
@@ -971,20 +975,15 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }
             }
             if matches!(value.stage, Stage::Compile) {
-                validate_compile_limit(value.refusal.as_ref().expect("checked above"))?;
+                validate_compile_limit(refusal)?;
             }
-            let refusal = value.refusal.as_ref().expect("checked above");
             if catalog_category(&refusal.code) != Some(value.category.as_str()) {
                 return Err(invalid(
                     "disposition.category",
                     "category disagrees with refusal catalog code",
                 ));
             }
-            if value
-                .refusal
-                .as_ref()
-                .is_some_and(|refusal| refusal.frame_witness.is_some())
-            {
+            if refusal.frame_witness.is_some() {
                 return Err(invalid(
                     "disposition.refusal.frame_witness",
                     "only an evaluated Frame violation has a frame witness",
@@ -1016,23 +1015,27 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }) => Some(*value),
                 _ => None,
             };
-            let is_frame = matches!(value.category, Category::Violation)
-                && value.refusal.is_some()
-                && value.outcome.is_none();
-            if is_frame {
-                let refusal = value.refusal.as_ref().expect("checked above");
-                if refusal.code != "frame_violation"
-                    || refusal.cause.as_deref() != Some("unauthorized-change")
-                    || refusal.frame_witness.is_none()
-                    || refusal.fields.is_some()
-                    || refusal.locus.is_some()
-                {
-                    return Err(invalid(
-                        "disposition.refusal.frame_witness",
-                        "Frame violation needs its complete catalog witness",
-                    ));
-                }
-                let witness = refusal.frame_witness.as_ref().expect("checked above");
+            let frame_refusal = value.refusal.as_ref().filter(|_| {
+                matches!(value.category, Category::Violation) && value.outcome.is_none()
+            });
+            let is_frame = frame_refusal.is_some();
+            if let Some(refusal) = frame_refusal {
+                let witness = match refusal.frame_witness.as_ref() {
+                    Some(witness)
+                        if refusal.code == "frame_violation"
+                            && refusal.cause.as_deref() == Some("unauthorized-change")
+                            && refusal.fields.is_none()
+                            && refusal.locus.is_none() =>
+                    {
+                        witness
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "disposition.refusal.frame_witness",
+                            "Frame violation needs its complete catalog witness",
+                        ));
+                    }
+                };
                 if witness.code != refusal.code
                     || witness.cause != refusal.cause.as_deref().unwrap()
                 {
@@ -1095,18 +1098,23 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             if trace_refusal {
                 return Ok(());
             }
-            if !matches!(value.outcome.as_ref(), Some(Outcome::Refused { .. }))
-                || value.internal_fault.is_some()
-                || value.refusal.is_some()
-                || value.truth.is_some()
-            {
-                return Err(invalid(
-                    "disposition.outcome",
-                    "refusal needs its FR-100 record",
-                ));
-            }
-            validate_refused_outcome(value.outcome.as_ref().expect("checked above"))?;
-            if let Some(Outcome::Refused { code, .. }) = value.outcome.as_ref() {
+            let outcome = match value.outcome.as_ref() {
+                Some(outcome @ Outcome::Refused { .. })
+                    if value.internal_fault.is_none()
+                        && value.refusal.is_none()
+                        && value.truth.is_none() =>
+                {
+                    outcome
+                }
+                _ => {
+                    return Err(invalid(
+                        "disposition.outcome",
+                        "refusal needs its FR-100 record",
+                    ));
+                }
+            };
+            validate_refused_outcome(outcome)?;
+            if let Outcome::Refused { code, .. } = outcome {
                 if catalog_category(code) != Some(value.category.as_str()) {
                     return Err(invalid(
                         "disposition.category",

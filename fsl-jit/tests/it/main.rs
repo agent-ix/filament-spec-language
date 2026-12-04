@@ -9,4 +9,5 @@ mod differential;
 mod lifecycle;
 mod parity;
 mod recursion;
+mod result_type;
 mod wide_integer_argument;

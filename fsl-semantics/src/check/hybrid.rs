@@ -544,6 +544,7 @@ impl<'a> Fold for CopyTerm<'a> {
         })
     }
 
+    #[implements("FR-356-AC-11")]
     fn exit(
         &mut self,
         node: &'a HybridTerm,
@@ -560,13 +561,7 @@ impl<'a> Fold for CopyTerm<'a> {
             HybridTerm::Compare(op, ..) => HybridTerm::Compare(*op, operand(), operand()),
             HybridTerm::Logic(op, ..) => HybridTerm::Logic(*op, operand(), operand()),
             HybridTerm::Conditional(..) => HybridTerm::Conditional(operand(), operand(), operand()),
-            HybridTerm::Call(function, _) => {
-                let mut arguments = Vec::new();
-                while let Some(argument) = next.next() {
-                    arguments.push(argument);
-                }
-                HybridTerm::Call(function.clone(), arguments)
-            }
+            HybridTerm::Call(function, _) => HybridTerm::Call(*function, next.collect()),
             HybridTerm::Variable(_)
             | HybridTerm::ActivationVariable(_)
             | HybridTerm::Capture(_)

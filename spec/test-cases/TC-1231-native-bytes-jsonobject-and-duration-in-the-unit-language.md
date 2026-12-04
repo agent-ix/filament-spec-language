@@ -22,7 +22,13 @@ checked types of `Bytes`, `JsonObject` and `Duration`, the literal forms
 `length` and `concat` operations over `Bytes`, the refusals of unlike types,
 ordering and arithmetic, and the lowering of each admitted form.
 
-Scope: FR-091-AC-78 and FR-093-AC-78, in addition to the existing criteria below.
+Scope: FR-091-AC-56, FR-091-AC-78, FR-091-AC-79, FR-093-AC-78
+and FR-940-AC-70, in addition to the existing criteria below.
+
+Duration resolution follows the governing FSpec FR-322 **Model-owned members**
+row `ix://filament/native/Duration`: source and package units named `s` have
+distinct owners and do not make a source Duration ambiguous. D6 reflects that
+rule; the former ambiguous-name expectation did not.
 
 ## Test Procedure
 
@@ -133,7 +139,7 @@ Scope: FR-091-AC-78 and FR-093-AC-78, in addition to the existing criteria below
 | D3 | `d = convert<Quantity<s>>(m)` with `m: Quantity<ms>` | `true` for `d` of `3/2` and `m` of `1500` |
 | D4 | `d = m` with `m: Quantity<ms>` | `ill_typed`/`type-mismatch` |
 | D5 | the unit declares no `s` | `missing_declaration`/`missing-name` at the member |
-| D6 | a selected package and the unit both declare `s` | `ambiguous_declaration`/`ambiguous-name` |
+| D6 | a selected package and the unit both declare their own valid `s`; a source parameter is `Duration` | admitted as the source unit's `Quantity<s>`; the package's `s` is distinct and does not make the source type ambiguous |
 | D7 | `unit s : Length = rational(1, 1)` with no dimension `Time` | `ill_typed`/`operator-ineligible` |
 | D8 | `d < e`, `d + e` over two Durations | admitted as the quantity ordering and addition of FR-094 |
 | D9 | `unit s : Time = rational(2, 1)` (scale other than 1) | `ill_typed`/`operator-ineligible` |

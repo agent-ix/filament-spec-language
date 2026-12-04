@@ -98,6 +98,8 @@ pub enum Code {
     ExamplesCheck,
     /// QSL-2853: a merge-gate path or test filter could not produce a recipe.
     MergeGateRecipe,
+    /// `cargo xtask proofs` could not run Kani or a harness failed.
+    Proofs,
 }
 
 impl Code {
@@ -123,6 +125,7 @@ impl Code {
             Self::ExamplesCheckInput => "examples-check-input",
             Self::ExamplesCheck => "examples-check",
             Self::MergeGateRecipe => "merge-gate-recipe",
+            Self::Proofs => "proofs",
         }
     }
 }
@@ -214,6 +217,28 @@ pub enum Error {
     /// QSL-2853: a merge-gate path or filter could not produce a verified recipe.
     #[error("merge-gate-recipe: {0}")]
     MergeGateRecipe(String),
+    /// `cargo kani` is not installed.
+    #[error("proofs: `cargo kani` is not installed; install the Kani verifier so `cargo kani` is on PATH")]
+    ProofsKaniMissing,
+    /// Kani reported a failing harness, or a failed run.
+    #[error("proofs: `cargo kani` for {package} failed ({reason}):\n{tail}")]
+    ProofsFailed {
+        /// The package whose harnesses were run.
+        package: String,
+        /// Why the run failed: its exit status or its failure count.
+        reason: String,
+        /// The last lines of its output.
+        tail: String,
+    },
+    /// A crate that holds harnesses ran none, so the gate proved nothing.
+    #[error("proofs: `cargo kani` ran no harness for {package}; a crate that holds a `#[kani::proof]` harness must run at least one")]
+    ProofsNoHarnesses {
+        /// The package whose run reported no harness.
+        package: String,
+    },
+    /// The workspace metadata could not be read, or no crate holds a harness.
+    #[error("proofs: {0}")]
+    ProofsMetadata(String),
     /// A filesystem read or write failed.
     #[error("{path}: {source}")]
     Io {
@@ -615,6 +640,10 @@ impl Error {
             | Self::ExamplesCheckFailed { .. }
             | Self::ExamplesCheckUnverified { .. } => Code::ExamplesCheck,
             Self::MergeGateRecipe(_) => Code::MergeGateRecipe,
+            Self::ProofsKaniMissing
+            | Self::ProofsFailed { .. }
+            | Self::ProofsNoHarnesses { .. }
+            | Self::ProofsMetadata(_) => Code::Proofs,
         }
     }
 
@@ -646,6 +675,7 @@ impl Error {
             | Code::Conformance
             | Code::TestSuites
             | Code::MergeGateRecipe
+            | Code::Proofs
             | Code::ExamplesCheck => 1,
             Code::Usage | Code::Io | Code::Metadata | Code::StringEdgeScan => 2,
             Code::ConsumerFacades => 2,

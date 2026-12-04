@@ -77,6 +77,7 @@ pub enum CheckCause {
         expected: String,
     },
     IllTyped(IllTypedCause),
+    DuplicateMapKey,
     NullExpression,
     UndeclaredVariantCase {
         owner: String,
@@ -128,6 +129,12 @@ pub enum CheckCause {
     },
     IntegerOutsideI128(crate::check::type_form::IntegerOutsideI128),
     MalformedUuidLiteral {
+        argument: String,
+    },
+    MalformedBytesLiteral {
+        argument: String,
+    },
+    MalformedJsonObjectLiteral {
         argument: String,
     },
     TextLiteralOutsideBounds {
@@ -299,6 +306,7 @@ impl From<&native::CheckCause> for CheckCause {
                 expected: expected.clone(),
             },
             native::CheckCause::IllTyped(f0) => Self::IllTyped(*f0),
+            native::CheckCause::DuplicateMapKey => Self::DuplicateMapKey,
             native::CheckCause::NullExpression => Self::NullExpression,
             native::CheckCause::UndeclaredVariantCase { owner, case } => {
                 Self::UndeclaredVariantCase {
@@ -360,6 +368,14 @@ impl From<&native::CheckCause> for CheckCause {
             native::CheckCause::MalformedUuidLiteral { argument } => Self::MalformedUuidLiteral {
                 argument: argument.clone(),
             },
+            native::CheckCause::MalformedBytesLiteral { argument } => Self::MalformedBytesLiteral {
+                argument: argument.clone(),
+            },
+            native::CheckCause::MalformedJsonObjectLiteral { argument } => {
+                Self::MalformedJsonObjectLiteral {
+                    argument: argument.clone(),
+                }
+            }
             native::CheckCause::TextLiteralOutsideBounds {
                 argument,
                 min,
@@ -386,6 +402,7 @@ impl From<&native::CheckCause> for CheckCause {
                 Self::IdentityObservingForm(f0.clone())
             }
             native::CheckCause::NonBooleanRoot => Self::NonBooleanRoot,
+            native::CheckCause::DuplicateMapKey => Self::DuplicateMapKey,
             native::CheckCause::UnitMismatch => Self::UnitMismatch,
             native::CheckCause::UnanchoredResult { clause, operation } => Self::UnanchoredResult {
                 clause: *clause,

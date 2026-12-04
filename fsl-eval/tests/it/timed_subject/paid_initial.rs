@@ -283,7 +283,7 @@ fn paid_model_value_copy_charges_owned_payloads_and_shares_existing_value_arcs()
     let (Value::Option(original), Value::Option(copied)) = (&value, &copied) else {
         panic!("original option shell");
     };
-    assert!(Arc::ptr_eq(original, copied));
+    assert!(filament_exact::ValueArc::ptr_eq(original, copied));
     assert_eq!(paid.storage, 0, "the immutable Arc payload is shared");
     let mut denied = Budget {
         integer_bound: 1,

@@ -894,12 +894,14 @@ impl CheckedComposition {
         let term = CompositionTerm::from_wire(
             self.rule,
             self.composition_profile.clone(),
-            entries(components, &mut spans),
-            entries(guarantees, &mut spans),
-            entries(relies, &mut spans),
-            entries(liveness_dependencies, &mut spans),
-            entries(supplies, &mut spans),
-            entries(environment, &mut spans),
+            super::node_key::CompositionEntries {
+                components: entries(components, &mut spans),
+                guarantees: entries(guarantees, &mut spans),
+                relies: entries(relies, &mut spans),
+                liveness_dependencies: entries(liveness_dependencies, &mut spans),
+                supplies: entries(supplies, &mut spans),
+                environment: entries(environment, &mut spans),
+            },
         );
         (term, spans)
     }
