@@ -46,7 +46,7 @@ use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
 use filament_eval::{
     LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
-    SessionLimits, StateModelUndefined,
+    SessionLimits, StateModelUndefined, StepReadNoProtocolPosition,
 };
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
@@ -3653,6 +3653,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             NodeKind::ProtocolReference { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
+                ))));
+            }
+            // FR-828: a step-identity read has no protocol position to read
+            // from in a value evaluation; it is refused, typed.
+            NodeKind::StepRead { .. } => {
+                return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                    StepReadNoProtocolPosition,
                 ))));
             }
             // FR-063: no arm for the probe variant under `--cfg seam_probe`

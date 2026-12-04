@@ -820,6 +820,7 @@ impl<'a, C: Copy> NodeChildIds<'a, C> {
             | ReferenceLiteral { .. }
             | Local(_)
             | ProtocolReference { .. }
+            | StepRead { .. }
             | PopulationObjects { .. }
             | NamedPopulation { .. } => Self::with_children([None; 3], NodeChildTail::Empty),
             Seq {
@@ -1688,6 +1689,7 @@ fn try_for_each_node_child<E>(
         | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Local(_)
         | NodeKind::ProtocolReference { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::PopulationObjects { .. }
         | NodeKind::NamedPopulation { .. } => Ok(()),
         NodeKind::Seq {

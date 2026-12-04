@@ -6748,6 +6748,14 @@ impl<'a> Lowering<'a> {
                 Keyed::Application(Operator::Pre, plain("filament.op.state.pre")),
                 Operands::One(operand),
             ),
+            // FR-828: FSL source never checks a step-identity read; it is a
+            // provider node kind no source lowering produces.
+            NodeKind::StepRead { .. } => {
+                return Err(union_fault(
+                    node.location(),
+                    "step-read-has-no-source-form",
+                ));
+            }
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)

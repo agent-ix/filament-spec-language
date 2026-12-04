@@ -2137,11 +2137,15 @@ fn selects_only_relation_refinement_and_hyper(
 }
 
 /// Whether `hyper` is the universal infinite-trace form the admitted package
-/// route settles: its other forms and profiles settle `unsupported` there where
-/// the source settlement runs them.
+/// route settles, aligned on a projection (`align skip`) or not and with or
+/// without a `match` block: its other forms and profiles settle `unsupported`
+/// there where the source settlement runs them.
 fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
     use fsl_semantics::check::{HyperForm, TemporalProfile};
-    matches!(hyper.form(), Some(HyperForm::Universal))
+    matches!(
+        hyper.form(),
+        Some(HyperForm::Universal | HyperForm::ProjectionAligned)
+    )
         && matches!(
             hyper.profile(),
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension

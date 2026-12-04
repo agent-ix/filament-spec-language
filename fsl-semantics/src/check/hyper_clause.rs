@@ -467,6 +467,13 @@ pub struct CheckedHyperClause {
     atoms: BTreeMap<usize, lowering::AtomCondition>,
     /// Package atom identities, with no source-checked expression body.
     package_atoms: BTreeMap<usize, (NodeKey, usize)>,
+    /// Package `match` conjuncts that read universal variables only, with no
+    /// source-checked body. Empty for a source-checked clause.
+    package_mu_universal: Vec<PackageStep>,
+    /// Package `match` conjuncts that read an existential variable.
+    package_mu_existential: Vec<PackageStep>,
+    /// The `align skip` operation anchors of a package clause.
+    package_align_skip: Vec<NodeKey>,
     /// The span of each quantifier's written constraint that resolved to
     /// each member of its fairness set, in fairness-set order.
     fairness_spans: Vec<Vec<Span>>,
@@ -516,6 +523,68 @@ pub struct PackageHyperQuantifier {
     pub fairness: Vec<FairnessConstraint>,
 }
 
+/// One `match` conjunct of a package hyper form (FR-940, FR-488 "Inputs").
+/// The reader derives it from the conjunct's condition node and the slot
+/// parameter nodes the condition reaches; no source expression is retained.
+#[derive(Clone, Debug)]
+pub struct PackageMatchConjunct {
+    /// The Boolean condition's package node.
+    pub condition: NodeKey,
+    /// The condition's slot parameter nodes, in level order.
+    pub binders: Vec<NodeKey>,
+    /// The distinct step-label reads the condition reads; slot `k` of the
+    /// condition is entry `k`. `stutter` is not a read.
+    pub slots: Vec<StepRead>,
+    /// The condition's package normal form (FR-174).
+    pub normal: Vec<u8>,
+}
+
+impl PackageMatchConjunct {
+    /// The trace variables the conjunct reads, in order of first read.
+    pub fn variables(&self) -> Vec<String> {
+        let mut variables: Vec<String> = Vec::new();
+        for read in &self.slots {
+            let trace = match read {
+                StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
+                StepRead::Argument(argument) => &argument.trace,
+                StepRead::Stutter => continue,
+            };
+            if !variables.contains(trace) {
+                variables.push(trace.clone());
+            }
+        }
+        variables
+    }
+
+    /// Whether the conjunct reads an existential variable of `quantifiers`:
+    /// it is then part of `mu_E`, and otherwise of `mu_U` (ADR-023 HM-3).
+    pub fn reads_existential(&self, quantifiers: &[PackageHyperQuantifier]) -> bool {
+        self.variables().iter().any(|variable| {
+            quantifiers
+                .iter()
+                .any(|q| &q.variable == variable && q.kind == QuantifierKind::Exists)
+        })
+    }
+}
+
+/// One operation of a package hyper form's `align skip` list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackageAlignSkip {
+    /// The operation the traces skip when they align.
+    pub operation: OperationKey,
+    /// Its operation anchor node.
+    pub anchor: NodeKey,
+}
+
+/// A package `match` conjunct of a rebuilt clause.
+#[derive(Clone, Debug)]
+struct PackageStep {
+    variables: Vec<String>,
+    slots: Vec<StepRead>,
+    condition: NodeKey,
+    condition_slots: usize,
+}
+
 /// The source-independent facts of a lockstep universal hyper clause.
 /// The reader derives every member from the admitted package (FR-940).
 #[derive(Clone, Debug)]
@@ -548,6 +617,10 @@ pub struct PackageHyperForm {
     pub copy_group: CopyGroup,
     /// The package-normal-form encoding of the body.
     pub normal_body: Vec<u8>,
+    /// The `match` conjuncts, in written order.
+    pub match_conjuncts: Vec<PackageMatchConjunct>,
+    /// The `align skip` operations, in written order.
+    pub align_skip: Vec<PackageAlignSkip>,
 }
 
 /// One quantifier over the request-supplied finite trace population
@@ -791,7 +864,21 @@ impl CheckedHyperClause {
                 )
             })
             .collect();
-        let identity = filament_checked::construct::hyper_identity(
+        let package_predicates = |steps: &[PackageStep]| {
+            steps
+                .iter()
+                .map(|step| {
+                    filament_checked::construct::package_step_predicate(
+                        step.variables.clone(),
+                        step.slots.iter().map(step_read).collect(),
+                        step.slots.iter().map(step_read).collect(),
+                        step.condition.clone(),
+                        step.condition_slots,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let identity = filament_checked::construct::hyper_identity_with_package_steps(
             self.identity
                 .aliases
                 .iter()
@@ -801,6 +888,9 @@ impl CheckedHyperClause {
             prefix,
             self.identity.align_skip.iter().map(operation).collect(),
             self.identity.body.clone(),
+            package_predicates(&self.package_mu_universal),
+            package_predicates(&self.package_mu_existential),
+            self.package_align_skip.clone(),
         );
         filament_checked::construct::checked_hyper_clause(
             self.name.clone(),
@@ -911,18 +1001,77 @@ impl CheckedHyperClause {
             return Err(Shape);
         }
         let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
-        // FR-173 over the package facts, as S3 classifies them: the forms with
-        // a fairness set, a `match` block or `align skip` have no package form
-        // read yet, so only HP-2, HP-3 and HP-5 are rebuilt.
+        // FR-173 over the package facts, as S3 classifies them: a form with a
+        // fairness set has no package form read yet, so only HP-2, HP-3, HP-5
+        // and HP-6 are rebuilt.
         if quantifiers.iter().any(|q| !q.fairness.is_empty()) {
             return Err(Shape);
         }
         let safety = form.profile == TemporalProfile::EventPositionFalseExtension
             || in_safety_fragment(&body);
-        let hyper_form = classify(&quantifiers, false, safety);
+        let hyper_form = classify(&quantifiers, !form.align_skip.is_empty(), safety);
         if matches!(hyper_form, HyperForm::Other { .. }) {
             return Err(Shape);
         }
+        let package_quantifiers: Vec<PackageHyperQuantifier> = quantifiers
+            .iter()
+            .map(|q| PackageHyperQuantifier {
+                variable: q.variable.clone(),
+                kind: q.kind,
+                alias: q.alias.as_str().to_owned(),
+                fairness: q.fairness.clone(),
+            })
+            .collect();
+        let mut package_mu_universal = Vec::new();
+        let mut package_mu_existential = Vec::new();
+        let mut normal_universal = Vec::new();
+        let mut normal_existential = Vec::new();
+        for conjunct in form.match_conjuncts {
+            let variables = conjunct.variables();
+            if conjunct.binders.len() != conjunct.slots.len()
+                || variables.iter().any(|variable| {
+                    !quantifiers
+                        .iter()
+                        .any(|quantifier| &quantifier.variable == variable)
+                })
+            {
+                return Err(Shape);
+            }
+            let existential = conjunct.reads_existential(&package_quantifiers);
+            let step = PackageStep {
+                variables,
+                condition_slots: conjunct.slots.len(),
+                slots: conjunct.slots,
+                condition: conjunct.condition,
+            };
+            if existential {
+                normal_existential.push(conjunct.normal);
+                package_mu_existential.push(step);
+            } else {
+                normal_universal.push(conjunct.normal);
+                package_mu_universal.push(step);
+            }
+        }
+        let matched = !package_mu_universal.is_empty() || !package_mu_existential.is_empty();
+        let conjunction = |mut operands: Vec<Vec<u8>>| {
+            if !matched {
+                return Vec::new();
+            }
+            operands.sort();
+            node_bytes(b"conjunction", &operands)
+        };
+        let mu_universal_bytes = conjunction(normal_universal);
+        let mu_existential_bytes = conjunction(normal_existential);
+        let align_operations: Vec<OperationKey> = form
+            .align_skip
+            .iter()
+            .map(|skipped| skipped.operation.clone())
+            .collect();
+        let package_align_skip: Vec<NodeKey> = form
+            .align_skip
+            .into_iter()
+            .map(|skipped| skipped.anchor)
+            .collect();
         let mut package_atoms = BTreeMap::new();
         for (index, node, slots) in form.atoms {
             if !matches!(
@@ -1001,15 +1150,15 @@ impl CheckedHyperClause {
                 .iter()
                 .map(|q| (q.kind, q.alias.clone(), q.fairness.clone()))
                 .collect(),
-            mu_universal: encode_conjuncts(None, &[], Swap(None, None)).0,
-            mu_existential: encode_conjuncts(None, &[], Swap(None, None)).0,
-            align_skip: Vec::new(),
+            mu_universal: mu_universal_bytes,
+            mu_existential: mu_existential_bytes,
+            align_skip: align_operations.clone(),
             body: form.normal_body,
         };
         let fairness_spans = vec![Vec::new(); quantifiers.len()];
         // FR-174 detects swaps among the universal variables of a form with
         // no existential one, as S3 does: any other form has none.
-        let copy_group = if hyper_form == HyperForm::Universal {
+        let copy_group = if matches!(hyper_form, HyperForm::Universal | HyperForm::ProjectionAligned) {
             form.copy_group
         } else {
             CopyGroup::default()
@@ -1025,7 +1174,7 @@ impl CheckedHyperClause {
             match_expression: None,
             mu_universal: Vec::new(),
             mu_existential: Vec::new(),
-            align_skip: Vec::new(),
+            align_skip: align_operations,
             operators,
             body,
             form: Some(hyper_form),
@@ -1035,6 +1184,9 @@ impl CheckedHyperClause {
             atom_slots: form.atom_slots,
             atoms: BTreeMap::new(),
             package_atoms,
+            package_mu_universal,
+            package_mu_existential,
+            package_align_skip,
             fairness_spans,
             occurrence: Some(form.occurrence),
         })
@@ -1134,6 +1286,18 @@ impl CheckedHyperClause {
     /// The `match` conjuncts that read an existential variable (`mu_E`).
     pub fn mu_existential(&self) -> &[CheckedStepPredicate] {
         &self.mu_existential
+    }
+
+    /// Whether the clause has a `match` conjunct that reads universal
+    /// variables only: a source-checked one or one read from a package.
+    pub fn has_universal_match(&self) -> bool {
+        !self.mu_universal.is_empty() || !self.package_mu_universal.is_empty()
+    }
+
+    /// Whether the clause has a `match` conjunct that reads an existential
+    /// variable: a source-checked one or one read from a package.
+    pub fn has_existential_match(&self) -> bool {
+        !self.mu_existential.is_empty() || !self.package_mu_existential.is_empty()
     }
 
     /// The operations whose steps the traces skip when they align; empty for
@@ -2468,6 +2632,9 @@ fn check_behaviours<'a>(
         atom_slots: slots.slots().to_vec(),
         atoms,
         package_atoms: BTreeMap::new(),
+        package_mu_universal: Vec::new(),
+        package_mu_existential: Vec::new(),
+        package_align_skip: Vec::new(),
         fairness_spans,
         occurrence: None,
     })

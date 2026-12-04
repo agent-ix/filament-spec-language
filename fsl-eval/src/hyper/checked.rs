@@ -46,10 +46,18 @@ impl<'s> CheckedStepMatch<'s> {
         labels: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, MatchIncomplete> {
-        let conjuncts = match part {
-            MatchPart::Universal => self.clause.mu_universal(),
-            MatchPart::Existential => self.clause.mu_existential(),
+        // A clause holds its conjuncts either source-checked or read from a
+        // package, never both: each is evaluated by its own index.
+        let steps = self.clause.package_steps();
+        let (checked, packaged) = match part {
+            MatchPart::Universal => (self.clause.mu_universal(), steps.mu_universal()),
+            MatchPart::Existential => (self.clause.mu_existential(), steps.mu_existential()),
         };
+        let conjuncts: Vec<&[String]> = checked
+            .iter()
+            .map(|draft| draft.variables())
+            .chain(packaged.iter().map(|draft| draft.variables()))
+            .collect();
         // A conjunct that reads a component whose closed trace has ended is not
         // evaluated at this joint step (FR-173 "Event-position form").
         let ended: Vec<&str> = self
@@ -60,9 +68,8 @@ impl<'s> CheckedStepMatch<'s> {
             .filter(|(_, label)| matches!(label, StepLabel::Ended))
             .map(|(quantifier, _)| quantifier.variable())
             .collect();
-        for (conjunct, draft) in conjuncts.iter().enumerate() {
-            if draft
-                .variables()
+        for (conjunct, variables) in conjuncts.iter().enumerate() {
+            if variables
                 .iter()
                 .any(|variable| ended.contains(&variable.as_str()))
             {
@@ -121,4 +128,16 @@ impl StepMatch for CheckedStepMatch<'_> {
     ) -> Result<MatchReading, MatchIncomplete> {
         self.read(MatchPart::Existential, steps, meter)
     }
+}
+
+/// Whether `clause` has a `match` conjunct that reads universal variables
+/// only, source-checked or read from a package (ADR-023 HM-3).
+pub fn has_universal_match(clause: &CheckedHyperClause) -> bool {
+    !clause.mu_universal().is_empty() || !clause.package_steps().mu_universal().is_empty()
+}
+
+/// Whether `clause` has a `match` conjunct that reads an existential
+/// variable, source-checked or read from a package (ADR-023 HM-3).
+pub fn has_existential_match(clause: &CheckedHyperClause) -> bool {
+    !clause.mu_existential().is_empty() || !clause.package_steps().mu_existential().is_empty()
 }
