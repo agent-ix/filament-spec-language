@@ -27,10 +27,7 @@ use fsl_replay::{
     ModelCheckLimit, ProofBasis, ResultLabel, SeparatingWitnessRecord, SettlementBasis,
     TerminalValue, Truth, UnavailabilityCause,
 };
-use fsl_route::{
-    settle_candidates, Candidate, CandidateOutcome, NegotiationCause, NegotiationSettlement,
-    Registry,
-};
+use fsl_route::{Candidate, CandidateOutcome, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -1180,9 +1177,8 @@ fn axes(
 }
 
 /// TC-155, ADR-036 PA-4: the linked engines advertise `local-projection`
-/// and `realizability` through one manifest, so each kind has one
-/// candidate, and naming it settles a single backend; a backend that lacks
-/// the kind still settles the unchanged `UnsupportedRequestedCapability`.
+/// candidate, and naming it carries exactly that candidate; naming a
+/// backend that lacks the kind carries an empty set.
 #[trace("TC-155", "FR-057-AC-15")]
 #[test]
 fn the_protocol_kinds_are_served_by_the_linked_manifest() {
@@ -1202,22 +1198,12 @@ fn the_protocol_kinds_are_served_by_the_linked_manifest() {
             [Candidate::new(engine.clone())],
             "{kind:?}"
         );
-        assert_eq!(
-            settle_candidates(
-                &registry.candidates(kind, Some(&engine)),
-                kind,
-                Some(&engine)
-            ),
-            NegotiationSettlement::Single(engine.clone())
-        );
-        let other = BackendId::new("en-1");
-        assert_eq!(
-            settle_candidates(&registry.candidates(kind, Some(&other)), kind, Some(&other)),
-            NegotiationSettlement::Cause(NegotiationCause::UnsupportedRequestedCapability(
-                kind,
-                Some(other)
-            ))
-        );
+        let named = |backend: &BackendId| match registry.candidates(kind, Some(backend)) {
+            CandidateOutcome::Candidates(set) => set.candidates().to_vec(),
+            other => panic!("{kind:?}: a candidate set, got {other:?}"),
+        };
+        assert_eq!(named(&engine), [Candidate::new(engine.clone())]);
+        assert_eq!(named(&BackendId::new("en-1")), []);
     }
 }
 
