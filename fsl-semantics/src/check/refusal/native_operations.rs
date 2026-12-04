@@ -352,6 +352,8 @@ CheckCause::MissingSegment{name name_left name_right (leaf),offset offset_left o
 CheckCause::AmbiguousName{name name_left name_right (leaf),loci loci_left loci_right (leaf),},
 CheckCause::PopulationFormNotChecked{what what_left what_right (leaf),},
 CheckCause::MalformedUuidLiteral{argument argument_left argument_right (leaf),},
+CheckCause::MalformedBytesLiteral{argument argument_left argument_right (leaf),},
+CheckCause::MalformedJsonObjectLiteral{argument argument_left argument_right (leaf),},
 CheckCause::TextLiteralOutsideBounds{argument argument_left argument_right (leaf),min min_left min_right (leaf),max max_left max_right (leaf),profile profile_left profile_right (leaf),retained_length retained_length_left retained_length_right (leaf),},
 CheckCause::ReferenceLiteralTypeMismatch{name name_left name_right (leaf),actual actual_left actual_right (leaf),},
 CheckCause::EmptyReferenceLiteralKey{span span_left span_right (leaf),},

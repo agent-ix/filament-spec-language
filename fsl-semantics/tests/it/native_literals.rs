@@ -6,6 +6,7 @@
 //! never message text.
 
 use filament_exact::IllTypedCause;
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -802,4 +803,357 @@ fn the_spelling_of_a_text_literal_takes_no_part_in_node_identity_or_lowering() {
     // One `Text` node per slot type: the `nfc` pair shares one and the
     // `binary-utf8` pair shares one.
     assert_eq!(literals(&all, "text").len(), 2);
+}
+
+/// The code and cause tag of the one refusal of `declarations`.
+fn refused_as(declarations: &str) -> (&'static str, Option<&'static str>) {
+    let refusal = refused(declarations);
+    (refusal.cause.code().as_str(), refusal.cause.cause())
+}
+
+const TYPE_MISMATCH: (&str, Option<&str>) = ("ill_typed", Some("type-mismatch"));
+const INELIGIBLE: (&str, Option<&str>) = ("ill_typed", Some("operator-ineligible"));
+
+/// The kind name and canonical text of a Bytes or JsonObject literal node.
+fn native_literals_of(graph: &CheckedGraph) -> Vec<(&'static str, String)> {
+    nodes(graph)
+        .into_iter()
+        .filter_map(|node| match node.body() {
+            BodyTerm::Leaf(LeafTerm::Literal {
+                value: LiteralValue::Bytes(bytes),
+                ..
+            }) => Some(("bytes", bytes.as_str().to_owned())),
+            BodyTerm::Leaf(LeafTerm::Literal {
+                value: LiteralValue::JsonObject(json),
+                ..
+            }) => Some(("json_object", json.as_str().to_owned())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// FR-091-AC-56, TC-1231 L1 and L3: lowercase hexadecimal and canonical JSON
+/// literals of every root kind are admitted and lower to one literal node of
+/// the stated kind carrying the canonical text; equal literals are one node.
+#[trace("FR-091-AC-56", "TC-1231")]
+#[test]
+fn canonical_bytes_and_json_object_literals_lower_to_native_literal_nodes() {
+    let graph = check(
+        r##"function b0 using v(): Bytes pure { Bytes("") }
+function b1 using v(): Bytes pure { Bytes("00ff") }
+function b2 using v(): Bytes pure { Bytes("00ff") }
+function j0 using v(): JsonObject pure { JsonObject("{}") }
+function j1 using v(): JsonObject pure { JsonObject("[]") }
+function j2 using v(): JsonObject pure { JsonObject("null") }
+function j3 using v(): JsonObject pure { JsonObject("3") }
+function j4 using v(): JsonObject pure { JsonObject("\"x\"") }
+function j5 using v(): JsonObject pure { JsonObject("true") }
+function j6 using v(): JsonObject pure { JsonObject("{\"a\":1}") }
+function j7 using v(): JsonObject pure { JsonObject("{\"a\":9007199254740992}") }
+function j8 using v(): JsonObject pure { JsonObject("{\"a\":1,\"b\":[true,null]}") }"##,
+    )
+    .expect("every canonical literal checks");
+    let mut found = native_literals_of(&graph);
+    found.sort();
+    let mut expected = vec![
+        ("bytes", ""),
+        ("bytes", "00ff"),
+        ("json_object", "{}"),
+        ("json_object", "[]"),
+        ("json_object", "null"),
+        ("json_object", "3"),
+        ("json_object", r#""x""#),
+        ("json_object", "true"),
+        ("json_object", r#"{"a":1}"#),
+        ("json_object", r#"{"a":9007199254740992}"#),
+        ("json_object", r#"{"a":1,"b":[true,null]}"#),
+    ]
+    .into_iter()
+    .map(|(kind, text)| (kind, text.to_owned()))
+    .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(found, expected, "equal literals share one node");
+}
+
+/// FR-091-AC-56, TC-1231 L2: a Bytes text that is not lowercase hexadecimal
+/// octets refuses `MalformedBytesLiteral` retaining the decoded text, at the
+/// constructor call.
+#[trace("FR-091-AC-56", "TC-1231")]
+#[test]
+fn a_noncanonical_bytes_literal_refuses_with_its_decoded_text_at_the_call() {
+    for text in ["00FF", "0", "0x00", "00 ff", "gg", " 00"] {
+        let refusal = refused(&format!(
+            "function f using v(): Bytes pure {{ Bytes(\"{text}\") }}"
+        ));
+        assert_eq!(
+            *refusal.cause,
+            CheckCause::MalformedBytesLiteral {
+                argument: text.to_owned()
+            },
+            "{text:?}"
+        );
+        assert_eq!(
+            (refusal.cause.code().as_str(), refusal.cause.cause()),
+            TYPE_MISMATCH
+        );
+        assert!(
+            matches!(&refusal.location.origin, Origin::Body { function, .. } if function == "f")
+        );
+        assert!(refusal.location.path().is_empty(), "at the call");
+    }
+}
+
+/// FR-091-AC-56, TC-1231 L4: a JsonObject text that is not the canonical
+/// RFC 8785 text of its value refuses `MalformedJsonObjectLiteral` retaining
+/// the decoded text, at the constructor call.
+#[trace("FR-091-AC-56", "TC-1231")]
+#[test]
+fn a_noncanonical_json_object_literal_refuses_with_its_decoded_text_at_the_call() {
+    for (spelled, decoded) in [
+        (r#"{\"b\":1,\"a\":1}"#, r#"{"b":1,"a":1}"#),
+        (r#"{\"a\": 1}"#, r#"{"a": 1}"#),
+        ("1.0", "1.0"),
+        ("", ""),
+        ("{", "{"),
+        (r#"{\"a\":1e999}"#, r#"{"a":1e999}"#),
+        (r#"{\"a\":1,\"a\":2}"#, r#"{"a":1,"a":2}"#),
+        (r#"{\"a\":9007199254740993}"#, r#"{"a":9007199254740993}"#),
+    ] {
+        let refusal = refused(&format!(
+            "function f using v(): JsonObject pure {{ JsonObject(\"{spelled}\") }}"
+        ));
+        assert_eq!(
+            *refusal.cause,
+            CheckCause::MalformedJsonObjectLiteral {
+                argument: decoded.to_owned()
+            },
+            "{decoded:?}"
+        );
+        assert_eq!(
+            (refusal.cause.code().as_str(), refusal.cause.cause()),
+            TYPE_MISMATCH
+        );
+        assert!(
+            matches!(&refusal.location.origin, Origin::Body { function, .. } if function == "f")
+        );
+        assert!(refusal.location.path().is_empty(), "at the call");
+    }
+}
+
+/// FR-091-AC-56, TC-1231 L5 to L9: a non-literal or non-string argument, a
+/// wrong argument count, a bare string at a native slot, a shadowing
+/// declaration and an unresolvable qualified constructor are each refused.
+#[trace("FR-091-AC-56", "TC-1231")]
+#[test]
+fn native_constructors_refuse_wrong_shapes_and_ambiguous_or_missing_names() {
+    for source in [
+        "function f using v(x: String): Bytes pure { Bytes(x) }",
+        "function f using v(): Bytes pure { Bytes(5) }",
+        "function f using v(x: String): JsonObject pure { JsonObject(x) }",
+        "function f using v(): Bytes pure { Bytes(\"00\", \"11\") }",
+        "function f using v(): Bytes pure { Bytes() }",
+        "function f using v(): Bytes pure { \"00ff\" }",
+    ] {
+        assert_eq!(refused_as(source), TYPE_MISMATCH, "{source}");
+    }
+    let ambiguous = refused(
+        "function Bytes using v(x: Integer): Integer pure { x }\n\
+         function f using v(): Bytes pure { Bytes(\"00\") }",
+    );
+    assert!(
+        matches!(ambiguous.cause.as_ref(), CheckCause::AmbiguousName { name, .. } if name == "Bytes"),
+        "{ambiguous:?}"
+    );
+    let missing = refused("function f using v(): Bytes pure { M::Bytes(\"00\") }");
+    assert!(
+        matches!(missing.cause.as_ref(), CheckCause::MissingQualifiedName(_)),
+        "{missing:?}"
+    );
+}
+
+/// FR-056-AC-36, FR-091-AC-56, TC-1231 R1 to R4, R13, R14: unlike operand
+/// types never compare.
+#[trace("FR-056-AC-36", "FR-091-AC-56", "TC-1231")]
+#[test]
+fn bytes_and_json_object_refuse_unlike_operand_types() {
+    let time = "dimension Time; unit s : Time = rational(1, 1);\n";
+    for source in [
+        "function f using v(a: Bytes, x: JsonObject): Boolean pure { a = x }",
+        "function f using v(a: Bytes, s: String): Boolean pure { a = s }",
+        "function f using v(x: JsonObject, t: Text[0, 8; nfc]): Boolean pure { x = t }",
+        "function f using v(a: Bytes, n: Integer): Boolean pure { a = n }",
+        "function f using v(a: Bytes, u: UUID): Boolean pure { a = u }",
+    ] {
+        let (_, refusals) = (source, check(source).expect_err(source));
+        assert_eq!(refusals.len(), 1, "{source}: {refusals:?}");
+        assert_eq!(
+            (refusals[0].cause.code().as_str(), refusals[0].cause.cause()),
+            TYPE_MISMATCH,
+            "{source}"
+        );
+    }
+    let duration =
+        format!("{time}function f using v(a: Bytes, d: Duration): Boolean pure {{ a = d }}");
+    assert_eq!(refused_as(&duration), TYPE_MISMATCH);
+}
+
+/// FR-056-AC-36, TC-1231 R5 to R7: ordering and arithmetic over `Bytes` and
+/// `JsonObject` refuse `operator-ineligible`.
+#[trace("FR-056-AC-36", "FR-091-AC-56", "TC-1231")]
+#[test]
+fn ordering_and_arithmetic_over_bytes_and_json_object_are_operator_ineligible() {
+    for source in [
+        "function f using v(a: Bytes, b: Bytes): Boolean pure { a < b }",
+        "function f using v(a: Bytes, b: Bytes): Boolean pure { a >= b }",
+        "function f using v(x: JsonObject, y: JsonObject): Boolean pure { x <= y }",
+        "function f using v(x: JsonObject, y: JsonObject): Boolean pure { x > y }",
+        "function f using v(a: Bytes, b: Bytes): Bytes pure { a + b }",
+        "function f using v(a: Bytes, b: Bytes): Bytes pure { a - b }",
+    ] {
+        assert_eq!(refused_as(source), INELIGIBLE, "{source}");
+    }
+}
+
+/// FR-091-AC-78, TC-1231 R8: `length` and `concat` are Bytes operations, so
+/// over `JsonObject` they refuse `ill_typed`/`operator-ineligible`.
+#[trace("FR-091-AC-78", "TC-1231")]
+#[test]
+fn length_and_concat_over_json_object_refuse() {
+    for source in [
+        "function f using v(x: JsonObject): Integer pure { length(x) }",
+        "function f using v(x: JsonObject, y: JsonObject): JsonObject pure { concat(x, y) }",
+    ] {
+        let refusal = refused(source);
+        assert_eq!(
+            (refusal.cause.code().as_str(), refusal.cause.cause()),
+            INELIGIBLE,
+            "{source}: {refusal:?}"
+        );
+    }
+}
+
+/// FR-091-AC-78, TC-1231 R9, R10: a non-Bytes operand or a wrong argument
+/// count refuses at the call.
+#[trace("FR-091-AC-78", "TC-1231")]
+#[test]
+fn bytes_operations_refuse_wrong_operands_and_counts_at_the_call() {
+    for source in [
+        "function f using v(s: String): Integer pure { length(s) }",
+        "function f using v(a: Bytes, s: String): Bytes pure { concat(a, s) }",
+        "function f using v(a: Bytes): Integer pure { length(a, a) }",
+        "function f using v(a: Bytes): Bytes pure { concat(a) }",
+    ] {
+        assert_eq!(refused_as(source), TYPE_MISMATCH, "{source}");
+    }
+}
+
+/// FR-091-AC-56, TC-1231 R11: a member access over `JsonObject` refuses.
+#[trace("FR-091-AC-56", "TC-1231")]
+#[test]
+fn a_member_access_over_json_object_is_operator_ineligible() {
+    assert_eq!(
+        refused_as("function f using v(x: JsonObject): Boolean pure { x.a = x }"),
+        INELIGIBLE
+    );
+}
+
+/// FR-091-AC-79, TC-1231 D1, D5, D7, D9: a `Duration` is the unit's seconds
+/// quantity: the same type as a `Quantity<s>` parameter, and absent, wrongly
+/// dimensioned or non-unit-scale seconds refuse.
+#[trace("FR-091-AC-79", "TC-1231")]
+#[test]
+fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
+    let time =
+        "dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n";
+    let graph = check(&format!(
+        "{time}function d using v(d: Duration): Boolean pure {{ d = rational(3, 2) s }}\n\
+         function q using v(d: Quantity<s>): Boolean pure {{ d = rational(3, 2) s }}\n\
+         function plus using v(d: Duration, e: Duration): Duration pure {{ d + e }}\n\
+         function lt using v(d: Duration, e: Duration): Boolean pure {{ d < e }}"
+    ))
+    .expect("a Duration checks over the unit's seconds");
+    let declared = |name: &str| {
+        let callable = graph.callable(name).expect("a callable");
+        callable.parameters[0].1.clone()
+    };
+    assert_eq!(
+        declared("d"),
+        declared("q"),
+        "D1: the type of a Quantity<s>"
+    );
+    assert_eq!(declared("plus"), declared("q"), "D8: addition and ordering");
+
+    assert_eq!(
+        refused_in_any_stage("function f using v(d: Duration): Boolean pure { true }"),
+        CatalogCode::new("missing_declaration", "missing-name"),
+        "D5"
+    );
+    for source in [
+        "dimension Length; unit s : Length = rational(1, 1);\n\
+         function f using v(d: Duration): Boolean pure { true }",
+        "dimension Time; unit root : Time = rational(1, 1); unit s : Time = rational(2, 1) * root;\n\
+         function f using v(d: Duration): Boolean pure { true }",
+    ] {
+        assert_eq!(
+            refused_in_any_stage(source),
+            CatalogCode::new("ill_typed", "operator-ineligible"),
+            "D7/D9: {source}"
+        );
+    }
+}
+
+/// FR-091-AC-79, TC-1231 D4: a Duration compared with a `Quantity<ms>`
+/// without conversion refuses; with `convert` it is admitted (D3).
+#[trace("FR-091-AC-79", "TC-1231")]
+#[test]
+fn duration_against_milliseconds_needs_an_explicit_conversion() {
+    let time =
+        "dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;\n";
+    assert_eq!(
+        refused_as(&format!(
+            "{time}function f using v(d: Duration, m: Quantity<ms>): Boolean pure {{ d = m }}"
+        )),
+        TYPE_MISMATCH
+    );
+    check(&format!(
+        "{time}function f using v(d: Duration, m: Quantity<ms>): Boolean pure {{ d = convert<Quantity<s>>(m) }}"
+    ))
+    .expect("D3 checks");
+}
+
+/// The catalog code and cause of the first refusal of `declarations`,
+/// whether the assembler or the checker refuses.
+fn refused_in_any_stage(declarations: &str) -> CatalogCode {
+    let text = format!("{HEADER}{declarations}\n");
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        SourceIdentity::new("test", "literals"),
+        "literals.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let unit = build_unit(&parsed).expect("S2 builds the unit");
+    match PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        crate::TEST_PACKAGE_NAME.to_owned(),
+        unit,
+        SelectedModels::default(),
+        Vec::new(),
+    ) {
+        Err(refusal) => refusal.errors[0].cause.catalog_code(),
+        Ok(declarations) => {
+            let refusals = declarations
+                .check(
+                    CheckMode::Linked,
+                    CheckingLimits::default(),
+                    &crate::reward_evaluator::ZeroRewardEvaluator,
+                )
+                .expect_err("the unit does not check");
+            CatalogCode::new(
+                refusals[0].cause.code().as_str(),
+                refusals[0].cause.cause().expect("a cause tag"),
+            )
+        }
+    }
 }

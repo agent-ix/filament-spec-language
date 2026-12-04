@@ -366,6 +366,8 @@ fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
         | CheckCause::IntegerOutsideI128(_)
         | CheckCause::TextLiteralOutsideBounds { .. }
         | CheckCause::MalformedUuidLiteral { .. }
+        | CheckCause::MalformedBytesLiteral { .. }
+        | CheckCause::MalformedJsonObjectLiteral { .. }
         | CheckCause::UnanchoredResult { .. }
         | CheckCause::Unproved(_)
         | CheckCause::SumCase(_)

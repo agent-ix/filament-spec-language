@@ -3946,6 +3946,12 @@ impl<'a> Typer<'a> {
             Frame::Unary(frame) => self.accept_unary(*frame, typed).map(Step::Typed),
             Frame::BytesConcat(frame) => match frame.pair {
                 Pair::First(right, right_location) => {
+                    if typed.value_type == ValueType::JsonObject {
+                        return Err(SemanticCheckRefusal::ill_typed(
+                            &frame.location,
+                            IllTypedCause::OperatorIneligible,
+                        ));
+                    }
                     if typed.value_type != ValueType::Bytes {
                         return Err(mismatch(&frame.location.child(0)));
                     }
@@ -4947,6 +4953,12 @@ impl<'a> Typer<'a> {
                 }
             }
             Unary::BytesLength => {
+                if operand.value_type == ValueType::JsonObject {
+                    return Err(SemanticCheckRefusal::ill_typed(
+                        &location,
+                        IllTypedCause::OperatorIneligible,
+                    ));
+                }
                 if operand.value_type != ValueType::Bytes {
                     return Err(mismatch(&location));
                 }
