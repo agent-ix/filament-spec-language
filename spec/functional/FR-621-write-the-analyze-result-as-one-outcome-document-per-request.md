@@ -309,13 +309,17 @@ FSpec FR-331 keeps two artifacts per item: the result entry, which carries
 accounting record, whose `settled_by` says whether the item was settled by
 that result entry (`result`) or by a negotiation disposition with no result
 entry (`disposition`). The item's `record` is the two merged in FSpec FR-331's
-spellings, so it SHALL carry `backend`, copied from the result entry, exactly
-when `settled_by` is `result`, and SHALL carry no `backend` when `settled_by`
-is `disposition`: a disposition (`invalid-request`, or a negotiation
-`unsupported` that no candidate met) has no producing backend, and
+spellings, so it SHALL carry `backend`, copied from the result entry, when
+`settled_by` is `result`. When `settled_by` is `disposition` it SHALL carry
+`backend` only for a disposition an engine that ran decided: an `unsupported`
+or `invalid-request` record that the engine refused after negotiation chose it
+(FR-281 "Engine refusals") names that engine, so "an engine ran and refused" is
+told from "no engine was chosen" by the member and not by the diagnostic text.
+A disposition no engine decided (an unknown claim, an unregistered backend, a
+negotiation `unsupported` that no candidate met) carries no `backend`, and
 writing one would claim an engine decided what negotiation refused. No other
-member names the backend, so a reader finds the deciding engine of every
-result-settled item in one place, whatever its verdict.
+member names the backend, so a reader finds the deciding engine of every item
+an engine decided in one place, whatever its verdict.
 
 ### Items over several claim instances
 
@@ -488,6 +492,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-34 | Malformed or unknown closed members, wrong types, duplicate/missing/reordered indices, wrong backend, invalid category/terminal pairs and invalid required evidence produce typed refusal; a result bound to different package/request meaning is refused. | Test |
 | FR-621-AC-35 | Reading observes explicit encoded-byte and native-reader quotas and cancellation, returning original typed refusal sources rather than constructing a partial result or resetting invocation budgets. | Test |
 | FR-621-AC-36 | Read and fresh typed facts distinguish provider origin, cancellation, deadline/time-incomplete, internal failure, wall-time-bearing details and deterministic resource-incomplete outcomes without diagnostic-string classification. Other NativeResult command families are unchanged. | Test |
+| FR-621-AC-37 | An item an engine refused after negotiation chose it, settled `unsupported` (an EN-5 or EN-1 `RequiresBound` or unsupported-with-detail refusal) or `invalid-request` (an engine's invalid option value), writes `record.settled_by` `disposition` and `record.backend` naming that engine (`en-5` or `en-1`); the `invalid-request` item of an unknown claim and a negotiation `unsupported` that no candidate met write `settled_by` `disposition` and no `backend` member. | Test |
 
 ## Dependencies
 
