@@ -6834,6 +6834,85 @@ mod declared_unit_tests {
     }
 }
 
+impl crate::BarePackage<'_> {
+    /// Lend the ORIGINAL admitted equality inputs used by this owner's paid
+    /// projection, including its actual dependency owner. No decision, key,
+    /// type, unit or enum index is copied or rebuilt by this visitor.
+    ///
+    /// `false` means the supplied product is foreign, ordinary/unbound, or
+    /// lacks an original equality input; it is not an empty execution result.
+    /// The owner token authenticates lineage only. Node-key equality selects
+    /// the original row INSIDE that owner; it is never shared-storage identity.
+    /// Callers may mark shared roots only where the native copy preserves the
+    /// backing. Owned operand/UnitTable buffers retain their own copy contract.
+    /// This metadata view grants no observation or evaluator authority.
+    ///
+    /// # Errors
+    /// Returns the first original work/comparison/visitor error unchanged,
+    /// before the declined acquisition, advance or comparison.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub fn try_for_each_projection_equality_input_with_work<'package, E>(
+        &'package self,
+        projection: &ReaderProtocolProjection,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        equal: &mut impl FnMut(&NodeKey, &NodeKey) -> Result<bool, E>,
+        visit: &mut impl FnMut(
+            &'package filament_semantic_value::declaration::AdmittedEqualityDecision,
+        ) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        work(1)?;
+        let Some(owner) = &projection.prepared_owner else {
+            return Ok(false);
+        };
+        if !std::sync::Arc::ptr_eq(owner, self.owner_ref()) {
+            return Ok(false);
+        }
+        work(1)?;
+        let mut nodes = projection.nodes.iter();
+        loop {
+            work(1)?;
+            let Some(node) = nodes.next() else {
+                return Ok(true);
+            };
+            if !matches!(&node.kind, NodeKind::Equality(..)) {
+                continue;
+            }
+            let Some(key) = &node.key else {
+                return Ok(false);
+            };
+            work(1)?;
+            // SAME exact ordinal/order as BareWalker::new_with and
+            // ReaderBuilder::select_owner: root0, dependency_views()[n-1].
+            let original = if node.owner == 0 {
+                self
+            } else {
+                let Some(original) = self.dependency_views().get(node.owner - 1) else {
+                    return Ok(false);
+                };
+                original
+            };
+            work(1)?;
+            let mut decisions = original.equality_decisions().values();
+            let mut found = false;
+            loop {
+                work(1)?;
+                let Some(decision) = decisions.next() else {
+                    break;
+                };
+                let Ok(decision) = decision else { continue };
+                if equal(decision.application(), key)? {
+                    visit(decision)?;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(false);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod select_occurrence_tests {
     use super::*;
