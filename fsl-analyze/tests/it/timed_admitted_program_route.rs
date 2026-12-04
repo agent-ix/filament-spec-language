@@ -88,6 +88,10 @@ fn a_program_request_beyond_the_admitted_timed_forms_keeps_its_source_result() {
     let run = analyze(&path);
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(run.item(0)["record"]["backend"], "en-6");
+    // Item 0 names a timed state-graph claim and passes the gate by itself;
+    // item 1 does not. The package route settles a time-lock item over a
+    // timed subject `inapplicable-kind`, so `proved` tells the settlements
+    // apart: the whole request ran on the source settlement.
     assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
     assert_eq!(run.item(1)["record"]["certification"], "certified");
 }

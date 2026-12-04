@@ -2147,7 +2147,10 @@ fn selects_only_relation_refinement_and_hyper(
 /// witness-sampling members differently), a `max_clocks` limit (the package
 /// route unroutes it where the source runs it under the clock budget), hybrid
 /// items, derived time-lock and race items, and probabilistic claims keep the
-/// source settlement.
+/// source settlement, as does an item that sets `item_kind`, `profile`,
+/// `subject`, `max_depth` or another member the package route reads
+/// differently.
+#[implements("FR-940-AC-65")]
 fn selects_only_timed_claims(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
@@ -2179,7 +2182,14 @@ fn selects_only_timed_claims(
                     .any(|clause| clause.clause().name() == claim);
             timed_state_graph
                 && item.temporal.as_ref().is_none_or(|temporal| {
-                    temporal.abstract_subject.is_none()
+                    temporal.item_kind.is_none()
+                        && temporal.profile.is_none()
+                        && temporal.subject.is_none()
+                        && temporal.abstract_subject.is_none()
+                        && temporal.max_depth.is_none()
+                        && temporal.max_history.is_none()
+                        && temporal.stutter_closure.is_none()
+                        && temporal.smt_encoding.is_none()
                         && temporal
                             .limits
                             .is_none_or(|limits| limits.max_clocks.is_none())
