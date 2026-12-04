@@ -20,6 +20,7 @@ use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Map, Value};
 
 pub use bound::{BoundForm, ProbabilisticBound};
+pub use bound::verdict::{BoundComparison, Decision, SampledUndefined, UndecidedCause};
 pub use dbm::DbmBound;
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};

@@ -22,11 +22,14 @@ use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
+pub(crate) mod statistical_limits;
+
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::model_check::limits::{ExactProbLimits, ModelCheckLimits};
 use crate::spine::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
-use crate::statistical::{StatisticalLimits, TimedSampling};
+use crate::statistical::TimedSampling;
+use statistical_limits::StatisticalLimits;
 use crate::SmtEncodingLimits;
 
 /// The call's accounting limits (`filament.value.accounting/v1`): each of the
