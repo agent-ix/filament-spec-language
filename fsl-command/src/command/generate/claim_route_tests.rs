@@ -578,9 +578,8 @@ fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() 
     // An unreadable entry file refuses on the package route at the request's
     // `extensions` read; the same package request without the entry is
     // admitted, so the route fails only because it reads `extensions`
-    // (FR-660-AC-8). A package that carries an extension form is not admitted
-    // even with its entry: the package reader is given no held extension
-    // definitions (see the PR body), so no positive case is asserted.
+    // (FR-660-AC-8). A package that carries an extension form is covered by
+    // `a_package_with_an_extension_form_reads_against_the_supplied_definition`.
     let plain = tempfile::tempdir().unwrap();
     compile(plain.path(), SMALL, json!({}));
     let mut recorder = Recorder::default();
@@ -680,6 +679,146 @@ fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() 
         &mut recorder,
     );
     assert_eq!(recorder.clocks, Some(Some(true)), "admitted beside program");
+}
+
+/// Settles every item unsupported: the analyze run reaches no provider, so
+/// only package admission is observed.
+struct NoProvider;
+
+impl fsl_analyze::analyze::document::Negotiate for NoProvider {
+    fn negotiate(
+        &self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        _candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::Disposition,
+        Option<fsl_analyze::analyze::Diagnostic>,
+    ) {
+        (fsl_route::routing::Disposition::Unsupported, None)
+    }
+}
+
+/// The package route's outcome text over `request`: the refusal, or the
+/// outcome items.
+fn generate_text(directory: &Path, request: Value) -> (Option<u8>, String, usize) {
+    let mut recorder = Recorder::default();
+    let result = generate_from_path(
+        &write_request(directory, request),
+        None,
+        &mut recorder,
+        &crate::command::limits::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    );
+    match result {
+        Err(error) => (None, format!("{error:?}"), recorder.claims.len()),
+        Ok(result) => (
+            Some(result.exit_code),
+            format!("{:?}", result.outcome.items()),
+            recorder.claims.len(),
+        ),
+    }
+}
+
+fn analyze_text(directory: &Path, extensions: Option<Value>) -> (Option<u8>, String) {
+    let mut request = json!({"models":[],"package":{"directory":"handoff"},
+        "items":[{"claim":"Small","kind":"value-validity"}]});
+    if let Some(extensions) = extensions {
+        request["extensions"] = extensions;
+    }
+    let path = directory.join("analyze.json");
+    std::fs::write(
+        &path,
+        json!({"format":"native-analyze/1","request":request}).to_string(),
+    )
+    .unwrap();
+    match crate::command::analyze::analyze(&path, &NoProvider, &Cancel::new()) {
+        Err(error) => (None, format!("{error:?}")),
+        Ok(result) => (Some(result.exit_code), format!("{:?}", result.value)),
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-834-AC-22", "FR-660-AC-9")]
+fn a_package_with_an_extension_form_reads_against_the_supplied_definition() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("retention.json"),
+        json!({
+            "grammar_schema": {"productions": [
+                {"keyword": "retention", "clauses": ["subject", "days"]}]},
+            "typed_node_schema": {"nodes": [
+                {"keyword": "retention", "node_kind": "retention", "clauses": [
+                    {"name": "subject", "type": "Text"},
+                    {"name": "days", "type": "Int[1, 3650]"}]}]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let entry =
+        json!([{"authority":"agent-ix","identity":"ext.retention","file":"retention.json"}]);
+    compile(
+        directory.path(),
+        RETENTION_UNIT,
+        json!({"extensions": entry.clone()}),
+    );
+
+    // The entry absent, or its file unreadable: the route refuses.
+    let (exit, absent, calls) =
+        generate_text(directory.path(), package_items(json!([item("Small")])));
+    assert_eq!(exit, Some(20), "{absent}");
+    assert!(
+        absent.contains("invalid_package")
+            && absent.contains("/semantic_graph/nodes/8/body/definition"),
+        "{absent}"
+    );
+    assert_eq!(calls, 0);
+    let mut unreadable = package_items(json!([item("Small")]));
+    unreadable["extensions"] =
+        json!([{"authority":"agent-ix","identity":"ext.retention","file":"gone.json"}]);
+    let (_, gone, calls) = generate_text(directory.path(), unreadable);
+    assert!(
+        gone.contains("io-error") && gone.contains("gone.json"),
+        "{gone}"
+    );
+    assert_eq!(calls, 0);
+    let (_, analyze_absent) = analyze_text(directory.path(), None);
+    assert!(
+        analyze_absent.contains("InvalidPackage")
+            && analyze_absent.contains("/semantic_graph/nodes/8/body/definition"),
+        "{}",
+        analyze_absent
+    );
+
+    // The entry supplied: the definition is held and the item generates.
+    let mut package = package_items(json!([item("Small")]));
+    package["extensions"] = entry.clone();
+    let (exit, text, calls) = generate_text(directory.path(), package);
+    assert_eq!(exit, Some(0), "{text}");
+    assert_eq!(calls, 1, "exactly one generator call: {text}");
+
+    let (exit, text) = analyze_text(directory.path(), Some(entry));
+    assert_eq!(exit, Some(21), "{text}");
+    assert!(
+        text.contains("claim_name\": String(\"Small\")")
+            && text.contains("category\": String(\"unsupported\")"),
+        "Small settles unsupported with no provider: {text}"
+    );
+
+    // An unused entry whose definition cannot be held changes nothing.
+    let plain = tempfile::tempdir().unwrap();
+    compile(plain.path(), SMALL, json!({}));
+    std::fs::write(plain.path().join("bad.json"), "{}").unwrap();
+    let bad = json!([{"authority":"agent-ix","identity":"ext.bad","file":"bad.json"}]);
+    let (exit, text, calls) = generate_text(plain.path(), package_items(json!([item("Small")])));
+    assert_eq!((exit, calls), (Some(0), 1), "{text}");
+    let mut package = package_items(json!([item("Small")]));
+    package["extensions"] = bad.clone();
+    let (exit, text, calls) = generate_text(plain.path(), package);
+    assert_eq!((exit, calls), (Some(0), 1), "{text}");
+    let (exit, text) = analyze_text(plain.path(), Some(bad));
+    assert_eq!(exit, Some(21), "{text}");
+    assert!(text.contains("claim_name\": String(\"Small\")"), "{text}");
 }
 
 const SWITCH: &str = include_str!("../../../../examples/switch-transition/switch.native");
