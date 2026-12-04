@@ -160,7 +160,7 @@ mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
 pub mod node_path;
-mod observation;
+pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
 mod probabilistic;
