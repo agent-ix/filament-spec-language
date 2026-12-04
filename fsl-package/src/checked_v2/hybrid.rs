@@ -121,6 +121,7 @@ fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridRe
     match error {
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
+        crate::reader_protocol_projection::TypeError::Preparation => HybridReadError::Fault(SHAPE),
     }
 }
 

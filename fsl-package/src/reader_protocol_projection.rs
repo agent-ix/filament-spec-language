@@ -2848,7 +2848,7 @@ struct Frame {
     /// The ordinal of the child being projected.
     waiting: usize,
 }
-
+impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
 impl<'wire> ReaderBuilder<'_, 'wire> {
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
@@ -3097,7 +3097,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     fn union_members(
         &self,
         declared: &CheckedNodeId,
-    ) -> Result<Option<UnionMembers<'_>>, BuildError> {
+    ) -> Result<Option<UnionMembers<'index>>, BuildError> {
         let Some(caller) = self.preparation else {
             return Ok(self.index.union_members(declared));
         };
@@ -3843,7 +3843,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 if has_form(node, WireTag::Value, WireForm::MapValue) =>
             {
                 let value_type = self.value_type(id)?;
-                let ValueType::Map(map_type) = value_type else {
+                let ValueType::Map(ref map_type) = value_type else {
                     return Err(fault("reader-map-value-has-map-type").into());
                 };
                 let mut entries = Vec::new();
@@ -4421,7 +4421,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                             fsl_semantics::model::clock_reference::reference_type(),
                         );
                         place_reference.children = children;
-                        let place_reference = self.push(place_reference);
+                        let place_reference = self.push(place_reference)?;
                         return Ok((NodeKind::Present(place_reference), vec![place_reference]));
                     }
                 }
@@ -4920,7 +4920,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             caller.storage(8).map_err(|_| BuildError::Preparation)?;
         }
         if let Some(caller) = self.preparation {
-            preparation::unit_copy::admit(decision, caller)?;
+            preparation::unit_copy::admit(decision, caller).map_err(|_| BuildError::Preparation)?;
             // The original CheckedEquality Clone increments that exact
             // native enum owner once after its owned fields/UnitTable copy.
             caller.work(1).map_err(|_| BuildError::Preparation)?;
@@ -5218,7 +5218,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let admitted = operation
             .read()
@@ -6787,6 +6787,43 @@ fn is_collection_bounds(form: &str) -> bool {
     form == "bounded_domain/collection_bounds"
 }
 
+/// The literal the member `wanted` of a bounds node holds.
+#[ix_trace_rs::string_edge]
+fn literal_member<'a>(
+    body: &'a CheckedTerm,
+    wanted: &str,
+) -> Option<filament_contract_model::CheckedLiteralValue<'a>> {
+    let CheckedTerm::Aggregate { members, .. } = body else {
+        return None;
+    };
+    members.iter().find_map(|member| {
+        let CheckedTerm::Binding { name, value, .. } = member else {
+            return None;
+        };
+        (name.as_ref() == wanted).then(|| value.literal_read().map(|literal| literal.value))?
+    })
+}
+
+/// The exact integer the member `wanted` of a bounds node holds.
+fn integer_member(body: &CheckedTerm, wanted: &str) -> Option<filament_exact::Integer> {
+    match literal_member(body, wanted)? {
+        filament_contract_model::CheckedLiteralValue::Integer(value) => {
+            value.to_string().parse().ok()
+        }
+        _ => None,
+    }
+}
+
+/// The interval between the integer members `lower` and `upper` of a bounds
+/// node.
+fn integer_interval(
+    body: &CheckedTerm,
+    lower: &str,
+    upper: &str,
+) -> Option<filament_exact::IntegerInterval> {
+    filament_exact::IntegerInterval::new(integer_member(body, lower)?, integer_member(body, upper)?)
+        .ok()
+}
 /// The `Rational[nmin, nmax; dmin, dmax]` a `rational_range` node holds, its
 /// four bounds exact integers.
 #[ix_trace_rs::string_edge]

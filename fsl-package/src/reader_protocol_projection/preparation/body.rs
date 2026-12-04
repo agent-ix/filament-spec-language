@@ -322,7 +322,7 @@ pub(in crate::reader_protocol_projection) fn locate(
                     .get(0, application, caller)
                     .map_err(|_| BuildError::Preparation)?
                     .copied()
-                    .unwrap_or(0);
+                    .unwrap_or(0_u64);
                 let id = admission.copy_id(application)?;
                 let next = visit
                     .checked_add(1)

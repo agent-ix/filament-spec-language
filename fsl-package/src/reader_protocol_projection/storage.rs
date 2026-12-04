@@ -109,6 +109,10 @@ fn visit_kind<'input, S: ReaderStorageSink<'input>>(
         NodeKind::ImportedCall { callee, .. } => sink.node(callee),
         NodeKind::PlaceReference { place, .. } => sink.node(place),
         NodeKind::Collection { collection_type, .. } => sink.value_type(collection_type.element()),
+        NodeKind::Map { map_type, .. } => {
+            sink.value_type(map_type.key())?;
+            sink.value_type(map_type.values())
+        }
         NodeKind::ConvertCollection { target, .. } => sink.value_type(target.element()),
         NodeKind::ConvertText(target, _) => sink.value_type(target),
         NodeKind::ConvertScalar(operand, _) => {
@@ -173,6 +177,7 @@ fn visit_kind<'input, S: ReaderStorageSink<'input>>(
         | NodeKind::AllInstances { .. }
         | NodeKind::Lookup { .. }
         | NodeKind::Dispatch { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::Pre(..)
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
