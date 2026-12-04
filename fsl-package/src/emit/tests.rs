@@ -375,6 +375,15 @@ pub(crate) fn check_prepared(
     }
 }
 
+/// [`check_prepared`], linked to its original prepared owner.
+pub(crate) fn check_linked_prepared(
+    declarations: PackageDeclarations,
+) -> Result<CheckedPackage, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let (graph, owner) =
+        check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())?;
+    Ok(CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"))
+}
+
 /// The entry with the fixture ceiling the caller must state. A package that
 /// carries its original prepared owner emits through that explicit operation.
 fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
@@ -434,7 +443,9 @@ fn emit_package(
     regions: impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<Emission, EmitRefusal> {
     if package.has_original_source_operation() {
-        package.original_source_operation()?.emit_package(regions, ceiling())
+        package
+            .original_source_operation()?
+            .emit_package(regions, ceiling())
     } else {
         super::emit_package(package, regions, ceiling())
     }

@@ -227,10 +227,11 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
     ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
     Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
+    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
+    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
+    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -7418,12 +7419,18 @@ impl PackageDeclarations {
                 ) else {
                     continue;
                 };
+                let interval_nodes = self
+                    .hybrid_claims
+                    .get(index)
+                    .map(|declaration| lowering::hybrid_interval_nodes(&declaration.form.formula))
+                    .unwrap_or_default();
                 match lowering.hybrid_claim(&lowering::HybridClaimInput {
                     index,
                     claim,
                     model,
                     lowered,
                     signatures: signatures.as_slice(),
+                    interval_nodes: &interval_nodes,
                 }) {
                     Ok(lowered) => lowered_hybrid_claims.push((index, lowered)),
                     Err(refusal) => {

@@ -6595,6 +6595,12 @@ impl PackageDeclarations {
             let form = &declaration.form;
             declared_type_spans.insert(hybrid_site(HybridSite::Claim(claim)), form.name.span);
             declared_type_spans.insert(hybrid_site(HybridSite::Over(claim)), form.over.name.span);
+            for id in super::lowering::hybrid_interval_nodes(&form.formula) {
+                if let Some(node) = form.formula.nodes().get(id) {
+                    declared_type_spans
+                        .insert(hybrid_site(HybridSite::Node(claim, id)), node.span());
+                }
+            }
         }
         // FR-410: a state-graph claim's nodes are located at its declared
         // name, its `over` parameter's name and each predicate's expression

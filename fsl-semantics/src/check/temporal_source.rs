@@ -89,6 +89,141 @@ impl PackageDeclarations {
         budget
             .charge(NativeJoinChargeKind::Work, 0, SourceUseLocus::Root(0))
             .map_err(SourceUseRefusal::Budget)?;
+        let mut behaviours = 0;
+        for (offset, declaration) in self.hyper_clauses.iter().enumerate() {
+            let super::hyper_clause::HyperDeclaration::Behaviours(form) = declaration else {
+                continue;
+            };
+            let clause = behaviours;
+            behaviours += 1;
+            let locus = SourceUseLocus::Root(
+                self.temporal_clauses.len() + self.hybrid_claims.len() + offset,
+            );
+            for (id, node) in form.body.iter() {
+                budget
+                    .charge(NativeJoinChargeKind::Work, 1, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                let fsl_forms::TemporalNodeForm::Operator(operator) = node else {
+                    continue;
+                };
+                let Some(interval) = &operator.interval else {
+                    continue;
+                };
+                let ordinal =
+                    u64::try_from(id.index()).map_err(|_| SourceUseRefusal::SizeOverflow(locus))?;
+                let site = super::hyper_clause::lowering::hyper_site(
+                    clause,
+                    super::hyper_clause::lowering::Site::Node(id.index()),
+                );
+                let text_units = u128::try_from(site.len())
+                    .map_err(|_| SourceUseRefusal::SizeOverflow(locus))?;
+                budget
+                    .charge(NativeJoinChargeKind::Work, text_units, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                budget
+                    .charge(NativeJoinChargeKind::Storage, text_units, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                super::lowering::use_capture::push(
+                    &mut captured,
+                    IntervalCapture {
+                        site,
+                        span: interval.span(),
+                        ordinal,
+                    },
+                    locus,
+                    budget,
+                )?;
+            }
+        }
+        for (declared, declaration) in self.probabilistic.iter().enumerate() {
+            let super::ProbabilisticDeclaration::Claim(form) = declaration else {
+                continue;
+            };
+            let fsl_forms::ProbabilisticBody::Probability {
+                event: fsl_forms::EventForm::Temporal(formula),
+                ..
+            } = &form.body
+            else {
+                continue;
+            };
+            let locus = SourceUseLocus::Root(
+                self.temporal_clauses.len()
+                    + self.hybrid_claims.len()
+                    + self.hyper_clauses.len()
+                    + declared,
+            );
+            for (id, node) in formula.iter() {
+                budget
+                    .charge(NativeJoinChargeKind::Work, 1, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                let fsl_forms::TemporalNodeForm::Operator(operator) = node else {
+                    continue;
+                };
+                let Some(interval) = &operator.interval else {
+                    continue;
+                };
+                let ordinal =
+                    u64::try_from(id.index()).map_err(|_| SourceUseRefusal::SizeOverflow(locus))?;
+                let site = super::probabilistic::operator_site(declared, id.index());
+                let text_units = u128::try_from(site.len())
+                    .map_err(|_| SourceUseRefusal::SizeOverflow(locus))?;
+                budget
+                    .charge(NativeJoinChargeKind::Work, text_units, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                budget
+                    .charge(NativeJoinChargeKind::Storage, text_units, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                super::lowering::use_capture::push(
+                    &mut captured,
+                    IntervalCapture {
+                        site,
+                        span: interval.span(),
+                        ordinal,
+                    },
+                    locus,
+                    budget,
+                )?;
+            }
+        }
+        for (claim, declaration) in self.hybrid_claims.iter().enumerate() {
+            let locus = SourceUseLocus::Root(self.temporal_clauses.len() + claim);
+            let nodes = super::lowering::hybrid_interval_nodes(&declaration.form.formula);
+            for id in nodes {
+                budget
+                    .charge(NativeJoinChargeKind::Work, 1, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                let Some(fsl_forms::TemporalNodeForm::Operator(operator)) =
+                    declaration.form.formula.nodes().get(id)
+                else {
+                    continue;
+                };
+                let Some(interval) = &operator.interval else {
+                    continue;
+                };
+                let ordinal =
+                    u64::try_from(id).map_err(|_| SourceUseRefusal::SizeOverflow(locus))?;
+                let site =
+                    super::lowering::hybrid_site(super::lowering::HybridSite::Node(claim, id));
+                let text_units = u128::try_from(site.len())
+                    .map_err(|_| SourceUseRefusal::SizeOverflow(locus))?;
+                budget
+                    .charge(NativeJoinChargeKind::Work, text_units, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                budget
+                    .charge(NativeJoinChargeKind::Storage, text_units, locus)
+                    .map_err(SourceUseRefusal::Budget)?;
+                super::lowering::use_capture::push(
+                    &mut captured,
+                    IntervalCapture {
+                        site,
+                        span: interval.span(),
+                        ordinal,
+                    },
+                    locus,
+                    budget,
+                )?;
+            }
+        }
         for (clause, declaration) in self.temporal_clauses.iter().enumerate() {
             let locus = SourceUseLocus::Root(clause);
             for (id, node) in declaration.form.formula.iter() {

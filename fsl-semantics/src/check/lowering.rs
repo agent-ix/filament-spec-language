@@ -101,7 +101,8 @@ use use_capture::{CapturedLeaf, CapturedMember};
 
 pub(crate) use extension::ExtensionFormInput;
 pub(crate) use hybrid::{
-    hybrid_location, hybrid_site, HybridClaimInput, HybridModelInput, HybridSite,
+    hybrid_location, hybrid_site, interval_nodes as hybrid_interval_nodes, HybridClaimInput,
+    HybridModelInput, HybridSite,
 };
 pub(crate) use hyper::{
     finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredStepRelation,

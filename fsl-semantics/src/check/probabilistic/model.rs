@@ -657,6 +657,12 @@ pub(super) fn site_location(declaration: usize, site: Site) -> Location {
     })
 }
 
+/// The site name of the operator at arena index `node` of declaration
+/// `declaration`'s temporal event.
+pub(crate) fn operator_site(declaration: usize, node: usize) -> String {
+    site_name(declaration, Site::Operator(node))
+}
+
 /// The spans of a site with no expression tree: its own span alone.
 fn spanned(span: Span) -> Option<fsl_forms::ExpressionSpans> {
     fsl_forms::ExpressionSpans::new(span).ok()
@@ -712,10 +718,7 @@ pub(crate) fn site_spans(
                     {
                         for (id, node) in formula.iter() {
                             if let fsl_forms::TemporalNodeForm::Operator(operator) = node {
-                                sites.push((
-                                    Site::Operator(id.index()),
-                                    spanned(operator.operator_span),
-                                ));
+                                sites.push((Site::Operator(id.index()), spanned(operator.span)));
                             }
                         }
                     }

@@ -1547,6 +1547,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault>;
 
@@ -2504,6 +2505,7 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        _further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         let found = self
@@ -3264,10 +3266,11 @@ impl ModelEvaluator for BarePackage<'_> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
+        further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_probability_predicate(
-            self, types, claim, predicate, objects, over, meter,
+            self, types, claim, predicate, objects, over, further, meter,
         )
     }
 

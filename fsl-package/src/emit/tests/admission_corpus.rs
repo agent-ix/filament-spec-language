@@ -368,7 +368,8 @@ impl Fixture {
     /// The fixture's packages, each checked, linked and emitted.
     fn emit(self) -> Vec<Emitted> {
         let whole = |package| Emitted::whole(package, Vec::new());
-        let text = |declarations| Emitted::placed(package_from_text(declarations).1, Vec::new());
+        let text =
+            |declarations| Emitted::placed(package_from_text_prepared(declarations).1, Vec::new());
         let one = match self {
             Self::GoldenCases => {
                 return golden::cases()
@@ -1758,14 +1759,7 @@ fn package_with_internals(
     if let Some(value) = internals {
         declarations = declarations.with_refinement_internals(value);
     }
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{unit}: {refusals:?}"));
-    CheckedPackage::link(graph)
+    check_linked_prepared(declarations).unwrap_or_else(|refusals| panic!("{unit}: {refusals:?}"))
 }
 
 fn counter_model_document(package: &str, operations: &[&str]) -> Vec<u8> {

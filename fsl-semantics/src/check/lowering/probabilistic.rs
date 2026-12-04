@@ -35,6 +35,7 @@ use crate::check::probabilistic::{
     ReachTarget, Reward, Statement, Weighting,
 };
 use crate::check::refusal::SemanticCheckRefusal;
+use crate::check::temporal_clause::FormulaNode;
 use crate::check::timed_model::ClockOp;
 use crate::check::timed_model::{clock_fields, ClockField};
 use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
@@ -933,10 +934,22 @@ impl Lowering<'_> {
             .collect::<Result<_, SemanticCheckRefusal>>()?;
         let aggregates = BTreeMap::new();
         let at = cx.at.clone();
+        let written = formula.formula();
         self.captured_temporal_formula_nodes(
             &FormulaInput {
-                formula: formula.formula(),
-                node_site: &|_| at.clone(),
+                formula: written,
+                // An authored interval is located at its own operator.
+                node_site: &|index| match written.nodes().get(index) {
+                    Some(
+                        FormulaNode::Unary {
+                            interval: Some(_), ..
+                        }
+                        | FormulaNode::Binary {
+                            interval: Some(_), ..
+                        },
+                    ) => cx.claim.operator_location(index),
+                    _ => at.clone(),
+                },
                 conditions: &conditions,
                 aggregates: &aggregates,
                 root_site: cx.at,
@@ -1569,6 +1582,7 @@ mod stack_safe_tests {
             over: None,
             over_node: None,
             time_unit: None,
+            activation: None,
             form: PackageProbabilityClaimBody::MeanTime {
                 until: fixture_key("until"),
                 slots: 0,

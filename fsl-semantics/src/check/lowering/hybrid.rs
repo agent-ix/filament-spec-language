@@ -65,6 +65,10 @@ pub(crate) enum HybridSite {
     Claim(usize),
     /// The `over` parameter of the claim at this index.
     Over(usize),
+    /// The interval-bearing operator, by arena id, of the claim at this
+    /// index: its whole application, so each authored interval is located
+    /// at its own operator.
+    Node(usize, usize),
 }
 
 struct CapturedFormulaNode {
@@ -86,6 +90,7 @@ pub(crate) fn hybrid_site(site: HybridSite) -> String {
         }
         HybridSite::Claim(claim) => format!("hybrid claim {claim}"),
         HybridSite::Over(claim) => format!("hybrid claim {claim} over"),
+        HybridSite::Node(claim, node) => format!("hybrid claim {claim} node {node}"),
     }
 }
 
@@ -135,6 +140,9 @@ pub(crate) struct HybridClaimInput<'a> {
     pub(crate) model: &'a CheckedHybridModel,
     /// The model's lowered keys.
     pub(crate) lowered: &'a LoweredHybridModel,
+    /// The written formula's arena ids of its interval-bearing operators,
+    /// in the order the claim's formula is keyed ([`interval_nodes`]).
+    pub(crate) interval_nodes: &'a [usize],
     /// Every function's signature, by its position in the function list.
     pub(crate) signatures: &'a [Signature],
 }
@@ -390,8 +398,14 @@ impl Lowering<'_> {
             fairness.push(self.hybrid_fairness(constraint, input, boolean.clone(), &at)?);
         }
 
-        let (formula, formula_capture) =
-            self.hybrid_formula(&claim.formula, &scope, claim, boolean.clone(), &at)?;
+        let (formula, formula_capture) = self.hybrid_formula(
+            &claim.formula,
+            &scope,
+            claim,
+            (input.index, input.interval_nodes),
+            boolean.clone(),
+            &at,
+        )?;
 
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
@@ -506,6 +520,7 @@ impl Lowering<'_> {
         root: &HybridFormula,
         scope: &TermScope<'_>,
         claim: &CheckedHybridClaim,
+        (claim_index, interval_nodes): (usize, &[usize]),
         boolean: NodeKey,
         location: &Location,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
@@ -515,6 +530,7 @@ impl Lowering<'_> {
         }
         let mut steps = vec![Step::Visit(root)];
         let mut done: Vec<(NodeKey, usize)> = Vec::new();
+        let mut next_interval = 0;
         while let Some(step) = steps.pop() {
             match step {
                 Step::Visit(formula) => match formula {
@@ -609,6 +625,18 @@ impl Lowering<'_> {
                         }
                         None => None,
                     };
+                    // An authored interval is located at its own operator, so the
+                    // captured source pair names that operator and no sibling.
+                    let node_location = if matches!(interval, Some(Some(_))) {
+                        let id = interval_nodes
+                            .get(next_interval)
+                            .copied()
+                            .ok_or_else(|| stage_fault(location, "interval-operator-has-a-node"))?;
+                        next_interval += 1;
+                        hybrid_location(HybridSite::Node(claim_index, id))
+                    } else {
+                        location.clone()
+                    };
                     done.push(self.captured_formula_node(
                         CapturedFormulaNode {
                             identity,
@@ -618,7 +646,7 @@ impl Lowering<'_> {
                             parts: Vec::new(),
                         },
                         boolean.clone(),
-                        location,
+                        &node_location,
                     )?);
                 }
             }
@@ -1018,4 +1046,30 @@ fn stage_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
             STAGE, invariant,
         )),
     )
+}
+
+/// The arena ids of the interval-bearing operators of `formula`, in the order
+/// the claim's formula is keyed: each operator after its operands, the left
+/// operand before the right.
+#[implements("FSpec-FR-322-AC-662")]
+pub(crate) fn interval_nodes(formula: &fsl_forms::TemporalFormulaForm) -> Vec<usize> {
+    let mut ids = Vec::new();
+    // `(node, operands_visited)`: an operator is emitted once its operands are.
+    let mut stack = vec![(formula.root(), false)];
+    while let Some((id, expanded)) = stack.pop() {
+        let Some(fsl_forms::TemporalNodeForm::Operator(operator)) = formula.node(id) else {
+            continue;
+        };
+        if expanded {
+            if operator.interval.is_some() {
+                ids.push(id.index());
+            }
+            continue;
+        }
+        stack.push((id, true));
+        for operand in operator.operands.iter().rev() {
+            stack.push((*operand, false));
+        }
+    }
+    ids
 }
