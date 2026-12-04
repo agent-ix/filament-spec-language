@@ -3444,8 +3444,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// `self.pop()?`, never `NodeKind`), each locally `#[allow]`-annotated
     /// (or expressed as a refutable `let ... else`, which this lint does not
     /// reach) rather than left to this `deny` -- see each site's own note.
-    /// The group helpers below hold the moved arm bodies; each ends in a
-    /// fallback arm that this dispatch never reaches.
     #[implements("FR-063-AC-7", "FSpec-FR-322-AC-659")]
     #[implements("FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
@@ -3467,102 +3465,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // FR-322: `eval` queues a `case` through `Task::Select`, never
             // `Task::Apply`.
             NodeKind::Case { .. } => return Err(invariant("evaluation-apply-node-invalid")),
-            NodeKind::TupleProject { .. }
-            | NodeKind::Index { .. }
-            | NodeKind::ConvertText(..)
-            | NodeKind::UnionValue { .. }
-            | NodeKind::OptionSome(_)
-            | NodeKind::Reaches { .. }
-            | NodeKind::ReachesEnd { .. }
-            | NodeKind::ProtocolReference { .. } => {
-                self.apply_structural(node, &mut result_origins)?
-            }
-            // FR-063: no arm for the probe variant under `--cfg seam_probe`
-            // alone (`E0004`, this seam's evidence). The arm below exists
-            // only in the probe's build of the crates above `fsl-eval`
-            // (`--cfg seam_probe_eval_downstream`): `fsl-replay`
-            // depends on this crate, so it must compile there for the root
-            // crate's own seams to be reached at all.
-            #[cfg(seam_probe_eval_downstream)]
-            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
-            NodeKind::Coerce(..)
-            | NodeKind::Arithmetic(..)
-            | NodeKind::IntegerDivision { .. }
-            | NodeKind::Negate(_)
-            | NodeKind::Divide { .. }
-            | NodeKind::Rational { .. }
-            | NodeKind::RationalNegate(..)
-            | NodeKind::Decimal { .. }
-            | NodeKind::DecimalNegate(..)
-            | NodeKind::ConvertDecimal(..)
-            | NodeKind::Ieee(..)
-            | NodeKind::IeeeSquareRoot(..)
-            | NodeKind::IeeeFloat32Fma(..)
-            | NodeKind::IeeeFloat64Fma(..)
-            | NodeKind::IeeeTotalOrder(..)
-            | NodeKind::IeeeBitIdentical(..) => self.apply_numeric(node, division_domain)?,
-            NodeKind::Quantity(..)
-            | NodeKind::QuantityScale { .. }
-            | NodeKind::QuantityScaleDiv { .. }
-            | NodeKind::QuantityNegate(_)
-            | NodeKind::QuantityPower(..)
-            | NodeKind::DropFirst(_)
-            | NodeKind::RemoveOne(..)
-            | NodeKind::Order(..)
-            | NodeKind::Equality(..)
-            | NodeKind::IeeeNumericEquality(..) => self.apply_quantity_order(node, application)?,
-            NodeKind::Not(_)
-            | NodeKind::Field { .. }
-            | NodeKind::Attribute { .. }
-            | NodeKind::History { .. }
-            | NodeKind::Present(_)
-            | NodeKind::SlotPresence { .. }
-            | NodeKind::PlacePresence { .. }
-            | NodeKind::PlaceReference { .. }
-            | NodeKind::Value(_) => self.apply_reads(node, &mut result_origins)?,
-            NodeKind::Call { .. }
-            | NodeKind::ImportedCall { .. }
-            | NodeKind::Tuple { .. }
-            | NodeKind::Record { .. }
-            | NodeKind::Collection { .. }
-            | NodeKind::Map { .. }
-            | NodeKind::ConvertCollection { .. } => match self.apply_calls_constructors(node)? {
-                Some(value) => value,
-                None => return Ok(()),
-            },
-            NodeKind::ConvertScalar(..) | NodeKind::IeeeToRational(..) => {
-                self.apply_convert_scalar(node)?
-            }
-            NodeKind::Query { .. } | NodeKind::Fold { .. } => {
-                return self.start_iteration(node);
-            }
-            NodeKind::Seq { .. } => return self.start_seq(node),
-            NodeKind::PopulationObjects { .. }
-            | NodeKind::Flatten(_)
-            | NodeKind::Size(_)
-            | NodeKind::BytesLength(_)
-            | NodeKind::BytesConcat(..)
-            | NodeKind::Contains(..)
-            | NodeKind::Navigate { .. }
-            | NodeKind::NamedPopulation { .. }
-            | NodeKind::AllInstances { .. }
-            | NodeKind::Lookup { .. } => self.apply_collections(node)?,
-            NodeKind::Dispatch { .. } => return self.apply_dispatch(node),
-        };
-        self.push_value_with_origins(value, false, result_origins);
-        Ok(())
-    }
-
-    /// Tuple and union projection, indexing, text conversion, reachability and protocol arms.
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_structural(
-        &mut self,
-        node: N,
-        result_origins: &mut ReferenceOrigins,
-    ) -> Result<Value, Halt> {
-        let value = match node.kind() {
             NodeKind::TupleProject {
                 operand,
                 declaration,
@@ -3595,7 +3497,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 // FR-143: a tuple position read retains exactly like a record
                 // field projection. It adds no charge of its own.
-                *result_origins = origins.select(
+                result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Index(*position),
                 );
                 value.clone()
@@ -3649,7 +3551,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let Some(value) = collection.elements().get(position) else {
                     return Err(Stop::Undefined(Undefined::NoElement).into());
                 };
-                *result_origins = origins.select(
+                result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Index(position),
                 );
                 charge_element(self.meter)?;
@@ -3753,21 +3655,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     ProtocolReferenceUnsupported,
                 ))));
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(value)
-    }
-
-    /// Integer, rational, decimal and IEEE arithmetic arms.
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_numeric(
-        &mut self,
-        node: N,
-        division_domain: Option<IntegerInterval>,
-    ) -> Result<Value, Halt> {
-        let value = match node.kind() {
+            // FR-063: no arm for the probe variant under `--cfg seam_probe`
+            // alone (`E0004`, this seam's evidence). The arm below exists
+            // only in the probe's build of the crates above `fsl-eval`
+            // (`--cfg seam_probe_eval_downstream`): `fsl-replay`
+            // depends on this crate, so it must compile there for the root
+            // crate's own seams to be reached at all.
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
             NodeKind::Coerce(_, target) => {
                 let value = self.pop_integer()?;
                 if !target.contains(&value) {
@@ -4029,17 +3924,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?)
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(value)
-    }
-
-    /// Quantity, ordering and equality arms.
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_quantity_order(&mut self, node: N, application: Application) -> Result<Value, Halt> {
-        let value = match node.kind() {
             NodeKind::Quantity(operator, _, _) => {
                 let (Value::Quantity(right), Value::Quantity(left)) = (self.pop()?, self.pop()?)
                 else {
@@ -4264,21 +4148,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     Value::Boolean(outcome_into_stop(numeric_equal)?)
                 }
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(value)
-    }
-
-    /// Field, attribute, history, presence and place-read arms.
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_reads(
-        &mut self,
-        node: N,
-        result_origins: &mut ReferenceOrigins,
-    ) -> Result<Value, Halt> {
-        let value = match node.kind() {
             NodeKind::Not(_) => {
                 let operand = self.pop_boolean()?;
                 Value::Boolean(outcome_into_stop(evaluate_boolean(
@@ -4304,7 +4173,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 .map_err(invariant)?;
                 self.note_field(&read.composite, read.index, &read.value);
                 self.note_read(node, *operand, ReadStep::Field(field.name()), None);
-                *result_origins = origins.select(
+                result_origins = origins.select(
                     &filament_semantic_value::admission::PathStep::Field(field.name().to_owned()),
                 );
                 read.value
@@ -4359,7 +4228,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         ReferenceUnresolved,
                     ))));
                 }
-                *result_origins = if owner_origins.unavailable_selection().is_some() {
+                result_origins = if owner_origins.unavailable_selection().is_some() {
                     owner_origins.clone()
                 } else {
                     owner_origins
@@ -4491,21 +4360,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .transpose()?
                     .ok_or(Stop::Undefined(Undefined::NoneValue))?;
                 self.note_unwrapped(&option, &payload);
-                *result_origins =
+                result_origins =
                     origins.select(&filament_semantic_value::admission::PathStep::OptionValue);
                 payload
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(value)
-    }
-
-    /// Call, imported call and composite or collection construction arms (`None`: the call already queued its work).
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_calls_constructors(&mut self, node: N) -> Result<Option<Value>, Halt> {
-        let value = match node.kind() {
             NodeKind::Call {
                 function,
                 arguments,
@@ -4549,7 +4407,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let site = self.observation_site(node);
                 self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
-                return Ok(None);
+                return Ok(());
             }
             // ADR-015 D-5: the callee is a function of an imported library,
             // at the index check time resolved from its node id; its body
@@ -4611,7 +4469,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::Return);
                 self.observe_body(observed_site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
-                return Ok(None);
+                return Ok(());
             }
             NodeKind::Tuple {
                 declaration,
@@ -4671,17 +4529,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 value
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(Some(value))
-    }
-
-    /// Scalar and IEEE conversion arms.
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_convert_scalar(&mut self, node: N) -> Result<Value, Halt> {
-        let value = match node.kind() {
             NodeKind::ConvertScalar(operand, source_node) => {
                 let value = self.pop()?;
                 let source_type = node.at(*source_node).value_type();
@@ -4835,17 +4682,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 Value::Rational(exact.value().clone())
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(value)
-    }
-
-    /// Population, collection, bytes and lookup arms.
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_collections(&mut self, node: N) -> Result<Value, Halt> {
-        let value = match node.kind() {
+            NodeKind::Query { .. } | NodeKind::Fold { .. } => {
+                return self.start_iteration(node);
+            }
+            NodeKind::Seq { .. } => return self.start_seq(node),
             NodeKind::PopulationObjects { population } => {
                 self.population_objects(node, population)?
             }
@@ -5011,17 +4851,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     self.meter,
                 )?
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        };
-        Ok(value)
-    }
-
-    /// Dispatch arm (it always queues its own work, so it pushes no value here).
-    ///
-    /// One group of `apply_as`'s node arms, moved out unchanged; `apply_as`
-    /// dispatches only the variants listed in its own arm for this group.
-    fn apply_dispatch(&mut self, node: N) -> Result<(), Halt> {
-        match node.kind() {
             NodeKind::Dispatch {
                 table,
                 operation,
@@ -5132,8 +4961,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     }
                 }
             }
-            _ => return Err(invariant("evaluation-apply-node-invalid")),
-        }
+        };
+        self.push_value_with_origins(value, false, result_origins);
+        Ok(())
     }
 
     /// FR-107: the `ObjectEnvironment` a model read at `node` observes --
