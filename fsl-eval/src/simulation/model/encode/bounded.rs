@@ -14,7 +14,9 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
+use quire_canonical::{
+    CanonicalOutput, CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer,
+};
 
 use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget};
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
@@ -182,12 +184,31 @@ impl<'a> Scope<'a> {
         bytes: &[u8],
         purpose: OutputPurpose,
     ) -> Result<(), ModelKeyError> {
-        self.bytes(
+        let target = self.admit_append(output.len(), output.capacity(), bytes, purpose)?;
+        if target > output.capacity() {
             output
-                .len()
-                .checked_add(bytes.len())
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
+                .try_reserve_exact(target - output.len())
+                .map_err(|_| EncodingRefusal::Allocation { requested: target })?;
+        }
+        output.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Admit one append to an output of `len` initialized bytes and `capacity`
+    /// physical bytes, in the original order: byte bound, work, emitted-key
+    /// callback, then physical growth. Returns the admitted full capacity.
+    #[implements("FR-120-AC-42")]
+    fn admit_append(
+        &self,
+        len: usize,
+        capacity: usize,
+        bytes: &[u8],
+        purpose: OutputPurpose,
+    ) -> Result<usize, ModelKeyError> {
+        let needed = len
+            .checked_add(bytes.len())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        self.bytes(needed)?;
         self.work(bytes.len() as u64)?;
         if matches!(purpose, OutputPurpose::Final) && !bytes.is_empty() {
             if let Some(admission) = &self.admission {
@@ -199,37 +220,45 @@ impl<'a> Scope<'a> {
                 }
             }
         }
-        self.reserve(output, bytes.len())?;
-        output.extend_from_slice(bytes);
-        Ok(())
+        if needed <= capacity {
+            return Ok(capacity);
+        }
+        let target = capacity
+            .checked_mul(2)
+            .map_or(needed, |doubled| needed.max(doubled));
+        self.admit(target)?;
+        Ok(target)
     }
 
     #[implements("FR-120-AC-42")]
     fn canonical(
         &self,
-        encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
+        encode: impl FnOnce(&mut Writer<'_, CanonicalOutput<'_>>) -> Result<(), Error>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         self.canonical_using(OutputPurpose::Temporary, encode)
+            .map(CanonicalValue::into_bytes)
     }
 
+    /// Write one canonical value into provider-owned output storage. Every
+    /// append is admitted by [`Scope::admit_append`] exactly as the former
+    /// scope-owned sink did; the completed output is returned as reusable proof.
     #[implements("FR-120-AC-42")]
     fn canonical_using(
         &self,
         purpose: OutputPurpose,
-        encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
-    ) -> Result<Vec<u8>, ModelKeyError> {
-        let mut output = Output {
-            scope: self,
-            bytes: Vec::new(),
-            purpose,
+        encode: impl FnOnce(&mut Writer<'_, CanonicalOutput<'_>>) -> Result<(), Error>,
+    ) -> Result<CanonicalValue, ModelKeyError> {
+        let mut admit = |len: usize, capacity: usize, bytes: &[u8]| {
+            self.admit_append(len, capacity, bytes, purpose)
+                .map_err(|error| self.refuse(error))
         };
         let mut reservation = Provision(self);
-        let mut writer = Writer::with_reservation(
-            &mut output,
+        let result = CanonicalValue::write_with_reservation(
             Limits::new(self.identity.input_bytes),
             &mut reservation,
+            &mut admit,
+            encode,
         );
-        let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
         // Admission denial/cancellation and actual physical failure are
         // retained. Semantic refusals, including a latched Unsupported,
         // keep the original post-action cancellation precedence.
@@ -247,8 +276,7 @@ impl<'a> Scope<'a> {
             }
             Error::ReservationDenied { .. } => ModelKeyError::Denied,
             _ => ModelKeyError::Unsupported("canonical value"),
-        })?;
-        Ok(output.bytes)
+        })
     }
 
     fn decimal(
@@ -449,20 +477,6 @@ impl IntegerDecimalBudget for DecimalProvision<'_, '_> {
         })
     }
 }
-struct Output<'s, 'a> {
-    scope: &'s Scope<'a>,
-    bytes: Vec<u8>,
-    purpose: OutputPurpose,
-}
-impl Sink for Output<'_, '_> {
-    #[implements("FR-120-AC-42")]
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.scope
-            .append_using(&mut self.bytes, bytes, self.purpose)
-            .map_err(|error| self.scope.refuse(error))
-    }
-}
-
 enum Emit {
     Node(usize),
     Name(&'static str),
@@ -616,9 +630,10 @@ impl<'s, 'a> Bounded<'s, 'a> {
     #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
         self.finish_bytes_using(OutputPurpose::Temporary)
+            .map(CanonicalValue::into_bytes)
     }
     #[implements("FR-120-AC-42")]
-    fn finish_bytes_using(&self, purpose: OutputPurpose) -> Result<Vec<u8>, ModelKeyError> {
+    fn finish_bytes_using(&self, purpose: OutputPurpose) -> Result<CanonicalValue, ModelKeyError> {
         let root = self
             .root
             .ok_or(ModelKeyError::Unsupported("identity root"))?;
@@ -1263,22 +1278,16 @@ pub(crate) fn value_bytes(
 
 #[implements("FR-120-AC-4")]
 #[implements("FR-120-AC-42")]
-pub(crate) fn model_bytes(
+pub(crate) fn model_value(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
-) -> Result<Vec<u8>, ModelKeyError> {
-    model_bytes_with_purpose(
-        model,
-        state,
-        typing,
-        identity,
-        ModelKeyPurpose::Temporary(budget),
-        cancel,
-    )
+) -> Result<CanonicalValue, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    project_model_value(&scope, model, state, typing)
 }
 
 #[implements("FR-120-AC-42")]
@@ -1295,33 +1304,33 @@ pub(crate) fn model_bytes_with_purpose(
         ModelKeyPurpose::Emitted(budget) => AdmittedBudget::Emitted(budget),
     };
     let scope = Scope::admitted(identity, budget, cancel);
-    project_model_bytes(&scope, model, state, typing)
+    project_model_value(&scope, model, state, typing).map(CanonicalValue::into_bytes)
 }
 
-/// Encode a raw model identity under its byte ceiling.
+/// Encode a raw model identity under its byte ceiling, retaining its proof.
 #[implements("FR-120-AC-4")]
-pub(crate) fn unmetered_model_bytes(
+pub(crate) fn unmetered_model_value(
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
     identity: IdentityLimits,
-) -> Result<Vec<u8>, ModelKeyError> {
+) -> Result<CanonicalValue, ModelKeyError> {
     let scope = Scope {
         admission: None,
         identity,
         refused: RefCell::new(None),
     };
-    project_model_bytes(&scope, model, state, typing)
+    project_model_value(&scope, model, state, typing)
 }
 
 #[implements("FR-120-AC-4")]
 #[implements("FR-120-AC-42")]
-fn project_model_bytes(
+fn project_model_value(
     scope: &Scope<'_>,
     model: &StateModel,
     state: &ModelState,
     typing: Typing<'_>,
-) -> Result<Vec<u8>, ModelKeyError> {
+) -> Result<CanonicalValue, ModelKeyError> {
     let mut sink = Bounded::new(scope);
     scope.work(1)?;
     projection::project_model_state(&mut sink, model, state, typing)?;
@@ -2433,7 +2442,7 @@ mod tests {
     #[test]
     #[trace("TC-471", "FR-120-AC-4")]
     fn complete_canonical_container_reservation_preserves_caller_denial() {
-        fn events(writer: &mut Writer<'_, Output<'_, '_>>) -> Result<(), Error> {
+        fn events(writer: &mut Writer<'_, CanonicalOutput<'_>>) -> Result<(), Error> {
             writer.begin_object()?;
             writer.name("items")?;
             writer.begin_array()?;
@@ -2606,6 +2615,59 @@ mod tests {
 
     #[trace("FR-120-AC-42")]
     #[test]
+    fn native_output_proof_equals_the_writer_route_and_keeps_every_bound() {
+        fn events(writer: &mut Writer<'_, CanonicalOutput<'_>>) -> Result<(), Error> {
+            writer.begin_object()?;
+            writer.name("a")?;
+            writer.begin_array()?;
+            writer.bool(true)?;
+            writer.string("\u{e9}\"x")?;
+            writer.end_array()?;
+            writer.end_object()
+        }
+        let reference = quire_canonical::to_vec(
+            &serde_json::json!({"a": [true, "\u{e9}\"x"]}),
+            Limits::new(u64::MAX),
+        )
+        .unwrap();
+        let cancel = Cancel::new();
+        // Emitted-byte admission: below the output length every limit refuses
+        // before any proof exists; at the length the proof equals the writer route.
+        for limit in 0..=reference.len() {
+            let mut budget = ResultAdmission::new(limit);
+            let scope = Scope::admitted(
+                IdentityLimits::default(),
+                AdmittedBudget::Emitted(&mut budget),
+                &cancel,
+            );
+            let result = scope.canonical_using(OutputPurpose::Final, events);
+            drop(scope);
+            if limit < reference.len() {
+                assert_eq!(result, Err(ModelKeyError::Denied), "limit {limit}");
+                assert!(budget.emitted <= limit);
+            } else {
+                assert_eq!(result.unwrap().as_bytes(), reference.as_slice());
+                assert_eq!(budget.emitted, reference.len());
+            }
+        }
+        // Identity byte bound: one short refuses with the original limit error.
+        for (bound, fits) in [(reference.len(), true), (reference.len() - 1, false)] {
+            let identity = IdentityLimits::default().with_input_bytes(bound as u64);
+            let mut budget = admitted();
+            let scope = Scope::admitted(identity, AdmittedBudget::Existing(&mut budget), &cancel);
+            let result = scope.canonical(events);
+            assert_eq!(result.is_ok(), fits, "bound {bound}");
+            if let Err(error) = result {
+                assert!(matches!(
+                    error,
+                    ModelKeyError::Encoding(EncodingRefusal::Limit(_))
+                ));
+            }
+        }
+    }
+
+    #[trace("FR-120-AC-42")]
+    #[test]
     fn emitted_ready_chunks_are_admitted_before_growth_and_spare_capacity_copy() {
         for spare in [false, true] {
             for limit in [0, 1, 2, 3] {
@@ -2681,7 +2743,10 @@ mod tests {
         );
         let sink = project(&emitted_scope);
         assert_eq!(sink.finish_bytes().unwrap(), expected);
-        let actual = sink.finish_bytes_using(OutputPurpose::Final).unwrap();
+        let actual = sink
+            .finish_bytes_using(OutputPurpose::Final)
+            .unwrap()
+            .into_bytes();
         drop(sink);
         drop(emitted_scope);
         assert_eq!(actual, expected);

@@ -1966,13 +1966,28 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         if let Some(probe) = self.probe {
             probe.product_key_encode();
         }
-        let model = ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
-            state.model_key.as_bytes(),
-            identity.input_bytes,
-        )?;
+        // A key built from the native writer's output already carries its
+        // proof; only a key without one (or over this call's limit, which the
+        // read refuses with its original error) is parsed and re-encoded.
+        let read;
+        let model = match state.model_key.canonical_value() {
+            Some(proof)
+                if u64::try_from(proof.as_bytes().len())
+                    .is_ok_and(|len| len <= identity.input_bytes) =>
+            {
+                proof
+            }
+            _ => {
+                read = ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
+                    state.model_key.as_bytes(),
+                    identity.input_bytes,
+                )?;
+                &read
+            }
+        };
         let bytes =
             ProductKey::<canonical_api::CanonicalValue, _>::canonical_bytes_with_model_value(
-                &model,
+                model,
                 property,
                 identity.input_bytes,
             )?;

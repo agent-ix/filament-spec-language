@@ -2885,8 +2885,8 @@ impl<'a> ModelSystem<'a> {
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::RawStateEncode, 1);
         let encoded =
-            encode::bounded::unmetered_model_bytes(&self.model, state, self.typing(), identity);
-        let bytes = encoded.map_err(|error| match error {
+            encode::bounded::unmetered_model_value(&self.model, state, self.typing(), identity);
+        let value = encoded.map_err(|error| match error {
             ModelKeyError::Encoding(refusal) => refusal,
             ModelKeyError::Unsupported(reason) => {
                 crate::simulation::EncodingRefusal::NoEncoding(reason.to_owned())
@@ -2902,7 +2902,7 @@ impl<'a> ModelSystem<'a> {
                 "an unmetered state key has no caller admission or cancellation source"
             ),
         })?;
-        Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
+        Ok(crate::simulation::StateKey::from_canonical_value(value))
     }
 
     /// Copy only this state's owned storage under original caller admission.

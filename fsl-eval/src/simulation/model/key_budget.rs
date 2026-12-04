@@ -238,7 +238,7 @@ impl KeyPolicy for KeyScope<'_> {
         system: &super::ModelSystem<'_>,
         state: &fsl_semantics::model::state::ModelState,
     ) -> Result<crate::simulation::StateKey, crate::simulation::ExpansionStop> {
-        match super::encode::bounded::model_bytes(
+        match super::encode::bounded::model_value(
             &system.model,
             state,
             system.typing(),
@@ -246,7 +246,7 @@ impl KeyPolicy for KeyScope<'_> {
             &mut **self.budget.borrow_mut(),
             self.cancel,
         ) {
-            Ok(bytes) => Ok(crate::simulation::StateKey::from_canonical_bytes(bytes)),
+            Ok(value) => Ok(crate::simulation::StateKey::from_canonical_value(value)),
             Err(error) => Err(self.fail(error)),
         }
     }

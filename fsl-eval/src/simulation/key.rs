@@ -11,7 +11,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Limits};
+use quire_canonical::{CanonicalValue, Encode, Limits};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -33,6 +33,7 @@ pub struct StateKey(Arc<StateKeyStorage>);
 #[derive(Debug)]
 enum StateKeyStorage {
     Memory(Arc<[u8]>),
+    Proof(CanonicalValue),
     FileRange {
         file: Arc<File>,
         offset: u64,
@@ -46,13 +47,15 @@ impl StateKeyStorage {
     fn len(&self) -> usize {
         match self {
             Self::Memory(bytes) => bytes.len(),
+            Self::Proof(value) => value.as_bytes().len(),
             Self::FileRange { len, .. } => *len,
         }
     }
 
     fn read_range(&self, offset: usize, bytes: &mut [u8]) -> io::Result<()> {
         match self {
-            Self::Memory(source) => {
+            Self::Memory(_) | Self::Proof(_) => {
+                let source = self.resident();
                 let end = offset.checked_add(bytes.len()).ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "state-key range overflow")
                 })?;
@@ -100,16 +103,28 @@ impl StateKeyStorage {
         }
     }
 
+    /// The bytes of a memory-resident key. File ranges are read on demand.
+    fn resident(&self) -> &[u8] {
+        match self {
+            Self::Memory(bytes) => bytes,
+            Self::Proof(value) => value.as_bytes(),
+            Self::FileRange { .. } => &[],
+        }
+    }
+
     fn prefix(&self) -> &[u8] {
         match self {
-            Self::Memory(bytes) => &bytes[..bytes.len().min(64)],
+            Self::Memory(_) | Self::Proof(_) => {
+                let bytes = self.resident();
+                &bytes[..bytes.len().min(64)]
+            }
             Self::FileRange { prefix, .. } => prefix,
         }
     }
 
     fn bytes(&self) -> &[u8] {
         match self {
-            Self::Memory(bytes) => bytes,
+            Self::Memory(_) | Self::Proof(_) => self.resident(),
             Self::FileRange { len, cached, .. } => cached
                 .get_or_init(|| {
                     let mut bytes = vec![0; *len];
@@ -196,6 +211,21 @@ impl StateKey {
     /// Construct a key from bytes already encoded as RFC 8785 JCS.
     pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
         Self(Arc::new(StateKeyStorage::Memory(bytes.into())))
+    }
+
+    /// Construct a key that keeps the provider's proof of its canonical bytes.
+    /// The proof's original allocation is retained; nothing is copied.
+    pub fn from_canonical_value(value: CanonicalValue) -> Self {
+        Self(Arc::new(StateKeyStorage::Proof(value)))
+    }
+
+    /// The retained canonical proof, when this key was built from one. Reusing
+    /// it avoids parsing and re-encoding the key's bytes.
+    pub fn canonical_value(&self) -> Option<&CanonicalValue> {
+        match &*self.0 {
+            StateKeyStorage::Proof(value) => Some(value),
+            StateKeyStorage::Memory(_) | StateKeyStorage::FileRange { .. } => None,
+        }
     }
 
     /// Construct a key backed by a verified shared file range.
@@ -529,6 +559,33 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    /// A key built from native writer proof is the same identity as one built
+    /// from its bytes, and keeps its proof across clones.
+    #[test]
+    #[trace("FR-101-AC-2")]
+    fn a_proof_backed_state_key_is_the_same_identity_as_its_bytes() {
+        let bytes = br#"{"objects":[{"key":"rover","speed":300}],"type":"simulation-state"}"#;
+        let proof = CanonicalValue::new(bytes, 1024).expect("canonical bytes");
+        let from_proof = StateKey::from_canonical_value(proof);
+        let from_bytes = StateKey::from_canonical_bytes(bytes.to_vec());
+        assert_eq!(from_proof, from_bytes);
+        assert_eq!(from_proof.as_bytes(), bytes);
+        assert_eq!(from_proof.hex(), from_bytes.hex());
+        let hash = |key: &StateKey| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&from_proof), hash(&from_bytes));
+        let other = StateKey::from_canonical_bytes(br#"{"type":"x"}"#.to_vec());
+        assert_eq!(from_proof.cmp(&other), from_bytes.cmp(&other));
+        assert_eq!(
+            from_proof.clone().canonical_value().map(CanonicalValue::as_bytes),
+            Some(bytes.as_slice()),
+        );
+        assert!(from_bytes.canonical_value().is_none());
+    }
 
     /// FR-126-AC-32: cloning a retained state key shares its canonical byte
     /// storage instead of copying a graph-sized key.
