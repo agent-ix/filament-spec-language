@@ -727,6 +727,24 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         roles["u"],
         json!({"type": "model-binding", "selection": "test/second"})
     );
+
+    let mut conflicting = case.subject("Fill");
+    conflicting.roles = vec![fsl_eval::model_subject::RoleBinding {
+        role: "w".to_owned(),
+        model: "test/second".to_owned(),
+    }];
+    let model = ModelSystem::new(conflicting.model.simulation.clone()).expect("the model admits");
+    let refusal = match ProtocolSystem::new(model, &conflicting, Sc) {
+        Ok(_) => panic!("a conflicting binding cannot override alias M"),
+        Err(refusal) => refusal,
+    };
+    assert_eq!(
+        refusal,
+        ProtocolRefusal::RoleMapping {
+            role: "w".to_owned()
+        }
+    );
+    assert_eq!(refusal.cause(), "wrong-role-mapping");
 }
 
 /// FR-205-AC-9: aliases that select the same model use the same typed
