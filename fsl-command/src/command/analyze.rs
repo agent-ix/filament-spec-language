@@ -799,7 +799,7 @@ mod package_intake_tests {
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     use ix_trace_rs::trace;
 
-    /// A denied world construction stays a package work-limit refusal through
+    /// A denied world construction stays a package work-budget refusal through
     /// the command boundary.
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
@@ -822,7 +822,7 @@ mod package_intake_tests {
         let RunCause::AnalyzePackage { message, cause, .. } = cause else {
             panic!("native world work denial remains a package limit refusal");
         };
-        assert_eq!(cause.as_deref(), Some("work-limit"));
+        assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
         assert!(message.contains("i2.work_units"), "{message}");
         assert!(message.contains(&original), "{message}");
     }

@@ -52,8 +52,14 @@ fn equivalent(name: &str, ratio: u32) -> Owner {
 
 /// The package `name` of `declarations`, emitted and admitted with its witnesses.
 fn admitted(name: &str, declarations: &str) -> Owner {
+    admitted_in("filament.value.complete/v1", name, declarations)
+}
+
+/// The package `name` of `declarations` under `profile`, emitted and admitted
+/// with its witnesses.
+fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
     let source = format!(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{profile}\";\n{declarations}"
     );
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -200,7 +206,11 @@ fn unequal_ratios_for_one_equivalence_key_are_a_world_fault() {
 #[trace("TC-3220", "FR-1044-AC-16")]
 #[test]
 fn owning_world_uses_the_cumulative_native_work_budget() {
-    let owner = admitted("world", "record Box { value: Int[0, 1]; }\n");
+    let owner = admitted_in(
+        "filament.model.complete/v1",
+        "world",
+        "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\nfunction t using v(): Boolean pure { true }\n",
+    );
     let bare = joined(&owner);
 
     let mut measured = NativeJoinBudget::new(1_000_000, 1_000_000);
@@ -225,6 +235,12 @@ fn owning_world_uses_the_cumulative_native_work_budget() {
     assert_eq!(
         first_denial.first_unpaid().map(|charge| charge.kind),
         Some(filament_contract_model::NativeJoinChargeKind::Work)
+    );
+    assert!(
+        first_denial
+            .first_unpaid()
+            .is_some_and(|charge| charge.amount > 0),
+        "the denial names the attempted amount"
     );
 
     // Model a prior admitted composition-fact charge in the same invocation.

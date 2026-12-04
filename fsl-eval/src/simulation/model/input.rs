@@ -1089,7 +1089,7 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        Ok(ProbabilisticParts::read(package, packages, normalization, true)?.probabilistic)
+        Ok(ProbabilisticParts::read(package, packages, normalization, true, None)?.probabilistic)
     }
 
     /// FR-940: the package form of the temporal clause declared at the

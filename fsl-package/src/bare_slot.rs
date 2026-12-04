@@ -149,9 +149,7 @@ impl BareSelectionFailure {
         match self {
             Self::Identity(refusal) => Ok(UnsupportedView::witness(package, refusal.into())),
             Self::Equality(refusal) => Ok(UnsupportedView::witness(package, refusal.into())),
-            Self::NativeJoin(_) => Err(SlotSelectionFailure::Fault(fault(
-                "native-world-work-denial-is-not-a-slot-selection",
-            ))),
+            Self::NativeJoin(_) => Err(fault("native-world-work-denial-is-not-a-slot-selection")),
             Self::Slot(failure) => Err(failure),
             Self::Unsupported(view) => Ok(*view),
             Self::FunctionParameterType { view, .. } | Self::FunctionResultType { view, .. } => {
