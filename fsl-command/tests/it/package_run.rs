@@ -1092,6 +1092,8 @@ invariant Low using P on M::Node at current { self.rank < 2 }
 invariant Origin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
 invariant Twin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
 invariant Guarded using P on M::Node at current { self.rank > 5 implies (self.rank = 0 implies self.rank < 1) }
+invariant Every using P on M::Node at current { forall(n in M::nodes : n.rank < 2) }
+invariant EveryTwin using P on M::Node at current { forall(n in M::nodes : n.rank < 2) }
 invariant Forward using P on M::Node at current { exists(n in M::nodes : n.rank = 2 and reaches(self, n, next)) }
 function large using v(x: Int[0, 9]): Boolean pure { x > 4 }
 function high using v(n: M::Node): Boolean pure { deref(n).rank > 1 }
@@ -1206,6 +1208,25 @@ fn a_state_clause_over_a_package_equals_the_source_report() {
         );
         assert_eq!(from_source.0, if holds { 0 } else { 10 }, "{from_source:?}");
         assert_eq!(from_package, from_source, "{name} over {key}");
+    }
+}
+
+/// FR-1039-AC-14: a `forall` clause refuted at node `c` exits 10 with the
+/// same report, deciding quantifier and witness, from the package as from the
+/// source, also when a second clause carries the same expression.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_forall_clause_over_a_package_equals_the_source_report() {
+    for name in ["Every", "EveryTwin"] {
+        let directory = tempfile::tempdir().unwrap();
+        let models = compile_graph(directory.path());
+        let (from_source, from_package) = from_source_then_package(
+            directory.path(),
+            &models,
+            json!({"clause": graph_clause(name, "a")}),
+        );
+        assert_eq!(from_source.0, 10, "{from_source:?}");
+        assert_eq!(from_package, from_source, "{name}");
     }
 }
 
