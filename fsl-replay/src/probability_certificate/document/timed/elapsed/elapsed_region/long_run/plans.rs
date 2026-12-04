@@ -1291,6 +1291,9 @@ mod tests {
             let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
+            // The reset branch retains 8,042,973 bytes, above the shared 8,000,000-byte test
+            // default; that default is a test constant, not a spec value.
+            limits.storage_bytes = 512_000_000;
             limits.accounting = system.meter_limits();
             let mut meter = limits.accounting_meter(&cancel);
             let mut storage = 0;
