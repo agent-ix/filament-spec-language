@@ -1787,6 +1787,11 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
             limit = Some(incomplete);
             (Category::Incomplete, None)
         }
+        // FSpec FR-145-AC-14: a source value the caller supplied as
+        // unavailable and the evaluation needed is an incomplete replay.
+        FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(_)) => {
+            (Category::Incomplete, None)
+        }
         // O-16's `undefined` row is not a proof category, and a
         // family-owned result is not a kernel verdict: neither agrees.
         FamilyOutcome::Evaluated(Outcome::Undefined(_)) | FamilyOutcome::FamilyEvaluated(_) => {
