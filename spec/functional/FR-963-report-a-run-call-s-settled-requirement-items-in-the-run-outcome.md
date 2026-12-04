@@ -54,8 +54,8 @@ Two members, present exactly when the call carried `requirements`:
   name, the items' owner), `request` (the admitted FSpec FR-331 request item,
   with its `claim` `{node, occurrence}`, kind, extent, named `backend` when it
   names one, `options` and `candidates`), `category`, `record` (with `backend`
-  exactly when `settled_by` is `result`, FR-621 "The record's `backend`
-  member"), `certificate`, `counterexample` and `replay` where FR-621 gives
+  when `settled_by` is `result` or an engine that ran decided the disposition,
+  FR-621 "The record's `backend` member"), `certificate`, `counterexample` and `replay` where FR-621 gives
   them, and `accounting`.
 - `registry`: FR-635's sorted `{backend, tool}` list of every backend the
   items were negotiated against.

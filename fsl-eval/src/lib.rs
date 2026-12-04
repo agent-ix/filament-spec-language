@@ -310,6 +310,7 @@ pub mod automaton;
 pub mod bare;
 pub mod execution;
 pub mod fairness;
+mod fault;
 pub mod hyper;
 pub mod model_subject;
 pub mod probabilistic;

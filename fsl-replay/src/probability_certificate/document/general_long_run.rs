@@ -264,7 +264,7 @@ impl GeneralLongRunControl {
             Self::from_node_with_scope(parsed.root(), scope)?;
             Ok(bytes)
         })?;
-        serde_json::from_slice(&bytes).map_err(|_| malformed())
+        serde_json::from_slice(&bytes).map_err(|_| crate::fault::malformed_probability_document())
     }
 
     /// Read a closed General monitor using the caller's existing byte limits.
@@ -427,10 +427,6 @@ impl GeneralLongRunControl {
     }
 }
 
-fn malformed() -> ProbabilityDocumentError {
-    ProbabilityDocumentError::Malformed
-}
-
 fn bad_control() -> ModelKeyError {
     ModelKeyError::Unsupported("closed General control or complete key")
 }
@@ -454,7 +450,7 @@ fn with_default_admission<T>(
     };
     let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
     result.map_err(|error| match error {
-        ModelKeyError::Unsupported(_) => malformed(),
+        ModelKeyError::Unsupported(_) => crate::fault::malformed_probability_document(),
         other => admission.refusal(other),
     })
 }

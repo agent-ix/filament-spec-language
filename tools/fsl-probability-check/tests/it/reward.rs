@@ -894,13 +894,13 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
             let fsl_foundation::diagnostic::StageFailure::Refused(refusal) = &failure else {
                 panic!("the negative reward retains its S3 refusal: {failure:?}");
             };
-            let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+            let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
                 panic!("the negative reward is a checking refusal: {refusal:?}");
             };
-            let [fsl_semantics::check::SemanticCheckRefusal { cause, .. }] = refusals.as_slice()
-            else {
+            let [located] = refusals.as_slice() else {
                 panic!("one negative-reward refusal: {refusals:?}");
             };
+            let cause = &located.cause;
             let fsl_semantics::check::CheckCause::Probabilistic(cause) = cause.as_ref() else {
                 panic!("one negative-reward refusal: {refusals:?}");
             };
@@ -980,7 +980,7 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
         emit: limits.package.emit(),
     };
     let system = ModelSystem::new(simulation.clone()).unwrap();
-    let initial = system.initial().remove(0);
+    let initial = system.try_initial().expect("initial states").remove(0);
     let ordinary = system.actions(&initial).unwrap().unwrap();
     assert_eq!(ordinary.len(), 1);
     assert_eq!(ordinary[0].draws.len(), 2);

@@ -1880,8 +1880,8 @@ fn untimed_delay_names_missing_binding_and_duration_stays_a_reward() {
             )
     ));
     let rendered = fsl_replay::spine::CompileRefusal::Check {
-        refusals,
-        region: None,
+        refusals: fsl_replay::spine::CheckRefusals::at_first(refusals, None)
+            .expect("a check refusal names a cause"),
     }
     .to_string();
     assert!(

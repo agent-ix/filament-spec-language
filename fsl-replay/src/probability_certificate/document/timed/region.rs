@@ -7,11 +7,6 @@
 //! with rank 0 for a zero fraction and ranks compacted to `1..=K`. The only
 //! thing shared with the producer is the wire type [`ClockPlace`].
 
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the region route is wired in QSL-3495 step 6.3")
-)]
-
 use crate::ClockPlace;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -483,43 +478,6 @@ impl CheckerRegion {
             return None;
         }
         Some(self.clone().append_race_clock(cap))
-    }
-
-    /// The same native race-clock append with original caller admission before
-    /// either enlarged vector is allocated.
-    #[implements("FR-204-AC-9", "FR-204-AC-45")]
-    pub(super) fn with_race_clock_with_budget(
-        &self,
-        cap: u64,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
-        use fsl_eval::simulation::model::ModelKeyError;
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            cancel,
-        );
-        scope.poll()?;
-        if cap == 0 {
-            return Ok(None);
-        }
-        scope.work(self.cells.len())?;
-        let mut caps = scope.vector(
-            self.caps
-                .len()
-                .checked_add(1)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
-        caps.extend_from_slice(&self.caps);
-        let mut cells = scope.vector(
-            self.cells
-                .len()
-                .checked_add(1)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
-        cells.extend_from_slice(&self.cells);
-        Ok(Some(Self { caps, cells }.append_race_clock(cap)))
     }
 
     #[implements("FR-204-AC-9")]

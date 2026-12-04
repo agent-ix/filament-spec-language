@@ -685,6 +685,7 @@ fn rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
 
 fn closed(lower: i64, upper: i64) -> HybridInterval {
     HybridInterval {
+        source: None,
         lower: rational(lower, 1),
         lower_open: false,
         upper: Some(rational(upper, 1)),
@@ -945,6 +946,7 @@ fn timed_intervals_check_to_exact_rational_seconds_by_profile() {
     assert_eq!(
         interval("eventually [0 s, 1500 ms] holds(h.v < 19)"),
         HybridInterval {
+            source: None,
             lower: rational(0, 1),
             lower_open: false,
             upper: Some(rational(3, 2)),
@@ -954,6 +956,7 @@ fn timed_intervals_check_to_exact_rational_seconds_by_profile() {
     assert_eq!(
         interval("always (0.5 s, 2 s] holds(h.v <= 20)"),
         HybridInterval {
+            source: None,
             lower: rational(1, 2),
             lower_open: true,
             upper: Some(rational(2, 1)),
@@ -963,6 +966,7 @@ fn timed_intervals_check_to_exact_rational_seconds_by_profile() {
     assert_eq!(
         interval("eventually [0, 2] holds(h.v < 19)"),
         HybridInterval {
+            source: None,
             lower: rational(0, 1),
             lower_open: false,
             upper: Some(rational(2, 1)),

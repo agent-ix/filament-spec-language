@@ -42,13 +42,13 @@ pub use analyze::{
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_replay::spine::RouteResult;
 pub use generate::{
-    generate, generate_bytes, generate_from_path, GenerateAdmissionError, GenerateAdmittedInputs,
-    GenerateArtifact, GenerateBoundary, GenerateClaimContext, GenerateDispositionDiagnostic,
-    GenerateDispositionError, GenerateExecution, GenerateExecutor, GenerateItemResult,
-    GenerateKaniContext, GenerateLibrarySource, GenerateLimits, GenerateModelSource,
-    GeneratePackageInputs, GeneratePackageItemError, GeneratePackageRequirementRows,
-    GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequest,
-    GenerateRequestItem, GenerateResult, GenerateRouteInputs, GenerateRunFailure,
+    generate, generate_bytes, generate_from_path, ClaimRoute, GenerateAdmissionError,
+    GenerateAdmittedInputs, GenerateArtifact, GenerateBoundary, GenerateClaimContext,
+    GenerateDispositionDiagnostic, GenerateDispositionError, GenerateExecution, GenerateExecutor,
+    GenerateItemResult, GenerateKaniContext, GenerateLibrarySource, GenerateLimits,
+    GenerateModelSource, GeneratePackageInputs, GeneratePackageItemError,
+    GeneratePackageRequirementRows, GeneratePreparation, GeneratePrepared, GenerateRegistryEntry,
+    GenerateRequest, GenerateRequestItem, GenerateResult, GenerateRouteInputs, GenerateRunFailure,
     GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceInputs,
     GenerateSourceMapEntry, GenerateTarget, GenerateTerminal, GenerateValueValidityRecord,
 };
@@ -67,7 +67,7 @@ pub use prove::{
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
-pub use tl::{record as tl_record, AtomMapping, TlRecord};
+pub use tl::{record as tl_record, AtomMapping, TlLoweringError, TlRecord};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
     read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,
@@ -936,6 +936,8 @@ pub enum RunCause {
         cause: &'static str,
         /// Why the member is refused.
         reason: String,
+        /// The greatest stage reached before this declaration-selection refusal.
+        last_stage: Option<fsl_replay::OutcomeStage>,
     },
     /// A well-typed plan source form whose supported evaluator cannot
     /// completely construct its candidate set.
@@ -1564,6 +1566,8 @@ impl RunCause {
                 _ => self.code().category(),
             },
             Self::SpineRun(refusal) => refusal.category(),
+            // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
+            Self::PackageReadLimit { .. } => filament_semantic_value::catalog::Category::Refusal,
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
@@ -1641,6 +1645,7 @@ impl RunError {
         "FR-286-AC-42",
         "FR-255-AC-51"
     )]
+    #[implements("FR-1037-AC-3", "FR-1037-AC-4")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1823,7 +1828,11 @@ impl RunError {
             | RunCause::PlanRequest { path, cause, .. }
             | RunCause::SynthesisRequest { path, cause, .. }
             | RunCause::ModelBasedTestRequest { path, cause, .. } => {
-                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                let last_stage = match &self.cause {
+                    RunCause::SynthesisRequest { last_stage, .. } => *last_stage,
+                    _ => None,
+                };
+                OutcomeDocument::new(operation, last_stage, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(*cause),
                         self.cause.code().as_str(),
@@ -4639,7 +4648,7 @@ fn check_sources<T>(
         Option<
             std::result::Result<
                 filament_contract_model::source_obligation::SourceInventoryOutcome,
-                String,
+                crate::emit_checked_v2::InventoryError,
             >,
         >,
         &fsl_semantics::library::bundle::DefinitionCatalog,
@@ -4858,7 +4867,7 @@ fn check_sources<T>(
                     &checked_result,
                     sources[0].identity(),
                 )
-                .map_err(|refusal| refusal.to_string()),
+                .map_err(crate::emit_checked_v2::InventoryError::Refused),
             );
         }
         let checked = checked_result.map_err(failure)?.into_value();

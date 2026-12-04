@@ -178,7 +178,7 @@ impl CompileRefusal {
                     })
                     .collect(),
             ),
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => or_invariant(
+            Self::Check { refusals } => or_invariant(
                 refusals
                     .iter()
                     .map(|refusal| {
@@ -461,7 +461,6 @@ fn group(refusal: &CompileRefusal) -> Group {
         | CompileRefusal::TypeInvariant { .. }
         | CompileRefusal::Assembly { .. }
         | CompileRefusal::Check { .. } => Group::Content,
-        CompileRefusal::CheckDiagnostics { .. } => Group::Content,
         CompileRefusal::Intake { refusal, .. } => match refusal.cause {
             UnitIntakeCause::Limit(_) => Group::IntakeBudget,
             UnitIntakeCause::Refused(_) | UnitIntakeCause::Invariant => Group::Setup,

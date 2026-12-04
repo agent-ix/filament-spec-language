@@ -369,7 +369,9 @@ pub enum RouteChoice {
 /// claim named and not built stays `incomplete`.
 /// Mixed-delay regions build reward-free reachability, deadline and window
 /// formulas and elapsed quantiles. Expected elapsed and reward measures, and
-/// fairness sets, keep their typed unavailable-region outcome.
+/// fairness sets, keep their typed unavailable-region outcome; this table is a
+/// static capability, and a fairness set on an origin expected elapsed claim is
+/// re-read as its fairness-free twin by each side's own premise scan (FR-198).
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 #[implements("FR-204-AC-21")]
 #[implements("FR-204-AC-47")]

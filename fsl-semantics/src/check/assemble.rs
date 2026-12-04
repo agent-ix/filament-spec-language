@@ -6481,8 +6481,12 @@ impl PackageDeclarations {
                                 .map(|(part, _)| TemporalSite::Aggregate(id.index(), part)),
                         );
                     }
-                    fsl_forms::TemporalNodeForm::Constant { .. }
-                    | fsl_forms::TemporalNodeForm::Operator(_) => {}
+                    fsl_forms::TemporalNodeForm::Operator(operator) => {
+                        if operator.interval.is_some() {
+                            temporal_sites.push(TemporalSite::Interval(id.index()));
+                        }
+                    }
+                    fsl_forms::TemporalNodeForm::Constant { .. } => {}
                 }
             }
             temporal_sites.extend((0..form.fairness.len()).map(TemporalSite::Fairness));
@@ -6530,7 +6534,15 @@ impl PackageDeclarations {
                         );
                         *span
                     }
-                    fsl_forms::TemporalNodeForm::Operator(operator) => operator.span,
+                    fsl_forms::TemporalNodeForm::Operator(operator) => {
+                        if let Some(interval) = &operator.interval {
+                            declared_type_spans.insert(
+                                temporal_site(index, TemporalSite::Interval(id.index())),
+                                interval.span(),
+                            );
+                        }
+                        operator.span
+                    }
                     fsl_forms::TemporalNodeForm::AggregateAtom(atom) => {
                         for (part, expression) in aggregate_parts(atom) {
                             declared_site_spans.insert(
@@ -6572,7 +6584,15 @@ impl PackageDeclarations {
                         );
                         *span
                     }
-                    fsl_forms::TemporalNodeForm::Operator(operator) => operator.span,
+                    fsl_forms::TemporalNodeForm::Operator(operator) => {
+                        if let Some(interval) = &operator.interval {
+                            declared_type_spans.insert(
+                                hyper_site(behaviours, Site::Interval(id.index())),
+                                interval.span(),
+                            );
+                        }
+                        operator.span
+                    }
                     fsl_forms::TemporalNodeForm::AggregateAtom(atom) => atom.span,
                 };
                 declared_type_spans.insert(hyper_site(behaviours, Site::Node(id.index())), span);
@@ -6616,6 +6636,20 @@ impl PackageDeclarations {
             let form = &declaration.form;
             declared_type_spans.insert(hybrid_site(HybridSite::Claim(claim)), form.name.span);
             declared_type_spans.insert(hybrid_site(HybridSite::Over(claim)), form.over.name.span);
+            for (id, node) in form.formula.iter() {
+                if let fsl_forms::TemporalNodeForm::Operator(operator) = node {
+                    if let Some(interval) = &operator.interval {
+                        declared_type_spans.insert(
+                            hybrid_site(HybridSite::Operator(claim, id.index())),
+                            operator.span,
+                        );
+                        declared_type_spans.insert(
+                            hybrid_site(HybridSite::Interval(claim, id.index())),
+                            interval.span(),
+                        );
+                    }
+                }
+            }
         }
         // FR-410: a state-graph claim's nodes are located at its declared
         // name, its `over` parameter's name and each predicate's expression

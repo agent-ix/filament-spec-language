@@ -111,7 +111,7 @@ theorem states.
 | EN-5 digital | Step-bounded and long-run measures that read only the sequence of discrete steps | Closed, class `free`, no time-lock, no fairness set | Argument S below (argument below) |
 | EN-5 digital | Deadline events; `steps` and `accumulate` within a time horizon; a `weighted by R` fraction over `[0, h]`, `R` reading no clock; each `on origin`; `M <= c` of an elapsed measure that starts at position 0 on every run | Closed, class `free`, no time-lock, no fairness set | KNPS 2006 Proposition 23 (checked) with argument B below (argument below) |
 | EN-5 digital | The maximum of the probability of a reachability or until event over state predicates, or of a deadline event read `on origin`, which is the minimum of the matching `always` | Closed, class `free`, a time-lock reachable, no fairness set | Argument E below (argument below) |
-| EN-5 region | Every exact probabilistic claim that states a fairness set | Any subject, `given` and `free` included | No digital row admits it (the `FairLoop` vector). Region process with enabledness at every instant (FSpec FR-416 "Strong fairness over time"). No statement checked |
+| EN-5 region | Every exact probabilistic claim that states a fairness set | Any subject, `given` and `free` included | No digital row admits it (the `FairLoop` vector). Region process with enabledness at every instant (FSpec FR-416 "Strong fairness over time"). The fairness argument below covers only an origin expected elapsed claim whose premises each side authenticates independently, and which is then settled as its fairness-free twin; every other fairness case retains its required general route and its explicit unavailable outcome until built |
 | EN-5 region | Every exact probabilistic claim over a diagonal-free subject with some delays given and others not | Neither class | Region process with class rows: the free delays are region classes chosen after the given draw (RL-3). Argument M below; the RL-4 vectors `Overtake`, the narrower mixed shape, two free identities in one open cell, an empty conditioned window and a reachable time-lock, several clocks with distinct fractions and strict guards are its falsifiers. FR-204-AC-6 to AC-12, FR-196-AC-14, FR-202-AC-8, FR-202-AC-11, FR-920-AC-4, FSpec FR-421-AC-6 and FSpec FR-413-AC-8 are decided on this route with their stated values; a claim form the route does not build settles `Incomplete` |
 | EN-5 region | Every other exact probabilistic timed claim with `discrete` or free delays | Any such subject | Region graph of a probabilistic timed automaton (Kwiatkowska, Norman, Segala and Sproston, 2002). Statement not checked. A claim monitor adds clocks to the region key |
 | EN-4 sampler | Statistical items | Every racing delay given | A measurement, not a proof (ADR-026 SS-2, SS-3) |
@@ -240,6 +240,61 @@ ratio proof. Producer and checker keep independent premise/product/component
 and progress code under RL-2; shared data remain RL-1/RL-5/RL-7's declared
 concrete run and wire/key types. All stages use existing request limits and
 cancellation; no per-construction budget or new source restriction is added.
+
+### Fairness over an expected elapsed claim with a quiescent goal
+
+[FR-198](../functional/FR-198-decide-unbounded-reachability-and-expected-rewards.md)
+states the premises: an origin expected-elapsed claim under every scheduler
+with a fairness set, one zero-clock original initial state, every live clock
+reset by every pretarget operation, free delays, a goal that reads no clock,
+finite complete roots with one concrete post per positive draw, bounded
+constant-law delay pieces with a positive lower end fixed before the draw, no
+pretarget lock or idle tail, and a quiescent-tail goal.
+
+**Uniform absorption.** Starting from goals, give a root a rank only when
+every macro action has a positive-probability successor of earlier rank. If
+the scan covers `n` pretarget roots and `p` is the least positive branch
+probability, every causal policy has conditional probability at least
+`eta=p^n` of `n` successive rank descents. Thus `Pr(N>m*n)<=(1-eta)^m`, and
+with every window bounded the expected elapsed time is finite. A root left
+unranked has an action whose whole support stays outside, so a selected
+proper policy cannot establish the profile. The test quantifies over all
+actions and all histories, randomized choices included, and runs for every
+`over` binding.
+
+**Value-set equality.** Fair schedulers are among the unrestricted schedulers
+(FSpec FR-406: a fair scheduler has its fair behaviours with probability 1).
+Conversely take any unrestricted scheduler. It reaches a goal almost surely,
+so following the goal by positive idle delays without end gives a scheduler
+with the same prefix and the same elapsed-until-goal value. No operation is
+enabled at any delay at a quiescent-tail goal, so no constraint is enabled at
+an instant of the idle tail, instants inside delays included
+(FSpec FR-416 "Strong fairness over time"), and time diverges. A finite prefix
+cannot violate a tail property, and the paths that never reach the goal have
+probability zero. Hence the two sets of achievable values coincide, and the
+existing MeanTime route's verdict for the claim without the fairness set is
+the verdict with it. This does not transport recurring enabledness for
+FairLoop or Blink, and proves nothing for reachability, windows, weak
+fairness over mixed delays or any other form.
+
+**Admission.** Neither side changes the shared `region_built(Fairness)`
+declaration. At the route decision a claim whose only reason for being unbuilt
+is its fairness set may be re-read as its fairness-free twin once the
+premise scan passes; the twin's own route (digital or region) and its own
+unbuilt causes then apply, the certificate scale is the twin's, and the
+document retains the fairness records. A failed semantic premise keeps
+`RegionCause::Fairness`; a real admission, work, storage, scalar, state,
+edge, time or cancellation failure keeps its own typed cause. A fair claim
+whose bound fails, or that would need the twin's refuting-chain search,
+keeps `RegionCause::Fairness`: a refuting chain is not built for a fairness
+set. The independent checker re-establishes the premises with its own
+reconstruction and scan ([FR-921](../functional/FR-921-check-a-timed-product-certificate-without-the-engine.md)).
+RL-1/RL-5/RL-7 share concrete run, wire/key and declared data only; RL-2
+keeps the scans separate.
+
+Retx is an instance: `send` window `[1,2]`, loss probability `1/10`, every
+send resets `x`. One pretarget root ranks 1 with `p=1/10`; a constant delay
+`d` has value `d/(9/10)`, so the extrema are `10/9` and `20/9`.
 
 ### General elapsed-time potential obligation
 

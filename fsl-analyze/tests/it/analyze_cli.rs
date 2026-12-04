@@ -19,6 +19,7 @@ const DONE: &str = "terminal Done using v on M when { self.value = 3 };\n";
 /// FR-624-AC-1: a malformed document is a named refusal.
 #[trace("TC-1584", "FR-624-AC-1")]
 #[test]
+#[trace("FR-621-AC-38")]
 fn a_malformed_request_is_a_named_refusal() {
     let ws = Workspace::new("cli-malformed");
     let path = ws.write(
@@ -32,6 +33,9 @@ fn a_malformed_request_is_a_named_refusal() {
     assert_eq!(document["category"], "refusal");
     assert_eq!(document["items"], json!([]));
     assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("itemless native request refusal remains admissible");
+    assert!(decoded.items().is_empty());
 }
 
 /// FR-624-AC-2: a checker refusal of the program refuses the request at the
@@ -87,6 +91,8 @@ fn analyze_is_routed_and_never_refused_as_not_routed() {
 #[trace("TC-1585", "FR-625-AC-1")]
 #[trace("TC-1585", "FR-625-AC-2")]
 #[test]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
+#[trace("FSpec-FR-181-AC-21")]
 fn explicit_state_items_prove_and_refute() {
     let ws = Workspace::new("cli-mc");
     let body = format!("{}{}", bounded(), below_three());
@@ -99,7 +105,107 @@ fn explicit_state_items_prove_and_refute() {
     assert_eq!(run.item(0)["record"]["basis"]["type"], "exhaustive");
     assert_eq!(label(&run.item(1)), "refuted");
     assert_eq!(run.item(1)["replay"]["reproduced"], true);
+    let counterexample = &run.item(1)["counterexample"];
+    let effective_type = json!({"owner_effective_type":null,"original":{
+        "package":"test/counter","node":"ix://test/counter/Counter"}});
+    assert_eq!(
+        counterexample["over_binding"]["object_type"],
+        effective_type
+    );
+    let prefix = counterexample["prefix"]
+        .as_array()
+        .expect("the refuting trace");
+    assert_eq!(prefix.len(), 3);
+    for step in prefix {
+        assert_eq!(
+            step["transition"]["receiver"]["object_type"],
+            effective_type
+        );
+    }
     assert_eq!(run.exit, 10);
+    for index in 0..2 {
+        let item = run.item(index);
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(accounting["method"], "exploration");
+        assert_eq!(accounting["limits"]["max_states"], 10_000_000);
+        assert_eq!(accounting["limits"]["max_transitions"], 100_000_000);
+        assert_eq!(accounting["limits"]["max_automaton_states"], 1_048_576);
+        assert_eq!(accounting["limits"]["max_candidates"], 1_000_000);
+        assert_eq!(accounting["tool"]["name"], "fsl-analyze");
+        assert_eq!(accounting["tool"]["version"], env!("CARGO_PKG_VERSION"));
+        for absent in [
+            "seed",
+            "witness_samples",
+            "reached",
+            "load_buffering_diagnostics",
+            "work_units",
+        ] {
+            assert!(accounting.get(absent).is_none(), "{absent}: {item}");
+        }
+    }
+    let document = run.document();
+    let read =
+        fsl_replay::read_outcome_document(&serde_json::to_vec(&document).expect("wire bytes"))
+            .expect("schema and typed accounting read");
+    assert_eq!(
+        read.accounting(1)
+            .expect("second accounting")
+            .request_index(),
+        1
+    );
+    let core = serde_json::to_string(&document["items"][0]["accounting"]).unwrap();
+    let duplicate = core.replacen(
+        "\"request_index\":0",
+        "\"request_index\":0,\"request_index\":0",
+        1,
+    );
+    assert_ne!(core, duplicate);
+    let wire = serde_json::to_string(&document)
+        .unwrap()
+        .replacen(&core, &duplicate, 1);
+    assert!(
+        matches!(
+            fsl_replay::read_outcome_document(wire.as_bytes()),
+            Err(fsl_replay::OutcomeReadError::Canonical(_))
+        ),
+        "reject duplicate core member before Value dispatch"
+    );
+    for bad in [
+        json!({"request_index":1,"settled_by":"result"}),
+        json!({"request_index":0,"settled_by":"disposition","method":"exploration"}),
+        json!({"request_index":0,"settled_by":"result","unknown":1}),
+        json!({"request_index":0,"settled_by":"result","limits":{}}),
+        json!({"request_index":0,"settled_by":"result","max_depth":null}),
+        json!({"request_index":0,"settled_by":"result","seed":"18446744073709551616"}),
+        json!({"request_index":0,"settled_by":"result","seed":7}),
+        json!({"request_index":0,"settled_by":"result","load_buffering_diagnostics":null}),
+    ] {
+        let mut invalid = document.clone();
+        invalid["items"][0]["accounting"] = bad;
+        assert!(
+            fsl_replay::read_outcome_document(
+                &serde_json::to_vec(&invalid).expect("malformed wire")
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
+    for removed in ["accounting", "record"] {
+        let mut invalid = document.clone();
+        invalid["items"][0]
+            .as_object_mut()
+            .expect("item")
+            .remove(removed);
+        assert!(
+            fsl_replay::read_outcome_document(
+                &serde_json::to_vec(&invalid).expect("malformed wire")
+            )
+            .is_err(),
+            "{removed}: {invalid}"
+        );
+    }
 }
 
 /// FR-625-AC-4: an invariant state clause is an explicit-state item.
@@ -326,6 +432,7 @@ fn store_buffering_separates_sc_and_tso() {
 /// FR-634-AC-1: enumerating the Counter subject reports coverage and traces.
 #[trace("TC-1594", "FR-634-AC-1")]
 #[test]
+#[trace("FR-621-AC-38")]
 fn simulation_enumerates_the_counter_subject() {
     let ws = Workspace::new("cli-simulation");
     let run = analyze(&counter_request(
@@ -341,6 +448,19 @@ fn simulation_enumerates_the_counter_subject() {
     assert_eq!(item["traces"].as_array().map(Vec::len), Some(1));
     assert_eq!(item["frontier"], json!([]));
     assert!(item.get("record").is_none());
+    assert!(item.get("accounting").is_none());
+    let document = run.document();
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("genuine simulation keeps its separate native item contract");
+    assert!(decoded.accounting(0).is_none());
+    for member in ["record", "accounting", "axes"] {
+        let mut invalid = document.clone();
+        invalid["items"][0][member] = json!({"request_index":0,"settled_by":"result"});
+        assert!(
+            fsl_replay::read_outcome_document(&serde_json::to_vec(&invalid).unwrap()).is_err(),
+            "simulation forbids {member}"
+        );
+    }
 }
 
 /// FR-634-AC-8, FR-634-AC-9: a candidate bound of 1 stops the initial
@@ -920,7 +1040,20 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
             .all(|verdict| verdict["verdict"] == "satisfied"),
         "{item}"
     );
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| verdict["basis"] == "observed"),
+        "{item}"
+    );
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| verdict["obligation"]["kind"] != "causal-edge"),
+        "{item}"
+    );
     assert_eq!(item["closure"]["state"], "closed");
+    assert_eq!(item["closure"]["producer"], "recording");
     assert_eq!(item["global"]["complete"], true);
     assert!(
         item.get("replay").is_none(),
@@ -975,6 +1108,41 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
         item["closure"]["premises"]
     );
     assert_eq!(other_item["global"], item["global"]);
+
+    for (member, value) in [("role", "Courier"), ("node", "Flow::Missing")] {
+        let declined_ws = Workspace::new(&format!("cli-recording-correspondence-{member}"));
+        let mut declined_recording = other_binding_recording.clone();
+        declined_recording["observations"][0][member] = json!(value);
+        declined_ws.write("recording.json", declined_recording.to_string().as_bytes());
+        let declined = analyze(&litmus_request(
+            &declined_ws,
+            &order_protocol(true),
+            json!({"items": [{"claim":"Flow", "kind":"global-conformance",
+                "recording":{"authority":"test", "identity":"admitted"}}],
+                "documents":[{"file":"recording.json", "identity":{"authority":"test", "identity":"admitted"}}]}),
+        ));
+        let declined_item = declined.item(0);
+        assert_eq!(label(&declined_item), "declined", "{declined_item}");
+        assert_eq!(declined_item["record"]["settled_by"], "result");
+        assert_eq!(
+            declined_item["recording"],
+            json!({"authority":"test", "identity":"admitted"})
+        );
+        for absent in ["obligations", "closure", "global", "replay"] {
+            assert!(
+                declined_item.get(absent).is_none(),
+                "{absent}: {declined_item}"
+            );
+        }
+        assert_eq!(
+            declined_item["record"]["diagnostic"]["code"],
+            "invalid_runtime_input"
+        );
+        assert_eq!(
+            declined_item["record"]["diagnostic"]["cause"],
+            "missing-name"
+        );
+    }
 }
 
 /// FR-1032-AC-3: document identity errors point at the identity member (or
@@ -1203,4 +1371,95 @@ fn caller_s1_diagnostics_moves_the_syntax_error_cut() {
             "{operand}"
         );
     }
+}
+
+/// A search horizon is retained independently from a resource-limit stop.
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
+#[test]
+fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_limit() {
+    let ws = Workspace::new("native-depth-accounting");
+    let run = analyze(&counter_request(
+        &ws,
+        &bounded(),
+        json!([{"claim":"Bounded","temporal":{"max_depth":1}}]),
+    ));
+    let item = run.item(0);
+    assert_eq!(item["record"]["result"], "inconclusive", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "bound-reached");
+    assert_eq!(item["record"]["cause"]["depth"], 1);
+    let accounting = &item["accounting"];
+    assert_eq!(accounting["request_index"], 0);
+    assert_eq!(accounting["settled_by"], "result");
+    assert_eq!(accounting["method"], "exploration");
+    assert_eq!(accounting["max_depth"], 1);
+    assert_eq!(accounting["limits"]["max_candidates"], 1_000_000);
+    for (limit, value) in fsl_replay::ModelCheckLimits::default().used() {
+        assert_eq!(accounting["limits"][limit.as_str()], value);
+    }
+    for absent in [
+        "reached",
+        "seed",
+        "witness_samples",
+        "load_buffering_diagnostics",
+    ] {
+        assert!(accounting.get(absent).is_none(), "{item}");
+    }
+    assert_eq!(run.exit, 22);
+    fsl_replay::read_outcome_document(&run.stdout).expect("strict native horizon read");
+}
+
+/// The typed native caller selects the existing fingerprint search configuration.
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33")]
+#[test]
+fn actual_fingerprint_inputs_survive_native_refuted_and_clean_items() {
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let ws = Workspace::new("native-fingerprint-accounting");
+    let path = counter_request(
+        &ws,
+        &format!("{}{}", bounded(), below_three()),
+        json!([{"claim":"Bounded"},{"claim":"BelowThree"}]),
+    );
+    let document = crate::analyze_cli_support::native_with_search_controls(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("the real selected key"),
+        }),
+        None,
+    );
+    let clean = &document["items"][0];
+    let refuted = &document["items"][1];
+    assert_eq!(clean["record"]["result"], "inconclusive", "{clean}");
+    assert_eq!(
+        clean["record"]["cause"]["kind"],
+        "fingerprint-collision-bound"
+    );
+    let measured = clean["record"]["cause"]["fingerprint_key_inputs"]
+        .as_u64()
+        .expect("the original native measurement");
+    assert_eq!(
+        clean["accounting"]["fingerprint"]["key_inputs"],
+        measured.to_string()
+    );
+    assert_eq!(refuted["record"]["result"], "refuted", "{refuted}");
+    assert_eq!(refuted["replay"]["reproduced"], true);
+    for item in [clean, refuted] {
+        let measured = &item["accounting"]["fingerprint"];
+        assert_eq!(measured["bits"], 64);
+        assert_eq!(measured["seed"], "ab".repeat(32));
+        assert!(
+            measured["key_inputs"]
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+                > 0
+        );
+        assert!(item["accounting"]
+            .get("spill_memory_ceiling_bytes")
+            .is_none());
+    }
+    fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("strict native accounting read");
 }

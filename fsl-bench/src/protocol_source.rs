@@ -274,8 +274,7 @@ impl Input {
             Err(failure) => match failure.into_refused() {
                 Ok(refusal) => {
                     let pairs = match refusal.as_ref() {
-                        CompileRefusal::Check { refusals, .. }
-                        | CompileRefusal::CheckDiagnostics { refusals, .. } => refusals
+                        CompileRefusal::Check { refusals } => refusals
                             .iter()
                             .map(|r| (r.cause.code(), r.cause.cause()))
                             .collect(),

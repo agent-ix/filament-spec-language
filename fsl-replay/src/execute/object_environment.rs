@@ -6,7 +6,6 @@
 use std::collections::BTreeSet;
 
 use filament_exact::{NodeKey, ObjectReference, ValueType};
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
@@ -18,6 +17,7 @@ use fsl_semantics::model::observation::{
 };
 
 use super::{Declaring, Recompiled, ReplayRefusal};
+use crate::fault::fault;
 use crate::request::ReplayRequest;
 
 /// Why a reference argument is not held by the environment (FR-364 `resolve`).
@@ -174,10 +174,6 @@ pub(super) fn environment_refusal(failure: AdmissionFailure) -> ReplayRefusal {
             ReplayRefusal::ObjectEnvironment(ObjectEnvironmentFailure::Admission(failure))
         }
     }
-}
-
-fn fault(invariant: &'static str) -> ReplayRefusal {
-    ReplayRefusal::Fault(InternalFault::new("replay", invariant))
 }
 
 /// FR-098 steps 3 and 4: admit the environment document `request` names,

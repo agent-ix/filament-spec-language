@@ -22,10 +22,11 @@
 //! (PA-19). A forced refutation settles `refuted` only after the
 //! counterexample replay arm re-walks it over the arena (PA-20).
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::ScalarLimits;
+use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{
@@ -111,6 +112,9 @@ pub enum RealizabilityRefusal {
     /// A step names a node the linked package does not hold.
     #[error("the step at `{0}` names no node of the linked package")]
     UnnamedNode(String),
+    /// The caller cancelled the analysis.
+    #[error("the realizability analysis was cancelled: {0:?}")]
+    Cancelled(CancelCause),
 }
 
 impl From<ExpansionStop> for RealizabilityRefusal {
@@ -218,6 +222,7 @@ struct Game<'s, 'a> {
     max_depth: u64,
     max_history: u64,
     budget: RunBudget,
+    cancel: Cancel,
 }
 
 fn exceeds(count: usize, bound: u64) -> bool {
@@ -241,11 +246,24 @@ fn finding_value(findings: &[ModelFinding]) -> Option<Value> {
 }
 
 impl Game<'_, '_> {
+    #[implements("FR-276-AC-7")]
+    fn poll_cancel(&self) -> Result<(), RealizabilityRefusal> {
+        if self.cancel.poll() {
+            return Err(RealizabilityRefusal::Cancelled(
+                self.cancel
+                    .cause()
+                    .expect("a cancelled handle records its cancellation cause"),
+            ));
+        }
+        Ok(())
+    }
+
     fn too_long(&self, seen: &Seen) -> bool {
         seen.exceeds(self.max_history)
     }
 
     /// Explore the arena to the bounds and evaluate every node (PA-17).
+    #[implements("FR-276-AC-7")]
     fn explore(&self) -> Result<Result<Vec<Node>, RunLimit>, RealizabilityRefusal> {
         let mut nodes: Vec<Node> = Vec::new();
         let mut edges = 0usize;
@@ -273,6 +291,7 @@ impl Game<'_, '_> {
         // a child's id is larger than its parent's.
         while let Some((state, parent, initial, depth, seen)) = stack.pop() {
             let id = nodes.len();
+            self.poll_cancel()?;
             if let Err(limit) = charge(id + 1, ModelCheckLimit::MaxStates, self.budget.max_states) {
                 return Ok(Err(limit));
             }
@@ -319,6 +338,7 @@ impl Game<'_, '_> {
             } else {
                 node.leaf = false;
                 edges += expansion.successors.len();
+                self.poll_cancel()?;
                 if let Err(limit) = charge(
                     edges,
                     ModelCheckLimit::MaxTransitions,
@@ -616,12 +636,26 @@ fn admit<'a>(
 ///
 /// # Errors
 ///
-/// [`RealizabilityRefusal`] for a request the engine refuses at admission.
+/// [`RealizabilityRefusal`] for a request the engine refuses at admission or
+/// if the caller cancels while the run is charging its work budget.
+#[implements("FR-276-AC-7")]
 pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
+    cancel: &Cancel,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, &|_| {})
+    realize_accounted(package, request, cancel, &mut |_| {})
+}
+
+#[implements("FR-621-AC-37")]
+#[implements("FR-276-AC-7")]
+pub(super) fn realize_accounted(
+    package: &CheckedPackageV2,
+    request: RealizabilityRequest<'_>,
+    cancel: &Cancel,
+    capture: &mut dyn FnMut(RunBudget),
+) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
+    decide(package, request, cancel, &|_| {}, capture)
 }
 
 /// [`realize`] with each forced refutation passed through `edit` before the
@@ -637,7 +671,7 @@ pub fn realize_tampered(
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, edit)
+    decide(package, request, &Cancel::new(), edit, &mut |_| {})
 }
 
 /// `settled`, with an evaluation-meter stop settled `failed`, naming the
@@ -658,25 +692,38 @@ fn metered(
     }
 }
 
+#[implements("FR-276-AC-7")]
 fn decide(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
+    cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
+    capture: &mut dyn FnMut(RunBudget),
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
+    if cancel.poll() {
+        return Err(RealizabilityRefusal::Cancelled(
+            cancel
+                .cause()
+                .expect("a cancelled handle records its cancellation cause"),
+        ));
+    }
     let budget = request.budget;
     let meter = request.subject.model.simulation.meter;
     let admitted = admit(package, &request)?;
     let key = admitted.key.clone();
     Ok(result(
         &key,
-        metered(&meter, search(admitted, budget, edit))?,
+        metered(&meter, search(admitted, budget, cancel, edit, capture))?,
     ))
 }
 
+#[implements("FR-276-AC-7")]
 fn search(
     admitted: Admitted<'_>,
     budget: RunBudget,
+    cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
+    capture: &mut dyn FnMut(RunBudget),
 ) -> Result<Settled, RealizabilityRefusal> {
     let key = &admitted.key;
     let root = &admitted.root;
@@ -684,6 +731,7 @@ fn search(
         Ok(system) => system,
         Err(outcome) => return Ok(outcome),
     };
+    capture(budget);
     let game = Game {
         arena: Arena {
             system: &system,
@@ -692,6 +740,7 @@ fn search(
         max_depth: admitted.max_depth,
         max_history: admitted.max_history,
         budget,
+        cancel: cancel.clone(),
     };
     let nodes = match game.explore()? {
         Ok(nodes) => nodes,
@@ -778,6 +827,7 @@ pub fn replay_strategy(
                 max_depth: admitted.max_depth,
                 max_history: admitted.max_history,
                 budget,
+                cancel: Cancel::new(),
             };
             game.gate(&key, witness.strategies.clone(), admitted.open_range)
         }
@@ -978,6 +1028,7 @@ impl Game<'_, '_> {
     /// PA-19: walk every environment play against the finished table,
     /// selecting each role's action by its recomputed class, and check that
     /// every play wins with every committed action enabled.
+    #[implements("FR-276-AC-7")]
     fn walk(
         &self,
         strategies: &[RoleStrategy],
@@ -998,6 +1049,7 @@ impl Game<'_, '_> {
             .collect();
         while let Some((state, depth, seen)) = stack.pop() {
             visited += 1;
+            self.poll_cancel()?;
             if let Err(limit) = charge(visited, ModelCheckLimit::MaxStates, self.budget.max_states)
             {
                 return Ok(Err(WalkFailure::Limit(limit)));

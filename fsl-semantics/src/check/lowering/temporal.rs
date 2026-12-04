@@ -71,6 +71,9 @@ pub(crate) enum TemporalSite {
     CaptureValue(usize),
     /// The formula node at this arena index: its span.
     Node(usize),
+    /// The written interval of the operator at this formula arena index: the
+    /// span of its whole bracketed interval.
+    Interval(usize),
     /// The condition of the `holds` atom at this formula arena index: its
     /// expression tree.
     Condition(usize),
@@ -118,6 +121,7 @@ pub(crate) fn temporal_site(clause: usize, site: TemporalSite) -> String {
         TemporalSite::Capture(index) => format!("temporal {clause} capture {index}"),
         TemporalSite::CaptureValue(index) => format!("temporal {clause} capture {index} value"),
         TemporalSite::Node(node) => format!("temporal {clause} node {node}"),
+        TemporalSite::Interval(node) => format!("temporal {clause} interval {node}"),
         TemporalSite::Condition(node) => format!("temporal {clause} holds {node}"),
         TemporalSite::Fairness(index) => format!("temporal {clause} fair {index}"),
         TemporalSite::Aggregate(node, part) => {
@@ -194,6 +198,10 @@ pub(super) struct FormulaInput<'a, 'c> {
     /// finite-window profile): checked as closed integral timed intervals,
     /// written as FR-370 step intervals.
     pub(super) tick_intervals: bool,
+    /// The site of the written interval of the operator at an arena index,
+    /// when this formula's intervals are retained as authored provenance
+    /// (FSpec FR-322 "Authored temporal interval members").
+    pub(super) interval_site: Option<&'a dyn Fn(usize) -> Location>,
 }
 
 /// A lowered temporal clause's keys.
@@ -369,6 +377,9 @@ impl Lowering<'_> {
                 root_site: &claim,
                 tick_intervals: clause.profile()
                     == crate::check::TemporalProfile::TimestampedEventFiniteWindow,
+                interval_site: Some(&|node| {
+                    temporal_location(input.index, TemporalSite::Interval(node))
+                }),
             },
             boolean.clone(),
             &scope,
@@ -641,6 +652,32 @@ impl Lowering<'_> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let capture = self.captured_edge(Some(selected), children, parts, &location)?;
+            if let (Some(interval_site), true) = (
+                input.interval_site,
+                matches!(
+                    node,
+                    FormulaNode::Unary {
+                        interval: Some(_),
+                        ..
+                    } | FormulaNode::Binary {
+                        interval: Some(_),
+                        ..
+                    }
+                ),
+            ) {
+                self.charge(1, &location)?;
+                let site = interval_site(index);
+                let source_ordinal = u64::try_from(index)
+                    .map_err(|_| stage_fault(&location, "interval-ordinal-fits"))?;
+                self.use_captures.edges[capture].interval =
+                    Some(super::use_capture::IntervalCapture {
+                        location: site.clone(),
+                        source_ordinal,
+                    });
+                self.use_captures
+                    .operator_intervals
+                    .insert(location.clone(), (site, source_ordinal));
+            }
             captures[index] = Some(capture);
             if let Some(slot) = keys.get_mut(index) {
                 *slot = Some(key);

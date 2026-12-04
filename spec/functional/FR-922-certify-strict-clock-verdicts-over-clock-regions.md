@@ -85,21 +85,30 @@ unsound, and the checker rejects a certificate that states it.
   states paired with corners, each delay edge carrying the exact elapsed time
   between corners, whose minimum and maximum are the dense infimum and
   supremum.
-- Interim, until the symbolic region MDP of ADR-038 RL-3 replaces it
-  (QSL-3495): a claim whose reason for the region route is a strict constraint
+- A claim whose reason for the region route is a strict constraint
   (`Region(Strict)` in the route admission table) SHALL be decided by the
   region product when its form is a plain deadline event (FR-196-AC-22; the
-  digital product with the region successor), and for every other form (an
-  expected elapsed time, an elapsed measure, a labelled formula, a mean time)
-  by the existing grid walk, and the grid-walk verdict is only as sound as the dense oracle
-  rows that pin it. A strict claim with a second cause takes the grid walk
-  only for these causes, which `STRICT_GRID_WALK` declares as data: a
+  digital product with the region successor), an expected elapsed time
+  (boundary regions above) or an elapsed quantile over free, given or mixed
+  delays, and every bounded-window formula other than a plain deadline event
+  by the window walk below. An elapsed event over a region product settles
+  `not_yet` (its certificate is digital only), as a time-window measure does.
+  The window walk's verdict is only as sound as the dense oracle rows that pin
+  it. A strict claim with a second cause takes the grid
+  walk only for these causes, which `STRICT_GRID_WALK` declares as data: a
   time-lock, another formula, a single window not opening at zero, and
-  another elapsed measure.
+  another elapsed measure. The region route's clock unit SHALL be the plain
+  LCD of the model's clock constants and of the time constants the claim
+  compares with a clock (a deadline bound, an elapsed window, a quantile
+  threshold); an expected-value threshold is compared with the solved value as
+  an exact rational and SHALL NOT refine the unit (the region count is linear
+  in the unit, so a threshold of `3.999 ms` over constants 1 and 2 would build
+  4002 regions per discrete state where `4 ms` builds 6).
 
   The strict two-clock subject A (FR-922-AC-4) pins strictness alone. Every
   other strict claim with a second cause (mixed
-  delays, fairness, an unweighted time fraction, a delay weight, a later
+  delays, fairness (except the expected elapsed claim FR-198 admits, which takes
+  the route of its fairness-free twin), an unweighted time fraction, a delay weight, a later
   position) takes that cause's outcome, `incomplete` or declined. A nested
   timed window (a timed `eventually` or `always` whose operand is another,
   nested to any depth over one state predicate) has its own cause, built over
@@ -116,16 +125,15 @@ unsound, and the checker rejects a certificate that states it.
   the grid's subdivisions less one, so that a later position can still take
   a fraction of its own; the checker refuses a document whose product
   reaches an undecided window state at that bound rather than certify an
-  inexact walk. The time-lock
-  rows read a locked run as FSpec FR-416 "How claims read a time-lock" states
-  (ADR-038 RL-7): `row_3468_time_lock_closed_early_routes` is live;
-  `row_3468_time_lock_closed_later_routes` waits on the region MDP
-  (QSL-3495) and is ignored until then, and its live companion
-  `row_3468_time_lock_closed_later_settles_incomplete` pins the interim
-  outcome. The interim's stated limit: the grid walk is not checked against
-  the dense oracle for a claim outside these rows, and a wrong verdict there
-  is a defect of the interim, closed by the region MDP of QSL-3495 (After
-  alpha).
+  inexact walk. The time-lock rows read a locked run as FSpec FR-416 "How
+  claims read a time-lock" states (ADR-038 RL-7):
+  `row_3468_time_lock_closed_early_routes` and
+  `row_3468_time_lock_closed_later_routes` are live.
+- The remaining gap against ADR-038 RL-3 (a walk over a finer grid settles no
+  exact probabilistic timed claim) is the window monitor's obligation-clock
+  walk (QSL-4210). No wrong verdict is known on it; a wrong verdict there is a
+  defect closed by that ticket, and the walk is not checked against the dense
+  oracle for a claim outside the oracle rows.
 - EN-5 SHALL build a region product only within three limits, each a setting
   of FR-255: `exact_prob.max_clocks` (the clock count, default 10 clocks),
   `exact_prob.max_clock_scale` (the plain LCD scale of the

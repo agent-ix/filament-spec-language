@@ -54,12 +54,15 @@ exactly three variants: `Refused(Box<dyn CatalogCoded>)`, category
 cause retains its shared catalog code and fields plus its optional source
 occurrence index, and remains distinct from kernel meter exhaustion.
 `CatalogCoded` and `UndefinedCoded` are SV `catalog` traits; `IncompleteCoded`
-is the SV `incomplete` trait. `InternalFault`
-is ADR-013 T-4's type in SV `catalog`
-(`filament_semantic_value::catalog::InternalFault`). A family's `evaluate` hook
-returns `Result<EvalOutcome<T>, InternalFault>`, where `EvalOutcome` is a
-layer-E type with exactly two variants: `Kernel(Outcome<T>)` and
-`Family(FamilyResult)`.
+is the SV `incomplete` trait. A family's invariant identity is ADR-013 T-4's
+type in SV `catalog` (`filament_semantic_value::catalog::InternalFault`). At
+FSL-owned evaluation boundaries that can retain a concrete source error, FSL
+returns its own `diagnostic::FaultEnvelope`, which stores that SV identity and
+an optional source error and exposes the latter through `std::error::Error::source`.
+The envelope does not derive its stable stage or invariant from the source's
+display text. A family's `evaluate` hook returns
+`Result<EvalOutcome<T>, InternalFault>`, where `EvalOutcome` is a layer-E type
+with exactly two variants: `Kernel(Outcome<T>)` and `Family(FamilyResult)`.
 
 S6a's input type SHALL admit no `Relation` declaration. The S6a family kind,
 the closed `check`-core enum the S6a seam dispatches over, has one variant
@@ -661,6 +664,7 @@ undefined cause type.
 | FR-090-AC-25 | Given an unread caller capture, the observing report returns that capture intact as displaced evidence, including when it was truncated or the observing call fails. | Test |
 | FR-090-AC-26 | After any observing-call return, event capture is disabled until the caller explicitly enables a new capture. | Test |
 | FR-090-AC-27 | Given an S6a evaluation whose model atom or temporal certificate clause returns `FamilyResult::Incomplete`, FSL preserves the semantic family cause as an incomplete result with the same catalog code, cause fields and optional occurrence index through atom evaluation, temporal closure checking and the native temporal/call result readers. The result has no fabricated meter limit. A kernel meter `Outcome::Incomplete` remains a meter incomplete, and a typed family refusal remains a refusal. | Test |
+| FR-090-AC-28 | When an FSL-owned evaluation boundary retains a concrete source error for an internal fault, its `FaultEnvelope` exposes that error through the standard error source chain while preserving the underlying SV `InternalFault` stage and invariant unchanged; absent source errors remain absent. | Test |
 
 The observing API SHALL return one owned report containing the actual evaluation
 or call failure, completed applications, import availability and function-case

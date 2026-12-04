@@ -213,6 +213,7 @@ pub use result_views::{
     RetainedNodeView, StateGraphView, TracePositionView, TraceView,
 };
 
+mod fault;
 mod render;
 pub use render::{
     render_outcome, render_view, stage_word, RenderCause, RenderForm, RenderSources, Rendered,

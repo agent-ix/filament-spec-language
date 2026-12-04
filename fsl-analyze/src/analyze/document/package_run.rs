@@ -53,6 +53,9 @@ use super::super::{
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
+use super::package_value::{
+    clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
+};
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 #[cfg(feature = "test-support")]
@@ -578,6 +581,7 @@ pub fn with_admitted_package_prove<R>(
 
 #[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-1044-AC-16")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -640,29 +644,8 @@ fn with_package_settlement<R>(
         })
         .into());
     }
-    let runnable = named
-        .iter()
-        .any(|named| !matches!(named, Named::Settled(_)));
-    // The input is built only for an item that runs, so a request whose
-    // items all settle by name settles as the source route's does.
-    let mut input = runnable
-        .then(|| {
-            if source_object_probability {
-                PackageModelInput::of_source_objects(
-                    package,
-                    binding.packages,
-                    limits.normalization,
-                )
-            } else {
-                PackageModelInput::of(package, binding.packages, limits.normalization)
-            }
-        })
-        .transpose()
-        .map_err(input_refusal)?;
-    // FR-1044: each composition the default items select, read from its
-    // admitted facts, and each component package its premise items run over:
-    // the package view the request's own join already authenticated (no
-    // component is joined again).
+    // FR-1044: admit each selected composition's facts before constructing
+    // owning worlds, so their native work and world work share this ledger.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
     for item in &named {
@@ -676,6 +659,48 @@ fn with_package_settlement<R>(
             );
         }
     }
+    let runnable = named
+        .iter()
+        .any(|named| !matches!(named, Named::Settled(_)));
+    let composition_selected = named
+        .iter()
+        .any(|named| matches!(named, Named::Composition { .. }));
+    // The input is built only for an item that runs, so a request whose
+    // items all settle by name settles as the source route's does.
+    let mut input = runnable
+        .then(|| {
+            if source_object_probability {
+                // Defensive: a source-object probability request is all claims, so
+                // it never selects a composition today.
+                if composition_selected {
+                    PackageModelInput::of_source_objects_with_native_budget(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                        &mut budget,
+                    )
+                } else {
+                    PackageModelInput::of_source_objects(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                    )
+                }
+            } else if composition_selected {
+                PackageModelInput::of_with_native_budget(
+                    package,
+                    binding.packages,
+                    limits.normalization,
+                    &mut budget,
+                )
+            } else {
+                PackageModelInput::of(package, binding.packages, limits.normalization)
+            }
+        })
+        .transpose()
+        .map_err(input_refusal)?;
+    // Component packages below are the already joined views authenticated by
+    // the request's own dependency closure; none is joined again.
     let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
@@ -701,16 +726,25 @@ fn with_package_settlement<R>(
             package: component,
         });
     }
-    let component_inputs = component_packages
-        .iter()
-        .map(|component| {
+    let mut component_inputs = Vec::with_capacity(component_packages.len());
+    for component in &component_packages {
+        let input = if composition_selected {
+            let mut budget = reference_budget
+                .lock()
+                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+            PackageModelInput::of_with_native_budget(
+                component.package,
+                binding.packages,
+                limits.normalization,
+                &mut budget,
+            )
+        } else {
             PackageModelInput::of(component.package, binding.packages, limits.normalization)
-                .map(|input| {
-                    input.with_reference_budget(reference_budget.clone(), reference_identity)
-                })
-                .map_err(input_refusal)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        }
+        .map_err(input_refusal)?
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+        component_inputs.push(input);
+    }
     let mut registry = Registry::new();
     for descriptor in engines.registrations() {
         registry
@@ -1814,7 +1848,13 @@ fn resolve_names<'s>(
                     selection,
                 });
             }
-            if let Some((_, declaration)) = declared.iter().find(|(declared, _)| declared == name) {
+            let function = view.value_function(name).map(|function| function.node);
+            if let Some(declaration) = function.as_ref().or_else(|| {
+                declared
+                    .iter()
+                    .find(|(declared, _)| declared == name)
+                    .map(|(_, declaration)| *declaration)
+            }) {
                 if !derived
                     && selection.kind.as_deref() == Some(Capability::ValueValidity.to_wire())
                 {
@@ -2543,44 +2583,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 node: None,
             })
         };
-        let functions = self
-            .package
-            .package()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                node.node_tag.as_ref() == "function"
-                    && node.semantic_form.as_ref() == "pure_function"
-                    && node.declaration.as_ref().is_some_and(|declared| {
-                        declared.qualified_name.len() == 1
-                            && declared.qualified_name[0].as_ref() == name
-                    })
-            })
-            .collect::<Vec<_>>();
-        let [function] = functions.as_slice() else {
-            return Err(pending());
-        };
-        let inapplicable = || {
-            let declarations = function
-                .occurrences
-                .iter()
-                .filter(|occurrence| {
-                    occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration
-                })
-                .collect::<Vec<_>>();
-            let [occurrence] = declarations.as_slice() else {
+        let inapplicable = |function: fsl_package::ValueFunction| {
+            let ValueClaim::NotAForm { claim, .. } = not_a_form(self.package, function) else {
                 return Err(pending());
             };
-            let claim = OccurrenceKey::new(
-                self.package
-                    .node_key(&function.node_id)
-                    .ok_or_else(pending)?,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new("declaration"),
-                    occurrence.ordinal,
-                ),
-            );
             let kind = Capability::ValueValidity;
             let named = selection.backend.as_deref().map(BackendId::new);
             let candidates = tie(
@@ -2608,39 +2614,31 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 None,
             ))
         };
-        if selected_claim.is_none()
-            && self.package.package().node_kind(&function.semantic_type)
-                != Some(filament_contract_model::CheckedNodeKind::ScalarType(
-                    filament_contract_model::ScalarTypeForm::Boolean,
-                ))
-        {
-            return inapplicable();
-        }
-        let body = self
-            .package
-            .function_body(name)
-            .ok()
-            .flatten()
-            .ok_or_else(pending)?;
-        let mut clauses: Vec<&OccurrenceKey> = body
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                matches!(occurrence.origin().role().as_str(), "claim" | "declaration")
-            })
-            .collect();
-        clauses.sort();
-        let claim = selected_claim
-            .or_else(|| clauses.first().copied())
-            .ok_or_else(pending)?;
-        let target = match ValueTarget::select_package(self.package, name, claim) {
-            Ok(target) => target,
-            Err(fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::NoForm,
-            )) if selected_claim.is_none() => {
-                return inapplicable();
+        let (function, claim, semantic_type) =
+            match package_value_claim(self.package, name, selected_claim) {
+                None | Some(ValueClaim::Pending { .. }) => return Err(pending()),
+                Some(ValueClaim::NotAForm { function, .. }) => return inapplicable(function),
+                Some(ValueClaim::Clause {
+                    function,
+                    claim,
+                    semantic_type,
+                }) => (function, claim, semantic_type),
+            };
+        let claim = &claim;
+        let target = match clause_target(self.package, &function, claim) {
+            ClauseTarget::Target(target) => *target,
+            ClauseTarget::NotAForm if selected_claim.is_none() => {
+                return inapplicable(function);
             }
-            Err(refusal) => {
+            ClauseTarget::NotAForm => {
+                return Err(PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(index),
+                    note: Some("Selection(NoForm)".to_owned()),
+                    family: PendingFamily::ValueShape,
+                    node: None,
+                }));
+            }
+            ClauseTarget::Unread(refusal) => {
                 return Err(PackageRunError::Pending(PendingPackageFamily {
                     request_index: Some(index),
                     note: Some(format!("{refusal:?}")),
@@ -2769,7 +2767,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }),
             Some(PackageValue {
                 target,
-                result_bound: body.semantic_type.clone(),
+                result_bound: semantic_type,
                 record,
             }),
         ))
@@ -2821,6 +2819,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 &input.input(),
                 name,
             )
+            .map_err(|_| fault())?
         {
             return Err(PackageRunError::Pending(PendingPackageFamily {
                 request_index: Some(index),

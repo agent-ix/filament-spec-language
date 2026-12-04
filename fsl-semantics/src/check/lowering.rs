@@ -29,6 +29,7 @@
 //! `clause` binding, and quantity type nodes. `check` records each model
 //! declaration node it keys in the model correspondence.
 
+use crate::fault::semantic_key as fault;
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind,
     OrderedKind, RecordField, RecordSlot, Visit,
@@ -1378,10 +1379,6 @@ fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
     )
 }
 
-fn fault(location: &Location, fault: KeyFault) -> SemanticCheckRefusal {
-    refuse(location, CheckCause::InternalFault(Box::new(fault)))
-}
-
 /// Charge `work` units to `meter` at `declaration.check`.
 fn charge_work(meter: &mut Meter, work: u64) -> Result<(), NodeKeyRefusal> {
     meter
@@ -2657,6 +2654,7 @@ impl<'a> Lowering<'a> {
             children,
             parts,
             follow_children,
+            interval: None,
         });
         Ok(at)
     }

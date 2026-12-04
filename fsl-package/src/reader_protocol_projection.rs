@@ -1843,6 +1843,14 @@ impl<'wire> BareWalker<'wire> {
         }
     }
 
+    /// The name a refusal gives the selected function: its declared name,
+    /// empty for a clause function.
+    pub(crate) fn selected_function_name(&self, function: FunctionSelector<'_>) -> String {
+        self.selected_function(function)
+            .and_then(function_label)
+            .unwrap_or_default()
+    }
+
     /// Read the checked result type of a selected pure function without
     /// projecting its body. This lets callers reject an unrepresentable
     /// result before a body operation can produce an earlier refusal.
@@ -5556,25 +5564,16 @@ fn function_label(node: &CheckedSemanticNodeV2) -> Option<String> {
 /// How a pure function is selected from a package's nodes.
 #[derive(Clone, Copy)]
 pub(crate) enum FunctionSelector<'a> {
-    /// By its declared, unqualified name.
+    /// By its declared, unqualified name: the call routes' by-name lookup,
+    /// which matches a single-segment declaration only.
     Name(&'a str),
-    /// By its node's structural key: the only way to select a clause function,
-    /// which has no declared name.
+    /// By its node's structural key: how a request claim's function
+    /// (`AnalysisView::value_function`) and a clause function, which has no
+    /// declared name, are selected.
     Node(&'a NodeKey),
 }
 
-impl FunctionSelector<'_> {
-    /// The name a refusal gives the function: the selecting name, or empty
-    /// for a clause function.
-    pub(crate) fn label(&self) -> &str {
-        match self {
-            Self::Name(name) => name,
-            Self::Node(_) => "",
-        }
-    }
-}
-
-fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
+pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };

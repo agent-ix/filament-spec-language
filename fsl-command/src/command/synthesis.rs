@@ -651,6 +651,8 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
+    /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
+    i2_work_units: Option<std::num::NonZeroU64>,
     member: Value,
     started: Instant,
 }
@@ -661,8 +663,9 @@ impl Requested {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
-        let requested = Self {
+        let mut requested = Self {
             declaration,
+            i2_work_units: None,
             member,
             started,
         };
@@ -676,20 +679,31 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
+        let read = super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
             |refusal| super::RunCause::SynthesisRequest {
+                last_stage: None,
                 reason: refusal.to_string(),
                 path: refusal.pointer,
                 code: Code::InvalidRuntimeInput,
                 cause: refusal.cause.name(),
             },
         )?;
+        requested.i2_work_units = read.i2_work_units;
         Ok(requested)
     }
 
     /// Whether the member names an initial snapshot, a plan request's file.
     fn has_initial(&self) -> bool {
         self.member.get("initial").is_some()
+    }
+
+    /// Apply the plan request's stated `i2.work_units` to the I2 reader
+    /// limits; absent, the limits keep their published default.
+    #[implements("FSpec-FR-805-AC-13")]
+    fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
+        if let Some(work) = self.i2_work_units {
+            spine.imports.work = work.get();
+        }
     }
 
     /// The members of a value synthesis, with its deadline counted from the
@@ -717,6 +731,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -760,7 +775,9 @@ pub(super) fn run_bytes(
         )
         .map(Some);
     }
-    let spine = effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
+    let mut spine =
+        effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
+    requested.apply_i2_work_units(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -883,6 +900,15 @@ pub(super) fn run_bytes(
         &mut budget,
     )
     .map_err(|failure| {
+        if let Some(limit) = failure.limit {
+            // A reader limit is the stage-limit name the request may raise
+            // (`i2.work_units`, FSpec FR-805-AC-13), not a malformed request.
+            return super::RunCause::PackageReadLimit {
+                message: format!("stage_limit_exceeded at /request/synthesis: {limit}"),
+                limit,
+                pointer: None,
+            };
+        }
         refused(
             "/request/synthesis",
             format!("checked package admission failed: {}", failure.label()),
@@ -978,7 +1004,7 @@ pub(super) fn run_bytes(
             sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
         }));
     }
-    let selection = requested.value()?;
+    let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::ValueSynthesis,
         value_limits(&selection),
@@ -1107,6 +1133,7 @@ impl CandidateEvaluator for SourceEvaluator<'_> {
 }
 
 #[implements("FR-255-AC-32", "FR-255-AC-33", "FR-255-AC-51")]
+#[implements("FR-1037-AC-4")]
 fn run_package_synthesis(
     directory: &Path,
     request: &super::wire::Request,
@@ -1127,13 +1154,15 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
+    let mut spine = overrides.spine_limits();
+    requested.apply_i2_work_units(&mut spine);
     let admitted = super::package_run::admit(
         directory,
         request,
         package_selection,
         dependent_bytes,
         None,
-        &overrides.spine_limits(),
+        &spine,
     )?;
     let mut budget = admitted.budget;
     let identities = admitted.identities.unwrap_or_else(|| {
@@ -1163,7 +1192,7 @@ fn run_package_synthesis(
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         return Err(plan_not_routed());
     }
-    let selection = requested.value()?;
+    let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::PackageSynthesis,
         value_limits(&selection),
@@ -1368,6 +1397,7 @@ fn read_limit(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-1037-AC-3")]
 fn select_claim<'p>(
     package: &'p filament_contract_model::CheckedPackageV2,
     requested: Option<&str>,
@@ -1387,6 +1417,16 @@ fn select_claim<'p>(
             .filter(|row| declarations.contains(&row.declaration)),
         requested,
     )
+    .map_err(after_package_read)
+}
+
+/// Attach the completed strict read to an immediate synthesis admission refusal.
+#[implements("FR-1037-AC-3", "FR-1037-AC-4")]
+pub(super) fn after_package_read(mut refusal: super::RunCause) -> super::RunCause {
+    if let super::RunCause::SynthesisRequest { last_stage, .. } = &mut refusal {
+        *last_stage = Some(fsl_replay::OutcomeStage::S5);
+    }
+    refusal
 }
 
 fn select_claim_rows<'p>(
@@ -1473,6 +1513,7 @@ fn request_refusal(
     reason: impl Into<String>,
 ) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         path: pointer.to_owned(),
         code,
         cause,
