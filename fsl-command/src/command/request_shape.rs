@@ -1171,7 +1171,7 @@ mod tests {
         )
         .unwrap();
         let path = directory.path().join("request.json");
-        std::fs::write(&path, text).unwrap();
+        std::fs::write(&path, &text).unwrap();
 
         let result = super::super::export_with_limits_and_overrides(
             &path,
@@ -1180,8 +1180,20 @@ mod tests {
             &RequestOverrides::default(),
         )
         .unwrap();
-        let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+        // FR-1022 (QSL-4108): after binding, an absent tool settles the typed
+        // `tool-unavailable` evidence result, which names the re-derived package.
+        let document = result.value.as_value()["export_evidence"].clone();
         assert_eq!(result.exit_code, 21, "{document}");
-        assert_eq!(document["diagnostics"][0]["cause"], "unimplemented-meaning");
+        assert_eq!(document["value"], "unsupported", "{document}");
+        assert_eq!(document["tool"], "tlc", "{document}");
+        assert_eq!(
+            document["diagnostics"][0]["code"], "tool-unavailable",
+            "{document}"
+        );
+        let example: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            document["package"], example["request"]["export_evidence"]["package"],
+            "{document}"
+        );
     }
 }

@@ -1238,6 +1238,10 @@ pub enum RunCause {
         pointer: Option<String>,
         /// The refusal, including the package selection path.
         message: String,
+        /// The read was a plan request's, whose reader limit refuses at stage
+        /// `package_read` (FSpec FR-805-AC-13); every other route reports the
+        /// catalog's own category for `stage_limit_exceeded`.
+        plan_request: bool,
     },
     /// FR-620: a request member FSL admits but does not implement yet
     /// (`unsupported_construct`/`not-yet-implemented`, FR-763), such as a
@@ -1575,7 +1579,9 @@ impl RunCause {
             },
             Self::SpineRun(refusal) => refusal.category(),
             // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
-            Self::PackageReadLimit { .. } => filament_semantic_value::catalog::Category::Refusal,
+            Self::PackageReadLimit {
+                plan_request: true, ..
+            } => filament_semantic_value::catalog::Category::Refusal,
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
@@ -6450,6 +6456,26 @@ mod tests {
     use super::*;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
+
+    /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
+    /// FR-255-AC-51 and FR-286-AC-42 keep package-run, export and package
+    /// synthesis on the catalog's `stage_limit_exceeded` category (exit 22).
+    #[trace("FR-255-AC-51", "FR-286-AC-42", "FSpec-FR-805-AC-13")]
+    #[test]
+    fn a_reader_limit_refuses_only_for_a_plan_request() {
+        let cause = |plan_request| RunCause::PackageReadLimit {
+            limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::I2ReadStorageBytes,
+                0,
+                64,
+            )),
+            pointer: None,
+            message: String::new(),
+            plan_request,
+        };
+        assert_eq!(cause(true).category().exit_code(), 20);
+        assert_eq!(cause(false).category().exit_code(), 22);
+    }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
     #[test]

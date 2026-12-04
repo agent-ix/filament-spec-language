@@ -729,6 +729,7 @@ impl GeneratePackageItemError {
                     limit: Box::new(limit),
                     pointer: None,
                     message: self.to_string(),
+                    plan_request: false,
                 },
                 sources: crate::Sources::default(),
             }
