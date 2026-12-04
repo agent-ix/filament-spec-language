@@ -665,8 +665,8 @@ pub(super) fn decode_clock_identity(
             IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
                 admission_record(Code::InvalidRuntimeInput, "invalid-value")
             }
-        }
-    })
+        },
+    )
 }
 
 #[implements("FR-106-AC-65", "FR-390-AC-6")]
