@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-1064 (TC-3304): the S3 admission and typed refusals of an `induction`
+//! declaration, over TC-458's `ConfigVersion` fixture package.
+
+use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_foundation::diagnostic::Code;
+use fsl_semantics::check::{AbstractionRefusal, CheckCause, InductionName, InductionRefusal};
+use fsl_semantics::CheckedGraph;
+use ix_trace_rs::trace;
+use serde_json::json;
+
+use crate::model_operations::{
+    admit_and_assemble_with_body, attempt_update_modifies_version_number, config_version_document,
+};
+
+const DEFINITIONS: &str = "\
+predicate Holds(x: Integer): Boolean { true }
+predicate IsBase(x: Integer): Boolean { x = 0 }
+predicate Extends(a: Integer, b: Integer): Boolean { b = a + 1 }
+function Measure(x: Integer): Integer pure { x }
+";
+const COMPLETE: &str = "induction I of Holds { base IsBase; step Extends; order Measure; }\n";
+
+fn check(declaration: &str) -> Result<CheckedGraph, Vec<InductionRefusal>> {
+    let document = config_version_document(
+        attempt_update_modifies_version_number(),
+        Vec::new(),
+        Vec::new(),
+        json!([]),
+    );
+    let body = format!("{DEFINITIONS}{declaration}");
+    let declarations = admit_and_assemble_with_body(&document, &body)
+        .unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"));
+    declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .map_err(|refusals| {
+            refusals
+                .into_iter()
+                .map(|refusal| match *refusal.cause {
+                    CheckCause::Abstraction(cause) => match *cause {
+                        AbstractionRefusal::Induction(induction) => *induction,
+                        other => panic!("{declaration}: not an induction refusal: {other:?}"),
+                    },
+                    other => panic!("{declaration}: not an induction refusal: {other:?}"),
+                })
+                .collect()
+        })
+}
+
+fn refusal(declaration: &str) -> InductionRefusal {
+    let mut refusals = check(declaration).expect_err("the declaration is refused");
+    assert_eq!(refusals.len(), 1, "{declaration}: {refusals:?}");
+    refusals.remove(0)
+}
+
+fn malformed(refusal: &InductionRefusal) {
+    assert_eq!(refusal.code(), Code::InvalidModelBinding);
+    assert_eq!(refusal.cause(), "malformed-declaration");
+}
+
+#[trace("FR-1064-AC-3", "TC-3304")]
+#[test]
+fn a_well_formed_induction_is_admitted() {
+    let graph = check(COMPLETE).expect("the declaration is admitted");
+    let [induction] = graph.inductions() else {
+        panic!("one checked induction");
+    };
+    assert_eq!(induction.name(), "I");
+    assert_ne!(induction.base(), induction.step());
+    assert_ne!(induction.property(), induction.order());
+}
+
+#[trace("FR-1064-AC-4", "TC-3304")]
+#[test]
+fn a_missing_base_step_or_order_is_refused() {
+    for (source, word) in [
+        ("induction I of Holds { step Extends; order Measure; }", "base"),
+        ("induction I of Holds { base IsBase; order Measure; }", "step"),
+        ("induction I of Holds { base IsBase; step Extends; }", "order"),
+    ] {
+        let refused = refusal(source);
+        malformed(&refused);
+        let InductionRefusal::MissingMember { kind, .. } = refused else {
+            panic!("{source}: {refused:?}");
+        };
+        assert_eq!(kind.word(), word, "{source}");
+    }
+}
+
+#[trace("FR-1064-AC-5", "TC-3304")]
+#[test]
+fn a_repeated_member_is_refused() {
+    let refused =
+        refusal("induction I of Holds { base IsBase; base IsBase; step Extends; order Measure; }");
+    malformed(&refused);
+    assert!(matches!(refused, InductionRefusal::DuplicateMember { .. }));
+}
+
+#[trace("FR-1064-AC-6", "TC-3304")]
+#[test]
+fn an_unresolved_or_non_predicate_name_is_refused() {
+    let refused = refusal("induction I of Holds { base Unknown; step Extends; order Measure; }");
+    assert_eq!(refused.code(), Code::MissingDeclaration);
+    assert_eq!(refused.cause(), "missing-name");
+    let refused = refusal("induction I of Holds { base Measure; step Extends; order Measure; }");
+    malformed(&refused);
+    assert!(matches!(
+        refused,
+        InductionRefusal::NotPredicate {
+            what: InductionName::Base,
+            ..
+        }
+    ));
+}
+
+#[trace("FR-1064-AC-7", "TC-3304")]
+#[test]
+fn an_order_that_is_not_an_integer_is_refused() {
+    let refused = refusal("induction I of Holds { base IsBase; step Extends; order IsBase; }");
+    malformed(&refused);
+    assert!(matches!(
+        refused,
+        InductionRefusal::OrderNotWellFounded { .. }
+    ));
+}
+
+#[trace("FR-1064-AC-8", "TC-3304")]
+#[test]
+fn a_member_with_the_wrong_parameters_is_refused() {
+    let refused = refusal("induction I of Holds { base IsBase; step IsBase; order Measure; }");
+    malformed(&refused);
+    assert!(matches!(
+        refused,
+        InductionRefusal::Shape {
+            what: InductionName::Step,
+            ..
+        }
+    ));
+}
