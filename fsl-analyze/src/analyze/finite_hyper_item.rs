@@ -112,6 +112,19 @@ pub(super) fn item<'a>(
                 )));
             };
             let types = package.graph().scope().types();
+            let enums = package.graph().scope().enums();
+            let supplied_run = match filament_semantic_value::supplied_stop::SuppliedRun::new(
+                filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+                filament_exact::Cancel::new(),
+            ) {
+                Ok(run) => std::sync::Mutex::new(run),
+                Err(_) => {
+                    return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))
+                }
+            };
             let record_fields: Vec<_> = expression
                 .parameters()
                 .iter()
@@ -128,7 +141,6 @@ pub(super) fn item<'a>(
             };
             let mut traces = Vec::with_capacity(document.traces.len());
             let mut identities = BTreeSet::new();
-            let record_identity = record_type_identity(package, form.clause.record());
             for (trace_index, trace) in document.traces.into_iter().enumerate() {
                 let named = trace.identity.clone();
                 if named.is_empty() {
@@ -152,45 +164,52 @@ pub(super) fn item<'a>(
                 let mut records = Vec::with_capacity(trace.states.len());
                 for (state_index, state) in trace.states.into_iter().enumerate() {
                     let state_pointer = format!("/traces/{trace_index}/states/{state_index}");
-                    if state.as_object().is_none_or(|object| object.len() != 1) {
+                    if state.as_object().is_none() {
                         return invalid_at(
                             state_pointer,
-                            "trace state must be one record object".to_owned(),
+                            "trace state must be a canonical record value".to_owned(),
                         );
                     }
-                    let Some(record) = state.get("record").and_then(Json::as_object) else {
-                        return invalid_at(
-                            state_pointer,
-                            "trace state has no record object".to_owned(),
-                        );
+                    let canonical_record = match fsl_replay::spine::admit_canonical_value_form(
+                        &state,
+                        &ValueType::Composite(form.clause.record().clone()),
+                        types,
+                        enums,
+                        &supplied_run,
+                    ) {
+                        Ok(value) => value,
+                        Err(fsl_replay::spine::CanonicalValueReadError::Defect(defect)) => {
+                            return invalid_at(
+                                format!("{state_pointer}{}", defect.path),
+                                format!(
+                                    "finite trace record does not conform to the selected type: {}/{}",
+                                    defect.code, defect.cause
+                                ),
+                            );
+                        }
+                        Err(fsl_replay::spine::CanonicalValueReadError::Fault(_))
+                        | Err(fsl_replay::spine::CanonicalValueReadError::Refusal(_)) => {
+                            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            )));
+                        }
                     };
-                    if record.len() != 2
-                        || !record.contains_key("type")
-                        || !record.contains_key("fields")
-                    {
-                        return invalid_at(
-                            format!("{state_pointer}/record"),
-                            "record fields do not match the canonical record shape".to_owned(),
-                        );
-                    }
-                    if record.get("type").and_then(Json::as_str) != Some(record_identity.as_str()) {
-                        return invalid_at(
-                            format!("{state_pointer}/record/type"),
-                            "record type does not match the selected hyper clause".to_owned(),
-                        );
-                    }
-                    let Some(fields) = record.get("fields").filter(|value| value.is_object())
+                    let Some(fields) = canonical_record
+                        .get("record")
+                        .and_then(|record| record.get("fields"))
+                        .filter(|fields| fields.is_object())
                     else {
-                        return invalid_at(
-                            format!("{state_pointer}/record/fields"),
-                            "record fields must be an object".to_owned(),
-                        );
+                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        )));
                     };
                     let encoded_fields = match serde_json::to_vec(fields) {
                         Ok(bytes) => bytes,
                         Err(_) => {
                             return invalid_at(
-                                format!("{state_pointer}/record/fields"),
+                                format!("{state_pointer}/fields"),
                                 "record fields cannot be serialized canonically".to_owned(),
                             );
                         }
@@ -200,7 +219,7 @@ pub(super) fn item<'a>(
                             Ok(value) => value,
                             Err(error) => {
                                 let pointer = admission_pointer(
-                                    &format!("{state_pointer}/record/fields"),
+                                    &format!("{state_pointer}/fields"),
                                     &error.path,
                                 );
                                 let message =
@@ -499,15 +518,6 @@ fn record_type_name(
                 .join("::")
         })
         .unwrap_or_default()
-}
-
-#[implements("FR-898-AC-8")]
-fn record_type_identity(
-    package: &fsl_package::CheckedPackage,
-    key: &filament_exact::NodeKey,
-) -> String {
-    let path = record_type_name(package, key).replace("::", "/");
-    format!("ix://{}/{path}", key.package())
 }
 
 fn invalid_population_code() -> CatalogCode {

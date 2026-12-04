@@ -9,6 +9,8 @@ use crate::analyze_cli_support::{
 };
 
 const POPULATION: &str = "population";
+const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
+const OTHER_RUN_NAME: &str = r#"{"node":"Other","package":"analyze-unit"}"#;
 
 fn run_items(
     ws: &Workspace,
@@ -78,11 +80,15 @@ fn trace(identity: &str, states: &[(u64, u64)]) -> Value {
     })
 }
 
-fn canonical_state(inp: &str, res: &str) -> Value {
-    json!({"record": {
-        "type": "ix://test/counter/Obs",
-        "fields": {"inp": {"integer": inp}, "res": {"integer": res}}
-    }})
+fn canonical_state(record_name: &str, inp: &str, res: &str) -> Value {
+    json!({
+        "type": "record",
+        "name": record_name,
+        "fields": [
+            {"name": "inp", "value": {"type": "integer", "value": inp}},
+            {"name": "res", "value": {"type": "integer", "value": res}},
+        ]
+    })
 }
 
 fn canonical_trace(identity: &str, states: Vec<Value>) -> Value {
@@ -320,8 +326,8 @@ fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() 
         population(
             "closed",
             json!([
-                canonical_trace("a", vec![canonical_state("0", "0")]),
-                canonical_trace("b", vec![canonical_state("0", "1")]),
+                canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
+                canonical_trace("b", vec![canonical_state(OBS_RUN_NAME, "0", "1")]),
             ]),
         ),
     );
@@ -336,36 +342,39 @@ fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() 
         population(
             "closed",
             json!([
-                canonical_trace("a", vec![canonical_state("0", "0")]),
-                canonical_trace("a", vec![canonical_state("0", "0")]),
+                canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
+                canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
             ]),
         ),
     );
     assert_invalid_at(&repeated, "/traces/1/identity");
 
     let ws = Workspace::new("finite-hyper-canonical-extra-field");
-    let mut bad_fields = canonical_state("0", "0");
-    bad_fields["record"]["fields"]["unexpected"] = json!({"integer": "0"});
+    let mut bad_fields = canonical_state(OBS_RUN_NAME, "0", "0");
+    bad_fields["fields"]
+        .as_array_mut()
+        .expect("canonical fields")
+        .push(json!({"name": "unexpected", "value": {"type": "integer", "value": "0"}}));
     let invalid = request(
         &ws,
         DET,
         population("closed", json!([canonical_trace("a", vec![bad_fields])])),
     );
-    assert_invalid_at(&invalid, "/traces/0/states/0/record/fields/unexpected");
+    assert_invalid_at(&invalid, "/traces/0/states/0/fields");
 
     let ws = Workspace::new("finite-hyper-canonical-wrong-record-type");
-    let mut wrong_type = canonical_state("0", "0");
-    wrong_type["record"]["type"] = json!("ix://test/counter/Other");
+    let mut wrong_type = canonical_state(OBS_RUN_NAME, "0", "0");
+    wrong_type["name"] = json!(OTHER_RUN_NAME);
     let invalid = request(
         &ws,
         DET,
         population("closed", json!([canonical_trace("a", vec![wrong_type])])),
     );
-    assert_invalid_at(&invalid, "/traces/0/states/0/record/type");
+    assert_invalid_at(&invalid, "/traces/0/states/0/name");
 
     let ws = Workspace::new("finite-hyper-canonical-wrong-field-type");
-    let mut wrong_field_type = canonical_state("0", "0");
-    wrong_field_type["record"]["fields"]["inp"] = json!({"boolean": false});
+    let mut wrong_field_type = canonical_state(OBS_RUN_NAME, "0", "0");
+    wrong_field_type["fields"][0]["value"] = json!({"type": "boolean", "value": false});
     let invalid = request(
         &ws,
         DET,
@@ -374,7 +383,7 @@ fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() 
             json!([canonical_trace("a", vec![wrong_field_type])]),
         ),
     );
-    assert_invalid_at(&invalid, "/traces/0/states/0/record/fields/inp");
+    assert_invalid_at(&invalid, "/traces/0/states/0/fields/0/value");
 
     let ws = Workspace::new("finite-hyper-canonical-out-of-bounds");
     let invalid = request(
@@ -382,10 +391,13 @@ fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() 
         DET,
         population(
             "closed",
-            json!([canonical_trace("a", vec![canonical_state("4", "0")])]),
+            json!([canonical_trace(
+                "a",
+                vec![canonical_state(OBS_RUN_NAME, "4", "0")]
+            )]),
         ),
     );
-    assert_invalid_at(&invalid, "/traces/0/states/0/record/fields/inp");
+    assert_invalid_at(&invalid, "/traces/0/states/0/fields/0/value");
 
     let ws = Workspace::new("finite-hyper-canonical-empty-trace");
     let empty = request(
