@@ -3,7 +3,10 @@
 //! strict `native-run-result/2` reader (FR-350-AC-60).
 
 use fsl_command::unique_json::Deep;
-use fsl_replay::spine::{read_native_run_result, NativeRunReadError, NativeRunResult};
+use fsl_replay::protocol_analysis::KeyReadError;
+use fsl_replay::spine::{
+    read_native_run_result_bounded, NativeRunLimits, NativeRunReadError, NativeRunResult,
+};
 use fsl_replay::CauseCodecError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -18,8 +21,10 @@ const READ_REFUSED: &str = "read-refused";
 /// strict reader and project the accept or refuse decision.
 ///
 /// An admitted document projects as the document itself (read-back equality):
-/// a protocol-analysis record is re-encoded from the typed record, and a
-/// clause record, which has no re-encoder, is the admitted input document. A
+/// a protocol-analysis record is re-encoded from the typed record. A clause
+/// record has no public re-encoder (`reencode_clause_document` is test-only),
+/// so its projection is the admitted input document: for clause records the
+/// vector proves admission only, not that every member decoded correctly. A
 /// refused document projects `code`, `cause` and, as a harness projection,
 /// `member`: a wrong or absent identifier is `unknown_wire` /
 /// `unsupported-version` (FR-014-AC-3, FR-352-AC-2); every other refusal is
@@ -28,7 +33,9 @@ const READ_REFUSED: &str = "read-refused";
 #[implements("FR-350-AC-60")]
 pub(super) fn execute(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let (_, bytes) = inputs.one(InputKind::Input)?;
-    let actual = match read_native_run_result(bytes) {
+    // The reader has no caller-limit provision in `CallerLimits`; the bounds
+    // are explicit and unbounded (FR-535 leaves them to the caller).
+    let actual = match read_native_run_result_bounded(bytes, NativeRunLimits::UNBOUNDED) {
         Ok(result) => admitted(&result, bytes)?,
         Err(error) => refused(&error),
     };
@@ -43,12 +50,13 @@ fn admitted(result: &NativeRunResult, input: &[u8]) -> Result<Value, Failure> {
     let document = match result {
         NativeRunResult::ProtocolAnalysis(record) => record
             .to_bytes()
-            .map_err(|error| Failure::decode("", error.to_string()))?,
+            .map_err(|error| fault("re-encode", error.to_string()))?,
         NativeRunResult::Clause(_) | NativeRunResult::CommandError(_) => input.to_vec(),
     };
-    serde_json::from_slice(&document).map_err(|error| Failure::decode("", error.to_string()))
+    serde_json::from_slice(&document).map_err(|error| fault("re-encode", error.to_string()))
 }
 
+#[implements("FR-350-AC-61")]
 fn refused(error: &NativeRunReadError) -> Value {
     let member = match error {
         NativeRunReadError::UnsupportedFormat(_) => Some("format".to_owned()),
@@ -60,6 +68,9 @@ fn refused(error: &NativeRunReadError) -> Value {
             Some(member.rsplit('.').next().unwrap_or(member).to_owned())
         }
         NativeRunReadError::Witness(CauseCodecError::Shape(member)) => Some((*member).to_owned()),
+        NativeRunReadError::AnalysisKey(KeyReadError::Missing(missing)) => {
+            Some(missing.member.clone())
+        }
         _ => None,
     };
     let (code, cause) = if matches!(error, NativeRunReadError::UnsupportedFormat(_)) {
@@ -72,4 +83,14 @@ fn refused(error: &NativeRunReadError) -> Value {
         value["member"] = json!(member);
     }
     value
+}
+
+/// A failure of the tool itself, not of the corpus.
+fn fault(cause: &'static str, message: String) -> Failure {
+    Failure {
+        code: "qualification_fault",
+        cause: Some(cause),
+        pointer: String::new(),
+        message,
+    }
 }

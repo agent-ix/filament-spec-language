@@ -127,7 +127,10 @@ fn the_input_count_is_not_exactly_one() {
         refusal("invalid", None),
     )
     .run();
-    assert_ne!(outcome(&report), "passed", "{report}");
+    assert_eq!(outcome(&report), "tool-failure", "{report}");
+    let row = &report["capabilities"][0]["vectors"][0];
+    assert_eq!(row["actual"]["code"], "qualification_input", "{report}");
+    assert_eq!(row["actual"]["cause"], "corpus-decode", "{report}");
 }
 
 /// The recipe's protocol document is admitted: realizability, decisive
