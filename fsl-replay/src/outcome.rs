@@ -6439,6 +6439,15 @@ mod tests {
                 )])])
             .with_empty_analyze_members();
         let bytes = document.to_bytes().expect("outcome writes");
+        // The analyze item writer owns `record` and the shared accounting
+        // owner builds its accounting; add both as the real item carries them.
+        let mut wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
+        wire["items"][0]["record"] = json!({"settled_by": if terminal.settled_by_disposition() { "disposition" } else { "result" }});
+        wire["items"][0]["accounting"] = serde_json::to_value(
+            accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
+        )
+        .expect("accounting writes");
+        let bytes = serde_json::to_vec(&wire).expect("outcome encodes");
         let read = read_outcome_document(&bytes).expect("schema accepts the item diagnostic");
         assert_eq!(
             read.items()[0]["diagnostics"].as_array().map(Vec::len),
