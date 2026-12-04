@@ -88,7 +88,6 @@ pub struct EvaluationUsage {
     pub consumed: Vec<(filament_exact::LimitKind, u64)>,
 }
 
-
 /// A source-attribution failure retained beside the original evaluated result.
 #[derive(Debug)]
 pub struct PackageSourceAttributionFailure {

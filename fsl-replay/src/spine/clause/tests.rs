@@ -1846,6 +1846,7 @@ fn mixed_program_batch_compiles_once_for_call_and_value_invariants() {
             invocation: None,
             observation_limits: ObservationLimits::default(),
             accounting: default_accounting(1_000_000),
+            cancel: filament_exact::Cancel::new(),
         })),
     ];
     let compilations = Cell::new(0);

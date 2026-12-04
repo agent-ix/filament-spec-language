@@ -30,6 +30,15 @@ use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_units::UnitDefinitionRefusal;
 
+/// Why [`BareWorld::read_state_object_types`] stopped.
+#[derive(Debug)]
+pub enum BareStateObjectFailure {
+    /// The caller's cumulative native ledger denied the declaration charge.
+    Native(crate::NativeJoinFailure),
+    /// The model's own allowance, the request's Cancel, or assembly stopped it.
+    Types(fsl_semantics::model::state::StateObjectTypesFailure),
+}
+
 /// The declarations a bytes-only protocol-slot evaluation runs against.
 #[derive(Clone, Debug)]
 pub struct BareWorld {
@@ -70,6 +79,47 @@ impl BareWorld {
         units: &BTreeMap<String, filament_exact::UnitId>,
     ) -> Result<(), fsl_semantics::check::AssemblyRefusal> {
         self.types = model.read_dense_data_types(sources, units)?.clone();
+        Ok(())
+    }
+
+    /// Declare the state-machine and process object types of the already
+    /// admitted model views beside the projected object types (FR-940-AC-66).
+    /// Contract IR's selected projection declares object types only, so
+    /// without this a snapshot naming a lifecycle or process has no checked
+    /// attributes. The model's retained owners pay for the declarations from
+    /// their original allowance, `cancel` stops the read, and with a caller
+    /// `budget` each declaration is also charged to that cumulative native
+    /// ledger before it is admitted, as the world's own type environment is
+    /// (FR-1044-AC-16).
+    ///
+    /// # Errors
+    ///
+    /// [`BareStateObjectFailure::Native`] when the ledger denies the charge;
+    /// otherwise the model's own [`StateObjectTypesFailure`].
+    #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-1044-AC-16")]
+    pub fn read_state_object_types(
+        &mut self,
+        model: &mut fsl_semantics::model::state::StateModel,
+        units: &BTreeMap<String, filament_exact::UnitId>,
+        cancel: &filament_exact::Cancel,
+        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+    ) -> Result<(), BareStateObjectFailure> {
+        if let Some(budget) = budget {
+            let declarations = model.state_object_declaration_count();
+            if declarations > 0 {
+                let charged = crate::native_row::start(budget, "state-object-type-environment")
+                    .and_then(|locus| crate::native_row::work(budget, locus, declarations as u128));
+                if let Err(error) = charged {
+                    return Err(BareStateObjectFailure::Native(
+                        crate::NativeJoinFailure::Rows(error).with_budget(budget),
+                    ));
+                }
+            }
+        }
+        self.types = model
+            .read_state_object_types(units, cancel)
+            .map_err(BareStateObjectFailure::Types)?
+            .clone();
         Ok(())
     }
 
@@ -356,6 +406,12 @@ impl BarePackage<'_> {
                     view.record_key().clone(),
                     row.original_identity.as_ref(),
                     CompositeShape::Record(fields),
+                )
+                .with_supertypes(
+                    self.record_supertypes
+                        .get(view.record_key())
+                        .cloned()
+                        .unwrap_or_default(),
                 ),
             ));
         }

@@ -1,0 +1,26 @@
+{
+  "status": "partial-authoring-proposal-not-expected-value",
+  "source": ["agent-ix", "monitor-root"],
+  "path": "monitor.native",
+  "package": "fixture",
+  "clause": "C",
+  "target_facts": {
+    "counter": "counter",
+    "unit": "us",
+    "width_bits": 12,
+    "uncertainty_mathematical_ratio": ["0", "1"],
+    "max_event_rate_mathematical_ratio": ["1", "500"],
+    "max_reading_gap": 3600,
+    "max_activations": 8
+  },
+  "read_limits": [67108864, 1000000, 10000000, 10000000, 10000, 1000000000],
+  "order_bytes": 1048576,
+  "proposed_caller_budget": {
+    "work": "100000000",
+    "storage": "100000000",
+    "read_storage": "100000000",
+    "basis": "new-explicit-author-selected-configuration-not-original-measured-bound"
+  },
+  "locus_facts": {"reached_row": 37, "form": "fsl_authority_selection"},
+  "checked_tick_period_mathematical_ratio": ["2", "1"]
+}

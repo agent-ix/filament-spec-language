@@ -14,7 +14,10 @@ use std::fs;
 use std::path::Path;
 
 /// The deferred reason shared by the Worlds of files in open pull requests.
-const OPEN_PR: &str = "in an open PR; merged into the shared World by QSL-4213";
+const OPEN_PR_4737: &str =
+    "file in open PR #4737; merged into the shared World by QSL-4213 once it lands";
+const OPEN_PR_4853: &str =
+    "file in open PR #4853; merged into the shared World by QSL-4213 once it lands";
 /// The deferred reason of the fsl-analyze Worlds with a different field set.
 const ANALYZE_SHAPES: &str =
     "fsl-analyze core-shape World with its own extras, `#[path]`-shared across binaries; merge is QSL-4213";
@@ -28,12 +31,12 @@ const WORLDS: &[(&str, &str)] = &[
     // The shared fsl-eval integration-test World.
     ("fsl-eval/tests/it/support/mod.rs", "the shared fsl-eval World"),
     // Deferred: files in open PRs.
-    ("fsl-analyze/tests/it/closure_certificate.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/flag_world.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/hybrid_provider.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/hyper_world.rs", OPEN_PR),
-    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR),
-    ("fsl-package/src/emit/tests/composition.rs", OPEN_PR),
+    ("fsl-analyze/tests/it/closure_certificate.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/flag_world.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/hybrid_provider.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/hyper_world.rs", OPEN_PR_4737),
+    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR_4853),
+    ("fsl-package/src/emit/tests/composition.rs", OPEN_PR_4853),
     // Deferred: fsl-analyze core shapes.
     ("fsl-analyze/tests/it/graph_world.rs", ANALYZE_SHAPES),
     ("fsl-analyze/tests/it/model_instances.rs", ANALYZE_SHAPES),
@@ -108,7 +111,7 @@ const WORLDS: &[(&str, &str)] = &[
     ),
     (
         "tests/it/composition_planner.rs",
-        "the {producer, consumer} twin of an open-PR file; QSL-4213",
+        "a {producer, consumer} dependency pair, not a checked package; twin of fsl-package/src/emit/tests/composition.rs (open PR #4853), whose fixture it shares once that lands (QSL-4213)",
     ),
 ];
 
@@ -173,18 +176,13 @@ fn source_swap_helper(line: &str) -> Option<String> {
 }
 
 /// The source-swap helpers that may exist, as `(file, name)`. `bounded.rs` holds
-/// the shared ones; `roundtrip.rs` keeps its own for its roundtrip
-/// certificates (see the doc on it).
+/// the shared ones.
 const SWAP_HELPERS: &[(&str, &str)] = &[
     (BOUNDED, "replace_source"),
     (BOUNDED, "replace_source_once"),
     (BOUNDED, "swap_source"),
     (BOUNDED, "replace_kernel_source_and_rebind"),
     (BOUNDED, "replace_source_and_rebind_with_mode"),
-    (
-        "tools/fsl-probability-check/tests/it/roundtrip.rs",
-        "replace_checked_source",
-    ),
 ];
 const BOUNDED: &str = "tools/fsl-probability-check/tests/it/bounded.rs";
 

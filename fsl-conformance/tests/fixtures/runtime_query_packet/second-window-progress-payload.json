@@ -1,0 +1,20 @@
+{
+  "authority_identity": "sha256-jcs:e62089d6e9c41940d9578b29ad7254d6a72f3e518b516c1941f3e16b2e394b12",
+  "scope_identity": "window:O1-next",
+  "clock_identity": "clock:event-time",
+  "clock_revision": "1",
+  "required_sources": [
+    "source:payments"
+  ],
+  "boundary": {
+    "clock_family": "timestamped-event",
+    "lower_nanos": "30",
+    "upper_inclusive_nanos": "59",
+    "carrier_end_exclusive_nanos": "60",
+    "watermark_nanos": "60"
+  },
+  "state": "closed",
+  "captured_trigger_identity": "trigger:refund-request",
+  "cutoff_identity": "sha256-jcs:a3acbf8076e9de99659b7626517c11f2a7daf1f8bcc63e170dd8513070d0d8aa",
+  "restoration_basis_identity": "restoration:O1"
+}

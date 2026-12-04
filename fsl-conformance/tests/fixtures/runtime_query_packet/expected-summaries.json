@@ -1,0 +1,41 @@
+[
+  {
+    "case": "first-window",
+    "evaluation_identity": "sha256:dd7f94aac59d13bbfbd77a6b91a7f1a941fb2378aa08aee9b7de69c8014c1331",
+    "usage": {
+      "input_bytes": 47711,
+      "members": 2,
+      "occurrences": 2,
+      "arithmetic_steps": 0,
+      "work": 51,
+      "state_bytes": 1170,
+      "output_bytes": 2728
+    }
+  },
+  {
+    "case": "second-window",
+    "evaluation_identity": "sha256:c9feac763f6693cb5d125459a376d8d629ab5745223b8795e6c92a9fcde910ce",
+    "usage": {
+      "input_bytes": 38481,
+      "members": 1,
+      "occurrences": 1,
+      "arithmetic_steps": 0,
+      "work": 28,
+      "state_bytes": 592,
+      "output_bytes": 2340
+    }
+  },
+  {
+    "case": "snapshot",
+    "evaluation_identity": "sha256:58ebcb414f83d95038f732b2e277397bfaf2542d42df25dce2ae403fa7324bb0",
+    "usage": {
+      "input_bytes": 47628,
+      "members": 2,
+      "occurrences": 2,
+      "arithmetic_steps": 0,
+      "work": 51,
+      "state_bytes": 1160,
+      "output_bytes": 2720
+    }
+  }
+]

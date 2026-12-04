@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The witness rows and dependency artifacts a checked source package's own
+//! emission produced, held beside its strict read-back so the program route
+//! reaches the same [`BarePackage`] the package route reads (FR-940).
+
+use crate::{
+    AdmittedPackageRead, BarePackage, BareSupply, DependencyArtifact, DependencyJoinRefusal,
+    IdentityFileRefusal, NativeJoinFailure, ReadEqualityRows, ReadIdentityRows,
+};
+use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use std::sync::Arc;
+
+/// Why the source acquisition's witnesses could not be supplied.
+#[derive(Debug, thiserror::Error)]
+pub enum SourceSupplyRefusal {
+    /// A native work or storage denial, or a row refusal, with its original
+    /// typed cause and the first unpaid charge.
+    #[error(transparent)]
+    Native(#[from] NativeJoinFailure),
+    /// The acquisition retained no emission or admission for a library its
+    /// lock selects, or a witness did not serialize: an internal fault.
+    #[error("the source acquisition retained no complete witness: {0}")]
+    Incomplete(&'static str),
+}
+
+/// The owner-held inputs of a [`BarePackage`] over a source package's
+/// admitted read: each library's artifact with its own witnesses, and the
+/// root's identity and equality rows from its own emission.
+#[derive(Debug)]
+pub struct SourceSupply {
+    dependencies: Vec<DependencyArtifact>,
+    identities: ReadIdentityRows,
+    equality: ReadEqualityRows,
+    identity_bytes: Vec<u8>,
+}
+
+fn rows(
+    emission: &crate::Emission,
+    package: &CheckedPackageV2,
+    budget: &mut NativeJoinBudget,
+) -> Result<(ReadIdentityRows, ReadEqualityRows), SourceSupplyRefusal> {
+    let identities = emission
+        .identity_rows(package, budget)
+        .map_err(|refusal| match refusal {
+            IdentityFileRefusal::Native(native) => {
+                SourceSupplyRefusal::Native(NativeJoinFailure::from(*native).with_budget(budget))
+            }
+            IdentityFileRefusal::Rows(rows) => {
+                SourceSupplyRefusal::Native(NativeJoinFailure::Rows(rows).with_budget(budget))
+            }
+            _ => SourceSupplyRefusal::Incomplete("the emission's identity rows join its package"),
+        })?;
+    let equality = emission.equality_witness(package, budget).map_err(|rows| {
+        SourceSupplyRefusal::Native(NativeJoinFailure::Rows(rows).with_budget(budget))
+    })?;
+    Ok((identities, equality))
+}
+
+impl AdmittedPackageRead<'_> {
+    /// The witnesses this read's own emission and library emissions produced,
+    /// each charged to `budget`, the caller's one native allowance.
+    ///
+    /// # Errors
+    ///
+    /// [`SourceSupplyRefusal::Native`] for the first unpaid charge or row
+    /// refusal; [`SourceSupplyRefusal::Incomplete`] when the acquisition
+    /// retained no emission or admission for a library its lock selects.
+    pub fn source_supply(
+        &self,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<SourceSupply, SourceSupplyRefusal> {
+        let root = self.source();
+        let mut dependencies = Vec::new();
+        for selected in root.dependency_selections().keys() {
+            let (Some(emission), Some(package)) = (
+                root.dependency_emission(selected),
+                self.admitted_packages().shared_package(selected),
+            ) else {
+                return Err(SourceSupplyRefusal::Incomplete(
+                    "a selected library's emission and admission",
+                ));
+            };
+            let (identities, equality) = rows(emission, &package, budget)?;
+            let serialize = "a library witness serializes";
+            let identity_bytes: Arc<[u8]> = identities
+                .to_bytes(&package)
+                .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
+                .into();
+            let equality_bytes: Arc<[u8]> = equality
+                .to_bytes(&package)
+                .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
+                .into();
+            dependencies.push(DependencyArtifact {
+                identity: selected.to_string(),
+                package,
+                bytes: emission.package().bytes().into(),
+                identity_bytes,
+                equality_bytes,
+                identities,
+                equality,
+            });
+        }
+        let (identities, equality) = rows(self.emission(), self.admitted(), budget)?;
+        let identity_bytes = identities
+            .to_bytes(self.admitted())
+            .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))?;
+        Ok(SourceSupply {
+            dependencies,
+            identities,
+            equality,
+            identity_bytes,
+        })
+    }
+}
+
+impl SourceSupply {
+    /// The retained library artifacts, each with its own witnesses.
+    pub fn dependencies(&self) -> &[DependencyArtifact] {
+        &self.dependencies
+    }
+
+    /// The root's serialized identity rows, which replay reads.
+    pub fn identity_bytes(&self) -> &[u8] {
+        &self.identity_bytes
+    }
+
+    /// The root's serialized equality rows over `read`'s admitted package,
+    /// which replay reads; serialized on request, since a call settles
+    /// without them.
+    ///
+    /// # Errors
+    ///
+    /// [`SourceSupplyRefusal::Incomplete`] when the rows do not serialize.
+    pub fn equality_bytes(
+        &self,
+        read: &AdmittedPackageRead<'_>,
+    ) -> Result<Vec<u8>, SourceSupplyRefusal> {
+        self.equality
+            .to_bytes(read.admitted())
+            .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))
+    }
+
+    /// The bare package over `read`'s admitted package with this supply
+    /// joined on `budget`, the caller's one native allowance.
+    ///
+    /// # Errors
+    ///
+    /// The original native join refusal, or a refused artifact name.
+    pub fn bare<'p>(
+        &'p self,
+        read: &'p AdmittedPackageRead<'_>,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<BarePackage<'p>, DependencyJoinRefusal> {
+        BarePackage::new(read.admitted())
+            .with_dependency_artifacts(&self.dependencies, budget)?
+            .with_supply(
+                BareSupply {
+                    identities: &self.identities,
+                    equality: Some(&self.equality),
+                },
+                budget,
+            )
+            .map_err(DependencyJoinRefusal::from)
+    }
+}
