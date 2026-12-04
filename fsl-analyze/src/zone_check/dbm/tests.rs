@@ -966,9 +966,14 @@ mod exhaustive {
         }
     }
 
-    /// The shapes enumerated for closure: every dimension-2 matrix, every
-    /// dimension-3 matrix with unit diagonal entries, and every dimension-3
-    /// diagonal over otherwise absent bounds.
+    /// The shapes enumerated for closure: every dimension-2 matrix; every
+    /// dimension-3 matrix over its six off-diagonal entries with the diagonal
+    /// at `(0, <=)`; and every dimension-3 diagonal over absent off-diagonal
+    /// bounds. The split loses nothing: the diagonal of a non-empty closed
+    /// matrix is `(0, <=)`, so a positive diagonal entry is clamped to it,
+    /// and a negative diagonal entry is the empty case, which the third shape
+    /// covers for every diagonal value. Enumerating all nine dimension-3
+    /// entries at once would be `11^9` matrices.
     fn closure_shapes() -> Vec<(usize, Vec<(usize, usize)>)> {
         let all2: Vec<_> = (0..2).flat_map(|i| (0..2).map(move |j| (i, j))).collect();
         vec![(2, all2), (3, off_diagonal(3)), (3, diagonal(3))]
@@ -1125,12 +1130,78 @@ mod exhaustive {
             .collect()
     }
 
-    /// Reflexivity, antisymmetry and transitivity of the table over `zones`.
+    /// The grid points `p / dim` with `p[0] = 0` and every other clock in
+    /// `-3 * dim..=3 * dim`, as a bit set per zone, read from the zone's own
+    /// bounds as plain integers. Constants are at most 2 and a raw matrix may
+    /// put a clock below 0, so the range spans both sides; a grid of `1 / dim`
+    /// tells every region of `dim - 1` clocks apart, so two closed zones
+    /// have the same grid points exactly when they are the same set.
+    fn point_sets(zones: &[Dbm]) -> Vec<Vec<u64>> {
+        let dim = zones[0].dim;
+        let s = i64::try_from(dim).expect("small");
+        let mut points = vec![vec![0_i64]];
+        for _ in 1..dim {
+            points = points
+                .into_iter()
+                .flat_map(|p| {
+                    (-3 * s..=3 * s).map(move |c| {
+                        let mut q = p.clone();
+                        q.push(c);
+                        q
+                    })
+                })
+                .collect();
+        }
+        zones
+            .iter()
+            .map(|zone| {
+                let mut bits = vec![0_u64; points.len().div_ceil(64)];
+                for (index, p) in points.iter().enumerate() {
+                    let inside = (0..dim).all(|i| {
+                        (0..dim).all(|j| match plain(zone.at(i, j)) {
+                            None => true,
+                            Some((c, strict)) => {
+                                let diff = p[i] - p[j];
+                                if strict {
+                                    diff < c * s
+                                } else {
+                                    diff <= c * s
+                                }
+                            }
+                        })
+                    });
+                    if inside {
+                        bits[index / 64] |= 1 << (index % 64);
+                    }
+                }
+                bits
+            })
+            .collect()
+    }
+
+    /// Reflexivity, antisymmetry and transitivity of the table over `zones`,
+    /// and the table against inclusion of the grid points, so a reversed or
+    /// weakened comparison in `includes` fails. Distinct matrices must also
+    /// have distinct point sets, which makes antisymmetry of the point sets
+    /// the antisymmetry of the matrices.
     fn assert_partial_order(zones: &[Dbm]) {
         let table = inclusion_table(zones);
+        let sets = point_sets(zones);
         for (a, row) in table.iter().enumerate() {
             assert!(row[a], "{:?} does not include itself", zones[a]);
             for (b, &a_over_b) in row.iter().enumerate() {
+                let subset = sets[a].iter().zip(&sets[b]).all(|(x, y)| y & !x == 0);
+                assert_eq!(
+                    a_over_b, subset,
+                    "includes of {:?} over {:?} against their points",
+                    zones[a], zones[b]
+                );
+                assert!(
+                    a == b || sets[a] != sets[b],
+                    "{:?} and {:?} have the same points",
+                    zones[a],
+                    zones[b]
+                );
                 if a_over_b && table[b][a] {
                     assert_eq!(zones[a], zones[b], "inclusion both ways, unequal");
                 }
@@ -1152,8 +1223,12 @@ mod exhaustive {
     }
 
     /// FR-238-AC-3: `includes` is a partial order on closed matrices, the
-    /// empty form included: every dimension-2 matrix over the full alphabet,
-    /// and every dimension-3 matrix over the small alphabet.
+    /// empty form included, and agrees with inclusion of grid points. Every
+    /// dimension-2 matrix over the full alphabet is checked. Dimension 3 uses
+    /// the alphabet `{0, 1, ∞} x {<, <=}`: the check compares every pair and
+    /// follows every inclusion chain, cubic in the number of closed matrices,
+    /// and the full alphabet would raise that number from about 3,000 to tens
+    /// of thousands.
     #[trace("TC-693", "FR-238-AC-3")]
     #[test]
     fn inclusion_is_a_partial_order_over_closed_small_matrices() {
