@@ -862,12 +862,15 @@ mod division_proofs {
         );
     }
 
-    // Totality (no overflow, no panic): the unbounded i64 numerator with a
-    // symbolic positive i64 denominator ran 5 h in CBMC without a result
-    // (symbolic 64-bit division is intractable); a full-range numerator with a
-    // 1..=16 denominator also exceeded 15 minutes in CBMC. So a numerator within
-    // +-2^31 is proved against the bounded denominator, and the extreme
-    // numerators against a handful of denominators.
+    // Totality of the `#[cfg(kani)]` i64 model of the division kernel: no
+    // overflow and no panic. The production path divides BigInts, which cannot
+    // overflow, and its only panic is a zero divisor, which `ratio` refuses.
+    //
+    // The unbounded i64 numerator with a symbolic positive i64 denominator ran
+    // 5 h in CBMC without a result (symbolic 64-bit division is intractable).
+    // The full-range numerator x 1..=16 run was stopped at the 15-minute cap.
+    // The +-2^31 numerator bound exists only so the proof finishes; the extreme
+    // numerators are covered against a handful of denominators.
     fn assert_total(numerator: i64, denominator: i64) {
         let floor = numerator.floor_by_positive(&denominator);
         let ceil = numerator.ceil_by_positive(&denominator);
