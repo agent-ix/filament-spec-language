@@ -6724,7 +6724,7 @@ impl<'a> Lowering<'a> {
             operation,
             bound: None,
         })));
-        return Ok(LowerStep::Descend(node.at(*source)));
+        Ok(LowerStep::Descend(node.at(*source)))
     }
 
     fn lower_flatten<'n>(
@@ -6876,6 +6876,7 @@ impl<'a> Lowering<'a> {
         self.next_operands(node, operands, keyed, frames)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_reaches_end<'n>(
         &mut self,
         node: CheckedNode<'n>,
