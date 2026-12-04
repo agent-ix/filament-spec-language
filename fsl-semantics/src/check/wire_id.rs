@@ -30,7 +30,6 @@ use filament_contract_model::{
     NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
-use ix_trace_rs::implements;
 use serde::Deserialize;
 
 mod preparation;
