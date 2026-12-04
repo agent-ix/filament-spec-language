@@ -31,6 +31,8 @@ struct ReplayWire {
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<LimitWire>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    semantic_incomplete: Option<SemanticIncompleteWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     supplied: Option<SuppliedWire>,
 }
 
@@ -49,6 +51,7 @@ impl ReplayResult {
                 match result.settlement() {
                     InputSettlement::ReproducedWithoutWitness => "reproduced-without-witness",
                     InputSettlement::Inconclusive => "inconclusive",
+                    InputSettlement::Incomplete => "incomplete",
                 },
                 result.value(),
                 result.resolved_regions(),
@@ -61,6 +64,7 @@ impl ReplayResult {
                         "reproduced-with-evaluated-witness"
                     }
                     WitnessSettlement::Inconclusive => "inconclusive",
+                    WitnessSettlement::Incomplete => "incomplete",
                 },
                 result.value(),
                 result.resolved_regions(),
@@ -91,9 +95,31 @@ impl ReplayResult {
                 .collect(),
             record: record.map(RecordWire::of).transpose()?,
             limit: self.limit().map(limit_wire),
+            semantic_incomplete: self.semantic_incomplete().map(SemanticIncompleteWire::of),
             supplied: self.pre_call_limit().map(SuppliedWire::from),
         };
         Ok(serde_json::to_string(&wire)?)
+    }
+}
+
+#[derive(Serialize)]
+struct SemanticIncompleteWire {
+    code: String,
+    cause: String,
+    fields: Option<std::collections::BTreeMap<String, String>>,
+    location: serde_json::Value,
+    value_path: serde_json::Value,
+}
+
+impl SemanticIncompleteWire {
+    fn of(incomplete: &crate::SemanticIncompleteResult) -> Self {
+        Self {
+            code: incomplete.code().to_owned(),
+            cause: incomplete.cause().to_owned(),
+            fields: incomplete.fields().cloned(),
+            location: crate::result::expression_location_json(incomplete.location()),
+            value_path: crate::result::runtime_value_path_json(incomplete.value_path()),
+        }
     }
 }
 

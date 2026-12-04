@@ -4969,6 +4969,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
         | ReplayRefusal::FamilyIncomplete(_)
+        | ReplayRefusal::UnavailableOutsideSequence { .. }
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
         | ReplayRefusal::PackageWithIdentity { .. }

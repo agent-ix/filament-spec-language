@@ -1058,10 +1058,17 @@ impl<'a> Converter<'a, '_> {
                 // An unavailable occurrence is admitted only as a sequence
                 // element (FR-144-AC-29).
                 let mut steps = Vec::with_capacity(elements.len());
-                for value in elements.iter() {
+                for (index, value) in elements.iter().enumerate() {
                     steps.push(match value {
                         WitnessValue::Unavailable if kind == CollectionKind::Sequence => {
                             Step::Unavailable
+                        }
+                        WitnessValue::Unavailable => {
+                            return Err(ReplayRefusal::UnavailableOutsideSequence {
+                                parameter,
+                                index,
+                            }
+                            .into());
                         }
                         _ => Step::Convert {
                             value,

@@ -2148,6 +2148,11 @@ impl TerminalRecord {
                         Category::Inconclusive,
                     ));
                 }
+                WitnessSettlement::Incomplete => {
+                    return Err(TerminalRecordRefusal::ReplayDidNotRefute(
+                        Category::Incomplete,
+                    ));
+                }
             },
             ReplayResult::Input(_)
             | ReplayResult::ObservedTemporal(_)

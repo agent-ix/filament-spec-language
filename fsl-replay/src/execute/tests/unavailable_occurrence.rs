@@ -27,6 +27,20 @@ fn sequence(items: &[Option<i64>]) -> String {
     )
 }
 
+fn nested_sequence(items: &[Option<Vec<Option<i64>>>]) -> String {
+    let elements: Vec<String> = items
+        .iter()
+        .map(|item| match item {
+            Some(inner) => sequence(inner),
+            None => r#"{"type":"unavailable"}"#.to_owned(),
+        })
+        .collect();
+    format!(
+        r#"{{"elements":[{}],"type":"sequence"}}"#,
+        elements.join(",")
+    )
+}
+
 const U: Option<i64> = None;
 
 /// `body`'s function `p` replayed from a witness whose entries are `texts`,
@@ -67,13 +81,27 @@ fn predicate(expression: &str) -> String {
 #[trace("FSpec-TC-1482", "FSpec-FR-144-AC-29")]
 #[test]
 fn an_unavailable_occurrence_is_admitted_at_its_position() {
-    // `size(s) = 9` is false over the two-occurrence sequence.
+    // The equality verifies the marker still counts as an occurrence.
     assert_eq!(
-        category(&predicate("size(s) = 9"), &[sequence(&[Some(1), U])]),
-        Category::Violation
+        category(&predicate("size(s) = 2"), &[sequence(&[Some(1), U])]),
+        Category::Success
     );
     let extra = r#"{"elements":[{"type":"unavailable","value":"1"}],"type":"sequence"}"#;
     assert!(replay_witness(&predicate("size(s) = 9"), &[extra.to_owned()]).is_err());
+
+    let body = "function p using v(s: Bag<Int[0, 9]>[0, 3]): Boolean pure { size(s) = 1 }\n";
+    let bag = r#"{"elements":[{"type":"unavailable"}],"type":"bag"}"#.to_owned();
+    let refusal = replay_witness(body, &[bag]).expect_err("a bag cannot contain unavailable");
+    assert!(matches!(
+        refusal,
+        ReplayRefusal::UnavailableOutsideSequence {
+            parameter: 0,
+            index: 0
+        }
+    ));
+    assert!(refusal
+        .to_string()
+        .contains("invalid_runtime_input/invalid-value"));
 }
 
 /// FSpec FR-144-AC-30: sequence equality with an unavailable occurrence is
@@ -152,6 +180,27 @@ fn whole_source_forms_are_incomplete_and_value_free_forms_complete() {
             );
         }
     }
+    let conversion = format!(
+        "function p using v(s: {SEQ}): Boolean pure {{ size(convert<Bag<Int[0, 9]>[0, 3]>(s)) = 9 }}\n"
+    );
+    assert_eq!(
+        category(&conversion, &[sequence(&[U, Some(1)])]),
+        Category::Incomplete,
+        "collection conversion meets unavailable sequence occurrences"
+    );
+    let flatten = "type Inner = Sequence<Int[0, 9]>[0, 3];\n\
+        type Outer = Sequence<Inner>[0, 3];\n\
+        function p using v(s: Outer): Boolean pure { size(flatten(s)) = 9 }\n";
+    assert_eq!(
+        category(flatten, &[nested_sequence(&[Some(vec![Some(1)]), None])]),
+        Category::Incomplete,
+        "flatten meets unavailable outer occurrences"
+    );
+    assert_eq!(
+        category(flatten, &[nested_sequence(&[Some(vec![U])])]),
+        Category::Incomplete,
+        "flatten meets unavailable inner occurrences"
+    );
     let completed = |expression: &str, items: &[Option<i64>]| {
         category(&predicate(expression), &[sequence(items)])
     };
@@ -191,9 +240,39 @@ fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
     .expect("the replay runs");
     assert_eq!(early.category(), Category::Incomplete);
     assert_eq!(late.category(), Category::Incomplete);
+    assert!(early.semantic_incomplete().is_some());
+    assert!(late.semantic_incomplete().is_some());
     // One visit is charged at `u` on `[u, 1]`; on `[2, u]` the visit and the
     // predicate of `2` come first.
     assert!(early.charges().work_units > 0);
     assert!(late.charges().work_units > early.charges().work_units);
     assert_eq!(early.charges().result_units, 0);
+
+    for (result, index) in [(&early, 0), (&late, 1)] {
+        let wire: serde_json::Value = serde_json::from_str(
+            &result
+                .to_function_json()
+                .expect("the semantic-incomplete replay serializes"),
+        )
+        .expect("the result is JSON");
+        assert_eq!(wire["settlement"], "incomplete");
+        assert_eq!(wire["category"], "incomplete");
+        assert!(wire["value"].is_null());
+        assert!(wire.get("limit").is_none());
+        assert!(wire.get("disagreement").is_none());
+        let incomplete = &wire["semantic_incomplete"];
+        assert_eq!(incomplete["code"], "unavailable_observation");
+        assert_eq!(incomplete["cause"], "missing-required-valuation");
+        assert!(incomplete["fields"].is_null());
+        assert!(incomplete["location"].is_object());
+        assert_eq!(
+            incomplete["value_path"]["steps"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            incomplete["value_path"]["steps"][0],
+            serde_json::json!({"tag": "index", "index": index})
+        );
+        assert_eq!(incomplete.as_object().unwrap().len(), 5);
+    }
 }

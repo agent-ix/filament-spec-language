@@ -167,18 +167,22 @@ pub fn holds_unavailable(collection: &CollectionValue) -> bool {
 /// # Errors
 /// The kernel's stop, or [`Halt::Unavailable`].
 #[implements("FSpec-FR-144-AC-30")]
-pub fn sequence_equality(
+pub fn sequence_equality<F>(
     left: &CollectionValue,
     right: &CollectionValue,
     meter: &mut Meter,
-) -> Result<bool, Halt> {
+    mut equal: F,
+) -> Result<bool, Halt>
+where
+    F: FnMut(&Value, &Value, &mut Meter) -> Result<bool, Stop>,
+{
     if left.elements().len() != right.elements().len() {
         return Ok(false);
     }
     for (index, (l, r)) in left.elements().iter().zip(right.elements()).enumerate() {
         meet_unavailable(l, index)?;
         meet_unavailable(r, index)?;
-        if !outcome_into_stop(member_equal(l, r, meter))? {
+        if !equal(l, r, meter).map_err(Halt::Stop)? {
             return Ok(false);
         }
     }
@@ -190,6 +194,7 @@ pub fn sequence_equality(
 /// # Errors
 /// The kernel's stop, or a fault for a result that is no collection type or
 /// an element that is no collection.
+#[implements("FSpec-FR-145-AC-14")]
 pub fn flatten(
     result_type: &ValueType,
     outer: &CollectionValue,
@@ -199,13 +204,15 @@ pub fn flatten(
         return Err(Halt::Fault("flatten-collection-result-expected"));
     };
     let mut produced = Vec::new();
-    for inner in outer.elements() {
+    for (outer_index, inner) in outer.elements().iter().enumerate() {
         charge_visit(meter)?;
+        meet_unavailable(inner, outer_index)?;
         let Value::Collection(inner) = inner else {
             return Err(Halt::Fault("flatten-inner-collection-expected"));
         };
-        for element in inner.elements() {
+        for (inner_index, element) in inner.elements().iter().enumerate() {
             charge_visit(meter)?;
+            meet_unavailable(element, inner_index)?;
             produced.push(element.clone());
         }
     }
@@ -217,16 +224,17 @@ pub fn flatten(
 ///
 /// # Errors
 /// The kernel's stop.
+#[implements("FSpec-FR-145-AC-14")]
 pub fn convert(
     target: &CollectionType,
     source: &CollectionValue,
     keep: bool,
     meter: &mut Meter,
-) -> Result<(Value, Option<Vec<Value>>), Stop> {
+) -> Result<(Value, Option<Vec<Value>>), Halt> {
     let source_kind = source.collection_type().kind();
     let distinct = source_kind == CollectionKind::Bag && target.kind().is_unique();
     let mut produced: Vec<Value> = Vec::with_capacity(source.elements().len());
-    for element in source.elements() {
+    for (index, element) in source.elements().iter().enumerate() {
         let repeated = distinct
             && produced
                 .last()
@@ -235,6 +243,7 @@ pub fn convert(
             continue;
         }
         charge_visit(meter)?;
+        meet_unavailable(element, index)?;
         produced.push(element.clone());
     }
     // Only a traced run reads the kept elements again.

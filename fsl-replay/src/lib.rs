@@ -719,9 +719,9 @@ pub use result::{
     read_bounded, runtime_value_path_json, CauseCodecError, DecidingElement, DisagreementCause,
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement,
     HybridTraceDisagreement, InputArmResult, InputSettlement, ObservedTemporalParity,
-    ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, SeparatingWitnessRecord,
-    SeparationReason, SeparationRefusal, TemporalDecisive, Verdict, WitnessArmResult, WitnessCheck,
-    WitnessFailure, WitnessSettlement,
+    ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, SemanticIncompleteResult,
+    SeparatingWitnessRecord, SeparationReason, SeparationRefusal, TemporalDecisive, Verdict,
+    WitnessArmResult, WitnessCheck, WitnessFailure, WitnessSettlement,
 };
 pub use supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
 // FSpec FR-323: the replay target a packet, envelope and request each carry.

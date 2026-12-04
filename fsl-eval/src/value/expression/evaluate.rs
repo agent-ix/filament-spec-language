@@ -4106,8 +4106,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         if collections::holds_unavailable(l)
                             || collections::holds_unavailable(r) =>
                     {
-                        collections::sequence_equality(l, r, self.meter)?
-                            == (*operator == EqualityOperator::Equal)
+                        collections::sequence_equality(l, r, self.meter, |left, right, meter| {
+                            outcome_into_stop(filament_exact::planned_equality(left, right, meter))
+                        })? == (*operator == EqualityOperator::Equal)
                     }
                     (Value::Integer(l), Value::Integer(r))
                         if self.plan_equality_literal(node.at(*left_node)).is_some()

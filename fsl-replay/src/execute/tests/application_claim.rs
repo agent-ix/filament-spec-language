@@ -86,6 +86,7 @@ enum Settled {
     ReproducedWitness(Option<EvaluatedValue>),
     Verdicts(Option<EvaluatedValue>),
     NoValue,
+    Incomplete,
 }
 
 fn settled(result: Result<ReplayResult, ReplayRefusal>) -> Settled {
@@ -97,6 +98,7 @@ fn settled(result: Result<ReplayResult, ReplayRefusal>) -> Settled {
                 Some(crate::DisagreementCause::NoValue { .. }) => Settled::NoValue,
                 other => panic!("unexpected disagreement {other:?}"),
             },
+            InputSettlement::Incomplete => Settled::Incomplete,
         },
         ReplayResult::Witness(arm) => {
             assert!(
@@ -107,6 +109,7 @@ fn settled(result: Result<ReplayResult, ReplayRefusal>) -> Settled {
                 WitnessSettlement::ReproducedWithEvaluatedWitness => {
                     Settled::ReproducedWitness(arm.value())
                 }
+                WitnessSettlement::Incomplete => Settled::Incomplete,
                 other => panic!("unexpected settlement {other:?}"),
             }
         }

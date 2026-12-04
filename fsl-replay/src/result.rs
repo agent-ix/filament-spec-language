@@ -20,6 +20,7 @@ use filament_semantic_value::supplied_stop::SuppliedStop;
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::ObservationIdentity;
 use fsl_eval::value::StopReport;
+use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 use fsl_foundation::witness::{
     InvocationBinding, RuntimeValuePath, SeparationStep, ValuePathStep, ValuePathSubject,
 };
@@ -359,6 +360,8 @@ pub enum WitnessSettlement {
     ReproducedWithEvaluatedWitness,
     /// Disagreement; never repaired.
     Inconclusive,
+    /// The evaluator stopped on an admitted family-owned incomplete cause.
+    Incomplete,
 }
 
 /// The `Input`-arm settlement. A structurally distinct enum from
@@ -372,6 +375,8 @@ pub enum InputSettlement {
     ReproducedWithoutWitness,
     /// Disagreement; never repaired.
     Inconclusive,
+    /// The evaluator stopped on an admitted family-owned incomplete cause.
+    Incomplete,
 }
 
 /// The evaluated value a replay produced. A minimal stand-in for the
@@ -732,6 +737,53 @@ pub(crate) fn value_bytes(value: &Value) -> usize {
     total
 }
 
+/// The FR-323 semantic-incomplete payload for a function replay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SemanticIncompleteResult {
+    cause: SemanticIncomplete,
+    location: Location,
+    value_path: RuntimeValuePath,
+}
+
+impl SemanticIncompleteResult {
+    pub(crate) fn new(
+        cause: SemanticIncomplete,
+        location: Location,
+        value_path: RuntimeValuePath,
+    ) -> Self {
+        Self {
+            cause,
+            location,
+            value_path,
+        }
+    }
+
+    /// The source-owned catalog code.
+    pub fn code(&self) -> &str {
+        &self.cause.code
+    }
+
+    /// The source-owned catalog cause.
+    pub fn cause(&self) -> &str {
+        &self.cause.cause
+    }
+
+    /// The source-owned structured fields, when present.
+    pub fn fields(&self) -> Option<&BTreeMap<String, String>> {
+        self.cause.fields.as_ref()
+    }
+
+    /// The expression location that stopped evaluation.
+    pub fn location(&self) -> &Location {
+        &self.location
+    }
+
+    /// The FR-207 path to the unavailable sequence occurrence.
+    pub fn value_path(&self) -> &RuntimeValuePath {
+        &self.value_path
+    }
+}
+
 /// FR-072/ADR-013 O-27: the `Witness`-arm per-item result. No `From`,
 /// `TryFrom` or `Into` exists between this type and [`InputArmResult`], in
 /// either direction (FR-072-AC-1): a call site typed to accept one can
@@ -746,6 +798,7 @@ pub struct WitnessArmResult {
     resolved_regions: Vec<SourceRegion>,
     charges: ScalarLimits,
     limit: Option<Incomplete>,
+    semantic_incomplete: Option<SemanticIncompleteResult>,
     pre_call: Option<Box<SuppliedStop>>,
     function_parameter_paths: Vec<RuntimeValuePath>,
 }
@@ -786,6 +839,7 @@ impl WitnessArmResult {
             resolved_regions,
             charges,
             limit: None,
+            semantic_incomplete: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
@@ -812,6 +866,7 @@ impl WitnessArmResult {
             resolved_regions,
             charges,
             limit: None,
+            semantic_incomplete: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
@@ -824,11 +879,29 @@ impl WitnessArmResult {
         self.limit.as_ref()
     }
 
+    /// The typed family-owned incomplete cause, when evaluation met an
+    /// unavailable occurrence rather than an accounting limit.
+    pub fn semantic_incomplete(&self) -> Option<&SemanticIncompleteResult> {
+        self.semantic_incomplete.as_ref()
+    }
+
     /// This result carrying `limit` as the accounting limit that stopped
     /// the replay.
     #[must_use]
     pub fn with_limit(mut self, limit: Incomplete) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    /// Attach a family-owned incomplete result and its source path.
+    #[must_use]
+    pub(crate) fn with_semantic_incomplete(mut self, incomplete: SemanticIncompleteResult) -> Self {
+        self.settlement = WitnessSettlement::Incomplete;
+        self.disagreement = None;
+        self.category = Category::Incomplete;
+        self.value = None;
+        self.record = None;
+        self.semantic_incomplete = Some(incomplete);
         self
     }
 
@@ -909,6 +982,7 @@ pub struct InputArmResult {
     resolved_regions: Vec<SourceRegion>,
     charges: ScalarLimits,
     limit: Option<Incomplete>,
+    semantic_incomplete: Option<SemanticIncompleteResult>,
     pre_call: Option<Box<SuppliedStop>>,
     function_parameter_paths: Vec<RuntimeValuePath>,
 }
@@ -941,6 +1015,7 @@ impl InputArmResult {
             resolved_regions,
             charges,
             limit: None,
+            semantic_incomplete: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
@@ -962,6 +1037,7 @@ impl InputArmResult {
             resolved_regions,
             charges,
             limit: None,
+            semantic_incomplete: None,
             pre_call: None,
             function_parameter_paths: Vec::new(),
         }
@@ -974,11 +1050,28 @@ impl InputArmResult {
         self.limit.as_ref()
     }
 
+    /// The typed family-owned incomplete cause, when evaluation met an
+    /// unavailable occurrence rather than an accounting limit.
+    pub fn semantic_incomplete(&self) -> Option<&SemanticIncompleteResult> {
+        self.semantic_incomplete.as_ref()
+    }
+
     /// This result carrying `limit` as the accounting limit that stopped
     /// the replay.
     #[must_use]
     pub fn with_limit(mut self, limit: Incomplete) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    /// Attach a family-owned incomplete result and its source path.
+    #[must_use]
+    pub(crate) fn with_semantic_incomplete(mut self, incomplete: SemanticIncompleteResult) -> Self {
+        self.settlement = InputSettlement::Incomplete;
+        self.disagreement = None;
+        self.category = Category::Incomplete;
+        self.value = None;
+        self.semantic_incomplete = Some(incomplete);
         self
     }
 
@@ -1366,6 +1459,28 @@ impl ReplayResult {
             Self::Input(result) => result.limit(),
             Self::ObservedTemporal(result) => result.limit(),
             Self::ModelGraph(_) | Self::ProtocolAnalysis(_) | Self::Hybrid(_) => None,
+        }
+    }
+
+    /// The typed semantic-incomplete payload for a function replay.
+    pub fn semantic_incomplete(&self) -> Option<&SemanticIncompleteResult> {
+        match self {
+            Self::Witness(result) => result.semantic_incomplete(),
+            Self::Input(result) => result.semantic_incomplete(),
+            Self::ObservedTemporal(_)
+            | Self::ModelGraph(_)
+            | Self::ProtocolAnalysis(_)
+            | Self::Hybrid(_) => None,
+        }
+    }
+
+    /// Attach the semantic-incomplete payload to the function replay arm.
+    #[must_use]
+    pub(crate) fn with_semantic_incomplete(self, incomplete: SemanticIncompleteResult) -> Self {
+        match self {
+            Self::Witness(result) => Self::Witness(result.with_semantic_incomplete(incomplete)),
+            Self::Input(result) => Self::Input(result.with_semantic_incomplete(incomplete)),
+            other => other,
         }
     }
 

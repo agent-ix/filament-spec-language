@@ -672,6 +672,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // new variant forces a decision.
             ReplayRefusal::ConsumingUse { .. }
             | ReplayRefusal::FamilyIncomplete(_)
+            | ReplayRefusal::UnavailableOutsideSequence { .. }
             | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)
             | ReplayRefusal::PackageWithIdentity { .. }

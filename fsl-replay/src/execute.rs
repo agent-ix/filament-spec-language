@@ -37,7 +37,9 @@ use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, T
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::witness::{InvocationBinding, RuntimeValuePath, ValuePathSubject};
+use fsl_foundation::witness::{
+    InvocationBinding, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -58,7 +60,8 @@ use crate::request::StageLimits;
 use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire};
 use crate::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
-    ObservedTemporalResult, ReplayResult, Verdict, WitnessArmResult, WitnessCheck,
+    ObservedTemporalResult, ReplayResult, SemanticIncompleteResult, Verdict, WitnessArmResult,
+    WitnessCheck,
 };
 use crate::spine::{
     self, CompileRefusal, DependencyInput, DependencyInputRefusal, ParseRequest, SpineLimits,
@@ -157,6 +160,16 @@ pub enum ReplayRefusal {
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// An unavailable witness occurrence was supplied in a non-sequence collection.
+    #[error(
+        "invalid_runtime_input/invalid-value: unavailable witness occurrence in argument {parameter} at collection index {index} is only valid in a sequence"
+    )]
+    UnavailableOutsideSequence {
+        /// The argument containing the rejected occurrence.
+        parameter: usize,
+        /// The zero-based position of the occurrence in its collection.
+        index: usize,
+    },
     /// Exact consuming-use projection failed; preserve the native replay result
     /// or original refusal without publishing it as a completed verdict.
     #[error("consuming-use source projection refused: {failure}")]
@@ -804,6 +817,7 @@ impl ReplayRefusal {
             ) => Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
             Self::Admission(AdmissionFailure::Fault(_)) => Code::RuntimeInvariant,
             Self::UnfairLasso { .. }
+            | Self::UnavailableOutsideSequence { .. }
             | Self::UnknownParameter(_)
             | Self::DuplicateArgument(_)
             | Self::UnboundParameter(_)
@@ -918,7 +932,9 @@ impl ReplayRefusal {
             Self::UnitBound { defect, .. } => Some(defect.cause),
             Self::ObjectEnvironment(failure) => failure.cause(),
             Self::Input(refusal) => Some(refusal.cause()),
-            Self::NativePayload { .. } | Self::UnfairLasso { .. } => Some("invalid-value"),
+            Self::NativePayload { .. }
+            | Self::UnfairLasso { .. }
+            | Self::UnavailableOutsideSequence { .. } => Some("invalid-value"),
             Self::Storage { failure, .. } => membership_failure_cause(failure),
             Self::Supplied(stop) => supplied_stop_cause(stop),
             Self::Admission(
@@ -1743,6 +1759,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         return Err(ReplayRefusal::Cancelled(cause));
     }
     let mut limit = None;
+    let mut semantic_incomplete = None;
     // FR-098 "Application claim: the observation": the call stopped
     // undefined at the application step of the claim's own site. A stop
     // inside an operand or at another occurrence is no observation. The
@@ -1790,7 +1807,38 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         }
         // FSpec FR-145-AC-14: a source value the caller supplied as
         // unavailable and the evaluation needed is an incomplete replay.
-        FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(_)) => {
+        FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
+            let cause = fsl_eval::semantic_incomplete::snapshot(cause.as_ref());
+            let index = cause.occurrence_index.ok_or_else(|| {
+                ReplayRefusal::Fault(InternalFault::new(
+                    "replay",
+                    "unavailable-observation-incomplete-has-occurrence-index",
+                ))
+            })?;
+            let (parameter, steps) =
+                unavailable_parameter_path(&joined, index).ok_or_else(|| {
+                    ReplayRefusal::Fault(InternalFault::new(
+                        "replay",
+                        "unavailable-observation-matches-witness-parameter",
+                    ))
+                })?;
+            let mut value_path = function_parameter_paths(&request, &call.parameter_names)
+                .into_iter()
+                .nth(parameter)
+                .ok_or_else(|| {
+                    ReplayRefusal::Fault(InternalFault::new(
+                        "replay",
+                        "unavailable-observation-parameter-path-exists",
+                    ))
+                })?;
+            value_path.steps.extend(steps);
+            let location = evaluation.location.clone().ok_or_else(|| {
+                ReplayRefusal::Fault(InternalFault::new(
+                    "replay",
+                    "unavailable-observation-has-expression-location",
+                ))
+            })?;
+            semantic_incomplete = Some(SemanticIncompleteResult::new(cause, location, value_path));
             (Category::Incomplete, None)
         }
         // O-16's `undefined` row is not a proof category, and a
@@ -1816,7 +1864,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         .and_then(|location| package.graph().region(location))
         .into_iter()
         .collect();
-    let settled = settle(
+    let mut settled = settle(
         &request,
         replayed,
         value,
@@ -1825,6 +1873,9 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         claim_free_plain_call,
     )
     .with_function_parameter_paths(function_parameter_paths(&request, &call.parameter_names));
+    if let Some(incomplete) = semantic_incomplete {
+        settled = settled.with_semantic_incomplete(incomplete);
+    }
     Ok(match limit {
         Some(incomplete) => settled.with_limit(incomplete),
         None => settled,
@@ -3414,6 +3465,44 @@ fn function_parameter_paths(
             steps: Vec::new(),
         })
         .collect()
+}
+
+fn unavailable_parameter_path(
+    values: &[WitnessValue],
+    index: usize,
+) -> Option<(usize, Vec<ValuePathStep>)> {
+    fn find(
+        value: &WitnessValue,
+        index: usize,
+        prefix: &[ValuePathStep],
+    ) -> Option<Vec<ValuePathStep>> {
+        match value {
+            WitnessValue::Sequence(elements) => {
+                for (position, element) in elements.iter().enumerate() {
+                    let mut path = prefix.to_vec();
+                    path.push(ValuePathStep::Index(u64::try_from(position).ok()?));
+                    if matches!(element, WitnessValue::Unavailable) {
+                        if position == index {
+                            return Some(path);
+                        }
+                        continue;
+                    }
+                    if let Some(found) = find(element, index, &path) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            _ => value
+                .children()
+                .into_iter()
+                .find_map(|child| find(child, index, prefix)),
+        }
+    }
+    values
+        .iter()
+        .enumerate()
+        .find_map(|(parameter, value)| find(value, index, &[]).map(|path| (parameter, path)))
 }
 
 /// The call's arguments in declared parameter order (ADR-013 O-25, C-11):

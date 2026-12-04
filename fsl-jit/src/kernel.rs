@@ -125,6 +125,7 @@ fn iteration_halt(halt: fsl_eval::value::collections::Halt) -> Halt {
     match halt {
         fsl_eval::value::collections::Halt::Stop(stop) => Halt::Stop(stop),
         fsl_eval::value::collections::Halt::Fault(invariant) => Halt::Fault(invariant),
+        fsl_eval::value::collections::Halt::Unavailable(cause) => Halt::FamilyIncomplete(cause),
         fsl_eval::value::collections::Halt::SumSeedOutOfDomain => {
             Halt::Stop(Stop::Undefined(Undefined::SumOutOfDomain))
         }
@@ -1118,7 +1119,22 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             } else {
                 value(values, b).map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?
             };
-            let holds = outcome_into_stop(checked.evaluate(types, &left, &right, meter))?;
+            let holds = match (&left, &right) {
+                (Value::Collection(left), Value::Collection(right))
+                    if fsl_eval::value::collections::holds_unavailable(left)
+                        || fsl_eval::value::collections::holds_unavailable(right) =>
+                {
+                    fsl_eval::value::collections::sequence_equality(
+                        left,
+                        right,
+                        meter,
+                        |left, right, meter| {
+                            outcome_into_stop(filament_exact::planned_equality(left, right, meter))
+                        },
+                    )?
+                }
+                _ => outcome_into_stop(checked.evaluate(types, &left, &right, meter))?,
+            };
             Ok(i64::from(holds))
         }
         OpKind::Not => {
