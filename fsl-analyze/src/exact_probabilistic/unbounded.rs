@@ -2137,7 +2137,6 @@ fn policy_infinite_states(
         .filter(|state| !target[*state])
         .collect::<std::collections::BTreeSet<_>>();
     let mut adjacency = vec![Vec::new(); count];
-    let mut reverse = vec![Vec::new(); count];
     for state in members.iter().copied() {
         let Some(choice_index) = policy[state] else {
             continue;
@@ -2148,13 +2147,12 @@ fn policy_infinite_states(
         for edge in &choice.edges {
             if !target[edge.to.index()] {
                 adjacency[state].push(edge.to.index());
-                reverse[edge.to.index()].push(state);
             }
         }
     }
 
     let mut infinite = globally_infinite.to_vec();
-    for component in restricted_scc(&members, &adjacency, &reverse) {
+    for component in restricted_scc(&members, &adjacency) {
         let component_members = component
             .iter()
             .copied()
@@ -2773,7 +2771,6 @@ pub(crate) fn maximal_end_components_from_with_work(
             continue;
         }
         let mut adjacency = vec![Vec::new(); graph.product.states.len()];
-        let mut reverse = vec![Vec::new(); graph.product.states.len()];
         for state in candidate.iter().copied() {
             work()?;
             for choice in &graph.choices[state] {
@@ -2788,12 +2785,11 @@ pub(crate) fn maximal_end_components_from_with_work(
                         work()?;
                         let target = edge.to.index();
                         adjacency[state].push(target);
-                        reverse[target].push(state);
                     }
                 }
             }
         }
-        let components = restricted_scc_with_work(&candidate, &adjacency, &reverse, work)?;
+        let components = restricted_scc_with_work(&candidate, &adjacency, work)?;
         if components.len() == 1 && components[0].len() == candidate.len() {
             result.push(
                 components
@@ -3697,7 +3693,6 @@ fn policy_bottom_components(
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
     let mut adjacency = vec![Vec::new(); graph.product.states.len()];
-    let mut transpose = vec![Vec::new(); graph.product.states.len()];
     for state in component {
         charge_refinement_work(meter, cancel)?;
         let choice_index = policy[*state].ok_or(UnboundedError::MissingAction)?;
@@ -3707,10 +3702,9 @@ fn policy_bottom_components(
         for edge in &choice.edges {
             charge_refinement_work(meter, cancel)?;
             adjacency[*state].push(edge.to.index());
-            transpose[edge.to.index()].push(*state);
         }
     }
-    let mut bottom = restricted_scc_with_work(&members, &adjacency, &transpose, &mut || {
+    let mut bottom = restricted_scc_with_work(&members, &adjacency, &mut || {
         charge_refinement_work(meter, cancel)
     })?
     .into_iter()
@@ -3736,65 +3730,45 @@ fn policy_bottom_components(
 fn restricted_scc(
     members: &std::collections::BTreeSet<usize>,
     adjacency: &[Vec<usize>],
-    reverse: &[Vec<usize>],
 ) -> Vec<Vec<usize>> {
-    restricted_scc_with_work(members, adjacency, reverse, &mut || Ok(()))
+    restricted_scc_with_work(members, adjacency, &mut || Ok(()))
         .expect("unmetered SCC traversal cannot stop")
 }
 
+/// The strongly connected components of `adjacency` restricted to `members`,
+/// from the one shared SCC kernel. Members are numbered in ascending order, so
+/// roots are tried in the order a walk of `members` gives; components come in
+/// the kernel's order and list their members ascending. `work` is charged by
+/// the kernel over the restricted edges (edges leaving `members` are not
+/// charged), and its first refusal is returned.
 fn restricted_scc_with_work(
     members: &std::collections::BTreeSet<usize>,
     adjacency: &[Vec<usize>],
-    reverse: &[Vec<usize>],
     work: &mut impl FnMut() -> Result<(), UnboundedError>,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
-    let mut visited = vec![false; adjacency.len()];
-    let mut order = Vec::with_capacity(members.len());
-    for root in members.iter().copied() {
-        work()?;
-        if visited[root] {
-            continue;
-        }
-        visited[root] = true;
-        let mut stack = vec![(root, 0_usize)];
-        while let Some((state, next)) = stack.pop() {
-            work()?;
-            if next < adjacency[state].len() {
-                stack.push((state, next + 1));
-                let successor = adjacency[state][next];
-                if members.contains(&successor) && !visited[successor] {
-                    visited[successor] = true;
-                    stack.push((successor, 0));
-                }
-            } else {
-                order.push(state);
-            }
-        }
+    let global = members.iter().copied().collect::<Vec<_>>();
+    let mut local = vec![usize::MAX; adjacency.len()];
+    for (index, state) in global.iter().enumerate() {
+        local[*state] = index;
     }
-    visited.fill(false);
-    let mut result = Vec::new();
-    for root in order.into_iter().rev() {
-        work()?;
-        if visited[root] {
-            continue;
-        }
-        let mut component = Vec::new();
-        let mut stack = vec![root];
-        visited[root] = true;
-        while let Some(state) = stack.pop() {
-            work()?;
-            component.push(state);
-            for predecessor in &reverse[state] {
-                work()?;
-                if members.contains(predecessor) && !visited[*predecessor] {
-                    visited[*predecessor] = true;
-                    stack.push(*predecessor);
-                }
-            }
-        }
-        result.push(component);
-    }
-    Ok(result)
+    let inner = global
+        .iter()
+        .map(|state| {
+            adjacency[*state]
+                .iter()
+                .filter_map(|target| Some(local[*target]).filter(|index| *index != usize::MAX))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let groups = crate::model_check::try_component_groups(
+        global.len(),
+        |node, next| inner[node].get(next).copied(),
+        work,
+    )?;
+    Ok(groups
+        .into_iter()
+        .map(|group| group.into_iter().map(|index| global[index]).collect())
+        .collect())
 }
 
 /// The policy iteration starts from. For a maximum over an MDP it must be
@@ -6143,5 +6117,88 @@ mod tests {
             .map(|_| ()),
             Err(UnboundedError::Cancelled(CancelCause::Requested))
         );
+    }
+
+    /// The restricted, metered form agrees with mutual reachability over the
+    /// member subgraph, lists members ascending, and returns the first work
+    /// refusal; edges leaving the members are neither followed nor charged.
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
+    #[test]
+    fn restricted_scc_matches_reachability_over_the_members() {
+        let mut seed = 7_u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 33).unwrap_or(0)
+        };
+        for _ in 0..200 {
+            let count = next() % 8 + 1;
+            let adjacency = (0..count)
+                .map(|_| (0..next() % 4).map(|_| next() % count).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            let members = (0..count)
+                .filter(|_| next() % 3 != 0)
+                .collect::<std::collections::BTreeSet<_>>();
+            let mut reach = vec![vec![false; count]; count];
+            for from in &members {
+                reach[*from][*from] = true;
+                for to in adjacency[*from].iter().filter(|to| members.contains(to)) {
+                    reach[*from][*to] = true;
+                }
+            }
+            for via in 0..count {
+                for from in 0..count {
+                    for to in 0..count {
+                        if reach[from][via] && reach[via][to] {
+                            reach[from][to] = true;
+                        }
+                    }
+                }
+            }
+            let mut charged = 0_usize;
+            let groups = restricted_scc_with_work(&members, &adjacency, &mut || {
+                charged += 1;
+                Ok(())
+            })
+            .expect("an unmetered walk cannot stop");
+            let edges: usize = members
+                .iter()
+                .map(|state| {
+                    adjacency[*state]
+                        .iter()
+                        .filter(|to| members.contains(to))
+                        .count()
+                })
+                .sum();
+            assert_eq!(charged, 4 * members.len() + 2 * edges);
+            let mut seen = std::collections::BTreeSet::new();
+            for group in &groups {
+                assert!(group.windows(2).all(|pair| pair[0] < pair[1]));
+                for a in group {
+                    assert!(seen.insert(*a));
+                    for b in &members {
+                        assert_eq!(
+                            group.contains(b),
+                            reach[*a][*b] && reach[*b][*a],
+                            "{a} and {b}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(seen, members);
+            if charged > 0 {
+                let mut left = charged - 1;
+                let refused = restricted_scc_with_work(&members, &adjacency, &mut || {
+                    if left == 0 {
+                        Err(UnboundedError::WorkLimit)
+                    } else {
+                        left -= 1;
+                        Ok(())
+                    }
+                });
+                assert!(matches!(refused, Err(UnboundedError::WorkLimit)));
+            }
+        }
     }
 }

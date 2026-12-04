@@ -259,8 +259,11 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
     ]
     .map(|claim| {
         let world = world(claim);
-        let build = build_product(world.request("P", ModelCheckLimits::default()), &Cancel::new())
-            .unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        let build = build_product(
+            world.request("P", ModelCheckLimits::default()),
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|refusal| panic!("{refusal:?}"));
         let text = format!("{build:?}");
         let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
