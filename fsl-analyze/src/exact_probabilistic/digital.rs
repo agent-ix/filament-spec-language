@@ -1889,7 +1889,10 @@ fn scale_of_in(
                 note(constant)?;
             }
         }
-        Form::MeanTime { bound, .. } => note(bound)?,
+        // The threshold is compared with the solved value as a rational; on the
+        // region route it is no clock constant and adds no region unit (FR-922).
+        Form::MeanTime { bound, .. } if !region => note(bound)?,
+        Form::MeanTime { .. } => {}
         Form::Elapsed {
             threshold, window, ..
         } => {

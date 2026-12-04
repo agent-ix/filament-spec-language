@@ -7,11 +7,6 @@
 //! with rank 0 for a zero fraction and ranks compacted to `1..=K`. The only
 //! thing shared with the producer is the wire type [`ClockPlace`].
 
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the region route is wired in QSL-3495 step 6.3")
-)]
-
 use crate::ClockPlace;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;

@@ -9243,7 +9243,11 @@ fn certificate_scale(
                 .clone(),
         );
     }
-    if let fsl_semantics::check::ProbForm::MeanTime { bound, .. } = &claim.form {
+    // On the region route the threshold is compared with the solved value as a
+    // rational and is no clock constant, so it adds no region unit (FR-922).
+    if let (fsl_semantics::check::ProbForm::MeanTime { bound, .. }, false) =
+        (&claim.form, route == TimedProbabilityRoute::Region)
+    {
         let value = match bound {
             Bound::AtLeast(value) | Bound::AtMost(value) => value,
         };
