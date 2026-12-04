@@ -2000,6 +2000,37 @@ fn value_clause_extent(
         })
 }
 
+/// The extent classification of a hyper item, read from the checked
+/// requirement record of the clause (ADR-023 section 3, ADR-014 A-3: a clause
+/// over `behaviours` is `temporal-satisfaction` with an `Unbounded` extent
+/// whose domain is its infinite trace). Both the source and package routes
+/// classify this one fact.
+pub(super) fn hyper_requirements_extent(
+    requirements: &fsl_semantics::family::Requirements,
+) -> ExtentClassification {
+    ExtentClassification::of(requirements.extent())
+}
+
+/// The extent of the hyper clause assembled at `claim`, from the clause's own
+/// checked requirements; `None` when `claim` is no hyper clause or its record
+/// does not read.
+fn hyper_clause_extent(
+    package: &CheckedPackage,
+    claim: &OccurrenceKey,
+) -> Option<ExtentClassification> {
+    let clause = package
+        .graph()
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.assembled_occurrence() == Some(claim))?;
+    let metadata = fsl_semantics::source::hyper_clause_metadata(clause, claim.node());
+    metadata
+        .requirements()
+        .as_ref()
+        .ok()
+        .map(hyper_requirements_extent)
+}
+
 /// The domains of the Boolean value clause `claim` that the function `name`
 /// (declared at `node`) is, as [`value_clause_extent`] classifies them;
 /// `None` when `claim` is not that clause or its parameter types do not
@@ -2682,7 +2713,7 @@ fn resolve_one_at_occurrence(
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
-        None => ExtentClassification::Bounded,
+        None => hyper_clause_extent(package, &claim).unwrap_or(ExtentClassification::Bounded),
     };
     let candidates = match &probabilistic {
         Some(item) => registry.candidates_for_evidence(

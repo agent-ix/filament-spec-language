@@ -733,3 +733,40 @@ fn finite_aggregate_keeps_the_callers_zero_work_allowance() {
         "original zero-work report"
     );
 }
+
+/// ADR-023 section 3 and ADR-014 A-3 record a universal hyper clause as
+/// `temporal-satisfaction` with an `Unbounded` extent whose domain is its
+/// infinite trace; FR-097-AC-3 classifies that domain as having no available
+/// finite bound. Both routes read this one checked requirement.
+#[trace("FR-097-AC-3", "FR-850-AC-2")]
+#[test]
+fn hyper_item_extent_is_the_checked_infinite_trace_extent_on_both_routes() {
+    for (name, traces, negations) in [
+        ("two-traces", "forall trace a of M forall trace b of M", 2),
+        (
+            "four-traces-96-negations",
+            "forall trace a of M forall trace b of M forall trace d of M forall trace e of M",
+            96,
+        ),
+    ] {
+        let ws = Workspace::new(&format!("clause-fact-hyper-extent-{name}"));
+        let body = format!(
+            "terminal Done using v on M any;\nhyper Claim using t0 over behaviours {traces} {{ {}true }}",
+            "not ".repeat(negations)
+        );
+        let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
+        let source = analyze(&path);
+        report_source(name, &source);
+        assert_eq!(source.exit, 0, "{name}: {}", source.document());
+        let package = package_run(&ws, &path);
+        assert_pair(name, &source, &package);
+        for run in [&source, &package] {
+            assert_eq!(
+                run.item(0)["request"]["extent"],
+                json!({"classification": "unbounded", "finite_bound_available": false}),
+                "{name}: {}",
+                run.document()
+            );
+        }
+    }
+}
