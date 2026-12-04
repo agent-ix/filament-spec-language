@@ -283,6 +283,10 @@ fn text_value_type(name: &str, min: u64, max: u64, profile: &str) -> Value {
         json!({
             "identity": identity(&format!("{name}/{keyword}")), "keyword": keyword,
             "operands": operands, "appliesTo": identity(name),
+            "diagnosticCode": format!("text.{keyword}"),
+            "origin": {"generated": {
+                "generatorIdentity": identity(name), "generatorVersion": "1.0.0",
+                "inputIdentities": [identity(name)]}},
         })
     };
     crate::model_operations::wire_type(
