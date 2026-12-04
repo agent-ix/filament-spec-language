@@ -64,12 +64,16 @@ mod tests {
     #[test]
     #[trace("FR-1051-AC-2")]
     fn the_first_undefined_finding_in_expansion_order_is_the_site() {
-        let division = Undefined::DivisionByZero;
-        let undefined = |clause| contract(clause, ClauseOutcome::KernelUndefined(division));
+        let undefined = |clause| {
+            contract(
+                clause,
+                ClauseOutcome::KernelUndefined(Undefined::DivisionByZero),
+            )
+        };
         let refused = contract("R", ClauseOutcome::NotBoolean);
         let protocol = ModelFinding::ProtocolExpressionUndetermined {
             node: "n".to_owned(),
-            evaluation: ClauseOutcome::KernelUndefined(division),
+            evaluation: ClauseOutcome::KernelUndefined(Undefined::DivisionByZero),
         };
         assert!(first_undefined(&[]).is_none());
         assert!(first_undefined(&[refused.clone()]).is_none());
