@@ -4,6 +4,7 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
+use ix_trace_rs::implements;
 
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
@@ -139,6 +140,7 @@ pub enum ReplayError<T: std::fmt::Debug> {
 /// # Errors
 ///
 /// The first [`ReplayError`] reached, in step order.
+#[implements("FR-101-AC-11")]
 pub fn replay<S: TransitionSystem>(
     system: &S,
     trace: &Trace<S::TransitionId, S::Finding>,
