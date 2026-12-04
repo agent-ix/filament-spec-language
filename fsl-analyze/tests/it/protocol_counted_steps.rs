@@ -2531,3 +2531,39 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
         "an unread effect closes the loop and is proved: {outcome:?}"
     );
 }
+
+/// FR-205-AC-16 and FR-205 "preserve concrete occurrence keys for replay and
+/// lasso output": the search's visited key forgets the unread `Paid` ordinal,
+/// but a counterexample that passes through the effect carries the concrete
+/// post-states, so the production replay accepts it. The protocol runs `Pay`
+/// and `Paid` once and ends; `eventually holds(k.v = 3)` never holds on the
+/// cell (`v` stays 0), so the claim is refuted at the terminal stutter after
+/// the effect.
+#[trace("TC-650", "FR-205-AC-16")]
+#[test]
+fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
+    let run = "sequence Main { sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("eventually holds(k.v = 3)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let letters = CellV(|value| value == 3);
+    let outcome = case.check("Charge", &letters);
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        panic!("the claim is refuted: {outcome:?}");
+    };
+    assert!(
+        counterexample
+            .prefix
+            .iter()
+            .any(|step| step.transition.business_effect().is_some()),
+        "the counterexample passes through the Paid effect: {counterexample:?}"
+    );
+    assert_eq!(
+        case.label("Charge", &letters, &outcome),
+        ResultLabel::Refuted
+    );
+}
