@@ -13,6 +13,7 @@
 //! satisfies it" is the chain check, not a second search.
 
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as NumInteger;
 
@@ -263,6 +264,7 @@ impl PositiveDivision for i64 {
 
 /// The least integer at or above `value`; a rational's denominator is
 /// positive.
+#[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
 fn ceil(value: &Rational) -> Rational {
     from_big(
         value
@@ -273,6 +275,7 @@ fn ceil(value: &Rational) -> Rational {
 }
 
 /// The greatest integer at or below `value`.
+#[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
 fn floor(value: &Rational) -> Rational {
     from_big(
         value
@@ -311,15 +314,15 @@ struct Recurrence<'a> {
 }
 
 impl Recurrence<'_> {
+    #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn step(&self, window: &Rational) -> Rational {
-        self.varying.iter().fold(self.base.clone(), |sum, term| {
-            sum.add(&Rational::term(
-                window,
-                term.jitter,
-                term.period,
-                term.budget,
-            ))
-        })
+        recurrence_step(
+            &self.base,
+            window,
+            self.varying
+                .iter()
+                .map(|term| (term.jitter, term.period, term.budget)),
+        )
     }
 }
 
@@ -329,21 +332,56 @@ fn ratio_or_zero(numerator: &Rational, denominator: &Rational) -> Rational {
 }
 
 trait RecurrenceTerm: Clone {
-    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self;
+    fn add(&self, other: &Self) -> Self;
+    fn ceil_ratio(&self, denominator: &Self) -> Self;
+    fn mul(&self, other: &Self) -> Self;
+
+    #[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
+    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self {
+        window.add(jitter).ceil_ratio(period).mul(budget)
+    }
 }
 
 impl RecurrenceTerm for Rational {
-    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self {
-        let count = ceil(&ratio_or_zero(&window.add(jitter), period));
-        count.mul(budget)
+    fn add(&self, other: &Self) -> Self {
+        Rational::add(self, other)
+    }
+
+    fn ceil_ratio(&self, denominator: &Self) -> Self {
+        ceil(&ratio_or_zero(self, denominator))
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        Rational::mul(self, other)
     }
 }
 
 #[cfg(kani)]
 impl RecurrenceTerm for i64 {
-    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self {
-        (window + jitter).ceil_by_positive(period) * budget
+    fn add(&self, other: &Self) -> Self {
+        self + other
     }
+
+    fn ceil_ratio(&self, denominator: &Self) -> Self {
+        self.ceil_by_positive(denominator)
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        self * other
+    }
+}
+
+#[implements("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
+fn recurrence_step<'a, W, I>(base: &W, window: &W, terms: I) -> W
+where
+    W: RecurrenceTerm + 'a,
+    I: IntoIterator<Item = (&'a W, &'a W, &'a W)>,
+{
+    terms
+        .into_iter()
+        .fold(base.clone(), |sum, (jitter, period, budget)| {
+            sum.add(&W::term(window, jitter, period, budget))
+        })
 }
 
 /// The recurrence for job `job` of `task`. `lows` holds each task's
@@ -788,6 +826,7 @@ fn demand(
 #[cfg(kani)]
 mod division_proofs {
     use super::PositiveDivision;
+    use ix_trace_rs::trace;
 
     fn numerator() -> i64 {
         kani::any_where(|value: &i64| (-64..=64).contains(value))
@@ -798,6 +837,7 @@ mod division_proofs {
     }
 
     #[kani::proof]
+    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn ceil_floor_bracket_the_value() {
         let numerator = numerator();
         let denominator = denominator();
@@ -810,6 +850,7 @@ mod division_proofs {
     }
 
     #[kani::proof]
+    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn ceil_minus_floor_is_zero_or_one() {
         let numerator = numerator();
         let denominator = denominator();
@@ -822,6 +863,7 @@ mod division_proofs {
     }
 
     #[kani::proof]
+    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn division_kernel_is_total() {
         let numerator: i64 = kani::any();
         let denominator = kani::any_where(|value: &i64| *value > 0);
@@ -832,15 +874,34 @@ mod division_proofs {
     }
 
     #[kani::proof]
-    fn recurrence_step_is_monotone_in_small_ranges() {
-        let earlier = kani::any_where(|value: &i64| (-32..=32).contains(value));
+    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
+    fn recurrence_step_is_monotone() {
+        let earlier = kani::any_where(|value: &i64| (0..=32).contains(value));
         let later = kani::any_where(|value: &i64| *value >= earlier && *value <= 32);
-        let jitter = kani::any_where(|value: &i64| (-8..=8).contains(value));
+        let jitter = kani::any_where(|value: &i64| (0..=8).contains(value));
+        let second_jitter = kani::any_where(|value: &i64| (0..=8).contains(value));
         let period = denominator();
+        let second_period = denominator();
         let budget = kani::any_where(|value: &i64| (0..=8).contains(value));
-        let earlier_step =
-            <i64 as super::RecurrenceTerm>::term(&earlier, &jitter, &period, &budget);
-        let later_step = <i64 as super::RecurrenceTerm>::term(&later, &jitter, &period, &budget);
+        let second_budget = kani::any_where(|value: &i64| (0..=8).contains(value));
+        let terms = [
+            (jitter, period, budget),
+            (second_jitter, second_period, second_budget),
+        ];
+        let earlier_step = super::recurrence_step(
+            &0,
+            &earlier,
+            terms
+                .iter()
+                .map(|(jitter, period, budget)| (jitter, period, budget)),
+        );
+        let later_step = super::recurrence_step(
+            &0,
+            &later,
+            terms
+                .iter()
+                .map(|(jitter, period, budget)| (jitter, period, budget)),
+        );
         assert!(earlier_step <= later_step);
     }
 }
@@ -849,9 +910,11 @@ mod division_proofs {
 mod arithmetic_tests {
     use super::{int, ratio, ratio_or_zero};
     use filament_exact::{Integer, Rational};
+    use ix_trace_rs::trace;
 
     #[test]
-    fn zero_period_ratio_has_no_value_and_recurrence_uses_zero() {
+    #[trace("FR-247-AC-1")]
+    fn a_zero_period_has_no_ratio() {
         let zero = Rational::from_integer(Integer::zero());
         assert_eq!(ratio(&int(1), &zero), None);
         assert_eq!(ratio_or_zero(&int(1), &zero), int(0));

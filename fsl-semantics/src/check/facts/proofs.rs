@@ -2,6 +2,7 @@
 //! Kani proofs for the range-inference interval kernel.
 
 use super::{relate_interval, End, Interval, Relation};
+use ix_trace_rs::trace;
 
 fn any_interval() -> Interval<i64> {
     let end = || match kani::any::<u8>() % 3 {
@@ -21,31 +22,29 @@ fn contains(interval: &Interval<i64>, value: i64) -> bool {
 
 #[kani::proof]
 #[kani::unwind(20)]
+#[trace("FR-065-AC-10", "FR-065-AC-11")]
 fn interval_add_is_sound() {
     let left = any_interval();
     let right = any_interval();
     let sum = left.add(&right);
-    for x in -8..=8 {
-        for y in -8..=8 {
-            if contains(&left, x) && contains(&right, y) {
-                assert!(contains(&sum, x + y));
-            }
-        }
+    let x = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    let y = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    if contains(&left, x) && contains(&right, y) {
+        assert!(contains(&sum, x + y));
     }
 }
 
 #[kani::proof]
 #[kani::unwind(20)]
+#[trace("FR-065-AC-10", "FR-065-AC-11")]
 fn interval_mul_is_sound() {
     let left = any_interval();
     let right = any_interval();
     let product = left.mul(&right);
-    for x in -8..=8 {
-        for y in -8..=8 {
-            if contains(&left, x) && contains(&right, y) {
-                assert!(contains(&product, x * y));
-            }
-        }
+    let x = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    let y = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    if contains(&left, x) && contains(&right, y) {
+        assert!(contains(&product, x * y));
     }
     assert_eq!(
         End::<i64>::Finite(0).mul(&End::PositiveInfinity),
@@ -55,6 +54,7 @@ fn interval_mul_is_sound() {
 
 #[kani::proof]
 #[kani::unwind(20)]
+#[trace("FR-065-AC-10", "FR-065-AC-11")]
 fn interval_negate_is_sound() {
     let interval = any_interval();
     let negated = interval.negate();
@@ -63,25 +63,28 @@ fn interval_negate_is_sound() {
             assert!(contains(&negated, -value));
         }
     }
+    assert_eq!(negated.negate(), interval);
 }
 
 #[kani::proof]
 #[kani::unwind(20)]
+#[trace("FR-065-AC-10", "FR-065-AC-11")]
 fn interval_lattice_laws() {
     let left = any_interval();
     let right = any_interval();
-    let mut left_is_within_right = true;
-    for value in -8..=8 {
-        let left_has = contains(&left, value);
-        let right_has = contains(&right, value);
-        assert_eq!(
-            contains(&left.intersect(&right), value),
-            left_has && right_has
-        );
-        assert_eq!(contains(&left.hull(&right), value), left_has || right_has);
-        left_is_within_right &= !left_has || right_has;
-    }
-    assert_eq!(left.within(&right), left_is_within_right);
+    let value = kani::any::<i64>();
+    let left_has = contains(&left, value);
+    let right_has = contains(&right, value);
+    assert_eq!(
+        contains(&left.intersect(&right), value),
+        left_has && right_has
+    );
+    assert_eq!(contains(&left.hull(&right), value), left_has || right_has);
+    assert_eq!(
+        left.within(&right),
+        right.lower <= left.lower && left.upper <= right.upper
+    );
+    assert!(!left.within(&right) || !left_has || right_has);
     assert!(left.intersect(&right).within(&left));
     assert!(left.intersect(&right).within(&right));
     assert!(left.within(&left.hull(&right)));
@@ -90,6 +93,7 @@ fn interval_lattice_laws() {
 
 #[kani::proof]
 #[kani::unwind(20)]
+#[trace("FR-065-AC-11")]
 fn interval_relate_keeps_satisfying_members() {
     let interval = any_interval();
     let literal = kani::any_where(|value: &i64| (-8..=8).contains(value));

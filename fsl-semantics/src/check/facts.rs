@@ -870,6 +870,7 @@ enum Relation {
 
 /// Refine one integer interval by a literal relation. Kept as the shared
 /// kernel so Kani exercises the exact relation branch used by guard facts.
+#[implements("FR-065-AC-11")]
 fn relate_interval<W: IntervalInteger>(
     current: Interval<W>,
     relation: Relation,
