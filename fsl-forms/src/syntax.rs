@@ -2216,6 +2216,34 @@ impl Expression {
         })
     }
 
+    /// Fold each arena node once in ascending id order, after folding its
+    /// children. The callback receives the node and a slice of its children's
+    /// results in [`ExprNode::children`] order; the returned value for the
+    /// root is the result of the fold.
+    ///
+    /// The traversal uses a forward pass over the arena and does not recurse
+    /// with expression depth. It clones each child result into the callback's
+    /// ordered slice, so `T` must be `Clone`. Stack safety of the callback and
+    /// of dropping `T` is the caller's responsibility.
+    #[implements("FR-356-AC-9")]
+    pub fn fold<T: Clone>(&self, mut fold_node: impl FnMut(ExprRef<'_>, &[T]) -> T) -> T {
+        let mut results: Vec<T> = Vec::with_capacity(self.nodes.len());
+        for (index, node) in self.nodes.iter().enumerate() {
+            let child_results: Vec<T> = node
+                .children()
+                .into_iter()
+                .map(|child| results[child.index()].clone())
+                .collect();
+            let expression = ExprRef {
+                tree: self,
+                id: ExprId(index),
+                node,
+            };
+            results.push(fold_node(expression, &child_results));
+        }
+        results.pop().expect("an expression always has a root node")
+    }
+
     /// Whether this tree contains an IEEE bit-pattern literal.
     pub fn contains_ieee_literal(&self) -> bool {
         self.iter().any(|expression| {
@@ -5383,6 +5411,70 @@ mod tests {
         });
     }
 
+    #[trace("TC-912", "FR-356-AC-9")]
+    #[test]
+    fn expression_fold_visits_ids_in_order_and_preserves_child_positions() {
+        let mut builder = ExpressionBuilder::new();
+        let condition = builder.push(ExprNode::Name("condition".into())).unwrap();
+        let first_argument = builder.push(ExprNode::Name("first".into())).unwrap();
+        let second_argument = builder.push(ExprNode::Name("second".into())).unwrap();
+        let third_argument = builder.push(ExprNode::Name("third".into())).unwrap();
+        let otherwise = builder.push(ExprNode::Name("otherwise".into())).unwrap();
+        let call = builder
+            .push(ExprNode::Call {
+                name: "choose".into(),
+                arguments: vec![first_argument, second_argument, third_argument],
+            })
+            .unwrap();
+        builder
+            .push(ExprNode::If {
+                condition,
+                then: call,
+                otherwise,
+            })
+            .unwrap();
+        let expression = builder.build().expect("the builder holds one expression");
+
+        let mut visits = Vec::new();
+        let root = expression.fold(|node, children| {
+            let id = node.id().index();
+            visits.push((id, children.to_vec()));
+            id
+        });
+
+        assert_eq!(
+            visits.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            (0..expression.len()).collect::<Vec<_>>()
+        );
+        assert_eq!(visits[5].1, [1, 2, 3], "call arguments keep their order");
+        assert_eq!(
+            visits[6].1,
+            [0, 5, 4],
+            "if children follow condition, then, else"
+        );
+        assert_eq!(root, expression.root_id().index());
+    }
+
+    #[trace("TC-912", "FR-356-AC-9")]
+    #[test]
+    fn deep_expression_fold_runs_on_a_small_stack() {
+        let mut builder = ExpressionBuilder::new();
+        let mut child = builder
+            .push(ExprNode::Name("leaf".into()))
+            .expect("the leaf is accepted");
+        for _ in 1..LEVELS {
+            child = builder
+                .push(ExprNode::Negate(child))
+                .expect("each unary node names an earlier node");
+        }
+        let expression = builder.build().expect("the builder holds one expression");
+
+        on_small_stack(move || {
+            let count = expression.fold(|_, children| 1 + children.iter().copied().sum::<usize>());
+            assert_eq!(count, LEVELS);
+        });
+    }
+
     /// Composing subtrees appends each one after the nodes already there and
     /// shifts its ids, so every child still names its own subtree.
     #[trace("TC-724", "FR-257-AC-1")]
@@ -5446,6 +5538,7 @@ mod tests {
     /// a build that would leave a node other than the root with no parent:
     /// what it builds is always one tree.
     #[trace("TC-724", "FR-257-AC-1")]
+    #[trace("TC-912", "FR-356-AC-9")]
     #[test]
     fn a_builder_builds_only_one_tree() {
         let mut builder = ExpressionBuilder::new();

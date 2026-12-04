@@ -31,6 +31,7 @@ pub mod published_fspec;
 pub mod qualification;
 pub use qualification::backend_agreement;
 pub mod qualify;
+pub mod recursion_scan;
 pub mod refinement;
 pub mod release;
 pub mod route_lint;

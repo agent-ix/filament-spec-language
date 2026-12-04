@@ -92,9 +92,12 @@ pub enum Code {
     ExamplesCheck,
     /// QSL-2853: a merge-gate path or test filter could not produce a recipe.
     MergeGateRecipe,
+    /// FR-356-AC-8: the recursion scan found an unclassified or stale finding.
+    RecursionScan,
 }
 
 impl Code {
+    #[implements("FR-356-AC-8")]
     fn as_str(self) -> &'static str {
         match self {
             Self::Usage => "usage",
@@ -117,6 +120,7 @@ impl Code {
             Self::ExamplesCheckInput => "examples-check-input",
             Self::ExamplesCheck => "examples-check",
             Self::MergeGateRecipe => "merge-gate-recipe",
+            Self::RecursionScan => "recursion-scan",
         }
     }
 }
@@ -208,6 +212,10 @@ pub enum Error {
     /// QSL-2853: a merge-gate path or filter could not produce a verified recipe.
     #[error("merge-gate-recipe: {0}")]
     MergeGateRecipe(String),
+    /// FR-356-AC-8: the recursion scan found a finding/allowlist mismatch or
+    /// malformed scan input.
+    #[error("recursion-scan: {0}")]
+    RecursionScan(String),
     /// A filesystem read or write failed.
     #[error("{path}: {source}")]
     Io {
@@ -545,7 +553,8 @@ impl Error {
     }
 
     /// This error's stable failure category, independent of its message text.
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-356-AC-8")]
+    #[implements("FR-356-AC-8")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,
@@ -601,6 +610,7 @@ impl Error {
             | Self::ExamplesCheckFailed { .. }
             | Self::ExamplesCheckUnverified { .. } => Code::ExamplesCheck,
             Self::MergeGateRecipe(_) => Code::MergeGateRecipe,
+            Self::RecursionScan(_) => Code::RecursionScan,
         }
     }
 
@@ -609,6 +619,7 @@ impl Error {
     ///
     /// A failed `cargo` exits with its own status, so a failing test run is
     /// not mistaken for a finding.
+    #[implements("FR-356-AC-8")]
     pub fn exit_code(&self) -> u8 {
         if let Self::TestSuitesCargoFailed {
             status: Some(status),
@@ -631,6 +642,7 @@ impl Error {
             | Code::Conformance
             | Code::TestSuites
             | Code::MergeGateRecipe
+            | Code::RecursionScan
             | Code::ExamplesCheck => 1,
             Code::Usage | Code::Io | Code::Metadata | Code::StringEdgeScan => 2,
             Code::ConsumerFacades => 2,

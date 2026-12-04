@@ -21,7 +21,8 @@ use xtask::{
     backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
     examples_check, facade_tests, limit_literals, merge_gate_recipe, parity, pin_check,
-    qualification, refinement, release, route_lint, seam_probe, string_edge, test_suites, Outcome,
+    qualification, recursion_scan, refinement, release, route_lint, seam_probe, string_edge,
+    test_suites, Outcome,
 };
 
 const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-edge\n       \
@@ -33,14 +34,15 @@ const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-ed
                      cargo xtask refinement layering <corpus>\n       \
                      cargo xtask qualify --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]\n       \
                      cargo xtask parity [--corpus <dir>]\n       \
-                     cargo xtask canonical-types [<workspace>]\n       \
+                     cargo xtask canonical-types [<workspace>]\n       \\
+                     cargo xtask recursion-scan\n       \\
                      cargo xtask facade-tests [--tests <dir>] [--inventory <file>]\n       \
                      cargo xtask consumer-facades [--bindings <file>] [--inventory <file>]\n       \
                      cargo xtask merge-gate-recipe --workspace <path> [--preflight] <changed-path>...\n       \\
                      cargo xtask clean-clone-check\n       cargo xtask release-check\n       cargo xtask tag-release";
 
 #[ix_trace_rs::string_edge]
-#[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3")]
+#[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3", "FR-356-AC-8")]
 fn run(arguments: &[OsString]) -> Result<Outcome> {
     let Some((command, operands)) = arguments.split_first() else {
         return Err(Error::Usage(USAGE));
@@ -73,6 +75,12 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
     }
     if command == "consumer-facades" {
         return consumer_facades::run(&workspace_root, operands);
+    }
+    if command == "recursion-scan" {
+        if !operands.is_empty() {
+            return Err(Error::Usage(USAGE));
+        }
+        return recursion_scan::run(&workspace_root).map(Outcome::success);
     }
     if command == "merge-gate-recipe" {
         return merge_gate_recipe::run(&workspace_root, operands).map(Outcome::success);
