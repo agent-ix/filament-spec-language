@@ -44,13 +44,69 @@ fn remove_vector(corpus: &Path, vector_id: &str) {
     fs::write(path, serde_json_canonicalizer::to_vec(&value).unwrap()).unwrap();
 }
 
-fn qualify(fspec: &Path, corpus: &Path, capability: &str) -> Value {
-    let operands = vec![
-        OsString::from("--corpus"),
-        corpus.as_os_str().to_owned(),
-        "--capability".into(),
-        capability.into(),
-    ];
+/// A host with the production analyze route and no negotiation: the fixture's
+/// analyze vectors carry no claim items.
+struct Host;
+
+struct Refuse;
+
+impl fsl_analyze::analyze::document::Negotiate for Refuse {
+    fn negotiate(
+        &self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        _candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::Disposition,
+        Option<fsl_analyze::analyze::Diagnostic>,
+    ) {
+        (fsl_route::routing::Disposition::InvalidRequest, None)
+    }
+}
+
+impl xtask::qualify::NativeAnalysis for Host {
+    fn classify_expected(
+        &self,
+        _subject: &xtask::qualification::Subject,
+        _expected: &xtask::qualification::Expected,
+    ) -> Option<bool> {
+        Some(false)
+    }
+
+    fn analyze(
+        &self,
+        path: &Path,
+        limits: fsl_command::command::RunLimits,
+        caller: &fsl_command::command::CommandLimits,
+        cancel: &fsl_replay::Cancel,
+    ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        fsl_command::command::analyze_with_providers_and_limits(
+            path,
+            limits,
+            caller,
+            &Refuse,
+            Vec::new(),
+            &fsl_analyze::provider::ProviderOptions::default(),
+            cancel,
+        )
+    }
+
+    fn run_specialized(
+        &self,
+        _path: &Path,
+        _limits: fsl_command::command::RunLimits,
+        _overrides: &fsl_command::command::RequestOverrides<'_>,
+        _cancel: &fsl_replay::Cancel,
+    ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        unreachable!("no library subject selects a specialized run")
+    }
+}
+
+fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
+    let mut operands = vec![OsString::from("--corpus"), corpus.as_os_str().to_owned()];
+    for capability in capabilities {
+        operands.push("--capability".into());
+        operands.push((*capability).into());
+    }
     let execution = xtask::qualify::execute_with_analysis(
         &xtask::qualify::QualifyInputs {
             fspec: fspec.to_path_buf(),
@@ -59,7 +115,7 @@ fn qualify(fspec: &Path, corpus: &Path, capability: &str) -> Value {
             parity: None,
             parity_count: Some(8),
         },
-        None,
+        Some(&Host),
     )
     .expect("the corpus is valid");
     serde_json::from_str(&execution.outcome.stdout).unwrap()
@@ -78,10 +134,70 @@ fn row<'a>(report: &'a Value, id: &str) -> &'a Value {
 #[trace("FR-350-AC-48", "FR-311-AC-5", "FR-336-AC-18")]
 fn unmodified_fixture_has_no_required_vector_gap() {
     let (fspec, corpus) = published_corpus();
-    let report = qualify(fspec.path(), corpus.path(), "V1-SRC-001");
+    let report = qualify(fspec.path(), corpus.path(), &[]);
+    let rows = report["capabilities"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|row| row["capability_id"] == "V1-TOOL-010"),
+        "the default scope includes V1-TOOL-010: {report}"
+    );
+    let gapped = rows
+        .iter()
+        .filter(|row| row.get("gaps").is_some())
+        .map(|row| row["capability_id"].clone())
+        .collect::<Vec<_>>();
+    assert!(gapped.is_empty(), "capabilities with gaps: {gapped:?}");
+}
+
+#[test]
+#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-336-AC-18")]
+fn an_authored_vector_that_is_not_executed_is_not_a_missing_class() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-010"]);
+    assert!(row(&report, "V1-TOOL-010").get("gaps").is_none(), "{report}");
+}
+
+#[test]
+#[trace("FR-350-AC-48", "FR-311-AC-5", "FR-311-AC-6")]
+fn a_primary_row_with_no_vectors_reports_both_class_gaps() {
+    let (fspec, corpus) = published_corpus();
+    remove_vector(corpus.path(), "V1-SRC-001-positive");
+    remove_vector(corpus.path(), "V1-SRC-001-refusal");
+    let report = qualify(fspec.path(), corpus.path(), &["V1-SRC-001"]);
     let capability = row(&report, "V1-SRC-001");
-    assert_eq!(capability["outcome"], "passed", "{report}");
-    assert!(capability.get("gaps").is_none(), "{report}");
+    assert_eq!(capability["outcome"], "uncovered", "{report}");
+    assert_eq!(capability["gaps"].as_array().unwrap().len(), 2, "{report}");
+}
+
+#[test]
+#[trace("FR-350-AC-48", "FR-311-AC-6")]
+fn text_output_prints_the_gap() {
+    let (fspec, corpus) = published_corpus();
+    remove_vector(corpus.path(), "V1-SRC-001-positive");
+    let execution = xtask::qualify::execute_with_analysis(
+        &xtask::qualify::QualifyInputs {
+            fspec: fspec.path().to_path_buf(),
+            operands: vec![
+                "--corpus".into(),
+                corpus.path().as_os_str().to_owned(),
+                "--capability".into(),
+                "V1-SRC-001".into(),
+                "--text".into(),
+            ],
+            matrix: None,
+            parity: None,
+            parity_count: Some(8),
+        },
+        Some(&Host),
+    )
+    .expect("the corpus is valid");
+    assert!(
+        execution
+            .outcome
+            .stdout
+            .contains("gap V1-SRC-001 positive: missing-required-vector"),
+        "{}",
+        execution.outcome.stdout
+    );
 }
 
 #[test]
@@ -89,16 +205,18 @@ fn unmodified_fixture_has_no_required_vector_gap() {
 fn missing_positive_vector_settles_the_gap_not_passed() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-positive");
-    let report = qualify(fspec.path(), corpus.path(), "V1-SRC-001");
+    let report = qualify(fspec.path(), corpus.path(), &["V1-SRC-001"]);
     let capability = row(&report, "V1-SRC-001");
     assert_ne!(capability["outcome"], "passed", "{report}");
     assert_eq!(capability["outcome"], "incomplete", "{report}");
     assert_eq!(
         capability["gaps"],
-        serde_json::json!([{"class": "positive", "code": "missing-required-vector"}]),
+        serde_json::json!([{"capability": "V1-SRC-001", "class": "positive", "code": "missing-required-vector"}]),
         "{report}"
     );
-    assert_eq!(capability["vector_counts"]["positive"]["unexecuted"], 1);
+    let counts = &capability["vector_counts"]["positive"];
+    assert_eq!(counts["selected"], 0, "{report}");
+    assert_eq!(counts["unexecuted"], 0, "{report}");
     assert_eq!(report["verdict"], "not-qualified");
 }
 
@@ -107,12 +225,12 @@ fn missing_positive_vector_settles_the_gap_not_passed() {
 fn missing_refusal_vector_settles_the_gap_not_passed() {
     let (fspec, corpus) = published_corpus();
     remove_vector(corpus.path(), "V1-SRC-001-refusal");
-    let report = qualify(fspec.path(), corpus.path(), "V1-SRC-001");
+    let report = qualify(fspec.path(), corpus.path(), &["V1-SRC-001"]);
     let capability = row(&report, "V1-SRC-001");
     assert_eq!(capability["outcome"], "incomplete", "{report}");
     assert_eq!(
         capability["gaps"],
-        serde_json::json!([{"class": "refusal", "code": "missing-required-vector"}]),
+        serde_json::json!([{"capability": "V1-SRC-001", "class": "refusal", "code": "missing-required-vector"}]),
         "{report}"
     );
 }
