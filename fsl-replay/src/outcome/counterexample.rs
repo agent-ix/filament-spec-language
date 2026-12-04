@@ -309,8 +309,10 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 /// outside `T`'s alphabet as an alphabet refusal only for a payload with no
 /// shape fault.
 ///
-/// The model alphabet reads the formula-kind, unfair, untimed-interval subset
-/// of the model arm that [`read_task_temporal_document`] reads.
+/// The model alphabet reads the formula, deadlock and time-lock kinds with their
+/// fairness members and `final_delay`; undefined-evaluation, race and loop-proof
+/// kinds are refused at `/kind`; [`read_task_temporal_document`] reads the same
+/// members over the task-product alphabet.
 #[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
 #[implements("FSpec-FR-190-AC-33")]
 pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
@@ -329,6 +331,7 @@ pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
 /// As [`read_temporal_counterexample`].
 #[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
 #[implements("FR-120-AC-40")]
+#[implements("FR-237-AC-14")]
 pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
     document: &Json,
     operations: &OperationIdentities,
@@ -746,17 +749,37 @@ fn read_document(
         &["final_delay", "queue_growth"],
         "",
     )?;
+    let kind = match required(document, "kind", "")?.as_str() {
+        Some("formula") => CounterexampleKind::Formula,
+        Some("deadlock") => CounterexampleKind::Deadlock,
+        Some("time-lock") => CounterexampleKind::TimeLock,
+        _ => return Err(malformed("invalid-value", "/kind")),
+    };
     if required(document, "trace", "")?.as_str() != Some("model")
-        || required(document, "kind", "")?.as_str() != Some("formula")
         || required(document, "over_binding", "")? != &Json::Null
-        || required(document, "fairness", "")?
-            .as_array()
-            .is_none_or(|items| !items.is_empty())
         || required(document, "interval", "")? != &Json::Null
-        || document.get("final_delay").is_some()
     {
         return Err(malformed("invalid-value", "/kind"));
     }
+    let fairness = required(document, "fairness", "")?
+        .as_array()
+        .ok_or_else(|| malformed("wrong-value-kind", "/fairness"))?
+        .iter()
+        .enumerate()
+        .map(|(index, member)| {
+            serde_json::from_value::<crate::spine::FairnessRead>(member.clone())
+                .map(|read| read.typed())
+                .map_err(|_| malformed("invalid-value", format!("/fairness/{index}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // FSpec FR-417: only a time-lock carries the delay that reaches its state.
+    let final_delay = match document.get("final_delay") {
+        None => None,
+        Some(_) if !matches!(kind, CounterexampleKind::TimeLock) => {
+            return Err(malformed("invalid-value", "/final_delay"));
+        }
+        Some(delay) => Some(rational(delay, "/final_delay")?),
+    };
     let prefix = required(document, "prefix", "")?
         .as_array()
         .ok_or_else(|| malformed("wrong-value-kind", "/prefix"))?;
@@ -870,16 +893,22 @@ fn read_document(
         initial_state,
         prefix: steps,
         over_binding: None,
-        fairness: Vec::new(),
-        kind: CounterexampleKind::Formula,
+        fairness,
+        kind,
         lasso,
         blocked: Vec::new(),
         refinement: None,
-        final_delay: None,
+        final_delay,
         closure_stutters,
     };
     let position = required(document, "trace_position", "")?;
-    let expected_position = if queue_growth.is_some() {
+    let expected_position = if matches!(
+        counterexample.kind,
+        CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
+    ) {
+        // FSpec FR-364: a deadlock and a time-lock have no trace position.
+        Some(Json::Null)
+    } else if queue_growth.is_some() {
         task_miss_position(&counterexample).map(Json::from)
     } else if closure_alphabet
         && counterexample.lasso.is_some()
@@ -4148,6 +4177,105 @@ mod tests {
         assert_eq!(wire["prefix"].as_array().map(Vec::len), Some(2));
         assert_eq!(wire["kind"]["where"]["position"], 2);
         assert_eq!(wire["trace_position"], 2);
+    }
+
+    fn fairness_member(
+        kind: filament_semantic_value::fairness::FairnessKind,
+        name: &str,
+    ) -> FairnessConstraint {
+        use filament_semantic_value::fairness::{FairnessGranularity, FairnessOperation};
+        FairnessConstraint::new(
+            kind,
+            FairnessOperation::new(
+                filament_exact::EffectiveId::new(
+                    None,
+                    filament_exact::OriginalDeclarationKey::new("fixture", "T"),
+                ),
+                name.to_owned(),
+            ),
+            FairnessGranularity::Each,
+        )
+    }
+
+    /// FR-237-AC-14: a fair lasso reads back as written, its fairness
+    /// members included, and a changed member is refused at its own pointer.
+    #[trace("FR-237-AC-14")]
+    #[test]
+    fn a_fair_lasso_reads_back_as_written() {
+        use filament_semantic_value::fairness::FairnessKind;
+        let mut found = counterexample(3, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 1,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        });
+        found.fairness = vec![
+            fairness_member(FairnessKind::Weak, "go"),
+            fairness_member(FairnessKind::Strong, "stop"),
+        ];
+        let wire = temporal_wire(&found, None, None).expect("spelled");
+        let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("read");
+        assert_eq!(read, found);
+        assert_eq!(temporal_wire(&read, None, None).expect("rewrites"), wire);
+
+        let mut unknown = wire.clone();
+        unknown["fairness"][1]["kind"] = json!("eventual");
+        assert_eq!(
+            read_temporal_counterexample::<ModelTransition>(&unknown),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: "/fairness/1".to_owned(),
+            })
+        );
+        let mut scalar = wire;
+        scalar["fairness"] = json!("weak");
+        assert_eq!(
+            read_temporal_counterexample::<ModelTransition>(&scalar),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "wrong-value-kind",
+                pointer: "/fairness".to_owned(),
+            })
+        );
+    }
+
+    /// FR-237-AC-14: a timed time-lock reads back with its step delays and
+    /// `final_delay`; the delay is refused on any other kind or when it is
+    /// not a rational.
+    #[trace("FR-237-AC-14")]
+    #[test]
+    fn a_timed_time_lock_reads_back_as_written() {
+        let mut found = counterexample(2, CounterexampleKind::TimeLock);
+        found.prefix[0].delay = Some(rational(0, 1));
+        found.prefix[1].delay = Some(rational(1, 4));
+        found.final_delay = Some(rational(3, 2));
+        let wire = temporal_wire(&found, None, None).expect("spelled");
+        let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("read");
+        assert_eq!(read, found);
+
+        let mut deadlock = wire.clone();
+        deadlock["kind"] = json!("deadlock");
+        assert_eq!(
+            read_temporal_counterexample::<ModelTransition>(&deadlock),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: "/final_delay".to_owned(),
+            })
+        );
+        let mut unit = wire;
+        unit["final_delay"] = json!({"numerator": "3", "denominator": "0"});
+        assert_eq!(
+            read_temporal_counterexample::<ModelTransition>(&unit),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: "/final_delay".to_owned(),
+            })
+        );
+        let deadlock = counterexample(1, CounterexampleKind::Deadlock);
+        let wire = temporal_wire(&deadlock, None, None).expect("spelled");
+        assert_eq!(
+            read_temporal_counterexample::<ModelTransition>(&wire).expect("read"),
+            deadlock
+        );
     }
 
     /// FR-286-AC-14: a time-lock counterexample carries its `final_delay`,
