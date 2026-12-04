@@ -2566,6 +2566,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Build the same fairness set from the admitted package protocol form.
     /// Package controls use checked-package node identities, so source
     /// `ProtocolNodeId` targets cannot be resolved against them directly.
+    #[implements("FR-531-AC-80")]
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -2576,12 +2577,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 name: self.protocol_name.clone(),
             });
         };
-        if let Some(target) = authored_targets.first() {
-            return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: target.protocol().to_owned(),
-            });
-        }
-
         let mut members = Vec::new();
         for constraint in authored {
             let operation = constraint.operation();
@@ -2596,6 +2591,45 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 ProtocolTarget::Operation {
                     name: name.to_owned(),
                 },
+                constraint.granularity(),
+                FairnessOrigin::Authored,
+            ));
+        }
+
+        for constraint in authored_targets {
+            let unknown = || ProtocolFairnessError::UnknownProtocolTarget {
+                name: constraint.protocol().to_owned(),
+            };
+            if constraint.protocol() != self.protocol_name {
+                return Err(unknown());
+            }
+            let path = |index: usize| {
+                package
+                    .controls
+                    .get(&fsl_semantics::source::ProtocolNodeId(index))
+                    .map(|control| control.path.join("/"))
+                    .ok_or_else(unknown)
+            };
+            let target = match constraint.target() {
+                filament_checked::model::protocol::CheckedProtocolTarget::Root => {
+                    ProtocolTarget::Root
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                    ProtocolTarget::AttemptNode {
+                        node: path(node.index())?,
+                    }
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                    parallel,
+                    branch,
+                } => ProtocolTarget::branch(path(parallel.index())?, branch.clone()),
+                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
+                    ..
+                } => return Err(unknown()),
+            };
+            members.push(ProtocolFairness::new(
+                constraint.kind(),
+                target,
                 constraint.granularity(),
                 FairnessOrigin::Authored,
             ));

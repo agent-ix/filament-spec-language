@@ -799,6 +799,44 @@ pub fn protocol_execution_view<'p>(
     })
 }
 
+/// What an admitted protocol-target fairness member names inside a protocol.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FairnessSite<'a> {
+    /// The protocol clause itself.
+    Clause(&'a CheckedNodeId),
+    /// A control of the protocol's `run` tree.
+    Control(&'a CheckedNodeId),
+}
+
+/// The execution view of the protocol that owns `site`: the clause itself, or
+/// the one protocol clause whose controls list the node.
+///
+/// # Errors
+///
+/// [`ViewRefusal::UnknownProtocol`] when no protocol clause owns the node, or
+/// the refusal of the protocol's own view.
+#[implements("FR-531-AC-80")]
+pub(crate) fn protocol_owning_fairness_site<'p>(
+    package: &'p CheckedPackageV2,
+    site: FairnessSite<'_>,
+) -> Result<ProtocolExecutionView<'p>, ViewRefusal> {
+    let node = match site {
+        FairnessSite::Clause(clause) => return protocol_execution_view(package, clause),
+        FairnessSite::Control(node) => node,
+    };
+    let index = Index::new(package);
+    for candidate in index.nodes.values() {
+        if !has_form(candidate, WireTag::Protocol, WireForm::ProtocolClause) {
+            continue;
+        }
+        let view = protocol_view(package, &candidate.node_id)?;
+        if view.controls().iter().any(|listed| *listed == node) {
+            return protocol_execution_view(package, &candidate.node_id);
+        }
+    }
+    Err(ViewRefusal::UnknownProtocol { node: node.clone() })
+}
+
 /// Recover the runtime declaration numbering from admitted source regions
 /// and physical topology. Structural labels have no package node, but each
 /// introduces one declaration immediately before its body. No source bytes

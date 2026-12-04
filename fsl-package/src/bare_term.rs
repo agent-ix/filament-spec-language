@@ -127,6 +127,15 @@ enum ClauseTerm {
     Capture(usize),
 }
 
+/// An admitted protocol-target fairness member, before it is resolved
+/// against the protocol that owns its target.
+struct ProtocolFairnessMember {
+    position: usize,
+    kind: CheckedFairnessKind,
+    granularity: CheckedFairnessGranularity,
+    target: CheckedFairnessTarget,
+}
+
 /// A fairness projection preserves both the original clause refusal and a
 /// denial on the invocation's cumulative native work/storage ledger.
 #[derive(Debug, thiserror::Error)]
@@ -394,6 +403,7 @@ impl<'p> BarePackage<'p> {
             declaration,
             term,
             &mut work,
+            None,
             |context, name, identity, constraint, work| {
                 let node = match keys.try_key(context, work.budget, work.locus) {
                     Ok(node) => node,
@@ -431,8 +441,116 @@ impl<'p> BarePackage<'p> {
         term: &CheckedTerm,
         work: &mut W,
     ) -> Result<Vec<FairnessConstraint>, W::Error> {
-        self.read_clause_fairness_with(declaration, term, work, |_, _, _, constraint, _| {
-            Ok(constraint)
+        self.read_clause_fairness_with(
+            declaration,
+            term,
+            work,
+            None,
+            |_, _, _, constraint, _| Ok(constraint),
+        )
+    }
+
+    /// The operation constraints of the clause and, beside them, its
+    /// protocol-target members resolved against the protocol that owns each
+    /// target (FR-531-AC-80), each at its place among all members.
+    #[implements("FR-531-AC-80")]
+    fn read_clause_fairness_and_protocols<W: FairnessWork>(
+        &self,
+        declaration: &CheckedNodeId,
+        term: &CheckedTerm,
+        work: &mut W,
+    ) -> Result<
+        (
+            Vec<FairnessConstraint>,
+            Vec<fsl_semantics::check::PackageProtocolFairness>,
+        ),
+        W::Error,
+    > {
+        let mut protocols = Vec::new();
+        let operations = self.read_clause_fairness_with(
+            declaration,
+            term,
+            work,
+            Some(&mut protocols),
+            |_, _, _, constraint, _| Ok(constraint),
+        )?;
+        let mut resolved = Vec::new();
+        work.items(protocols.len())?;
+        resolved.try_reserve_exact(protocols.len()).map_err(|_| {
+            BareClauseRefusal::from(fault("protocol-fairness-storage-is-reserved"))
+        })?;
+        for member in protocols {
+            work.visit()?;
+            resolved.push(self.resolve_protocol_fairness(declaration, member, work)?);
+        }
+        Ok((operations, resolved))
+    }
+
+    /// The checked protocol constraint of one admitted protocol target: the
+    /// protocol's name and the protocol-local node identity its package
+    /// execution view assigns the target.
+    #[implements("FR-531-AC-80")]
+    fn resolve_protocol_fairness<W: FairnessWork>(
+        &self,
+        declaration: &CheckedNodeId,
+        member: ProtocolFairnessMember,
+        work: &mut W,
+    ) -> Result<fsl_semantics::check::PackageProtocolFairness, W::Error> {
+        use crate::protocol_view::{protocol_owning_fairness_site as owner, FairnessSite};
+        use fsl_semantics::check::CheckedProtocolTarget as Target;
+        let malformed = || BareClauseRefusal::from(fault("protocol-fairness-target-is-admitted"));
+        let package = self.package();
+        let control = |view: &crate::protocol_view::ProtocolExecutionView<'_>,
+                       node: &CheckedNodeId|
+         -> Option<fsl_semantics::check::ProtocolNodeId> {
+            view.controls
+                .iter()
+                .find(|control| &control.node.node_id == node)
+                .map(|control| control.id)
+        };
+        work.node(declaration)?;
+        let (view, target) = match &member.target {
+            CheckedFairnessTarget::ProtocolRoot { node } => {
+                let view = owner(package, FairnessSite::Clause(node)).map_err(|_| malformed())?;
+                (view, Target::Root)
+            }
+            CheckedFairnessTarget::AttemptNode { node } => {
+                let view = owner(package, FairnessSite::Control(node)).map_err(|_| malformed())?;
+                let id = control(&view, node).ok_or_else(malformed)?;
+                (view, Target::AttemptNode { node: id })
+            }
+            CheckedFairnessTarget::ParallelBranch { parallel, branch } => {
+                let view =
+                    owner(package, FairnessSite::Control(parallel)).map_err(|_| malformed())?;
+                let id = control(&view, parallel).ok_or_else(malformed)?;
+                work.text(branch)?;
+                (
+                    view,
+                    Target::Branch {
+                        parallel: id,
+                        branch: branch.to_string(),
+                    },
+                )
+            }
+            CheckedFairnessTarget::Operation { .. }
+            | CheckedFairnessTarget::CompensationTemplate { .. }
+            | CheckedFairnessTarget::HybridTransition { .. } => return Err(malformed().into()),
+        };
+        work.text(&view.name)?;
+        Ok(fsl_semantics::check::PackageProtocolFairness {
+            fairness: fsl_semantics::check::CheckedProtocolFairness {
+                kind: match member.kind {
+                    CheckedFairnessKind::Weak => FairnessKind::Weak,
+                    CheckedFairnessKind::Strong => FairnessKind::Strong,
+                },
+                protocol: view.name.clone(),
+                target,
+                granularity: match member.granularity {
+                    CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
+                    CheckedFairnessGranularity::Each => FairnessGranularity::Each,
+                },
+            },
+            position: member.position,
         })
     }
 
@@ -441,6 +559,7 @@ impl<'p> BarePackage<'p> {
         declaration: &CheckedNodeId,
         term: &CheckedTerm,
         work: &mut W,
+        mut protocols: Option<&mut Vec<ProtocolFairnessMember>>,
         mut retain: impl FnMut(
             &CheckedNodeId,
             &str,
@@ -459,7 +578,7 @@ impl<'p> BarePackage<'p> {
         };
         work.items(members.len())?;
         let mut fairness = Vec::with_capacity(members.len());
-        for member in members {
+        for (position, member) in members.iter().enumerate() {
             work.visit()?;
             let CheckedTerm::Reference { target } = member else {
                 return Err(malformed().into());
@@ -477,17 +596,35 @@ impl<'p> BarePackage<'p> {
             else {
                 return Err(malformed().into());
             };
-            let CheckedFairnessTarget::Operation {
-                declaration: context,
-                name,
-            } = target
-            else {
-                work.node(declaration)?;
-                return Err(BareClauseRefusal::Pending {
-                    fact: "fairness-target",
-                    node: declaration.clone(),
+            let (context, name) = match target {
+                CheckedFairnessTarget::Operation {
+                    declaration: context,
+                    name,
+                } => (context, name),
+                protocol @ (CheckedFairnessTarget::ProtocolRoot { .. }
+                | CheckedFairnessTarget::AttemptNode { .. }
+                | CheckedFairnessTarget::ParallelBranch { .. })
+                    if protocols.is_some() =>
+                {
+                    let sink = protocols.as_deref_mut().ok_or_else(malformed)?;
+                    work.items(1)?;
+                    sink.try_reserve(1).map_err(|_| malformed())?;
+                    sink.push(ProtocolFairnessMember {
+                        position,
+                        kind: *fairness_kind,
+                        granularity: *granularity,
+                        target: protocol.clone(),
+                    });
+                    continue;
                 }
-                .into());
+                _ => {
+                    work.node(declaration)?;
+                    return Err(BareClauseRefusal::Pending {
+                        fact: "fairness-target",
+                        node: declaration.clone(),
+                    }
+                    .into());
+                }
             };
             let structural = self
                 .package()
@@ -2039,7 +2176,8 @@ impl<'p> BarePackage<'p> {
         let [_, clock, _, _, CheckedTerm::Aggregate { .. }, _] = arguments.as_slice() else {
             return Err(malformed().into());
         };
-        let fairness = self.read_clause_fairness(&node.node_id, &node.body, work)?;
+        let (fairness, protocol_fairness) =
+            self.read_clause_fairness_and_protocols(&node.node_id, &node.body, work)?;
         let clock = text(clock).ok_or_else(malformed)?;
         work.text(clock)?;
         let clock = clock.to_owned();
@@ -2197,6 +2335,7 @@ impl<'p> BarePackage<'p> {
             formula,
             temporal_intervals: Vec::new(),
             fairness,
+            protocol_fairness,
             populations: Vec::new(),
         })
     }

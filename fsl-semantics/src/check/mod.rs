@@ -698,7 +698,8 @@ pub use temporal_clause::{
     TimeNominalOrigin, TimeSourceKind, TimedPropertyForm, UnaryTemporal, DEFAULT_CLOCK_ROLE,
 };
 pub use temporal_clause::{
-    PackageClauseForm, PackageClauseRefusal, PackageFormulaNode, PackagePropertyRefusal,
+    PackageClauseForm, PackageClauseRefusal, PackageFormulaNode, PackageProtocolFairness,
+    PackagePropertyRefusal,
 };
 pub use timed_model::{
     invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId,

@@ -3005,8 +3005,24 @@ pub struct PackageClauseForm {
     /// The admitted model-operation fairness constraints, in first-occurrence
     /// order, with their authenticated effective declaring identities.
     pub fairness: Vec<FairnessConstraint>,
+    /// The admitted protocol-target fairness constraints, in first-occurrence
+    /// order, each with its place among all fairness members.
+    pub protocol_fairness: Vec<PackageProtocolFairness>,
     /// The populations of the `over` type with no authored maximum.
     pub populations: Vec<PopulationDomain>,
+}
+
+/// An admitted protocol-target fairness constraint of a package clause
+/// (FR-531-AC-80): the checked constraint, whose target names a node by the
+/// protocol-local identity the protocol's package execution view assigns,
+/// and its place in the clause's fairness aggregate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackageProtocolFairness {
+    /// The checked constraint.
+    pub fairness: CheckedProtocolFairness,
+    /// The member's position among every fairness member of the clause,
+    /// operation and protocol, in the clause's first-occurrence order.
+    pub position: usize,
 }
 
 /// Why no package form of a temporal clause was built (FR-940): a fact the
@@ -3079,7 +3095,10 @@ impl PackageClauseForm {
     ) -> Result<Option<PropertyForm>, PackagePropertyRefusal> {
         let mut provision = MeteredProperty { budget };
         provision.work(None)?;
-        check_package_fairness(self.profile, &self.fairness)?;
+        check_package_fairness(
+            self.profile,
+            self.fairness.len() + self.protocol_fairness.len(),
+        )?;
         let (formula, _) =
             CheckedFormula::of_package_nodes_with_provision(&self.formula, &mut provision)?;
         property_form_with_provision(
@@ -3093,9 +3112,9 @@ impl PackageClauseForm {
 
 fn check_package_fairness(
     profile: TemporalProfile,
-    fairness: &[FairnessConstraint],
+    members: usize,
 ) -> Result<(), PackageClauseRefusal> {
-    if profile.is_bounded() && !fairness.is_empty() {
+    if profile.is_bounded() && members != 0 {
         return Err(PackageClauseRefusal::Profile(profile));
     }
     Ok(())
@@ -3492,7 +3511,11 @@ impl CheckedTemporalClause {
         position_limit: u64,
     ) -> Result<Self, PackageClauseRefusal> {
         let bounded = form.profile.is_bounded();
-        check_package_fairness(form.profile, &form.fairness)?;
+        check_package_fairness(
+            form.profile,
+            form.fairness.len() + form.protocol_fairness.len(),
+        )?;
+        let fairness_order = package_fairness_order(&form)?;
         let (formula, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
         let aggregates = form
             .formula
@@ -3556,12 +3579,14 @@ impl CheckedTemporalClause {
             activation: form.activation,
             trigger: form.trigger,
             captures: form.captures,
-            fairness_order: (0..form.fairness.len())
-                .map(CheckedFairnessMember::Operation)
-                .collect(),
+            fairness_order,
             fairness: form.fairness,
             fairness_sources: Vec::new(),
-            protocol_fairness: Vec::new(),
+            protocol_fairness: form
+                .protocol_fairness
+                .into_iter()
+                .map(|member| (member.fairness, form.span))
+                .collect(),
             aggregates,
             property_form,
             time_binding: None,
@@ -3570,6 +3595,38 @@ impl CheckedTemporalClause {
             timed: false,
         })
     }
+}
+
+/// The unified fairness order of a package clause: each protocol member at
+/// the position it was admitted at, the operation members filling the
+/// remaining positions in their own order.
+#[implements("FR-531-AC-80")]
+fn package_fairness_order(
+    form: &PackageClauseForm,
+) -> Result<Vec<CheckedFairnessMember>, PackageClauseRefusal> {
+    let total = form.fairness.len() + form.protocol_fairness.len();
+    let mut slots: Vec<Option<usize>> = vec![None; total];
+    for (member, protocol) in form.protocol_fairness.iter().enumerate() {
+        match slots.get_mut(protocol.position) {
+            Some(slot @ None) => *slot = Some(member),
+            _ => return Err(PackageClauseRefusal::Shape),
+        }
+    }
+    let mut operations = 0;
+    Ok(slots
+        .into_iter()
+        .enumerate()
+        .map(|(position, member)| match member {
+            Some(member) => CheckedFairnessMember::Protocol {
+                member,
+                source: position,
+            },
+            None => {
+                operations += 1;
+                CheckedFairnessMember::Operation(operations - 1)
+            }
+        })
+        .collect())
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -3602,6 +3659,7 @@ mod package_property_budget_tests {
             formula,
             temporal_intervals: vec![],
             fairness: vec![],
+            protocol_fairness: Vec::new(),
             populations: vec![],
         }
     }
