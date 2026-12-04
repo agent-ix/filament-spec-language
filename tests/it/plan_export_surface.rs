@@ -5335,3 +5335,55 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
     );
 }
 
+
+/// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
+/// reader work. With `i2.work_units` above it the package is read and the plan
+/// runs; absent, the published default applies unchanged and the read stops at
+/// `i2.work_units`; below it the run names `i2.work_units`.
+#[test]
+#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
+fn the_i2_work_bound_governs_the_reader_of_o3() {
+    let o3 = "o3-production-schedule";
+    let (exit, value) = fixture(o3, &|unit| unit, json!({"i2": {"work_units": 2_000_000}}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    let (exit, value) = fixture(o3, &|unit| unit, json!({"i2": {"work_units": 1}}));
+    assert_ne!(exit, 0, "{value}");
+    names(&value, "i2.work_units");
+    // Absent member: the default bound is unchanged, so O3 stops at it.
+    let (_directory, path) = fixture_request(o3, &|unit| unit, json!({}));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["synthesis"]
+        .as_object_mut()
+        .unwrap()
+        .remove("i2");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let (exit, value) = run_plan_path(&path);
+    assert_ne!(exit, 0, "{value}");
+    names(&value, "i2.work_units");
+}
+
+/// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
+/// the host `synthesis` member, exit 20.
+#[test]
+#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
+fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
+    for (i2, pointer, cause) in [
+        (json!({"nodes": 1}), "/request/synthesis/i2/nodes", "unknown-member"),
+        (
+            json!({"work_units": 0}),
+            "/request/synthesis/i2/work_units",
+            "invalid-value",
+        ),
+        (
+            json!({"work_units": "5"}),
+            "/request/synthesis/i2/work_units",
+            "wrong-value-kind",
+        ),
+    ] {
+        let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
+        assert_eq!(exit, 20, "{value}");
+        names(&value, pointer);
+        names(&value, cause);
+    }
+}

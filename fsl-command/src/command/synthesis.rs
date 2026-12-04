@@ -651,6 +651,8 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
+    /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
+    i2_work_units: Option<std::num::NonZeroU64>,
     member: Value,
     started: Instant,
 }
@@ -661,8 +663,9 @@ impl Requested {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
-        let requested = Self {
+        let mut requested = Self {
             declaration,
+            i2_work_units: None,
             member,
             started,
         };
@@ -676,7 +679,7 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
+        let read = super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
             |refusal| super::RunCause::SynthesisRequest {
                 reason: refusal.to_string(),
                 path: refusal.pointer,
@@ -684,12 +687,22 @@ impl Requested {
                 cause: refusal.cause.name(),
             },
         )?;
+        requested.i2_work_units = read.i2_work_units;
         Ok(requested)
     }
 
     /// Whether the member names an initial snapshot, a plan request's file.
     fn has_initial(&self) -> bool {
         self.member.get("initial").is_some()
+    }
+
+    /// Apply the plan request's stated `i2.work_units` to the I2 reader
+    /// limits; absent, the limits keep their published default.
+    #[implements("FSpec-FR-805-AC-13")]
+    fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
+        if let Some(work) = self.i2_work_units {
+            spine.imports.work = work.get();
+        }
     }
 
     /// The members of a value synthesis, with its deadline counted from the
@@ -760,7 +773,9 @@ pub(super) fn run_bytes(
         )
         .map(Some);
     }
-    let spine = effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
+    let mut spine =
+        effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
+    requested.apply_i2_work_units(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -1127,13 +1142,15 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
+    let mut spine = overrides.spine_limits();
+    requested.apply_i2_work_units(&mut spine);
     let admitted = super::package_run::admit(
         directory,
         request,
         package_selection,
         dependent_bytes,
         None,
-        &overrides.spine_limits(),
+        &spine,
     )?;
     let mut budget = admitted.budget;
     let identities = admitted.identities.unwrap_or_else(|| {
