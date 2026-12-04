@@ -1942,7 +1942,7 @@ fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
 }
 
 #[test]
-fn defined_always_items_keep_their_prior_unsupported_disposition() {
+fn defined_horizon_zero_always_items_settle_with_checked_exact_evidence() {
     let claims = "probabilistic True using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }\n\
         probabilistic False using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 1) ] }";
     let mut model = prob_world::coin(claims);
@@ -2098,7 +2098,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
 }
 
 #[test]
-fn external_always_probability_certificate_remains_unsupported() {
+fn external_always_probability_certificate_is_accepted_and_a_tampered_one_rejected() {
     let world = external_always_world(">= 0.5");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
@@ -2162,7 +2162,7 @@ fn external_always_probability_certificate_remains_unsupported() {
 }
 
 #[test]
-fn external_always_path_set_remains_unsupported() {
+fn external_always_path_set_replays_and_refutes_the_upper_bound() {
     let world = external_always_world("<= 0.5");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();

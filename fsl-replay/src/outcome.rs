@@ -1961,7 +1961,7 @@ impl OutcomeItem {
 
     /// Attach item-owned FR-286 diagnostics without changing the terminal
     /// record's disposition diagnostic.
-    #[implements("FR-520-AC-15", "FSpec-FR-331-AC-74")]
+    #[implements("FSpec-FR-520-AC-15", "FSpec-FR-331-AC-74")]
     #[must_use]
     pub fn with_outcome_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
         self.diagnostics = diagnostics;
@@ -6432,7 +6432,7 @@ mod tests {
 
     /// FR-520-AC-15: item diagnostics retain the canonical Document locus
     /// while the terminal record keeps its own typed refusal.
-    #[trace("FR-520-AC-15", "FSpec-FR-331-AC-74")]
+    #[trace("FSpec-FR-520-AC-15", "FSpec-FR-331-AC-74")]
     #[test]
     fn item_diagnostics_accept_canonical_document_loci() {
         let terminal = TerminalRecord::declined_with(

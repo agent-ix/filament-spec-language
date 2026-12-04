@@ -38,6 +38,7 @@ pub mod route_lint;
 pub mod seam_probe;
 pub mod string_edge;
 pub mod test_suites;
+pub mod trace_ids;
 pub mod typestate_scan;
 
 /// Test helpers shared by the unit tests.

@@ -867,7 +867,7 @@ pub(super) fn reject_zero_spill_ceiling(
     }
 }
 
-#[implements("FR-331-AC-75", "FR-331-AC-76")]
+#[implements("FSpec-FR-331-AC-75", "FSpec-FR-331-AC-76")]
 #[implements("FR-126-AC-33")]
 fn reject_unsupported_search_options(
     item: ModelCheckItem<'_>,

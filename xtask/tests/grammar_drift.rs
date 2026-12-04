@@ -662,8 +662,8 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
     ),
     (
         "StepSumObjective",
-        "parser-internal helper: the step-sum form of a synthesis objective, written inside expr by the standard (FR-600 Behavior); FR-754-AC-11",
-        "FR-754-AC-11",
+        "parser-internal helper: the step-sum form of a synthesis objective, written inside expr by the standard (FR-600 Behavior); FR-754-AC-1",
+        "FR-754-AC-1",
     ),
     (
         "StoreDeclaration",
