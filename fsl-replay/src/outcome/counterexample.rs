@@ -348,6 +348,20 @@ pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
     if TypeId::of::<T>() != TypeId::of::<ModelTransition>() {
         return Err(unsupported_alphabet());
     }
+    let model = restore_model(task, operations)?;
+    (&model as &dyn Any)
+        .downcast_ref::<TemporalCounterexample<T>>()
+        .cloned()
+        .ok_or_else(unsupported_alphabet)
+}
+
+/// A task-product reading of a model-alphabet document, restored to the
+/// model alphabet: every step must be a source step, and each operation is
+/// restored to its declaration identity text.
+fn restore_model(
+    task: TemporalCounterexample<TaskProductTransition>,
+    operations: &OperationIdentities,
+) -> Result<TemporalCounterexample<ModelTransition>, TemporalCounterexampleReadRefusal> {
     let entry = task.lasso.as_ref().map(|lasso| lasso.entry);
     let mut prefix = Vec::with_capacity(task.prefix.len());
     for (index, step) in task.prefix.iter().enumerate() {
@@ -373,7 +387,7 @@ pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
             delay: step.delay.clone(),
         });
     }
-    let model = TemporalCounterexample::<ModelTransition> {
+    Ok(TemporalCounterexample::<ModelTransition> {
         initial_state: task.initial_state,
         prefix,
         over_binding: task.over_binding,
@@ -384,11 +398,7 @@ pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
         refinement: task.refinement,
         final_delay: task.final_delay,
         closure_stutters: task.closure_stutters,
-    };
-    (&model as &dyn Any)
-        .downcast_ref::<TemporalCounterexample<T>>()
-        .cloned()
-        .ok_or_else(unsupported_alphabet)
+    })
 }
 
 fn unsupported_alphabet() -> TemporalCounterexampleReadRefusal {
@@ -407,107 +417,127 @@ pub fn read_task_temporal_document(
     read_document(document, false)
 }
 
+use filament_exact::Integer;
+
+fn malformed(cause: &'static str, pointer: impl Into<String>) -> TemporalCounterexampleReadRefusal {
+    TemporalCounterexampleReadRefusal::MalformedWire {
+        cause,
+        pointer: pointer.into(),
+    }
+}
+fn object<'a>(
+    value: &'a Json,
+    pointer: &str,
+) -> Result<&'a serde_json::Map<String, Json>, TemporalCounterexampleReadRefusal> {
+    value
+        .as_object()
+        .ok_or_else(|| malformed("wrong-value-kind", pointer))
+}
+fn required<'a>(
+    value: &'a Json,
+    key: &str,
+    pointer: &str,
+) -> Result<&'a Json, TemporalCounterexampleReadRefusal> {
+    value
+        .get(key)
+        .ok_or_else(|| malformed("missing-member", format!("{pointer}/{key}")))
+}
+fn exact_members(
+    value: &Json,
+    required_names: &[&str],
+    optional_names: &[&str],
+    pointer: &str,
+) -> Result<(), TemporalCounterexampleReadRefusal> {
+    let found = object(value, pointer)?;
+    for name in required_names {
+        if !found.contains_key(*name) {
+            return Err(malformed("missing-member", format!("{pointer}/{name}")));
+        }
+    }
+    if let Some(name) = found.keys().find(|name| {
+        !required_names.contains(&name.as_str()) && !optional_names.contains(&name.as_str())
+    }) {
+        return Err(malformed("unknown-member", format!("{pointer}/{name}")));
+    }
+    Ok(())
+}
+fn read_rational(
+    value: &Json,
+    pointer: &str,
+) -> Result<Rational, TemporalCounterexampleReadRefusal> {
+    exact_members(value, &["numerator", "denominator"], &[], pointer)?;
+    let integer = |member: &str| -> Result<Integer, TemporalCounterexampleReadRefusal> {
+        required(value, member, pointer)?
+            .as_str()
+            .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/{member}")))?
+            .parse()
+            .map_err(|_| malformed("invalid-value", format!("{pointer}/{member}")))
+    };
+    Rational::new(integer("numerator")?, integer("denominator")?)
+        .map_err(|_| malformed("invalid-value", pointer))
+}
+fn shared_defect(pointer: &str, defect: WireDefect) -> TemporalCounterexampleReadRefusal {
+    let at = format!("{pointer}{}", defect.pointer);
+    match defect.kind {
+        WireDefectKind::Missing => malformed("missing-member", at),
+        WireDefectKind::UnknownMember => malformed("unknown-member", at),
+        WireDefectKind::WrongKind => malformed("wrong-value-kind", at),
+        WireDefectKind::Invalid => malformed("invalid-value", at),
+        WireDefectKind::UnknownVariant => {
+            TemporalCounterexampleReadRefusal::TraceAlphabet { pointer: at }
+        }
+    }
+}
+fn source_transition(
+    value: &Json,
+    pointer: &str,
+) -> Result<ModelTransition, TemporalCounterexampleReadRefusal> {
+    TransitionIdentity::read(value)
+        .map(TransitionIdentity::into_model)
+        .map_err(|defect| shared_defect(pointer, defect))
+}
+/// The `post_state` of the step at `pointer`.
+fn post_state_key(
+    value: &Json,
+    pointer: &str,
+) -> Result<fsl_eval::simulation::StateKey, TemporalCounterexampleReadRefusal> {
+    StateLocus::read(required(value, "post_state", pointer)?)
+        .map(StateLocus::into_key)
+        .map_err(|defect| shared_defect(&format!("{pointer}/post_state"), defect))
+}
+
 /// [`read_task_temporal_document`], also reading FSpec FR-364's
 /// `closure-stutter` step into [`TemporalCounterexample::closure_stutters`]
 /// when `closure_alphabet`, which only the model alphabet has. Where the
 /// alphabet has none the step is the alphabet refusal of any foreign step.
-#[ix_trace_rs::string_edge]
 fn read_document(
     document: &Json,
     closure_alphabet: bool,
 ) -> Result<TaskProductCounterexampleDocument, TemporalCounterexampleReadRefusal> {
-    use crate::{TaskTransitionAction as Action, TaskTransitionIdentity};
-    use filament_exact::Integer;
+    read_document_with(document, closure_alphabet, false).map(|(read, _)| read)
+}
 
-    fn malformed(
-        cause: &'static str,
-        pointer: impl Into<String>,
-    ) -> TemporalCounterexampleReadRefusal {
-        TemporalCounterexampleReadRefusal::MalformedWire {
-            cause,
-            pointer: pointer.into(),
-        }
-    }
-    fn object<'a>(
-        value: &'a Json,
-        pointer: &str,
-    ) -> Result<&'a serde_json::Map<String, Json>, TemporalCounterexampleReadRefusal> {
-        value
-            .as_object()
-            .ok_or_else(|| malformed("wrong-value-kind", pointer))
-    }
-    fn required<'a>(
-        value: &'a Json,
-        key: &str,
-        pointer: &str,
-    ) -> Result<&'a Json, TemporalCounterexampleReadRefusal> {
-        value
-            .get(key)
-            .ok_or_else(|| malformed("missing-member", format!("{pointer}/{key}")))
-    }
-    fn exact_members(
-        value: &Json,
-        required_names: &[&str],
-        optional_names: &[&str],
-        pointer: &str,
-    ) -> Result<(), TemporalCounterexampleReadRefusal> {
-        let found = object(value, pointer)?;
-        for name in required_names {
-            if !found.contains_key(*name) {
-                return Err(malformed("missing-member", format!("{pointer}/{name}")));
-            }
-        }
-        if let Some(name) = found.keys().find(|name| {
-            !required_names.contains(&name.as_str()) && !optional_names.contains(&name.as_str())
-        }) {
-            return Err(malformed("unknown-member", format!("{pointer}/{name}")));
-        }
-        Ok(())
-    }
-    fn rational(
-        value: &Json,
-        pointer: &str,
-    ) -> Result<Rational, TemporalCounterexampleReadRefusal> {
-        exact_members(value, &["numerator", "denominator"], &[], pointer)?;
-        let integer = |member: &str| -> Result<Integer, TemporalCounterexampleReadRefusal> {
-            required(value, member, pointer)?
-                .as_str()
-                .ok_or_else(|| malformed("wrong-value-kind", format!("{pointer}/{member}")))?
-                .parse()
-                .map_err(|_| malformed("invalid-value", format!("{pointer}/{member}")))
-        };
-        Rational::new(integer("numerator")?, integer("denominator")?)
-            .map_err(|_| malformed("invalid-value", pointer))
-    }
-    fn shared_defect(pointer: &str, defect: WireDefect) -> TemporalCounterexampleReadRefusal {
-        let at = format!("{pointer}{}", defect.pointer);
-        match defect.kind {
-            WireDefectKind::Missing => malformed("missing-member", at),
-            WireDefectKind::UnknownMember => malformed("unknown-member", at),
-            WireDefectKind::WrongKind => malformed("wrong-value-kind", at),
-            WireDefectKind::Invalid => malformed("invalid-value", at),
-            WireDefectKind::UnknownVariant => {
-                TemporalCounterexampleReadRefusal::TraceAlphabet { pointer: at }
-            }
-        }
-    }
-    fn source_transition(
-        value: &Json,
-        pointer: &str,
-    ) -> Result<ModelTransition, TemporalCounterexampleReadRefusal> {
-        TransitionIdentity::read(value)
-            .map(TransitionIdentity::into_model)
-            .map_err(|defect| shared_defect(pointer, defect))
-    }
-    /// The `post_state` of the step at `pointer`.
-    fn post_state_key(
-        value: &Json,
-        pointer: &str,
-    ) -> Result<fsl_eval::simulation::StateKey, TemporalCounterexampleReadRefusal> {
-        StateLocus::read(required(value, "post_state", pointer)?)
-            .map(StateLocus::into_key)
-            .map_err(|defect| shared_defect(&format!("{pointer}/post_state"), defect))
-    }
+/// What a document read for native replay holds beside its typed members.
+struct NativeParts {
+    /// The claim locus of an `undefined-evaluation` kind, whose typed locus
+    /// the wire does not carry.
+    undefined_claim: Option<OccurrenceKey>,
+    /// The typed reference an `over_binding` names; its instance is the
+    /// native subject's to find.
+    over_binding: Option<Json>,
+}
+
+/// [`read_document`]; in `native` mode it also reads an `undefined-evaluation`
+/// kind and a bound `over_binding` as their wire shapes, for the native
+/// subject to resolve.
+#[ix_trace_rs::string_edge]
+fn read_document_with(
+    document: &Json,
+    closure_alphabet: bool,
+    native: bool,
+) -> Result<(TaskProductCounterexampleDocument, NativeParts), TemporalCounterexampleReadRefusal> {
+    use crate::{TaskTransitionAction as Action, TaskTransitionIdentity};
+
     #[ix_trace_rs::string_edge]
     fn task_transition(
         value: &Json,
@@ -593,22 +623,22 @@ fn read_document(
                 &format!("{pointer}/release"),
             )?,
             source_transition: source_optional,
-            demand: rational(
+            demand: read_rational(
                 required(value, "demand", pointer)?,
                 &format!("{pointer}/demand"),
             )?,
-            jitter: rational(
+            jitter: read_rational(
                 required(value, "jitter", pointer)?,
                 &format!("{pointer}/jitter"),
             )?,
-            deadline: rational(
+            deadline: read_rational(
                 required(value, "deadline", pointer)?,
                 &format!("{pointer}/deadline"),
             )?,
             priority: optional_integer,
             budget_delta: value
                 .get("budget_delta")
-                .map(|value| rational(value, &format!("{pointer}/budget_delta")))
+                .map(|value| read_rational(value, &format!("{pointer}/budget_delta")))
                 .transpose()?,
         })
     }
@@ -676,7 +706,7 @@ fn read_document(
         if delay_optional && value.get("delay").is_none() {
             return Ok(());
         }
-        let _ = rational(
+        let _ = read_rational(
             required(value, "delay", pointer)?,
             &format!("{pointer}/delay"),
         )?;
@@ -712,7 +742,7 @@ fn read_document(
             post_state: post_state_key(value, pointer)?,
             delay: value
                 .get("delay")
-                .map(|delay| rational(delay, &format!("{pointer}/delay")))
+                .map(|delay| read_rational(delay, &format!("{pointer}/delay")))
                 .transpose()?,
         })
     }
@@ -728,7 +758,7 @@ fn read_document(
             post_state,
             delay: value
                 .get("delay")
-                .map(|delay| rational(delay, &format!("{pointer}/delay")))
+                .map(|delay| read_rational(delay, &format!("{pointer}/delay")))
                 .transpose()?,
         })
     }
@@ -749,14 +779,27 @@ fn read_document(
         &["final_delay", "queue_growth"],
         "",
     )?;
-    let kind = match required(document, "kind", "")?.as_str() {
+    let kind_value = required(document, "kind", "")?;
+    let mut undefined_claim = None;
+    let kind = match kind_value.as_str() {
         Some("formula") => CounterexampleKind::Formula,
         Some("deadlock") => CounterexampleKind::Deadlock,
         Some("time-lock") => CounterexampleKind::TimeLock,
+        _ if native
+            && kind_value.get("type").and_then(Json::as_str) == Some("undefined-evaluation") =>
+        {
+            undefined_claim = Some(read_undefined_kind(kind_value)?);
+            // The typed locus is the native subject's to find.
+            CounterexampleKind::Formula
+        }
+        _ => return Err(malformed("invalid-value", "/kind")),
+    };
+    let over_binding = match required(document, "over_binding", "")? {
+        Json::Null => None,
+        bound if native => Some(read_reference_shape(bound, "/over_binding")?),
         _ => return Err(malformed("invalid-value", "/kind")),
     };
     if required(document, "trace", "")?.as_str() != Some("model")
-        || required(document, "over_binding", "")? != &Json::Null
         || required(document, "interval", "")? != &Json::Null
     {
         return Err(malformed("invalid-value", "/kind"));
@@ -778,7 +821,7 @@ fn read_document(
         Some(_) if !matches!(kind, CounterexampleKind::TimeLock) => {
             return Err(malformed("invalid-value", "/final_delay"));
         }
-        Some(delay) => Some(rational(delay, "/final_delay")?),
+        Some(delay) => Some(read_rational(delay, "/final_delay")?),
     };
     let prefix = required(document, "prefix", "")?
         .as_array()
@@ -902,7 +945,12 @@ fn read_document(
         closure_stutters,
     };
     let position = required(document, "trace_position", "")?;
-    let expected_position = if matches!(
+    let expected_position = if undefined_claim.is_some() {
+        // FSpec FR-364: an undefined evaluation is decided at the prefix's end.
+        u64::try_from(counterexample.prefix.len())
+            .ok()
+            .map(Json::from)
+    } else if matches!(
         counterexample.kind,
         CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
     ) {
@@ -942,10 +990,16 @@ fn read_document(
             recomputed: "the final deadline-miss step".to_owned(),
         });
     }
-    Ok(TaskProductCounterexampleDocument {
-        counterexample,
-        queue_growth,
-    })
+    Ok((
+        TaskProductCounterexampleDocument {
+            counterexample,
+            queue_growth,
+        },
+        NativeParts {
+            undefined_claim,
+            over_binding,
+        },
+    ))
 }
 
 /// Read the typed task trace when callers do not need to retain a queue-growth
@@ -954,6 +1008,422 @@ pub fn read_task_temporal_counterexample(
     document: &Json,
 ) -> Result<TemporalCounterexample<TaskProductTransition>, TemporalCounterexampleReadRefusal> {
     read_task_temporal_document(document).map(|read| read.counterexample)
+}
+
+/// The claim locus an `undefined-evaluation` kind names: FSpec FR-364's
+/// `where.locus` is the item's claim, and the member the typed locus is read
+/// from is not on the wire.
+fn read_undefined_kind(value: &Json) -> Result<OccurrenceKey, TemporalCounterexampleReadRefusal> {
+    exact_members(value, &["type", "where", "cause"], &[], "/kind")?;
+    match required(value, "cause", "/kind")?.as_str() {
+        Some(cause) if !cause.is_empty() => {}
+        Some(_) => return Err(malformed("invalid-value", "/kind/cause")),
+        None => return Err(malformed("wrong-value-kind", "/kind/cause")),
+    }
+    let at = required(value, "where", "/kind")?;
+    exact_members(
+        at,
+        &["position", "state_key", "locus"],
+        &["transition", "row"],
+        "/kind/where",
+    )?;
+    if required(at, "position", "/kind/where")?.as_u64().is_none() {
+        return Err(malformed("wrong-value-kind", "/kind/where/position"));
+    }
+    StateLocus::read(required(at, "state_key", "/kind/where")?)
+        .map_err(|defect| shared_defect("/kind/where/state_key", defect))?;
+    if let Some(transition) = at.get("transition") {
+        TransitionIdentity::read(transition)
+            .map_err(|defect| shared_defect("/kind/where/transition", defect))?;
+    }
+    if at.get("row").is_some_and(|row| !row.is_string()) {
+        return Err(malformed("wrong-value-kind", "/kind/where/row"));
+    }
+    let locus = required(at, "locus", "/kind/where")?;
+    exact_members(locus, &["node", "occurrence"], &[], "/kind/where/locus")?;
+    let node = fsl_foundation::node_wire::node_key_from_json(required(
+        locus,
+        "node",
+        "/kind/where/locus",
+    )?)
+    .map_err(|_| malformed("invalid-value", "/kind/where/locus/node"))?;
+    let occurrence = required(locus, "occurrence", "/kind/where/locus")?;
+    exact_members(
+        occurrence,
+        &["role", "ordinal"],
+        &[],
+        "/kind/where/locus/occurrence",
+    )?;
+    let role = required(occurrence, "role", "/kind/where/locus/occurrence")?
+        .as_str()
+        .ok_or_else(|| malformed("wrong-value-kind", "/kind/where/locus/occurrence/role"))?;
+    let ordinal = required(occurrence, "ordinal", "/kind/where/locus/occurrence")?
+        .as_u64()
+        .ok_or_else(|| malformed("wrong-value-kind", "/kind/where/locus/occurrence/ordinal"))?;
+    Ok(OccurrenceKey::new(
+        node,
+        filament_exact::Origin::new(filament_exact::Role::new(role), ordinal),
+    ))
+}
+
+/// The shape of a FR-181 typed `reference` value (`type`, `universe`,
+/// `object_type`, `identity`): what the native subject writes for an object.
+/// Its identity is the native subject's to resolve.
+fn read_reference_shape(
+    value: &Json,
+    pointer: &str,
+) -> Result<Json, TemporalCounterexampleReadRefusal> {
+    exact_members(
+        value,
+        &["type", "universe", "object_type", "identity"],
+        &[],
+        pointer,
+    )?;
+    if required(value, "type", pointer)?.as_str() != Some("reference") {
+        return Err(malformed("invalid-value", format!("{pointer}/type")));
+    }
+    if !required(value, "identity", pointer)?.is_string() {
+        return Err(malformed("wrong-value-kind", format!("{pointer}/identity")));
+    }
+    Ok(value.clone())
+}
+
+/// A model-arm counterexample document read for replay over a native subject
+/// (FSpec FR-364): the document is kept as written, and the typed members
+/// the wire carries are read beside it. A member the wire does not carry in
+/// typed form, the locus of an undefined evaluation and the instance an
+/// `over_binding` names, is left to the native subject; replay writes the
+/// trace it re-establishes and refuses at the first member that differs from
+/// this document.
+#[derive(Clone, Debug)]
+pub struct ModelCounterexampleWire {
+    document: Json,
+    counterexample: TemporalCounterexample<ModelTransition>,
+    undefined_claim: Option<OccurrenceKey>,
+    over_binding: Option<Json>,
+}
+
+impl ModelCounterexampleWire {
+    /// The document as written.
+    pub fn document(&self) -> &Json {
+        &self.document
+    }
+
+    /// For an `undefined-evaluation` kind, the claim its `where.locus` names.
+    pub fn undefined_claim(&self) -> Option<&OccurrenceKey> {
+        self.undefined_claim.as_ref()
+    }
+
+    pub(crate) fn counterexample(&self) -> &TemporalCounterexample<ModelTransition> {
+        &self.counterexample
+    }
+
+    pub(crate) fn over_binding(&self) -> Option<&Json> {
+        self.over_binding.as_ref()
+    }
+}
+
+/// Read a model-arm FR-364 document for replay over a native subject: the
+/// whole model arm [`read_temporal_counterexample_in`] reads, and in addition
+/// an `undefined-evaluation` kind, returned with its claim locus separately,
+/// and a bound `over_binding`.
+///
+/// # Errors
+///
+/// [`TemporalCounterexampleReadRefusal`] at the first member that is not the
+/// model arm's shape.
+#[implements("FR-237-AC-15")]
+pub fn read_model_counterexample_wire(
+    document: &Json,
+    operations: &OperationIdentities,
+) -> Result<ModelCounterexampleWire, TemporalCounterexampleReadRefusal> {
+    let (read, native) = read_document_with(document, true, true)?;
+    Ok(ModelCounterexampleWire {
+        document: document.clone(),
+        counterexample: restore_model(read.counterexample, operations)?,
+        undefined_claim: native.undefined_claim,
+        over_binding: native.over_binding,
+    })
+}
+
+/// The protocol subject a counterexample document names (FSpec FR-433's
+/// `subject` and `max_live_instances` members), as written: the caller checks
+/// it against its own resolved subject.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolSubjectRead {
+    /// The protocol clause's qualified name.
+    pub protocol: String,
+    /// The typed `over` reference as written.
+    pub over: Json,
+    /// Each static role and the domain package that plays it.
+    pub roles: Vec<(String, String)>,
+    /// Each symbolic capacity and its bound; empty when the document has none.
+    pub capacities: Vec<(String, u64)>,
+    /// For an `on each` subject, the instance budget the run used.
+    pub max_live_instances: Option<u64>,
+}
+
+/// One step of a protocol document as written: its transition identity, send
+/// record and post-state key, found against the native subject's successors.
+#[derive(Clone, Debug)]
+pub(crate) struct ProtocolWireStep {
+    /// The step's pointer in the document.
+    pub(crate) pointer: String,
+    pub(crate) transition: Json,
+    pub(crate) send_record: Option<Json>,
+    pub(crate) post_state: fsl_eval::simulation::StateKey,
+}
+
+/// What a protocol document refutes, among the kinds read here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProtocolWireKind {
+    Formula,
+    Deadlock,
+}
+
+/// A protocol FR-433 counterexample document read for replay over a native
+/// protocol subject. Protocol transition identities are not decodable from
+/// the wire, so the document is kept as written with its subject and its
+/// steps' written members; replay re-establishes the trace by matching each
+/// step against the native subject's successors.
+#[derive(Clone, Debug)]
+pub struct ProtocolCounterexampleWire {
+    document: Json,
+    subject: ProtocolSubjectRead,
+    pub(crate) kind: ProtocolWireKind,
+    pub(crate) initial_state: usize,
+    /// The prefix's steps and then the loop's, the terminal stutter apart.
+    pub(crate) steps: Vec<ProtocolWireStep>,
+    /// How many of `steps` are the stem.
+    pub(crate) stem: usize,
+    pub(crate) looped: bool,
+    pub(crate) terminal_stutter: bool,
+    pub(crate) bound: bool,
+}
+
+impl ProtocolCounterexampleWire {
+    /// The document as written.
+    pub fn document(&self) -> &Json {
+        &self.document
+    }
+
+    /// The subject the document names, for the caller to check.
+    pub fn subject(&self) -> &ProtocolSubjectRead {
+        &self.subject
+    }
+}
+
+/// Read a protocol FR-433 document of the `formula` or `deadlock` kind for
+/// replay over a native subject, checking every member's shape. Another kind
+/// is refused at `/kind`; a `closure-stutter` or a `delay` is refused where it
+/// stands.
+///
+/// # Errors
+///
+/// [`TemporalCounterexampleReadRefusal`] at the first member that is not the
+/// protocol arm's shape.
+#[implements("FR-217-AC-11")]
+pub fn read_protocol_counterexample(
+    document: &Json,
+) -> Result<ProtocolCounterexampleWire, TemporalCounterexampleReadRefusal> {
+    exact_members(
+        document,
+        &[
+            "trace",
+            "kind",
+            "initial_state",
+            "prefix",
+            "loop",
+            "over_binding",
+            "fairness",
+            "interval",
+            "trace_position",
+            "subject",
+        ],
+        &["max_live_instances", "blocked"],
+        "",
+    )?;
+    if required(document, "trace", "")?.as_str() != Some("model")
+        || required(document, "interval", "")? != &Json::Null
+    {
+        return Err(malformed("invalid-value", "/kind"));
+    }
+    let kind = match required(document, "kind", "")?.as_str() {
+        Some("formula") => ProtocolWireKind::Formula,
+        Some("deadlock") => ProtocolWireKind::Deadlock,
+        _ => return Err(malformed("invalid-value", "/kind")),
+    };
+    let bound = match required(document, "over_binding", "")? {
+        Json::Null => false,
+        value => {
+            read_reference_shape(value, "/over_binding")?;
+            true
+        }
+    };
+    let fairness = required(document, "fairness", "")?
+        .as_array()
+        .ok_or_else(|| malformed("wrong-value-kind", "/fairness"))?;
+    if let Some(index) = fairness.iter().position(|member| !member.is_object()) {
+        return Err(malformed("wrong-value-kind", format!("/fairness/{index}")));
+    }
+    if let Some(blocked) = document.get("blocked") {
+        if !blocked.is_array() {
+            return Err(malformed("wrong-value-kind", "/blocked"));
+        }
+    }
+    let initial_state = required(document, "initial_state", "")?
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| malformed("wrong-value-kind", "/initial_state"))?;
+    required(document, "trace_position", "")?;
+    let subject = read_protocol_subject(document)?;
+    let read_steps = |member: &str| -> Result<&Vec<Json>, TemporalCounterexampleReadRefusal> {
+        required(document, member, "")?
+            .as_array()
+            .ok_or_else(|| malformed("wrong-value-kind", format!("/{member}")))
+    };
+    let prefix = read_steps("prefix")?;
+    let looped = read_steps("loop")?;
+    let mut steps = Vec::with_capacity(prefix.len() + looped.len());
+    for (index, step) in prefix.iter().enumerate() {
+        steps.push(read_protocol_step(step, &format!("/prefix/{index}"))?);
+    }
+    let stem = steps.len();
+    let terminal_stutter =
+        looped.len() == 1 && looped[0]["transition"]["type"].as_str() == Some("terminal-stutter");
+    for (index, step) in looped.iter().enumerate() {
+        let pointer = format!("/loop/{index}");
+        if terminal_stutter {
+            exact_members(step, &["transition", "post_state"], &[], &pointer)?;
+            exact_members(
+                required(step, "transition", &pointer)?,
+                &["type"],
+                &[],
+                &format!("{pointer}/transition"),
+            )?;
+            post_state_key(step, &pointer)?;
+        } else {
+            steps.push(read_protocol_step(step, &pointer)?);
+        }
+    }
+    Ok(ProtocolCounterexampleWire {
+        document: document.clone(),
+        subject,
+        kind,
+        initial_state,
+        steps,
+        stem,
+        looped: !looped.is_empty(),
+        terminal_stutter,
+        bound,
+    })
+}
+
+fn read_protocol_step(
+    value: &Json,
+    pointer: &str,
+) -> Result<ProtocolWireStep, TemporalCounterexampleReadRefusal> {
+    exact_members(
+        value,
+        &["transition", "post_state"],
+        &["send_record"],
+        pointer,
+    )?;
+    let transition_pointer = format!("{pointer}/transition");
+    let transition = required(value, "transition", pointer)?;
+    object(transition, &transition_pointer)?;
+    match required(transition, "type", &transition_pointer)?.as_str() {
+        Some("protocol-transition") => {}
+        Some(_) => {
+            return Err(TemporalCounterexampleReadRefusal::TraceAlphabet {
+                pointer: format!("{transition_pointer}/type"),
+            });
+        }
+        None => {
+            return Err(malformed(
+                "wrong-value-kind",
+                format!("{transition_pointer}/type"),
+            ));
+        }
+    }
+    Ok(ProtocolWireStep {
+        pointer: pointer.to_owned(),
+        transition: transition.clone(),
+        send_record: value.get("send_record").cloned(),
+        post_state: post_state_key(value, pointer)?,
+    })
+}
+
+fn read_protocol_subject(
+    document: &Json,
+) -> Result<ProtocolSubjectRead, TemporalCounterexampleReadRefusal> {
+    let subject = required(document, "subject", "")?;
+    exact_members(
+        subject,
+        &["type", "protocol", "over", "roles"],
+        &["capacities"],
+        "/subject",
+    )?;
+    if required(subject, "type", "/subject")?.as_str() != Some("protocol-subject") {
+        return Err(malformed("invalid-value", "/subject/type"));
+    }
+    let text = |member: &str| -> Result<String, TemporalCounterexampleReadRefusal> {
+        required(subject, member, "/subject")?
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| malformed("wrong-value-kind", format!("/subject/{member}")))
+    };
+    let names = |member: &str| -> Result<Vec<(String, Json)>, TemporalCounterexampleReadRefusal> {
+        let found = object(
+            required(subject, member, "/subject")?,
+            &format!("/subject/{member}"),
+        )?;
+        Ok(found
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect())
+    };
+    let roles = names("roles")?
+        .into_iter()
+        .map(|(role, model)| {
+            model
+                .as_str()
+                .map(|model| (role.clone(), model.to_owned()))
+                .ok_or_else(|| malformed("wrong-value-kind", format!("/subject/roles/{role}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let capacities = if subject.get("capacities").is_some() {
+        names("capacities")?
+            .into_iter()
+            .map(|(name, value)| {
+                let pointer = format!("/subject/capacities/{name}");
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| malformed("wrong-value-kind", pointer.clone()))?;
+                match text.parse::<u64>() {
+                    Ok(bound) if bound.to_string() == text => Ok((name, bound)),
+                    _ => Err(malformed("invalid-value", pointer)),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    let max_live_instances = document
+        .get("max_live_instances")
+        .map(|bound| {
+            bound
+                .as_u64()
+                .ok_or_else(|| malformed("wrong-value-kind", "/max_live_instances"))
+        })
+        .transpose()?;
+    Ok(ProtocolSubjectRead {
+        protocol: text("protocol")?,
+        over: read_reference_shape(required(subject, "over", "/subject")?, "/subject/over")?,
+        roles,
+        capacities,
+        max_live_instances,
+    })
 }
 
 fn rational(value: &Rational) -> Json {

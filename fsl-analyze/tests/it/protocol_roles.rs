@@ -3028,3 +3028,95 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     );
     assert_eq!(refusal.position(), Some(0));
 }
+
+/// FR-217-AC-11: the FR-433 document of a native protocol deadlock refutation
+/// (roles `w`, no capacities), read as a wire and replayed over the checked
+/// item's own protocol subject, settles as the typed replay does; a step's
+/// post-state replaced and a step's transition replaced are each refused at
+/// their pointers.
+#[trace("FR-217-AC-11")]
+#[test]
+fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
+    let world = World::new(&stuck(), &["c"], &[0]);
+    let ModelCheckOutcome::Violated { counterexample, .. } = world.deadlock() else {
+        panic!("the stuck protocol must refute deadlock freedom");
+    };
+    let subject = world.subject();
+    let over = fsl_eval::simulation::protocol::over_reference(
+        subject.model.simulation.clone(),
+        "R",
+        &crate::fill::instance("c"),
+    )
+    .expect("the over reference resolves");
+    let (_, item) = protocol_anchor(&world.checked, "R");
+    let written = fsl_replay::protocol_temporal_wire(
+        &counterexample,
+        &fsl_replay::ProtocolWire {
+            protocol: "R".to_owned(),
+            over,
+            roles: subject
+                .roles
+                .iter()
+                .map(|binding| (binding.role.clone(), binding.model.clone()))
+                .collect(),
+            capacities: Vec::new(),
+            max_live_instances: None,
+        },
+        Some(&item),
+    )
+    .expect("the refutation is spelled");
+    let trace_subject = ProtocolTraceSubject {
+        model: ModelTraceSubject {
+            timed: None,
+            initial: world.initial.clone(),
+            universes: universe(&world.keys),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            stutter_closure: false,
+        },
+        protocol: "R".to_owned(),
+        over: instance("c"),
+        roles: subject.roles.clone(),
+        capacities: Vec::new(),
+        memory: subject.memory.clone(),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let limits = fsl_replay::CallerLimits::default();
+    let source = fsl_replay::CheckedItemSource {
+        package: &world.checked,
+        packages: &world.documents.packages,
+        snapshots: &world.documents.snapshots,
+        limits: &limits,
+    };
+    let letters = crate::counter::Letters { atom: |_| None };
+    let replay_wire = |document: &Json| {
+        let read = fsl_replay::read_protocol_counterexample(document)
+            .expect("a well-shaped document reads");
+        fsl_replay::replay_protocol_wire(&source, &trace_subject, &read, &item, &letters)
+    };
+    let native = replay_wire(&written).expect("the native subject replays the wire");
+    let typed = world
+        .replay(counterexample.as_ref().clone(), &letters, None)
+        .expect("the typed replay settles");
+    assert_eq!(native.settlement, typed.settlement);
+
+    let refused = |document: Json, pointer: &str| match replay_wire(&document) {
+        Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
+            *refusal,
+            fsl_replay::ModelTraceRefusal::NativeWire {
+                pointer: pointer.to_owned()
+            }
+        ),
+        other => panic!("expected the native-wire refusal at {pointer}, got {other:?}"),
+    };
+    let last = written["prefix"].as_array().expect("a prefix").len() - 1;
+    let mut post = written.clone();
+    post["prefix"][last]["post_state"] = post["prefix"][0]["post_state"].clone();
+    refused(post, &format!("/prefix/{last}/post_state"));
+    let mut step = written.clone();
+    step["prefix"][last]["transition"] = step["prefix"][0]["transition"].clone();
+    refused(step, &format!("/prefix/{last}/transition"));
+}
