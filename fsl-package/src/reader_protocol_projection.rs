@@ -8654,7 +8654,6 @@ impl crate::BarePackage<'_> {
             }
         }
     }
-    }
 }
 
 #[cfg(test)]
