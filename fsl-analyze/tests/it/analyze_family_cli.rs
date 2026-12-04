@@ -2005,3 +2005,103 @@ fn relation_refinement_and_hyper_items_settle_over_the_program_read_back() {
         }
     }
 }
+
+const LINK_UNIT: &str =
+    include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+const LINK_MODEL: &[u8] =
+    include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+const LINK_START: &[u8] =
+    include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+
+/// The link unit with a bounded exact claim `Bounded` and a statistical-capable
+/// claim `Eventually`.
+fn probability_unit() -> String {
+    let unit = LINK_UNIT.replace(
+        "profile inf = \"filament.temporal.infinite-trace/v1\";",
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile ev = \"filament.temporal.event-position.false-extension/v1\";",
+    );
+    format!(
+        "{unit}\nprobabilistic Bounded using ev on M over (m: M::Msg) under every scheduler on origin \
+         {{ probability >= rational(9, 10) [ eventually[0,2] holds(m.delivered) ] }}\n"
+    )
+}
+
+/// FR-940-AC-65, FR-940-AC-66, FR-940-AC-39: a program request that selects an
+/// exact probabilistic claim, with exact evidence stated or left to the claim's
+/// own default, settles over the one strict read-back of the program's own
+/// emission through the package settlement. That item equals the item of the
+/// package selection the same program compiles to. The same unit whose
+/// emission only its graph survives settles over the checked source with the
+/// same result and starts no strict read; statistical evidence, which the
+/// admitted forms do not carry, keeps the source settlement.
+#[trace("FR-940-AC-65", "FR-940-AC-66", "FR-940-AC-39")]
+#[test]
+fn exact_probability_items_settle_over_the_program_read_back() {
+    for (name, member) in [
+        (
+            "stated",
+            json!({"claim": "Bounded", "probabilistic": {"evidence": "exact"}}),
+        ),
+        ("default", json!({"claim": "Bounded"})),
+    ] {
+        let request = |ws: &Workspace| {
+            request_over(
+                ws,
+                &probability_unit(),
+                LINK_MODEL,
+                &[LINK_START.to_vec()],
+                json!({"items": [member]}),
+            )
+        };
+        let complete_ws = Workspace::new(&format!("probability-read-back-{name}-complete"));
+        let path = request(&complete_ws);
+        let (complete, complete_reads) = analyze_with_unused_temporal(&complete_ws, &path, true);
+        assert_eq!(complete.exit, 0, "{name}: {}", complete.document());
+        assert_eq!(complete.item(0)["record"]["backend"], "en-5", "{name}");
+        assert_eq!(complete_reads, 1, "{name}: one strict read, reused");
+
+        let graph_ws = Workspace::new(&format!("probability-read-back-{name}-graph-only"));
+        let path = request(&graph_ws);
+        let (graph_only, graph_only_reads) = analyze_with_unused_temporal(&graph_ws, &path, false);
+        assert_eq!(graph_only_reads, 0, "{name}: the source graph settles");
+        for key in ["record", "counterexample", "replay", "certificate"] {
+            assert_eq!(
+                graph_only.item(0)[key],
+                complete.item(0)[key],
+                "{name}: {key}"
+            );
+        }
+
+        let package_ws = Workspace::new(&format!("probability-read-back-{name}-package"));
+        let path = request(&package_ws);
+        let source = analyze(&path);
+        let document: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+        let (members, _) =
+            crate::analyze_cli_support::package_selection(&package_ws, &document["request"]);
+        let package = analyze(
+            &package_ws.write(
+                "package.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(package.exit, 0, "{name}: {}", package.document());
+        assert_eq!(package.item(0), source.item(0), "{name}");
+        assert_eq!(package.item(0), complete.item(0), "{name}");
+    }
+
+    let ws = Workspace::new("probability-read-back-statistical");
+    let path = request_over(
+        &ws,
+        &probability_unit(),
+        LINK_MODEL,
+        &[LINK_START.to_vec()],
+        json!({"items": [{"claim": "Bounded", "probabilistic": {"evidence": "statistical"}}]}),
+    );
+    let (run, reads) = analyze_with_unused_temporal(&ws, &path, true);
+    assert_eq!(reads, 0, "statistical evidence keeps the source settlement");
+    assert!(!run.item(0).is_null(), "{}", run.document());
+}
