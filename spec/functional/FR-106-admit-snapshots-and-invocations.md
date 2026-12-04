@@ -505,8 +505,11 @@ FSpec FR-829, using FR-230's canonical `place/v2` identity.
 > `invalid-value` (AC-80). An incomplete population tolerates an unlisted
 > owner, with the scope, template and selector checks still applied. Running
 > Source tests prove these refusals and the field and nested `maybe` and
-> `refs` locus for removed-place and scope-disagreement identities; AC-72,
-> AC-73 and AC-76 hold on both routes for model-owned populations. The
+> `refs` locus for removed-place and scope-disagreement identities. AC-72
+> holds on the Source, Bare call-snapshot and Bare model-check routes for
+> model-owned populations; the AC-73 and AC-76 loci above are proven on the
+> Source route, and Bare is proven only for the declared-identity and
+> undeclared-target refusals of `raw_clock_data_admits_declared_and_refuses_undeclared_identities`. The
 > typed Rust `StateModel::observation` and `protocol_observation` interfaces
 > accept only states produced or already admitted within the same model run;
 > handcrafted Clock references are outside that trusted interface contract.

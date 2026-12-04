@@ -665,6 +665,8 @@ struct ProbabilisticParts {
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
+    clock_declarations:
+        Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
 impl ProbabilisticParts {
@@ -707,7 +709,7 @@ impl ProbabilisticParts {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let clock_table = package.clock_declaration_table().ok();
+        let clock_table = clock_table_of(package.clock_declaration_table())?;
         let model_inputs = ModelSelections::new(&selections, &source.packages);
         let model_inputs = match clock_table.as_ref() {
             Some(table) => model_inputs.with_clock_declaration_table(table),
@@ -781,7 +783,88 @@ impl ProbabilisticParts {
             operations,
             probabilistic,
             unit_names,
+            clock_declarations: clock_table,
         })
+    }
+}
+
+/// The package's clock declaration table, or `None` when the package does not
+/// represent one (`missing-type-representation`). Every other refusal or fault
+/// is the real cause and propagates unchanged.
+#[implements("FR-106-AC-72")]
+fn clock_table_of(
+    table: Result<
+        fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+        fsl_semantics::model::observation::AdmissionFailure,
+    >,
+) -> Result<
+    Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
+    PendingPackageForm,
+> {
+    match table {
+        Ok(table) => Ok(Some(table)),
+        Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record))
+            if record.catalog.code() == "unknown_required_feature"
+                && record.catalog.cause() == "unsupported-feature"
+                && record.fields.get("reason").map(String::as_str)
+                    == Some("missing-type-representation") =>
+        {
+            Ok(None)
+        }
+        Err(failure) => Err(PendingPackageForm::Model(failure)),
+    }
+}
+
+#[cfg(test)]
+mod clock_table_tests {
+    use super::*;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+
+    fn refused(code: &'static str, cause: &'static str, reason: Option<&str>) -> AdmissionFailure {
+        AdmissionFailure::Refused(Box::new(AdmissionRecord {
+            catalog: filament_semantic_value::catalog::CatalogCode::new(code, cause),
+            fields: reason
+                .map(|reason| ("reason", reason.to_owned()))
+                .into_iter()
+                .collect(),
+            path: Vec::new(),
+            kernel: None,
+        }))
+    }
+
+    /// FR-106-AC-72: only the unmet type representation means "no table"; a
+    /// conflicting declaration or a fault reaches the caller with its cause.
+    #[ix_trace_rs::trace("FR-106-AC-72")]
+    #[test]
+    fn only_the_missing_representation_is_no_clock_table() {
+        assert!(matches!(
+            clock_table_of(Err(refused(
+                "unknown_required_feature",
+                "unsupported-feature",
+                Some("missing-type-representation")
+            ))),
+            Ok(None)
+        ));
+        let conflicting = refused("conflicting_declaration", "duplicate-declaration", None);
+        assert!(matches!(
+            clock_table_of(Err(conflicting)),
+            Err(PendingPackageForm::Model(AdmissionFailure::Refused(record)))
+                if record.catalog.code() == "conflicting_declaration"
+        ));
+        let other_unsupported = refused(
+            "unknown_required_feature",
+            "unsupported-feature",
+            Some("clock-owner-population-authority"),
+        );
+        assert!(matches!(
+            clock_table_of(Err(other_unsupported)),
+            Err(PendingPackageForm::Model(AdmissionFailure::Refused(_)))
+        ));
+        let fault = AdmissionFailure::Fault(InternalFault::new("clock-table", "fault"));
+        assert!(matches!(
+            clock_table_of(Err(fault)),
+            Err(PendingPackageForm::Model(AdmissionFailure::Fault(_)))
+        ));
     }
 }
 
@@ -1042,7 +1125,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-1044-AC-16")]
+    #[implements("FR-1044-AC-16", "FR-106-AC-72")]
     fn of_trace_input(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -1072,6 +1155,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: mut source_probabilistic,
             unit_names,
+            clock_declarations,
         } = ProbabilisticParts::read(
             package,
             packages,
@@ -1152,7 +1236,6 @@ impl<'p> PackageModelInput<'p> {
         let terminals = package
             .terminal_declarations()
             .map_err(PendingPackageForm::World)?;
-        let clock_declarations = package.clock_declaration_table().ok();
         Ok(Self {
             package,
             world,

@@ -1479,6 +1479,47 @@ fn source_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_retains_values_per_owner() {
     let world = transported_clock_world();
+    with_bare_system(&world, true, |system| {
+        let system = system.expect("the Bare route admits transported clock data");
+        let initial = &system
+            .initial_states()
+            .expect("the Bare native initial domain constructs")[0];
+        assert_transported_clock_values(initial.state());
+    });
+}
+
+/// FR-106 AC-72: a Bare package built without the `Call` model selection
+/// (`with_call_model`) refuses transported clock data as
+/// `unknown_required_feature`/`unsupported-feature`, naming
+/// `missing-type-representation`.
+#[trace("FR-106-AC-72")]
+#[test]
+fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
+    let world = transported_clock_world();
+    with_bare_system(&world, false, |system| {
+        let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
+        else {
+            panic!("a Bare package without a call model refuses");
+        };
+        assert_eq!(record.catalog.code(), "unknown_required_feature");
+        assert_eq!(record.catalog.cause(), "unsupported-feature");
+        assert_eq!(
+            record.fields.get("reason").map(String::as_str),
+            Some("missing-type-representation")
+        );
+    });
+}
+
+/// `world`'s emitted package read as a Bare package, with or without its
+/// `Call` model selected, and the model system its model-check input admits
+/// over `c1` and `c2`, handed to `check`.
+fn with_bare_system<R>(
+    world: &World,
+    call_model: bool,
+    check: impl FnOnce(
+        Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
+    ) -> R,
+) -> R {
     let read = fsl_package::read_evaluation_package(
         &world.package,
         fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
@@ -1502,7 +1543,7 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("actual equality witness");
-    let bare = fsl_package::BarePackage::new(read.admitted())
+    let mut bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {
                 identities: &rows,
@@ -1510,8 +1551,10 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
             },
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
-        .expect("the admitted supply joins")
-        .with_call_model(&world.packages, ModelNormalizationLimits::default());
+        .expect("the admitted supply joins");
+    if call_model {
+        bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
+    }
     let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
         &bare,
         &world.packages,
@@ -1520,15 +1563,9 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
     .expect("actual bare model input");
     let request = ModelSimulationRequest {
         input: input.input(),
-        ..model_request(&world, &["c1", "c2"], 1_000_000, METER)
+        ..model_request(world, &["c1", "c2"], 1_000_000, METER)
     };
-    let system = ModelSystem::new(request).unwrap_or_else(|failure| {
-        panic!("the Bare route admits transported clock data: {failure:?}")
-    });
-    let initial = &system
-        .initial_states()
-        .expect("the Bare native initial domain constructs")[0];
-    assert_transported_clock_values(initial.state());
+    check(ModelSystem::new(request))
 }
 
 /// The `Call` world whose `c1` and `c2` store the actual `place/v2`

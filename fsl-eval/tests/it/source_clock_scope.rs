@@ -11,7 +11,9 @@ use filament_exact::{Meter, Outcome, ScalarLimits, Value};
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::clock_reference::identity::{DeclarationScope, PlaceIdentity};
+use fsl_semantics::model::clock_reference::identity::{
+    DeclarationScope, PlaceIdentity, PlaceTemplate,
+};
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use fsl_semantics::model::state::StateModel;
@@ -68,6 +70,17 @@ fn checked() -> (CheckedPackage, PackageInput) {
 /// The canonical `place/v2` identity of the declared clock `c` of `owner`,
 /// named by the source-owned population `orders`.
 fn place_of_c(package: &CheckedPackage, owner: &str) -> String {
+    place_naming(package, owner, "orders", None)
+}
+
+/// [`place_of_c`] with the identity's population declaration `population`
+/// and, when given, its template scope declaration `scope`.
+fn place_naming(
+    package: &CheckedPackage,
+    owner: &str,
+    population: &str,
+    scope: Option<&str>,
+) -> String {
     let table = package.graph().clock_declaration_table();
     let (template, _) = table
         .entries()
@@ -88,10 +101,27 @@ fn place_of_c(package: &CheckedPackage, owner: &str) -> String {
         population: DeclarationScope::Source {
             authority,
             identity,
-            declaration: format!("{prefix}/orders"),
+            declaration: format!("{prefix}/{population}"),
         },
         owner: owner.to_owned(),
-        template: template.clone(),
+        template: PlaceTemplate {
+            scope: match (scope, template.scope.clone()) {
+                (
+                    Some(name),
+                    DeclarationScope::Source {
+                        authority,
+                        identity,
+                        ..
+                    },
+                ) => DeclarationScope::Source {
+                    authority,
+                    identity,
+                    declaration: format!("{prefix}/{name}"),
+                },
+                (_, original) => original,
+            },
+            path: template.path.clone(),
+        },
         indices: Vec::new(),
     }
     .encode(quire_canonical::Limits::new(1 << 16))
@@ -163,4 +193,51 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
         panic!("the stored r is a clock-place reference: {value:?}");
     };
     assert_eq!(reference.text(), place);
+}
+
+/// FR-106-AC-90: a Source-scope identity naming another population, or
+/// another template scope, refuses `invalid_runtime_input`/`invalid-value` at
+/// field `r`; the correct identity admits.
+#[trace("FR-106-AC-90")]
+#[test]
+fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_value() {
+    let (package, packages) = checked();
+    let model = StateModel::new(
+        package.graph().model_inputs(),
+        package.graph().scope().types(),
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("model");
+    model
+        .admit_initial(
+            &snapshot(&place_of_c(&package, "o1")),
+            &identity(),
+            ObservationLimits::default(),
+        )
+        .expect("the correct identity admits");
+    for (what, forged) in [
+        (
+            "another population",
+            place_naming(&package, "o1", "others", None),
+        ),
+        (
+            "another template scope",
+            place_naming(&package, "o1", "orders", Some("Other")),
+        ),
+    ] {
+        let failure = model
+            .admit_initial(
+                &snapshot(&forged),
+                &identity(),
+                ObservationLimits::default(),
+            )
+            .expect_err(what);
+        let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = failure else {
+            panic!("{what}: a typed refusal");
+        };
+        assert_eq!(record.catalog.code(), "invalid_runtime_input", "{what}");
+        assert_eq!(record.catalog.cause(), "invalid-value", "{what}");
+        assert_eq!(record.fields.get("field").map(String::as_str), Some("r"));
+    }
 }
