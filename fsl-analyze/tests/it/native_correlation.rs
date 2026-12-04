@@ -1454,3 +1454,156 @@ fn replay_reports_first_authored_alias_including_repeated_canonical_premises() {
     let swapped = Fixture::new("", &swapped, true);
     assert!(!has_step(&swapped.graph(), StepKind::Send));
 }
+
+/// FR-205-AC-17, partial evidence: the map from an item's effect read targets
+/// to the effect nodes of a protocol, on the package route (`CheckedNodeId`
+/// targets) and the source route (no package identities). The expected values
+/// are derived by hand from the rule that only an exact set of effect
+/// controls narrows the read set and every other case reads every effect.
+/// The protocol `P` has the attempt `Tx` and its effect `Applied`.
+#[test]
+#[trace("FR-205-AC-17")]
+fn the_effect_read_map_narrows_only_an_exact_set_of_effect_nodes() {
+    use filament_contract_model::CheckedNodePathSegment;
+    use fsl_eval::simulation::model::ProtocolDefinition;
+    use fsl_eval::simulation::protocol::EffectReads;
+    use std::collections::BTreeSet;
+
+    let run = format!(
+        "{} effect Applied of Main::Tx as (applied: Boolean) {{ applied }};",
+        attempt("", "true")
+    );
+    let fixture = attempt_fixture("", &run, true);
+    let source_controls: Vec<_> = fixture
+        .checked
+        .graph()
+        .protocol("P")
+        .expect("P checks")
+        .controls
+        .controls
+        .iter()
+        .map(|control| {
+            (
+                control.node,
+                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect,
+            )
+        })
+        .collect();
+    let source_effect = source_controls
+        .iter()
+        .find(|(_, effect)| *effect)
+        .expect("the source Applied effect")
+        .0;
+    let source_other = source_controls
+        .iter()
+        .find(|(_, effect)| !*effect)
+        .expect("a source control that is no effect")
+        .0;
+    fixture.with_routes(true, |source, native| {
+        let ProtocolDefinition::Package(form) = native
+            .model
+            .simulation
+            .input
+            .protocol_definition("P")
+            .expect("P")
+        else {
+            panic!("native")
+        };
+        let control = |name: &str| {
+            form.controls
+                .iter()
+                .find(|control| control.path.last().is_some_and(|last| last == name))
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        let (tx, applied) = (control("Tx"), control("Applied"));
+        let mut absent = applied.node.node_id.clone();
+        absent
+            .path
+            .push(CheckedNodePathSegment::Name("Absent".into()));
+
+        let program = PackageProtocolProgram::new(&native.model.simulation.input, "P", &[])
+            .expect("the package program builds");
+        assert_eq!(
+            program.protocol_node_of(&applied.node.node_id),
+            Some(applied.id)
+        );
+        assert_eq!(program.protocol_node_of(&tx.node.node_id), Some(tx.id));
+        assert_eq!(program.protocol_node_of(&absent), None);
+        assert!(program.is_effect(applied.id));
+        assert!(!program.is_effect(tx.id));
+
+        let package = ProtocolSystem::new_package(
+            ModelSystem::new(native.model.simulation.clone()).expect("native model"),
+            native,
+            Sc,
+        )
+        .expect("the package system builds");
+        let only_applied = EffectReads::Nodes(BTreeSet::from([applied.id]));
+        // An exact set with no targets reads no effect.
+        assert_eq!(
+            package.effect_reads_of_targets([], true),
+            EffectReads::none()
+        );
+        // An inexact set reads every effect, whatever its targets.
+        assert_eq!(package.effect_reads_of_targets([], false), EffectReads::All);
+        assert_eq!(
+            package.effect_reads_of_targets([&applied.node.node_id], false),
+            EffectReads::All
+        );
+        // The effect node alone narrows to that node.
+        assert_eq!(
+            package.effect_reads_of_targets([&applied.node.node_id], true),
+            only_applied
+        );
+        // A target that is no effect node, or names no control, reads every effect.
+        assert_eq!(
+            package.effect_reads_of_targets([&tx.node.node_id], true),
+            EffectReads::All
+        );
+        assert_eq!(
+            package.effect_reads_of_targets([&applied.node.node_id, &tx.node.node_id], true),
+            EffectReads::All
+        );
+        assert_eq!(
+            package.effect_reads_of_targets([&absent], true),
+            EffectReads::All
+        );
+        // The same rule by protocol node.
+        assert_eq!(
+            package.effect_reads_of_nodes(&BTreeSet::from([applied.id])),
+            only_applied
+        );
+        assert_eq!(
+            package.effect_reads_of_nodes(&BTreeSet::from([tx.id])),
+            EffectReads::All
+        );
+        assert_eq!(
+            package.effect_reads_of_nodes(&BTreeSet::new()),
+            EffectReads::none()
+        );
+
+        // The source route has no package node identities: only an exact,
+        // empty target list narrows, and nodes are matched by protocol node.
+        let source_system = fill::concrete_sc_system(source);
+        assert_eq!(
+            source_system.effect_reads_of_targets([], true),
+            EffectReads::none()
+        );
+        assert_eq!(
+            source_system.effect_reads_of_targets([], false),
+            EffectReads::All
+        );
+        assert_eq!(
+            source_system.effect_reads_of_targets([&applied.node.node_id], true),
+            EffectReads::All
+        );
+        assert_eq!(
+            source_system.effect_reads_of_nodes(&BTreeSet::from([source_effect])),
+            EffectReads::Nodes(BTreeSet::from([source_effect]))
+        );
+        assert_eq!(
+            source_system.effect_reads_of_nodes(&BTreeSet::from([source_other])),
+            EffectReads::All
+        );
+    });
+}

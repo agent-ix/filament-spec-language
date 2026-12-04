@@ -1582,9 +1582,6 @@ pub fn check_protocol(
 
 /// [`check_protocol`] storing its states on the item's allowance
 /// `retained`.
-#[implements("FR-159-AC-2", "FR-159-AC-3")]
-#[implements("FR-1048-AC-5")]
-#[implements("FR-126-AC-33", "FR-126-AC-34")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
@@ -1596,8 +1593,11 @@ pub(crate) fn check_protocol_retaining(
 }
 
 /// [`check_protocol`] with the item's identity reads supplied rather than
-/// derived from the item, for a caller that holds a read set the item does
-/// not yet express.
+/// derived from the item, for a test that holds a read set the item does not
+/// yet express. Test-support only: a read set narrower than the item's true
+/// reads drops ordinals the item reads from the cycle key and can close a
+/// loop that must not close, so production callers never choose the set.
+#[cfg(feature = "test-support")]
 pub fn check_protocol_with_cycle_reads(
     request: ProtocolCheckRequest<'_>,
     reads: &CycleReads,
@@ -1608,6 +1608,9 @@ pub fn check_protocol_with_cycle_reads(
     check_protocol_reading(request, &Reductions::default(), reads, cancel, &retained)
 }
 
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-1048-AC-5")]
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 fn check_protocol_reading(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,

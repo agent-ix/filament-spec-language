@@ -726,6 +726,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// is not, or a target names no control of this protocol, every effect
     /// node counts as read. A source-route system has no package node
     /// identities, so any target there is unresolved.
+    ///
+    /// The caller passes only the item's effect targets: filter a step read
+    /// set to its effect targets first, because a target that is no effect
+    /// control (a message or delivery node) yields `All`.
     #[must_use]
     pub fn effect_reads_of_targets<'t>(
         &self,

@@ -1326,7 +1326,8 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
 /// production check over this unbounded repeat does not close even with an
 /// empty read set (709318 product states, `AnalysisRetainedBytes` 4 GiB), so
 /// the closed side is asserted on the cycle keys and the read side also
-/// through `check_protocol_with_cycle_reads`, which never proves it. The read
+/// through `check_protocol_with_cycle_reads`, as a never-proved guard that does
+/// not distinguish read from unread (an empty set also ends `BoundReached`). The read
 /// set is supplied; deriving it from a clause and the `on each` capture of the
 /// criterion's own claim are not covered here.
 #[trace("TC-650", "FR-205-AC-17")]
@@ -1429,7 +1430,11 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
         );
     }
 
-    // Through the production consumer, a read effect is never proved.
+    // Through the production consumer: a guard, not a discriminator. The
+    // product search does not close this fixture for any read set (an empty
+    // one also ends `BoundReached` at this depth), so this only shows that a
+    // supplied read set is accepted and never yields a proof. The cycle-key
+    // assertions above are what tell a read effect from an unread one.
     for reads in [read(), all()] {
         let request = ProtocolCheckRequest {
             fingerprint: None,
@@ -1453,7 +1458,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
             .expect("the protocol checks");
         assert!(
             matches!(outcome, ModelCheckOutcome::BoundReached { .. }),
-            "a read effect never closes a loop and is never proved: {outcome:?}"
+            "a supplied read set is never proved over this unbounded repeat: {outcome:?}"
         );
     }
 }
