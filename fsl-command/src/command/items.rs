@@ -1015,15 +1015,6 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
-            filament_eval::CallFailure::Admission(failure),
-        )) if package_has_no_type_invariant_rows(&failure) => {
-            Err(super::package_run::unsupported_over_package(
-                "/request/items/selections",
-                "value-invariants-type-invariant-rows",
-                "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
-            ))
-        }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
         }
@@ -1633,18 +1624,4 @@ mod tests {
             .expect("the small-stack thread finishes");
         assert_eq!(found, (1, true));
     }
-}
-
-/// Whether a package value-invariants walk refused because the package
-/// carries no type-invariant table (FR-1039-AC-21).
-fn package_has_no_type_invariant_rows(failure: &filament_eval::CallAdmissionFailure) -> bool {
-    matches!(
-        failure,
-        filament_eval::CallAdmissionFailure::Refused(refused)
-            if refused
-                .record
-                .fields
-                .iter()
-                .any(|(name, value)| *name == "reason" && value == "type-invariants-unavailable")
-    )
 }
