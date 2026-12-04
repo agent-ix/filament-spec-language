@@ -139,7 +139,10 @@ fn walk(root: &Path, dir: &Path, found: &mut Found) {
             .and_then(|name| name.to_str())
             .unwrap_or("");
         if path.is_dir() {
-            if matches!(name, "target" | ".git" | "node_modules") {
+            // Dot directories are not this repository's sources: `.git`, and
+            // the gitignored cargo homes (`.task-cargo`, `.cargo-target-*`) whose
+            // git checkouts hold other repositories' `struct World`.
+            if name.starts_with('.') || matches!(name, "target" | "node_modules") {
                 continue;
             }
             walk(root, &path, found);
@@ -290,6 +293,12 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     fs::write(root.join("a/tests/stray.rs"), "struct World<'a> {\n}\n").unwrap();
     fs::write(root.join("a/tests/longer.rs"), "struct WorldView {\n}\n").unwrap();
     fs::write(root.join("target/ignored.rs"), "struct World {}\n").unwrap();
+    fs::create_dir_all(root.join(".task-cargo/git/checkouts/dep/rev/tests/it")).unwrap();
+    fs::write(
+        root.join(".task-cargo/git/checkouts/dep/rev/tests/it/vendored.rs"),
+        "struct World {}\n",
+    )
+    .unwrap();
     fs::write(
         root.join("a/tests/helper.rs"),
         "fn replace_source(x: &mut Value) {}\n",
@@ -322,6 +331,6 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     assert!(has("fn swap_the_source"), "{findings:#?}");
     assert!(has("exactly once"), "{findings:#?}");
     assert_eq!(findings.len(), 7, "{findings:#?}");
-    // `target/` and `WorldView` were not counted.
+    // `target/`, `.task-cargo/` and `WorldView` were not counted.
     assert_eq!(found.world_files.len(), 2);
 }
