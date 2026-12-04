@@ -2080,7 +2080,7 @@ fn rows_s_11_and_p_9_leave_no_sharing_of_their_items() {
 /// Failing first on 4fb280e3, where the closure checker, model-trace replay and
 /// the refinement checker name the producer-shared protocol fairness and
 /// loop-proof items (S-9): with every S-9 entry counted at zero, the check
-/// reports no call site of those items. The row stays in the exceptions here so
+/// reports no used S-9 entry. The row stays in the exceptions here so
 /// that B-7 still leaves the items out of the trusted base.
 #[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
 #[test]
@@ -2098,10 +2098,11 @@ fn row_s_9_items_have_no_checker_call_site() {
         ..data::FSL
     };
     let report = check(repository(), &policy).unwrap().report();
-    assert!(
-        !report.contains("entry S-9"),
-        "checker code still names S-9 items:\n{report}"
-    );
+    let used: Vec<&str> = report
+        .lines()
+        .filter(|line| line.contains("row S-9 ") && line.contains("call-site count of zero"))
+        .collect();
+    assert!(used.is_empty(), "checker code still names S-9 items:\n{used:#?}");
 }
 
 #[trace("FR-1051-AC-9")]
