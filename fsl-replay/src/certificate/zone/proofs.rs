@@ -250,6 +250,43 @@ fn check_preimage(dim: usize, updates: &[Update]) {
     ));
 }
 
+/// Dimension 3 uses one fixed update pair per harness to keep Kani's
+/// symbolic path space bounded while covering the complete update domain.
+fn check_preimage_dim_3(
+    updates: [Update; 2],
+    carries: &[(usize, usize)],
+    resets: &[(usize, i64)],
+) {
+    let (_, zone) = any_closed(3);
+    let point = any_point(3);
+    let result = zone.preimage_clocks(carries, resets);
+    assert!(reference::preimage_agrees(
+        &zone, &updates, &result, &point, SCALE
+    ));
+}
+
+macro_rules! preimage_dim_3_case {
+    ($name:ident, $first:ident, $second:ident,
+     $first_reset:ident, $second_reset:ident, $carries:expr, $resets:expr) => {
+        #[kani::proof]
+        #[kani::unwind(12)]
+        fn $name() {
+            let $first_reset = kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v));
+            let $second_reset = kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v));
+            let updates = [update_for!($first, 1, $first_reset), update_for!($second, 2, $second_reset)];
+            check_preimage_dim_3(updates, $carries, $resets);
+        }
+    };
+}
+
+macro_rules! update_for {
+    (Keep, $target:literal, $reset:ident) => { Update::Keep };
+    (Carry0, $target:literal, $reset:ident) => { Update::Carry(0) };
+    (Carry1, $target:literal, $reset:ident) => { Update::Carry(1) };
+    (Carry2, $target:literal, $reset:ident) => { Update::Carry(2) };
+    (Reset, $target:literal, $reset:ident) => { Update::Reset($reset) };
+}
+
 /// `from_matrix` refuses a matrix of the wrong cell count with the typed
 /// error and otherwise returns the canonical zone of its bounds. Each cell
 /// count is its own call, so every allocation has a fixed size.
@@ -324,7 +361,6 @@ harnesses! {
     extrapolate_dim_3 => extrapolate_agrees_with_the_reference(3);
     preimage_dim_1 => preimage_agrees_with_the_reference(1);
     preimage_dim_2 => preimage_agrees_with_the_reference(2);
-    preimage_dim_3 => preimage_agrees_with_the_reference(3);
     from_matrix_dim_1 => from_matrix_agrees_with_the_reference(1);
     from_matrix_dim_2 => from_matrix_agrees_with_the_reference(2);
     from_matrix_dim_3 => from_matrix_agrees_with_the_reference(3);
@@ -332,3 +368,32 @@ harnesses! {
     bound_dim_2 => bound_agrees_with_the_reference(2);
     bound_dim_3 => bound_agrees_with_the_reference(3);
 }
+
+// Each target clock has five legal updates: Keep, three carries, and Reset.
+// These 25 harnesses are the Cartesian product, with symbolic zone, point,
+// and reset values in every case.
+preimage_dim_3_case!(preimage_dim_3, Keep, Keep, first_reset, second_reset, &[], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_carry0, Keep, Carry0, first_reset, second_reset, &[(2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_carry1, Keep, Carry1, first_reset, second_reset, &[(2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_carry2, Keep, Carry2, first_reset, second_reset, &[(2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_reset, Keep, Reset, first_reset, second_reset, &[], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_carry0_keep, Carry0, Keep, first_reset, second_reset, &[(1, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_carry0, Carry0, Carry0, first_reset, second_reset, &[(1, 0), (2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_carry1, Carry0, Carry1, first_reset, second_reset, &[(1, 0), (2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_carry2, Carry0, Carry2, first_reset, second_reset, &[(1, 0), (2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_reset, Carry0, Reset, first_reset, second_reset, &[(1, 0)], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_carry1_keep, Carry1, Keep, first_reset, second_reset, &[(1, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_carry0, Carry1, Carry0, first_reset, second_reset, &[(1, 1), (2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_carry1, Carry1, Carry1, first_reset, second_reset, &[(1, 1), (2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_carry2, Carry1, Carry2, first_reset, second_reset, &[(1, 1), (2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_reset, Carry1, Reset, first_reset, second_reset, &[(1, 1)], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_carry2_keep, Carry2, Keep, first_reset, second_reset, &[(1, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_carry0, Carry2, Carry0, first_reset, second_reset, &[(1, 2), (2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_carry1, Carry2, Carry1, first_reset, second_reset, &[(1, 2), (2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_carry2, Carry2, Carry2, first_reset, second_reset, &[(1, 2), (2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_reset, Carry2, Reset, first_reset, second_reset, &[(1, 2)], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_keep, Reset, Keep, first_reset, second_reset, &[], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_carry0, Reset, Carry0, first_reset, second_reset, &[(2, 0)], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_carry1, Reset, Carry1, first_reset, second_reset, &[(2, 1)], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_carry2, Reset, Carry2, first_reset, second_reset, &[(2, 2)], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_reset, Reset, Reset, first_reset, second_reset, &[], &[(1, first_reset), (2, second_reset)]);
