@@ -378,16 +378,22 @@ fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reac
         "possible Reached using v over (c: M::Call) { c.phase = 2 }\n\
          possible Back using v over (c: M::Call) { c.phase = 3 }\n",
     );
-    let settlement = |name: &'static str| {
-        match from_source(&world, &Evidence::TrapOf(name), timing(true)) {
-            Ok(ReplayResult::ModelGraph(replayed)) => Ok(replayed.settlement),
+    let settlement =
+        |name: &'static str| match from_source(&world, &Evidence::TrapOf(name), timing(true)) {
+            Ok(ReplayResult::ModelGraph(replayed)) => Some(replayed.settlement),
             Ok(other) => panic!("a model-graph result, got {other:?}"),
-            Err(refusal) => Err(refusal),
-        }
-    };
-    assert_eq!(settlement("Back"), Ok(GraphReplaySettlement::Reproduced));
+            Err(_) => None,
+        };
+    assert_eq!(
+        settlement("Back"),
+        Some(GraphReplaySettlement::Reproduced)
+    );
     let forged = settlement("Reached");
-    assert_ne!(forged, Ok(GraphReplaySettlement::Reproduced), "{forged:?}");
+    assert_ne!(
+        forged,
+        Some(GraphReplaySettlement::Reproduced),
+        "{forged:?}"
+    );
 }
 
 #[trace("FR-1051-AC-20", "FR-1051-AC-21", "FR-170-AC-9")]
