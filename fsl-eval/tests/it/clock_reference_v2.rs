@@ -5,7 +5,11 @@
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, Meter, ObjectReference, Outcome, ScalarLimits, Value};
+use filament_exact::{
+    form, from_admitted_map, ClockPlaceReference, CollectionKind, CollectionType,
+    ConstructionCause, Integer, MapType, Meter, ObjectReference, Outcome, ScalarLimits, Value,
+    ValueType,
+};
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission, PathStep};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::value::{
@@ -483,9 +487,13 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
 /// An independent FR-230 grammar oracle. All five components contain only
 /// arrays and strings, so serde's compact JSON is already RFC 8785 canonical.
 fn expected_place(owner: &str, field: &str) -> String {
+    expected_place_in_population("calls", owner, field)
+}
+
+fn expected_place_in_population(population: &str, owner: &str, field: &str) -> String {
     let scope = json!(["model", CLOCKS, node(CLOCKS, "Call")]);
     let components = [
-        json!(["model", CLOCKS, node(CLOCKS, "calls")]),
+        json!(["model", CLOCKS, node(CLOCKS, population)]),
         json!(owner),
         scope.clone(),
         json!([[
@@ -1731,6 +1739,139 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
     }
 }
 
+/// FR-829-AC-8/9: equal clock-place text is one scalar identity across
+/// universes, including when it is a canonical set member or map key.
+#[trace(
+    "FSpec-FR-829-AC-8",
+    "FSpec-FR-829-AC-9",
+    "FR-1040-AC-10",
+    "FR-1040-AC-11"
+)]
+#[test]
+fn clock_reference_kernel_uses_text_only_identity_for_set_and_map_keys() {
+    let universe_a = crate::support::ids::universe_id(b"kernel-key-a");
+    let universe_b = crate::support::ids::universe_id(b"kernel-key-b");
+    let place = expected_place("c1", "x");
+    let other_place = expected_place("c2", "x");
+    let reference = |universe, text: &str| {
+        Value::ClockReference(
+            ClockPlaceReference::new(universe, text).expect("canonical clock-place reference"),
+        )
+    };
+    let local = reference(universe_a.clone(), &place);
+    let foreign = reference(universe_b.clone(), &place);
+    let different = reference(universe_b, &other_place);
+    let same_key = filament_exact::compare_keys(&local, &foreign);
+    let different_key = filament_exact::compare_keys(&local, &different);
+
+    let set_type = CollectionType::new(CollectionKind::Set, ValueType::ClockReference, None);
+    let same_place_set = form(
+        &set_type,
+        vec![local.clone(), foreign.clone()],
+        &mut Meter::new(LIMITS),
+    );
+    let (same_place_set_count, same_place_set_refusal) = match &same_place_set {
+        Outcome::Completed(Value::Collection(value)) => (Some(value.elements().len()), None),
+        Outcome::Refused(refusal) => (None, Some(refusal.clone())),
+        Outcome::Completed(_) => (None, None),
+        Outcome::Incomplete(_) => (None, None),
+        Outcome::Undefined(_) => (None, None),
+    };
+
+    let map_type = MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
+        .expect("clock reference is a scalar map key");
+    let same_text_duplicate = from_admitted_map(
+        map_type,
+        vec![
+            (local, Value::Boolean(false)),
+            (foreign, Value::Boolean(true)),
+        ],
+    );
+    let (map_duplicate, same_text_map_count) = match same_text_duplicate {
+        Err(refusal) => (Some(refusal.cause), None),
+        Ok(Value::Map(value)) => (None, Some(value.entries().len())),
+        Ok(_) => (None, None),
+    };
+
+    assert!(
+        same_key == Some(std::cmp::Ordering::Equal)
+            && different_key == Some(std::cmp::Ordering::Less)
+            && same_place_set_count == Some(1)
+            && same_place_set_refusal.is_none()
+            && map_duplicate == Some(ConstructionCause::DuplicateMember),
+        "expected same-text foreign key equality, different-text order, one Set member and duplicate Map key refusal; actual: same-key={same_key:?}, different-key={different_key:?}, Set count={same_place_set_count:?}, Set refusal={same_place_set_refusal:?}, Map entries={same_text_map_count:?}, Map refusal={map_duplicate:?}"
+    );
+}
+
+/// FR-829-AC-8/9 and FR-1040-AC-10/11: Source and Bare evaluate scalar
+/// equality, inequality, and Map.contains with canonical place-id identity.
+#[trace("FSpec-FR-829-AC-9", "FR-1040-AC-11")]
+#[test]
+fn source_map_argument_counts_same_text_clock_reference_keys() {
+    let body = format!(
+        "{}\n\
+         function map_entries(m: Map<Reference<Clock>, Boolean>[0, 2]): Integer pure {{ size(m) }}",
+        clock_refinement("used = count(c in C::calls where true); busy = false;")
+    );
+    let checked = ring_queue::check_models_with_profiles(
+        &ring_queue::queue_spec(),
+        ("C", CLOCKS, &ring_queue::clock_calls()),
+        true,
+        "profile p = \"filament.protocol.finite-global/v1\";\n",
+        &body,
+    )
+    .unwrap_or_else(|refusals| {
+        panic!(
+            "the clock-reference route fixture checks: {:?}",
+            refusals
+                .iter()
+                .map(|refusal| (&refusal.refusal, refusal.at.as_str()))
+                .collect::<Vec<_>>()
+        )
+    });
+    let package = CheckedPackage::link(checked.graph);
+    let universe_a = crate::support::ids::universe_id(b"map-universe-a");
+    let universe_b = crate::support::ids::universe_id(b"map-universe-b");
+    let place = expected_place("c1", "x");
+    let reference = |universe| {
+        Value::ClockReference(
+            ClockPlaceReference::new(universe, &place)
+                .expect("canonical clock-place reference"),
+        )
+    };
+    let map_type = MapType::new(ValueType::ClockReference, ValueType::Boolean, None)
+        .expect("ClockReference has a map-key kernel type");
+    let map = from_admitted_map(
+        map_type,
+        vec![
+            (reference(universe_a), Value::Boolean(false)),
+            (reference(universe_b), Value::Boolean(true)),
+        ],
+    )
+    .expect("the old kernel admits same-text keys from distinct universes");
+    let Value::Map(map) = map else {
+        panic!("the test-built value is a Map");
+    };
+    assert_eq!(map.entries().len(), 2, "baseline map retains both keys");
+
+    let actual = package
+        .call(
+            &QualifiedName::unqualified("map_entries").expect("function name"),
+            vec![Value::Map(map)],
+            &ObjectEnvironment::default(),
+            &mut Meter::new(LIMITS),
+        )
+        .expect("Source function admits the test-built Map argument");
+    let actual_entries = match actual.outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => value,
+        other => panic!("Source map-size outcome: {other:?}"),
+    };
+    assert!(
+        actual_entries == Integer::from(2_i64),
+        "current old-kernel actual is 2 entries; hand-computed FR-829-AC-9 expected one identity for two identical place-id texts across universes, actual Source size={actual_entries}"
+    );
+}
+
 /// An ordinary snapshot supplies real owner population authority; generated
 /// Clock references do not require accepting transported Clock DATA.
 #[trace("FR-230-AC-71", "TC-3084", "FR-1040-AC-10")]
@@ -1783,7 +1924,6 @@ fn source_generates_clock_references_from_ordinary_admitted_owners() {
         &snapshots,
         true,
     );
-
     let model = source_model(&checked.packages, &package);
     let (state, _) = model
         .admit_initial(&snapshots, &identity(), ObservationLimits::default())
@@ -1871,6 +2011,7 @@ fn source_generates_clock_references_from_ordinary_admitted_owners() {
         compare_ne(clock("c1", "x"), foreign("c2", "x")),
         Value::Boolean(true)
     ));
+
     let mut generated = Vec::new();
     for owner in ["c1", "c2"] {
         let Value::ClockReference(reference) =
