@@ -765,8 +765,13 @@ impl Composition<'_> {
     /// Whether `entry` discharges the `rely` or `liveness-dependency` slot
     /// `derived` (FSpec FR-489 "Implication"). A result that is not `proved`
     /// discharges nothing.
+    #[implements("FR-530-AC-2")]
     fn discharges(&self, derived: &DerivedSlot, entry: &PremiseResult) -> bool {
-        let (Some(subject), Some(clause)) = (&derived.premise_subject, &derived.peer_clause) else {
+        let (Some(subject), Some(clause), Some(occurrence)) = (
+            &derived.premise_subject,
+            &derived.peer_clause,
+            &derived.peer_occurrence,
+        ) else {
             return false;
         };
         let Some(temporal) = &entry.item.key.temporal else {
@@ -778,6 +783,7 @@ impl Composition<'_> {
         ItemLabel::of(entry.record.value()) == ItemLabel::Proved
             && temporal.subject == *subject
             && entry.item.key.claim.node() == clause
+            && entry.item.key.claim == *occurrence
             && entry.item.key.kind == ClaimKind::TemporalSatisfaction
             && temporal.item_kind == TemporalItemKind::Formula
             && temporal.stutter_closure == (derived.role == SlotRole::LivenessDependency)

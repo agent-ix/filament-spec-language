@@ -111,6 +111,7 @@ pub(super) fn slot(role: SlotRole, key: SlotKey, backing: SlotBacking, start: u6
         operation: None,
         premise_subject: None,
         peer_clause: None,
+        peer_occurrence: None,
         source: Some(region(start)),
     }
 }

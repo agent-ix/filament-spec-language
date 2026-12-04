@@ -121,11 +121,14 @@ fixed point or protocol refinement, and adds none:
 `planner` discharges each slot by FSpec FR-489 "Implication": a supplied
 guarantee discharges a `rely` or `liveness-dependency` slot only when its
 request item's subject is the slot's peer subject, its claim node is the
-peer guarantee clause, FR-363 gives it the slot's form, its result is
-`proved`, and each of its fairness constraints is implied by a `supplies`
-constraint. No other entailment is decided: a different clause, a weaker
-claim, a guarantee of another kind, or a same-named guarantee of another
-package leaves the slot undischarged. A component-guarantee slot is
+peer guarantee clause, and its claim occurrence (origin role and ordinal) is
+the occurrence in that peer guarantee's source-derived item key. Matching only
+the node while changing the occurrence is insufficient. FR-363 gives it the
+slot's form, its result is `proved`, and each of its fairness constraints is
+implied by a `supplies` constraint. No other entailment is decided: a
+different clause, a weaker claim, a guarantee of another kind, or a same-named
+guarantee of another package leaves the slot undischarged. A
+component-guarantee slot is
 discharged by a `proved` result of that guarantee's item checked under
 exactly its FR-176 assumption set (the peer guarantees its `rely` and
 `depends` members name), which is part of its slot key as the member
@@ -255,7 +258,7 @@ and Quoin consumes the result without validating the theorem anew.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-530-AC-1 | Compiling, emitting and reading back a `composition-decl` keeps the component subjects, the rule and the `environment`, `relies`, `liveness_dependencies` and `fairness` lists separate, with each slot's source span its member; a Boolean success flag in place of the slots is refused `invalid_runtime_input`/`wrong-value-kind`. | Test (TC-1330) |
-| FR-530-AC-2 | The discharge record names, for each slot, its discharger; a supplied guarantee over another subject, a weaker clause, a guarantee of another kind and a same-named guarantee of another package each leave the slot undischarged and, the declared interface being present and not weaker, the item `inconclusive`, `premise-unproved`, naming it and never `refuted`. | Test (TC-1330) |
+| FR-530-AC-2 | The discharge record names, for each slot, its discharger; a supplied guarantee over another subject, the same peer node with a different claim occurrence role or ordinal, a weaker clause, a guarantee of another kind and a same-named guarantee of another package each leave the slot undischarged and, the declared interface being present and not weaker, the item `inconclusive`, `premise-unproved`, naming it and never `refuted`. | Test (TC-1330) |
 | FR-530-AC-3 | A `Producer`/`Consumer` fixture whose relies, dependencies and fairness are each discharged settles `proved`, `decisive-witness`, under `assume-guarantee` with the discharge record. | Test (TC-1330) |
 | FR-530-AC-4 | A mutual liveness dependency in a well-formed declaration under each of the four rules that is not eligible under FR-176 (no exact selected and lock-bound profile, or a rule other than `assume-guarantee`) settles the composition item `unsupported`, basis `unavailable`, `unsupported_projection`/`unsupported-requested-capability` naming the kind `composition`, the form `fixed-point` and both guarantees in edge order, before any slot is read and before any planner or provider settlement runs, with or without a registered provider; no guarantee of the pair is used as an assumption and no pool, discharge entry or provider result makes it `proved`. | Test (TC-1330) |
 | FR-530-AC-5 | **Withdrawn (QSL-2739).** The criterion settled a mutual dependency under a profile declaring FR-176's lattice with a `fixed-point` slot; FSpec FR-489 then defined no way to select that lattice. The successor behavior is specified by FR-530-AC-11 to AC-13. | Withdrawn |

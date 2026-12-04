@@ -95,6 +95,9 @@ fn pool_slot(
         start,
     );
     derived.premise_subject = subject;
+    derived.peer_occurrence = peer
+        .as_ref()
+        .map(|node| OccurrenceKey::new(node.clone(), Origin::new(Role::new("claim"), 0)));
     derived.peer_clause = peer;
     derived
 }
@@ -273,7 +276,10 @@ fn selected_acyclic_prefix() -> (AdmittedCompositionFixture, PlannerDeclaration)
     (fixture, declaration)
 }
 
-pub(super) fn selected_cycle_request(declaration: &PlannerDeclaration, guarantees: Vec<Value>) -> Value {
+pub(super) fn selected_cycle_request(
+    declaration: &PlannerDeclaration,
+    guarantees: Vec<Value>,
+) -> Value {
     let slots = declaration
         .slots
         .iter()

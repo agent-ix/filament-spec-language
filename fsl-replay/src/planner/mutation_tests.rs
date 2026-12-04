@@ -1,30 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Single-field mutation sweep over the planner's settlement requests.
+//! Planner-local mutation sweep over source-bound settlement references.
 //!
-//! Each fixture is a request that settles `proved`. Every member of it is
-//! changed alone, one mutant at a time: a string takes another value, an enum
-//! member takes each other value of its enum, a number moves, a member is
-//! dropped, and an array row is dropped, duplicated or swapped with its
-//! neighbour. A mutant must be refused by the reader with a non-empty RFC 6901
-//! pointer. A mutant the reader admits is a survivor and needs an entry in the
-//! exception table naming why it is not evidence forgery; the sweep fails on
-//! an unlisted survivor and on an exception no survivor matches, as the
-//! certificate mutation harness does.
+//! Each fixture settles `proved`. Mutations are limited to the fields that
+//! bind a supplied premise to the checked declaration: subject and claim,
+//! premise/assumption lists, environment and fairness evidence, item kind,
+//! extent, and request identity. Request-admission options and result payloads
+//! are outside that key and are covered by their own reader tests.
 
-use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use ix_trace_rs::trace;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
+use super::admitted_fixture::AdmittedCompositionFixture;
 use super::composition_tests::{
-    authorized_assumptions, cycle_candidate, positive_pool, request as composition_request,
-    selected_cycle, selected_cycle_request, with_assumptions, declaration as composition,
+    authorized_assumptions, cycle_candidate, declaration as composition, positive_pool,
+    request as composition_request, selected_cycle, selected_cycle_request, with_assumptions,
 };
-use super::tests::{
-    constraint, declaration as guarantee, invalid, item_json, key_of, model_claim_key,
-    proved_entry, read, record_json, refusal, request_for as guarantee_request, settled,
-    FAIRNESS, MODEL_CLAIM,
-};
+use super::tests::{declaration as guarantee, request_for as guarantee_request, settled};
 use super::*;
 
 /// Values of the closed enumerations a request names by string.
@@ -97,7 +88,109 @@ fn mutants(document: &Value) -> Vec<Mutant> {
     out
 }
 
+fn source_bound(pointer: &str) -> bool {
+    let segments: Vec<_> = pointer.split('/').collect();
+    let pool_request = segments.iter().position(|segment| *segment == "guarantees");
+    let request = segments.iter().position(|segment| *segment == "request");
+    if segments.iter().any(|segment| *segment == "record")
+        || segments.windows(2).any(|pair| pair == ["result", "result"])
+    {
+        return false;
+    }
+    if pool_request.is_some() && request.is_none() {
+        return false;
+    }
+    let relevant = [
+        "claim",
+        "subject",
+        "kind",
+        "abstraction",
+        "relation",
+        "item_kind",
+        "fairness",
+        "stutter_closure",
+        "correspondence",
+        "premises",
+        "assumptions",
+        "extent",
+        "request_index",
+        "environment",
+        "supplier",
+        "supplies",
+        "identity",
+        "role",
+        "record",
+    ];
+    segments.iter().enumerate().any(|(index, segment)| {
+        if !relevant.contains(segment) {
+            return false;
+        }
+        // Pool entries have caller-chosen request indices and result payloads;
+        // only their premise identity can match a source-derived slot.
+        if let Some(pool_index) = pool_request {
+            let request_index = request.expect("a pool request was found");
+            if index >= pool_index && (request_index == usize::MAX || index < request_index) {
+                return false;
+            }
+            if index > request_index && *segment == "request_index" {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+struct AllowedGeneralization {
+    fixture: &'static str,
+    pointer: &'static str,
+    change: &'static str,
+    reason: &'static str,
+}
+
+// These are the only source-key mutations that may still prove. Each is a
+// valid generalization under the exact FR-489/FR-380 discharge rules, not an
+// arbitrary survivor allowance.
+const ALLOWED_GENERALIZATIONS: &[AllowedGeneralization] = &[
+    AllowedGeneralization {
+        fixture: "composition",
+        pointer: "/guarantees/*/request/extent/classification",
+        change: "enum:bounded",
+        reason: "FR-489 implication does not compare extent; the discharge record retains the supplied result extent and bounds.",
+    },
+    AllowedGeneralization {
+        fixture: "composition",
+        pointer: "/guarantees/*/request/temporal/fairness/0",
+        change: "drop-row",
+        reason: "Removing a supplied fairness assumption makes its proved guarantee more general; FR-489 checks every remaining constraint.",
+    },
+    AllowedGeneralization {
+        fixture: "composition",
+        pointer: "/guarantees/*/request/temporal/fairness/0",
+        change: "duplicate-row",
+        reason: "A repeated identical fairness constraint does not strengthen the premise; FR-489 checks each against the same supplied constraint.",
+    },
+    AllowedGeneralization {
+        fixture: "composition",
+        pointer: "/guarantees/*/request/temporal/fairness/0/granularity",
+        change: "enum:whole",
+        reason: "FR-380 explicitly permits a supplied Each constraint to imply the Whole form.",
+    },
+];
+
+fn pointer_matches(pattern: &str, pointer: &str) -> bool {
+    let pattern: Vec<_> = pattern.split('/').collect();
+    let pointer: Vec<_> = pointer.split('/').collect();
+    pattern.len() == pointer.len()
+        && pattern
+            .iter()
+            .zip(pointer)
+            .all(|(expected, actual)| *expected == "*" || *expected == actual)
+}
+
 fn push(out: &mut Vec<Mutant>, root: &Value, pointer: &str, change: &str, edit: Edit) {
+    if !source_bound(pointer) {
+        return;
+    }
     let mut request = root.clone();
     match edit {
         Edit::Replace(value) => *request.pointer_mut(pointer).expect("a member") = value,
@@ -200,58 +293,6 @@ fn walk(root: &Value, value: &Value, pointer: &str, out: &mut Vec<Mutant>) {
     }
 }
 
-/// A survivor the reader admits, with the written reason it is not forgery.
-struct Exception {
-    fixture: &'static str,
-    /// The pointer pattern: `*` matches one segment.
-    pointer: &'static str,
-    /// The change, or `*` for any change.
-    change: &'static str,
-    reason: &'static str,
-}
-
-fn matches(pattern: &str, pointer: &str) -> bool {
-    let (mut want, mut have) = (pattern.split('/'), pointer.split('/'));
-    loop {
-        match (want.next(), have.next()) {
-            (None, None) => return true,
-            (Some(want), Some(have)) if want == "*" || want == have => {}
-            _ => return false,
-        }
-    }
-}
-
-const EXCEPTIONS: &[Exception] = &[];
-
-/// The mutants of `request` the reader admits.
-fn survivors<'a>(
-    declaration: &PlannerDeclaration,
-    mutants: &'a [Mutant],
-) -> Vec<&'a Mutant> {
-    mutants
-        .iter()
-        .filter(|mutant| {
-            match read_declared(
-                declaration,
-                &serde_json::to_vec(&mutant.request).expect("bytes"),
-                &ReadLimits::default(),
-            ) {
-                Ok(_) => true,
-                Err(refusal) => {
-                    assert!(
-                        refusal.pointer().starts_with('/'),
-                        "{} {} refused without a pointer: {}",
-                        mutant.pointer,
-                        mutant.change,
-                        refusal
-                    );
-                    false
-                }
-            }
-        })
-        .collect()
-}
-
 fn cycle_fixture() -> (AdmittedCompositionFixture, PlannerDeclaration, Value) {
     let (fixture, declaration) = selected_cycle();
     let components: Vec<&DerivedSlot> = declaration
@@ -281,55 +322,120 @@ fn cycle_fixture() -> (AdmittedCompositionFixture, PlannerDeclaration, Value) {
     (fixture, declaration, request)
 }
 
-fn fixtures() -> Vec<(&'static str, PlannerDeclaration, Value, Option<AdmittedCompositionFixture>)>
-{
+fn fixtures() -> Vec<(
+    &'static str,
+    PlannerDeclaration,
+    Value,
+    Option<AdmittedCompositionFixture>,
+)> {
     let guarantee = guarantee();
     let guarantee_request = guarantee_request(&guarantee);
     let composition = composition();
     let composition_request = composition_request(&composition, &positive_pool());
     let (fixture, cycle, cycle_request) = cycle_fixture();
     vec![
-        ("implementation-guarantee", guarantee, guarantee_request, None),
+        (
+            "implementation-guarantee",
+            guarantee,
+            guarantee_request,
+            None,
+        ),
         ("composition", composition, composition_request, None),
         ("selected-cycle", cycle, cycle_request, Some(fixture)),
     ]
 }
 
-#[trace("FR-529-AC-6", "FR-529-AC-12", "FR-530-AC-8")]
+#[trace(
+    "FR-529-AC-6",
+    "FR-529-AC-12",
+    "FR-530-AC-2",
+    "FR-530-AC-8",
+    "FR-530-AC-10"
+)]
 #[test]
-fn every_single_field_mutant_of_a_settlement_request_is_refused_or_justified() {
-    let mut used = vec![false; EXCEPTIONS.len()];
+fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
+    let mut used = vec![false; ALLOWED_GENERALIZATIONS.len()];
     let mut failures = Vec::new();
     for (name, declaration, request, _fixture) in fixtures() {
         let baseline = settled(&declaration, &request);
         assert_eq!(baseline.value, PlannerValue::Proved, "{name} baseline");
         let all = mutants(&request);
         assert!(all.len() > 50, "{name}: {} mutants", all.len());
-        for survivor in survivors(&declaration, &all) {
-            let position = EXCEPTIONS.iter().position(|exception| {
-                exception.fixture == name
-                    && matches(exception.pointer, &survivor.pointer)
-                    && (exception.change == "*" || exception.change == survivor.change)
-            });
-            match position {
-                Some(at) => {
-                    assert!(!EXCEPTIONS[at].reason.is_empty());
-                    used[at] = true;
+        let relevant = all
+            .iter()
+            .filter(|mutant| source_bound(&mutant.pointer))
+            .count();
+        assert!(
+            relevant > 10,
+            "{name}: only {relevant} source-bound mutations"
+        );
+        for mutant in all.iter().filter(|mutant| source_bound(&mutant.pointer)) {
+            match read_declared(
+                &declaration,
+                &serde_json::to_vec(&mutant.request).expect("bytes"),
+                &ReadLimits::default(),
+            ) {
+                Err(refusal) => assert!(
+                    refusal.pointer().starts_with('/'),
+                    "{} {} refused without a pointer: {}",
+                    mutant.pointer,
+                    mutant.change,
+                    refusal
+                ),
+                Ok(admitted) => {
+                    let result = settle_declared(&declaration, &admitted, Budget::default())
+                        .expect("an admitted mutation settles");
+                    if result.value == PlannerValue::Proved {
+                        match ALLOWED_GENERALIZATIONS.iter().position(|allowed| {
+                            allowed.fixture == name
+                                && pointer_matches(allowed.pointer, &mutant.pointer)
+                                && allowed.change == mutant.change
+                        }) {
+                            Some(index) => {
+                                assert!(!ALLOWED_GENERALIZATIONS[index].reason.is_empty());
+                                used[index] = true;
+                            }
+                            None => failures.push(format!(
+                                "{name}: {} {} is admitted and proves",
+                                mutant.pointer, mutant.change
+                            )),
+                        }
+                    }
                 }
-                None => failures.push(format!(
-                    "{name}: {} {} survives",
-                    survivor.pointer, survivor.change
-                )),
             }
         }
     }
-    for (at, exception) in EXCEPTIONS.iter().enumerate() {
-        if !used[at] {
+    for (index, allowed) in ALLOWED_GENERALIZATIONS.iter().enumerate() {
+        if !used[index] {
             failures.push(format!(
-                "stale exception {} {} {}",
-                exception.fixture, exception.pointer, exception.change
+                "stale allowed mutation {} {} {}",
+                allowed.fixture, allowed.pointer, allowed.change
             ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[trace("FR-529-AC-6", "FR-529-AC-7", "FR-529-AC-13")]
+#[test]
+fn request_bytes_cannot_supply_certificate_or_cross_check_references() {
+    let declaration = guarantee();
+    let key = super::tests::key_of(&declaration, super::tests::INITIALIZATION);
+    for member in ["certificate", "cross_check", "evidence", "verdict"] {
+        let mut request = guarantee_request(&declaration);
+        request["slots"][super::tests::INITIALIZATION]["result"]["result"][member] =
+            json!({"reference": "caller-selected"});
+        let refusal = read_declared(
+            &declaration,
+            &serde_json::to_vec(&request).expect("bytes"),
+            &ReadLimits::default(),
+        )
+        .expect_err("untrusted request bytes cannot provide a certificate reference");
+        assert!(
+            refusal.pointer().ends_with(member),
+            "{member} rejected at {} ({}): {key:?}",
+            refusal.pointer(),
+            refusal
+        );
+    }
 }

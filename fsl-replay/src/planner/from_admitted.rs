@@ -357,6 +357,7 @@ fn base(role: SlotRole, source: SourceRegion, key: SlotKey) -> DerivedSlot {
         operation: None,
         premise_subject: None,
         peer_clause: None,
+        peer_occurrence: None,
         source: Some(source),
     }
 }
@@ -551,7 +552,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     /// # Errors
     /// Original view, witness, form, property and native refusals; no missing
     /// package fact is replaced by a source declaration or an empty fact set.
-    #[implements("FSpec-FR-491-AC-9")]
+    #[implements("FSpec-FR-491-AC-9", "FR-530-AC-2")]
     pub fn from_view(
         root: &'a BarePackage<'p>,
         view: &CompositionView<'p>,
@@ -917,6 +918,17 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 .map_err(key_error)?,
             );
             derived.peer_clause = Some(result.clauses[premise.on].node.clone());
+            derived.peer_occurrence = result.slots.iter().find_map(|slot| {
+                if slot.derived.role != SlotRole::ComponentGuarantee
+                    || slot.guarantee != Some(premise.on)
+                {
+                    return None;
+                }
+                match &slot.derived.key {
+                    SlotKey::Item(key) => Some(key.claim.clone()),
+                    SlotKey::Local(_) => None,
+                }
+            });
             work.room(&mut result.slots)?;
             result.slots.push(PackageCompositionSlot {
                 derived,
@@ -1211,6 +1223,10 @@ mod tests {
                 expected.derived.premise_subject
             );
             assert_eq!(actual.derived.peer_clause, expected.derived.peer_clause);
+            assert_eq!(
+                actual.derived.peer_occurrence,
+                expected.derived.peer_occurrence
+            );
             assert_eq!(actual.derived.source, expected.derived.source);
         }
         let shared = projected
