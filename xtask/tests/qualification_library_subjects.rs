@@ -315,7 +315,7 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         (
             "V1-TOOL-002",
             "V1-TOOL-002-refusal-prove-unrouted",
-            "/expected/code",
+            "/expected/value/code",
         ),
         (
             "V1-BACK-025",
@@ -333,19 +333,9 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         if vector_outcome(&first, capability, id) != "passed" {
             let actual = vector_report(&first, capability, id)["actual"].clone();
             let row = &mut value["vectors"][0];
-            row["expected"] = if id.contains("analyze") {
-                json!({"disposition": "value", "value": actual})
-            } else {
-                let mut refusal = json!({
-                    "disposition": "refusal",
-                    "code": actual["code"],
-                    "details": {"exit_code": actual["exit_code"]},
-                });
-                if !actual["cause"].is_null() {
-                    refusal["cause"] = actual["cause"].clone();
-                }
-                refusal
-            };
+            // The prove route's refusal has a null cause, which a refusal
+            // expectation cannot state; its actual is authored as a value.
+            row["expected"] = json!({"disposition": "value", "value": actual});
             write_corpus(corpus.path(), &value);
         }
         let baseline = qualify(fspec.path(), corpus.path(), &[capability]);
@@ -356,11 +346,15 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
         );
         assert_eq!(capability_outcome(&baseline, capability), "passed", "{id}");
         // A catalog code that differs from the real one keeps the corpus valid.
-        *value["vectors"][0].pointer_mut(pointer).unwrap() = json!(if pointer.ends_with("/code") {
-            "ill_typed"
-        } else {
-            "mutated"
-        });
+        let shown = value["vectors"][0].to_string();
+        *value["vectors"][0]
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("{id} has no {pointer}: {shown}")) =
+            json!(if pointer == "/expected/code" {
+                "ill_typed"
+            } else {
+                "mutated"
+            });
         write_corpus(corpus.path(), &value);
         let mutated = qualify(fspec.path(), corpus.path(), &[capability]);
         assert_eq!(vector_outcome(&mutated, capability, id), "failed", "{id}");
