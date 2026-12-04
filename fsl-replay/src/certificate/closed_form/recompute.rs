@@ -862,6 +862,38 @@ mod division_proofs {
         );
     }
 
+    // Totality (no overflow, no panic): the unbounded i64 numerator with a
+    // symbolic positive i64 denominator ran 5 h in CBMC without a result
+    // (symbolic 64-bit division is intractable); a full-range numerator with a
+    // 1..=16 denominator also exceeded 15 minutes in CBMC. So a numerator within
+    // +-2^31 is proved against the bounded denominator, and the extreme
+    // numerators against a handful of denominators.
+    fn assert_total(numerator: i64, denominator: i64) {
+        let floor = numerator.floor_by_positive(&denominator);
+        let ceil = numerator.ceil_by_positive(&denominator);
+        let gap = ceil.checked_sub(floor);
+        assert!(matches!(gap, Some(0) | Some(1)));
+    }
+
+    #[kani::proof]
+    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
+    fn division_kernel_is_total() {
+        let numerator =
+            kani::any_where(|value: &i64| (-(1_i64 << 31)..=(1_i64 << 31)).contains(value));
+        assert_total(numerator, denominator());
+    }
+
+    #[kani::proof]
+    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
+    fn division_kernel_is_total_at_edge_values() {
+        const NUMERATORS: [i64; 7] = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+        const DENOMINATORS: [i64; 4] = [1, 2, 3, 16];
+        let numerator = NUMERATORS[kani::any_where(|index: &usize| *index < NUMERATORS.len())];
+        let denominator =
+            DENOMINATORS[kani::any_where(|index: &usize| *index < DENOMINATORS.len())];
+        assert_total(numerator, denominator);
+    }
+
     #[kani::proof]
     #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn recurrence_step_is_monotone() {
