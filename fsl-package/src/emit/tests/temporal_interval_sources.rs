@@ -279,7 +279,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
     let prefix = owner.lock().unwrap().consumed();
     assert!(
         prefix.0 > 0 && prefix.1 > 0,
-        "source capture is already paid before E4"
+        "the owner's retention grant is already charged before E4"
     );
     let foreign = filament_exact::Cancel::new();
     assert_eq!(foreign.cause(), original.cause());
@@ -335,13 +335,18 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
         false,
         "interval-owner-refusal",
     );
+    // Main captures authored intervals in lowering, so a plain link needs no owner.
     let graph_only = CheckedPackage::link(fixture.package.graph().clone());
     assert!(
+        crate::emit_checked(&graph_only, crate::EmitLimits::fixture()).is_ok(),
+        "a plain-linked package emits without an owner"
+    );
+    assert!(
         matches!(
-            crate::emit_checked(&graph_only, crate::EmitLimits::fixture()),
+            crate::emit_checked(&fixture.package, crate::EmitLimits::fixture()),
             Err(crate::EmitRefusal::SourceUseOwnerRequired)
         ),
-        "normalization cannot erase the prepared-owner obligation"
+        "raw emission of a package that carries an owner refuses"
     );
     let owner = fixture.package.source_use_owner().unwrap();
     let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -2388,8 +2388,7 @@ pub(crate) fn emit_selected(
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
     let mut operation = package.source_emission_operation(&mut owner)?;
-    let emission = operation.emit_with_temporal_selections(selections, limits);
-    emission
+    operation.emit_with_temporal_selections(selections, limits)
 }
 
 /// The analysis pass of [`emit_selected`], over an explicit independent owner.
@@ -2403,9 +2402,8 @@ pub(crate) fn emit_selected_for_analysis(
     }
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    let analysis = match package.source_emission_operation(&mut owner) {
+    match package.source_emission_operation(&mut owner) {
         Ok(mut operation) => operation.emit_for_analysis(selections, limits),
         Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
-    };
-    analysis
+    }
 }

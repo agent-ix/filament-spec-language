@@ -619,7 +619,7 @@ impl CheckedPackage {
         }
     }
 
-    /// Link a source graph with the exact owner that paid its interval captures.
+    /// Link a source graph with the exact owner its emissions run under.
     /// Source checking without this preparation remains valid for evaluation.
     /// Later emissions retain this owner's paid prefix, native work/storage
     /// limits and cancellation identity. They do not reconstruct its allowance.
