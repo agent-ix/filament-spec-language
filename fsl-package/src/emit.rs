@@ -9374,7 +9374,7 @@ fn emit_package_nodes(
     let EmittedRefinements {
         refinements: emitted_refinements,
         ids: emitted_refinement_ids,
-        step_rows: mut step_rows,
+        mut step_rows,
     } = append_refinement_nodes(
         ids,
         package,
