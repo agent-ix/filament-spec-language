@@ -62,6 +62,9 @@ enum Payoff {
     /// run that reaches a time-lock, even where it holds there; otherwise the
     /// constant value of the quiescent idle tail the run repeats forever.
     LongRunDelayFraction(&'static str),
+    /// The reward accumulated from the first position where the first name
+    /// holds up to the first where the second does, with no horizon.
+    ExpectedAccumulate(&'static str, &'static str, &'static str),
 }
 
 fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) -> Rational {
@@ -150,6 +153,25 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                     .expect("the measure activates")
                     .is_some_and(|value| value <= whole(*bound)),
             )
+        }
+        Payoff::ExpectedAccumulate(from, until, reward) => {
+            // The reward summed up to the first position where `until` holds,
+            // with no time horizon (FR-407 "expected accumulate"): a horizon
+            // far past every position of the corpus model.
+            let incoming: Vec<_> = std::iter::once(whole(0)).chain(rewards(reward)).collect();
+            let reading = timed_accumulate(
+                &b.trace(),
+                origin,
+                &truths(from),
+                &truths(until),
+                &incoming,
+                &whole(1000),
+                &mut meter(),
+            )
+            .expect("the concrete positions and incoming rewards");
+            falsifier::amount(reading)
+                .flatten()
+                .expect("every behaviour reaches the end predicate")
         }
         Payoff::RewardFraction(name, reward, within) => {
             // A weight belongs to the step leaving a position, even if it

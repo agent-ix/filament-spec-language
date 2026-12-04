@@ -346,3 +346,36 @@ fn a_window_of_no_weight_has_no_value_but_its_unweighted_fraction_does() {
         NoWeight
     );
 }
+
+#[trace("FSpec-FR-407-AC-27")]
+#[test]
+fn a_strict_lock_at_the_close_stops_the_window_a_reached_one_completes() {
+    // Positions stamped 0 and 2, P only at the first. Over [0, 2] a lock
+    // reached at 2 completes the window with both positions: 1/2. A strict
+    // bound at 2 is only approached, the position stamped 2 is not reached
+    // and the window never completes: 0.
+    let holds = only(2, &[0]);
+    let locked = |reached: bool| {
+        TimedTrace::new(stamps(&[0, 2]))
+            .and_then(|trace| trace.locked_at(number(2), reached))
+            .expect("a locked trace")
+    };
+    assert_eq!(fraction(&locked(true), 0, &holds, 2), value(1, 2));
+    assert_eq!(fraction(&locked(false), 0, &holds, 2), value(0, 1));
+}
+
+#[trace("FSpec-FR-407-AC-27")]
+#[test]
+fn a_lock_before_the_last_position_or_on_a_lasso_is_refused() {
+    use fsl_eval::temporal::TemporalRefusal;
+    let finite = TimedTrace::new(stamps(&[0, 2])).expect("a trace");
+    assert_eq!(
+        finite.locked_at(number(1), true).unwrap_err(),
+        TemporalRefusal::LockBeforeLastStamp
+    );
+    let lasso = TimedTrace::lasso(stamps(&[0, 2]), 1, number(3)).expect("a lasso");
+    assert_eq!(
+        lasso.locked_at(number(9), true).unwrap_err(),
+        TemporalRefusal::LockedLasso
+    );
+}

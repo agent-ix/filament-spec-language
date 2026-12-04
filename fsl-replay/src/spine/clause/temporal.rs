@@ -4534,6 +4534,8 @@ pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
         | TemporalRefusal::NegativeStamp { .. }
         | TemporalRefusal::DecreasingStamp { .. }
         | TemporalRefusal::ThroughBeforeLastStamp
+        | TemporalRefusal::LockBeforeLastStamp
+        | TemporalRefusal::LockedLasso
         | TemporalRefusal::NonPositiveLoopDelay
         | TemporalRefusal::LoopReentersBeforeLastStamp => {
             TemporalTraceRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(

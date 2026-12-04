@@ -112,16 +112,15 @@ impl TimedTrace {
     ///
     /// # Errors
     ///
-    /// [`TemporalRefusal::ThroughBeforeLastStamp`] where `stamp` precedes the
-    /// last position, and [`TemporalRefusal::NonPositiveLoopDelay`] for a
+    /// [`TemporalRefusal::LockBeforeLastStamp`] where `stamp` precedes the
+    /// last position, and [`TemporalRefusal::LockedLasso`] for a
     /// lasso, whose time diverges.
-    #[implements("FSpec-FR-407-AC-27")]
     pub fn locked_at(mut self, stamp: Rational, reached: bool) -> Result<Self, TemporalRefusal> {
         if self.looping.is_some() {
-            return Err(TemporalRefusal::NonPositiveLoopDelay);
+            return Err(TemporalRefusal::LockedLasso);
         }
         if self.stamps.last().is_some_and(|last| &stamp < last) {
-            return Err(TemporalRefusal::ThroughBeforeLastStamp);
+            return Err(TemporalRefusal::LockBeforeLastStamp);
         }
         self.locked = Some((stamp, reached));
         Ok(self)

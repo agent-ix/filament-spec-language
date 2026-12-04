@@ -97,10 +97,8 @@ unsound, and the checker rejects a certificate that states it.
   time-lock, another formula, a single window not opening at zero, and
   another elapsed measure.
 
-  The strict `two_clocks` rows `row_3444_two_clock_regions_minimum_routes`,
-  `row_3444_two_clock_regions_maximum_routes` and
-  `row_3444_two_clock_regions_bounded_maximum_routes` pin strictness alone
-  (FR-922-AC-4 subject A). Every other strict claim with a second cause (mixed
+  The strict two-clock subject A (FR-922-AC-4) pins strictness alone. Every
+  other strict claim with a second cause (mixed
   delays, fairness, an unweighted time fraction, a delay weight, a later
   position) takes that cause's outcome, `incomplete` or declined. A nested
   timed window (a timed `eventually` or `always` whose operand is another,

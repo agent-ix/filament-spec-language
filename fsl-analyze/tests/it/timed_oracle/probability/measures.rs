@@ -269,13 +269,13 @@ fn row_3491_free_reward_fraction_routes() {
     assert_routes(&free_reward_fraction().exact_route());
 }
 
-#[trace("FSpec-FR-407-AC-20")]
+#[trace("FSpec-FR-407-AC-19")]
 #[test]
 fn row_3491_free_delay_fraction_hand() {
     assert_hand(&free_delay_fraction());
 }
 
-#[trace("FSpec-FR-407-AC-20")]
+#[trace("FSpec-FR-421-AC-11")]
 #[test]
 fn row_3491_free_delay_fraction_routes() {
     assert_routes(&free_delay_fraction().exact_route());
@@ -425,4 +425,51 @@ fn row_3491_long_run_hand() {
 fn row_3491_long_run_routes() {
     assert_routes(&locked_long_run().exact_route());
     assert_routes(&idle_tail_long_run().exact_route());
+}
+
+// --- QSL-3491: `expected accumulate` (FR-407) ---------------------------------
+
+/// `expected accumulate cost until holds(phase = 2)`. Every behaviour of the
+/// free two-step subject reaches phase 2 after the steps `a` (reward 1) and
+/// `b` (reward 3): the sum is 1 + 3 = 4 for every `t`, so the expectation is 4
+/// under every scheduler. `<= 4` holds and `<= 3` does not. The FSpec
+/// admission table has a digital row for this form over a free subject, but
+/// the exact route does not read it over a timed subject yet and stops
+/// `unsupported:not-yet-implemented`; the row asserts that stop, not a value.
+fn expected_accumulate() -> Row {
+    let form = |bound: i64| format!("expected accumulate cost until holds(c.phase = 2) <= {bound}");
+    free_two_step(
+        "3491-expected-accumulate",
+        &[("Holds", &form(4)), ("Fails", &form(3))],
+        vec![
+            claim(
+                "Holds",
+                Payoff::ExpectedAccumulate("P0", "P2", "cost"),
+                AtMost(whole(4)),
+                whole(4),
+                whole(4),
+            )
+            .exact_expects(Expect::Declines("unsupported:not-yet-implemented")),
+            claim(
+                "Fails",
+                Payoff::ExpectedAccumulate("P0", "P2", "cost"),
+                AtMost(whole(3)),
+                whole(4),
+                whole(4),
+            )
+            .exact_expects(Expect::Declines("unsupported:not-yet-implemented")),
+        ],
+    )
+}
+
+#[trace("FSpec-FR-407-AC-23")]
+#[test]
+fn row_3491_expected_accumulate_hand() {
+    assert_hand(&expected_accumulate());
+}
+
+#[trace("FSpec-FR-407-AC-23")]
+#[test]
+fn row_3491_expected_accumulate_routes() {
+    assert_routes(&expected_accumulate().exact_route());
 }

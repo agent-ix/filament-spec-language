@@ -317,6 +317,7 @@ enum Weigh<'w> {
     Delay,
 }
 
+#[implements("FSpec-FR-407-AC-27")]
 fn fraction(
     trace: &TimedTrace,
     activation: TemporalPosition,
