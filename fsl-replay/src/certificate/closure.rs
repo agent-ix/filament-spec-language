@@ -89,9 +89,9 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    activates_on_each, check_protocol_bounds, live_instance_bound, Capacities, MemoryModel,
-    ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
-    ProtocolSystem, Sc, SubjectMemory,
+    check_protocol_bounds, live_instance_bound, Capacities, MemoryModel, ProtocolFairnessError,
+    ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, Sc,
+    SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
@@ -100,6 +100,7 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::source::CheckedActivation;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
@@ -558,7 +559,7 @@ fn check_protocol(
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = source
-        .is_some_and(activates_on_each)
+        .is_some_and(|protocol| on_each_activation(&protocol.obligations.activation))
         .then_some(InstanceBound {
             value: live_instances,
         });
@@ -669,6 +670,16 @@ fn new_protocol_system<'a, M: MemoryModel>(
         None => Err(ProtocolRefusal::UnknownProtocol {
             protocol: subject.protocol.clone(),
         }),
+    }
+}
+
+/// Whether a protocol's checked activation is `on each`, which binds a run by
+/// `max_live_instances` (ADR-027 AE-4). The checker reads the checked activation
+/// itself rather than naming the evaluator's shared answer.
+fn on_each_activation(activation: &CheckedActivation) -> bool {
+    match activation {
+        CheckedActivation::OnEach { .. } => true,
+        CheckedActivation::Origin => false,
     }
 }
 
@@ -2507,9 +2518,30 @@ fn fault(invariant: &'static str) -> ClosureRefusal {
 
 #[cfg(test)]
 mod tests {
-    use super::{loop_proof_target, ProtocolLoopProofKind, ProtocolLoopProofTarget};
+    use super::{
+        loop_proof_target, on_each_activation, ProtocolLoopProofKind, ProtocolLoopProofTarget,
+    };
     use crate::CheckItem;
     use fsl_semantics::check::ProtocolNodeId;
+    use fsl_semantics::source::CheckedActivation;
+    use ix_trace_rs::trace;
+
+    /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
+    /// `activation on origin` does not; an `on each` activation with no guard
+    /// is still `on each`, and a default activation is `on origin`.
+    #[trace("FR-1051-AC-2")]
+    #[test]
+    fn the_checker_reads_the_on_each_activation_from_the_checked_activation() {
+        let on_each = |guard| CheckedActivation::OnEach {
+            binder: "opened".to_owned(),
+            record_type: Box::new(filament_exact::ValueType::Bool),
+            guard,
+            guard_slot_names: Vec::new(),
+        };
+        assert!(on_each_activation(&on_each(None)));
+        assert!(!on_each_activation(&CheckedActivation::Origin));
+        assert!(!on_each_activation(&CheckedActivation::default()));
+    }
 
     #[test]
     fn closure_requests_retain_the_repeat_and_obligation_kind() {
