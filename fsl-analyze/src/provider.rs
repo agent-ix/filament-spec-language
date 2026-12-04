@@ -243,6 +243,22 @@ impl ProviderLimits {
 pub struct ProviderOptions {
     /// The run's FSpec FR-462 limits.
     pub provider_limits: ProviderLimits,
+    /// The registry the run starts from, before the caller's providers
+    /// register beside it.
+    pub engine_set: EngineSet,
+}
+
+/// The registry a provider-routing run starts from (FR-964).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EngineSet {
+    /// FSL's linked engines, `Engines::fsl()`: EN-1 and EN-6 advertise
+    /// `temporal-satisfaction`, so an infinite-trace item has a candidate.
+    #[default]
+    Linked,
+    /// No preloaded engine: the registry holds exactly the caller's providers.
+    /// With none, an infinite-trace item has no candidate and settles
+    /// `unsupported`, naming `temporal-satisfaction` (FR-332).
+    Empty,
 }
 
 impl Default for ProviderLimits {

@@ -21,14 +21,16 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-968
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-964
+    type: references
 ---
 # FR-635: Route analyze items to external providers through the backend registry
 
 ## Description
 
-The registry an analyze request negotiates against SHALL be `Engines::fsl()`
-together with the external providers the driver loaded from their manifests
-(FR-288, FR-489), and an item SHALL reach an external provider only by
+The registry an analyze request negotiates against SHALL use the starting
+registry selected by `ProviderOptions.engine_set` (FR-964) together with the
+providers supplied by the caller. An item SHALL reach an external provider only by
 negotiation, as FR-281's "External provider arm" states. The outcome SHALL
 record which backends the registry held, so a result names what it was
 decided against.
@@ -47,8 +49,9 @@ decided against.
 
 ### Where provider manifests come from
 
-- **Linked providers.** The descriptors `Engines::fsl()` exposes through
-  `Engines::registrations()` (FR-489), each with origin `Linked`.
+- **Default linked providers.** With `EngineSet::Linked`, the descriptors
+  `Engines::fsl()` exposes through `Engines::registrations()` (FR-489), each
+  with origin `Linked`. `EngineSet::Empty` starts with no preloaded provider.
 - **Process providers.** Only the plugins the driver's provider
   configuration names: the `--provider-config <file>` document,
   FSpec FR-561's `filament.provider-config/v1`, read by the driver (FR-287).
@@ -58,7 +61,7 @@ decided against.
   at `path` with its `arguments` as a child process speaking
   `filament.plugin-wire/v1` (FSpec FR-462), read the FSpec FR-331 manifest
   from its `hello` frame, convert it with FR-288's one conversion under
-  origin `Process`, and register the descriptor beside the linked ones
+  origin `Process`, and supply the provider for registration
   before any negotiation. A plugin that does not start, sends no valid
   `hello`, or whose manifest is refused is a registration failure under
   FR-288 and FR-291, naming the entry's `path`; the registry never holds it.
@@ -73,8 +76,9 @@ routed and negotiated like analyze items. Every FSL command entry those verbs re
 process providers as one `providers` parameter, each value its `Process`
 descriptor and its `ExternalProvider` transport (the driver's
 `ProcessProvider`, "How a process provider runs an item"), and the run's
-FSpec FR-462 limits as `ProviderOptions.provider_limits`, and SHALL build its
-registry from `Engines::fsl()` and those providers, before any negotiation.
+`ProviderOptions` (FR-964). Before any negotiation, the entry SHALL build
+its registry from `options.engine_set` and register each supplied provider.
+The default `EngineSet::Linked` starts with `Engines::fsl()`.
 `providers` MAY also carry in-process engines with origin `Linked`, such as
 the reference hybrid provider `Engine::hybrid_reference()` (FR-1019) that
 the driver passes by default and that a hybrid plan runs on (FR-1021); they
@@ -87,7 +91,7 @@ so every verb sees the same registry for the same configuration. The entries
 are `fsl_command::command::analyze_with_providers(path, negotiate,
 providers, options, cancel)` for `analyze` (and `prove`, which shares the analyze
 items, FR-280), with `analyze(path, vocabulary, cancel)` the same entry with
-none; `command::monitor` (FR-644), which routes the monitor request's `items`, never its
+default options and no caller providers; `command::monitor` (FR-644), which routes the monitor request's `items`, never its
 monitored `clauses`, and settles them as `analyze_with_providers` does before
 the first record is read (FR-644 "Provider-routed items"); the `run` entry `run_with_providers` (FR-961), whose provider items
 go through the same provider request and transport (FR-950); every entry takes
