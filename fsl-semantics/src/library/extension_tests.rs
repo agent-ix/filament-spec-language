@@ -623,3 +623,74 @@ fn an_unknown_member_is_not_reported_as_a_missing_one() {
     assert_eq!(refusal.cause(), ExtensionCause::UnknownMember);
     assert_eq!(refusal.code(), Code::InvalidPackage);
 }
+
+/// An unknown member refuses `unknown-member` at every object level of the
+/// definition, whatever wording the deserializer gives its failure, while a
+/// renamed member (an absent one under a new name) still refuses
+/// `missing-member`. No acceptance criterion names the unknown-member rule
+/// (FR-354-AC-3 and FSpec FR-467-AC-2 govern the missing one), so the test
+/// carries no criterion tag.
+#[test]
+fn unknown_members_are_classified_by_name_at_every_level() {
+    let unknown_at = |edit: &dyn Fn(&mut Value)| {
+        let mut document = retention("retention", "retention");
+        edit(&mut document);
+        hold(vec![extension("ext.a", &[], &document)], &["ext.a"]).unwrap_err()
+    };
+    let cases: [(&str, &dyn Fn(&mut Value)); 4] = [
+        ("production", &|d| {
+            d["grammar_schema"]["productions"][0]["surprise"] = json!(1)
+        }),
+        ("grammar schema", &|d| {
+            d["grammar_schema"]["surprise"] = json!(1)
+        }),
+        ("node entry", &|d| {
+            d["typed_node_schema"]["nodes"][0]["surprise"] = json!(1)
+        }),
+        ("clause", &|d| {
+            d["typed_node_schema"]["nodes"][0]["clauses"][1]["surprise"] = json!(1)
+        }),
+    ];
+    for (level, edit) in cases {
+        let refusal = unknown_at(edit);
+        assert_eq!(refusal.cause(), ExtensionCause::UnknownMember, "{level}");
+        assert!(
+            matches!(&refusal, ExtensionRefusal::UnknownMember { detail, .. }
+                if detail.contains("surprise")),
+            "{level}: {refusal:?}"
+        );
+    }
+
+    let mut renamed = retention("retention", "retention");
+    let node = renamed["typed_node_schema"]["nodes"][0]
+        .as_object_mut()
+        .unwrap();
+    let kind = node.remove("node_kind").unwrap();
+    node.insert("node_kind_renamed".into(), kind);
+    assert_eq!(
+        unknown_at(&|d| *d = renamed.clone()).cause(),
+        ExtensionCause::MissingMember
+    );
+}
+
+/// The known-member table must name every member the checked definition
+/// serializes, so a member added to the typed definition cannot make a valid
+/// document read as unknown.
+#[test]
+fn the_known_member_table_covers_every_serialized_member() {
+    let held = hold(
+        vec![extension(
+            "ext.a",
+            &[],
+            &retention("retention", "retention"),
+        )],
+        &["ext.a"],
+    )
+    .unwrap();
+    let serialized =
+        serde_json::to_value(held.get(&reference("ext.a")).unwrap().checked_definition()).unwrap();
+    assert_eq!(
+        super::extension::first_unknown_definition_member(&serialized),
+        None
+    );
+}
