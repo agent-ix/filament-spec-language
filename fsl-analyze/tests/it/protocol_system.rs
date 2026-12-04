@@ -736,7 +736,7 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
 fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     let body = format!(
         "model N = \"test/fill\";\n{}protocol Fill using pp over (k: M::Cell) on origin {{\n\
-         role w on M; role u on N;\n\
+         role w on M; role u on N; role v on M::Cell;\n\
          run sequence Main {{ \
          attempt A by w on M::Cell::touch contracts [TouchPre] as (a: Boolean) {{ true }}; \
          attempt B by u on N::Cell::touch contracts [TouchPre] as (b: Boolean) {{ true }}; \
@@ -757,12 +757,17 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
         capacities: Vec::new(),
     };
     let mut protocol_subject = case.subject("Fill");
-    protocol_subject.roles.clear();
+    protocol_subject.roles = vec![fsl_eval::model_subject::RoleBinding {
+        role: "v".to_owned(),
+        model: "test/fill".to_owned(),
+    }];
     let system = sc_system(&protocol_subject);
     let expected = json!({"type": "model-binding", "selection": "test/fill"});
     let mut queue = VecDeque::from(system.try_initial().expect("the same-model aliases admit"));
     let mut seen = BTreeSet::new();
     let mut reached = 0;
+    let mut active_role_states = 0;
+    let mut terminal_role_states = 0;
     while let Some(state) = queue.pop_front() {
         let (bytes, _) = system.state_key(&state).expect("the key encodes");
         if !seen.insert(bytes.clone()) {
@@ -783,6 +788,12 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
             .collect();
         assert_eq!(roles.get("w"), Some(&expected), "role w in state {key}");
         assert_eq!(roles.get("u"), Some(&expected), "role u in state {key}");
+        if let Some(type_role) = roles.get("v") {
+            active_role_states += 1;
+            assert_eq!(type_role, &expected, "caller-bound role v in state {key}");
+        } else {
+            terminal_role_states += 1;
+        }
         queue.extend(
             system
                 .successors(&state)
@@ -793,6 +804,14 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
         );
     }
     assert!(reached >= 3, "both role-owned attempts were reached");
+    assert!(
+        active_role_states > 0,
+        "the caller-bound role was encoded live"
+    );
+    assert!(
+        terminal_role_states > 0,
+        "terminal states retain whole-model aliases without a caller-bound role"
+    );
 }
 
 /// Part of FR-205-AC-1 (TC-650): the `Fill` subject builds; naming an
