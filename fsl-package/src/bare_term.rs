@@ -1449,7 +1449,7 @@ impl<'p> BarePackage<'p> {
                     )
             })
         {
-            projection.select_occurrences_within(package, &row.declaration_region);
+            projection.select_occurrences_within(package.source_map(), &row.declaration_region);
         }
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
