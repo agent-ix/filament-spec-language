@@ -5,12 +5,14 @@
 //! statements on them as locals, and puts back the ones a later stage reads.
 
 use super::super::*;
+use crate::check::abstraction::ModelNames;
 use crate::check::check::{StagedTypes, UntypedMember};
 use crate::check::model_spelling::ModelSpellings;
 use crate::check::time_units::TimeUnits;
 use crate::check::timed_model::TimedDrafts;
 use crate::library::extension::HeldExtensions;
 use crate::model::accounting::NormalizationMeter;
+use crate::model::domain_package::DomainPackage;
 use crate::model::intake::SelectedModel;
 use crate::model::normalize::EffectiveView;
 use crate::model::operation::OperationTable;
@@ -20,11 +22,15 @@ use crate::value::member::TypeArgumentAlias;
 use crate::value::AdmittedIeeeProfile;
 use filament_checked::integer_division::AdmittedIntegerDivision;
 use filament_checked::key::DeclarationKey;
+use filament_contract_model::{CheckedExtensionDefinition, CheckedOperationEffectRow};
 use filament_contract_model::{
     SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedTupleDeclarationRow,
 };
+use filament_exact::EffectiveId;
 use filament_exact::{Meter, NodeKey, ScalarLimits};
+use filament_semantic_value::declaration::PendingTypeEnvironment;
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::selection::DefinitionRef;
 use filament_semantic_value::unit::UnitGraph;
 use fsl_forms::{
     AbstractionDeclarationForm, CompositionDeclarationForm, ExpressionSpans, ExtensionForm,
@@ -167,6 +173,71 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) task_sets_admitted: Late<bool>,
     pub(in crate::check) timed_drafts: Late<TimedDrafts>,
     pub(in crate::check) unit_refusals: Late<Vec<SemanticCheckRefusal>>,
+    pub(in crate::check) checked_syntheses: Late<Vec<CheckedSynthesis>>,
+    pub(in crate::check) clause_declaration_spans:
+        Late<BTreeMap<usize, (Span, Option<RawSourceRef>)>>,
+    pub(in crate::check) declaration_keys: Late<BTreeSet<DeclarationKey>>,
+    pub(in crate::check) dispatch_tables: Late<Vec<DispatchTable>>,
+    pub(in crate::check) drafts: Late<
+        Vec<(
+            Signature,
+            family::CheckedDeclarationBody,
+            fsl_forms::DeclarationKind,
+        )>,
+    >,
+    pub(in crate::check) embedding: Late<Option<Arc<SourceMap>>>,
+    pub(in crate::check) extension_definitions: Late<Vec<CheckedExtensionDefinition>>,
+    pub(in crate::check) extension_selections: Late<Vec<DefinitionRef>>,
+    pub(in crate::check) form_spans: Late<Vec<Option<fsl_forms::DeclarationSpans>>>,
+    pub(in crate::check) function_parameter_spans: Late<Vec<Option<Vec<Span>>>>,
+    pub(in crate::check) header_layers: Late<Vec<HeaderLayer>>,
+    pub(in crate::check) model_clauses: Late<BTreeMap<usize, ModelClause>>,
+    pub(in crate::check) model_inputs: Late<
+        Option<(
+            Vec<SelectedModel>,
+            BTreeMap<String, String>,
+            NormalizationMeter,
+        )>,
+    >,
+    pub(in crate::check) model_names: Late<PackageTable<ModelNames>>,
+    pub(in crate::check) model_non_owners: Late<PackageTable<BTreeSet<Identifier>>>,
+    pub(in crate::check) model_objects: Late<ModelTypeTable>,
+    pub(in crate::check) model_owners: Late<ModelTypeTable>,
+    pub(in crate::check) model_populations:
+        Late<PackageTable<BTreeMap<Identifier, state_clause::PopulationDomain>>>,
+    pub(in crate::check) model_root_locations: Late<Vec<Location>>,
+    pub(in crate::check) model_roots: Late<Vec<NodeKey>>,
+    pub(in crate::check) model_selections: Late<Vec<DomainPackageRef>>,
+    pub(in crate::check) model_versions: Late<BTreeMap<String, String>>,
+    pub(in crate::check) models: Late<Vec<AdmittedModel>>,
+    pub(in crate::check) object_nodes: Late<BTreeMap<DeclarationKey, NodeKey>>,
+    pub(in crate::check) object_types: Late<BTreeMap<DeclarationKey, EffectiveId>>,
+    pub(in crate::check) operation_bodies: Late<Option<Vec<CheckedOperationBody>>>,
+    pub(in crate::check) operation_effects: Late<Option<Vec<CheckedOperationEffectRow>>>,
+    pub(in crate::check) owner: Late<SourceOwner>,
+    pub(in crate::check) owner_types: Late<BTreeMap<DeclarationKey, EffectiveId>>,
+    pub(in crate::check) package_name: Late<String>,
+    pub(in crate::check) pending_types:
+        Late<Option<std::cell::RefCell<PendingTypeEnvironment<'static>>>>,
+    pub(in crate::check) population_bounds: Late<Vec<CheckedPopulationBound>>,
+    pub(in crate::check) population_keys:
+        Late<BTreeMap<DeclarationKey, state_clause::PopulationDomain>>,
+    pub(in crate::check) population_targets: Late<Vec<Vec<Option<EffectiveId>>>>,
+    pub(in crate::check) predicate_names: Late<BTreeSet<String>>,
+    pub(in crate::check) protocol_population_types:
+        Late<BTreeMap<NodeKey, (DeclarationKey, Vec<EffectiveId>)>>,
+    pub(in crate::check) protocol_profile: Late<Option<DefinitionReference>>,
+    pub(in crate::check) result_population_targets: Late<Vec<Option<EffectiveId>>>,
+    pub(in crate::check) signatures: Late<Signatures>,
+    pub(in crate::check) site_spans: Late<BTreeMap<String, ExpressionSpans>>,
+    pub(in crate::check) source: Late<RawSourceRef>,
+    pub(in crate::check) source_object_identity_fields: Late<BTreeMap<DeclarationKey, Vec<String>>>,
+    pub(in crate::check) source_owners: Late<BTreeMap<String, SourceOwner>>,
+    pub(in crate::check) source_packages: Late<Vec<DomainPackage>>,
+    pub(in crate::check) synthesis_nodes: Late<u64>,
+    pub(in crate::check) synthesized_spans: Late<BTreeMap<usize, Span>>,
+    pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
+    pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
 }
 
 impl<'a> Cx<'a> {
