@@ -21,10 +21,10 @@ fn direct_milliseconds(unit: String) -> String {
     )
 }
 
-/// FR-940-AC-65, FR-940-AC-39: every timed state-graph item of a program
+/// FR-940-AC-65: every timed state-graph item of a program
 /// request settles exactly as the same items selected from the package
 /// handoff, record and certificate alike, whether a claim proves or refutes.
-#[trace("FR-940-AC-65", "FR-940-AC-39")]
+#[trace("FR-940-AC-65")]
 #[test]
 fn program_timed_state_graph_items_match_the_package_selection() {
     let ws = Workspace::new("timed-admitted-program-state-graph");
@@ -66,10 +66,9 @@ fn program_timed_state_graph_items_match_the_package_selection() {
     }
 }
 
-/// FR-940-AC-61, AC-66: a request that also names an item the admitted forms
-/// do not carry (a derived time-lock-freedom item) keeps the source
-/// settlement for the whole request, and its state-graph item is unchanged.
-#[trace("FR-940-AC-61", "FR-940-AC-66")]
+/// A request that also names an item the admitted forms do not carry (a
+/// derived time-lock-freedom item) keeps the source settlement for the whole
+/// request: both items settle as the source route settles them.
 #[test]
 fn a_program_request_beyond_the_admitted_timed_forms_keeps_its_source_result() {
     let ws = Workspace::new("timed-admitted-program-fallback");
@@ -89,4 +88,50 @@ fn a_program_request_beyond_the_admitted_timed_forms_keeps_its_source_result() {
     let run = analyze(&path);
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(run.item(0)["record"]["backend"], "en-6");
+    assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
+    assert_eq!(run.item(1)["record"]["certification"], "certified");
+}
+
+/// FR-632-AC-3: a `max_clocks` limit on a timed state-graph item is read by
+/// the source route under the clock budget; the package route unroutes it, so
+/// the item keeps the source settlement and never settles `unsupported`.
+#[trace("FR-632-AC-3")]
+#[test]
+fn a_max_clocks_state_graph_item_keeps_its_source_result() {
+    let ws = Workspace::new("timed-admitted-max-clocks");
+    let path = request_over(
+        &ws,
+        &direct_milliseconds(rpc_unit(
+            4,
+            "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+        )),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches", "temporal": {"limits": {"max_clocks": 1000}}}]}),
+    );
+    let run = analyze(&path);
+    let item = run.item(0);
+    assert_ne!(item["record"]["result"], "unsupported", "{item}");
+    assert_eq!(label(&item), "proved", "{item}");
+}
+
+/// A temporal clause keeps the source settlement, which negotiates its
+/// `method` option by the published values: a digital-clocks MITL clause
+/// proves on the digital route instead of settling `unsupported`.
+#[test]
+fn a_timed_temporal_clause_keeps_its_source_result() {
+    let ws = Workspace::new("timed-admitted-clause");
+    let clause = "temporal Within using tt over (c: M::Call) clock \"model-time\" on origin \
+                  { always (holds(c.phase = 1) implies eventually[0 ms, 3 ms] holds(not (c.phase = 1))) }\n";
+    let path = request_over(
+        &ws,
+        &direct_milliseconds(rpc_unit(4, clause)),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Within", "options": {"method": "digital-clocks"}}]}),
+    );
+    let run = analyze(&path);
+    let item = run.item(0);
+    assert_ne!(item["record"]["result"], "unsupported", "{item}");
+    assert_eq!(label(&item), "proved", "{item}");
 }
