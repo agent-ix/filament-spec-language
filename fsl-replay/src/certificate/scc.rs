@@ -769,6 +769,26 @@ pub(crate) fn has_fair_cycle<K: Clone + Ord>(
     constraints: &[Constraint],
     cancel: &Cancel,
 ) -> Result<bool, FairnessError> {
+    Ok(!fair_component_vertices(graph, within, constraints, cancel)?.is_empty())
+}
+
+/// The vertices of every fair component of the selected subgraph, the fair
+/// components of every refinement included, found by the same traversal as
+/// [`has_fair_cycle`].
+#[implements(
+    "FR-130-AC-1",
+    "FR-130-AC-2",
+    "FR-130-AC-3",
+    "FR-130-AC-5",
+    "FR-130-AC-6",
+    "FR-228-AC-3"
+)]
+pub(crate) fn fair_component_vertices<K: Clone + Ord>(
+    graph: &ProductGraph<K>,
+    within: &BTreeSet<Vertex>,
+    constraints: &[Constraint],
+    cancel: &Cancel,
+) -> Result<BTreeSet<Vertex>, FairnessError> {
     struct Level {
         components: std::vec::IntoIter<Vec<usize>>,
         removed: BTreeSet<Identity>,
@@ -835,7 +855,7 @@ pub(crate) fn has_fair_cycle<K: Clone + Ord>(
     };
 
     let mut levels = vec![decompose(within, BTreeSet::new())?];
-    let mut fair = false;
+    let mut fair = BTreeSet::new();
     while let Some(level) = levels.last_mut() {
         let Some(component) = level.components.next() else {
             levels.pop();
@@ -887,7 +907,7 @@ pub(crate) fn has_fair_cycle<K: Clone + Ord>(
             })
             .collect();
         if strong.is_empty() && visibility.is_empty() {
-            fair = true;
+            fair.extend(members.iter().copied());
             continue;
         }
         let mut cut = removed.clone();
@@ -2152,6 +2172,38 @@ mod tests {
                 .unwrap();
         }
         graph
+    }
+
+    /// Hand-derived: states 0 and 1 form a cycle, but the strong constraint
+    /// on `UPD_A` is enabled at 0 and never taken inside it, so refining the
+    /// component without 0 leaves state 1 alone with no step: no fair state.
+    /// State 2 loops on itself, enables nothing and is the only fair state.
+    #[test]
+    #[trace("FR-1051-AC-2", "FR-130-AC-5")]
+    fn fair_component_vertices_collects_only_the_fair_components() {
+        let edge = EdgeLabel::Stutter;
+        let graph = literal_cycle_graph(
+            &[&[UPD_A], &[], &[]],
+            &[(0, 1, edge), (1, 0, edge), (2, 2, edge)],
+            &[],
+        );
+        let selected: BTreeSet<Vertex> = (0..3).map(Vertex::new).collect();
+        let strong = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_A],
+        );
+        assert_eq!(
+            fair_component_vertices(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            Ok([Vertex::new(2)].into_iter().collect())
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong], &Cancel::new()),
+            Ok(true)
+        );
+        assert_eq!(
+            fair_component_vertices(&graph, &selected, &[], &Cancel::new()),
+            Ok(selected.clone())
+        );
     }
 
     #[test]

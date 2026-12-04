@@ -278,7 +278,8 @@ impl Run<'_, '_, '_> {
 }
 
 /// `zone` as the core's zone, which the certificate carries: the same
-/// matrix, read by the core's own code (ADR-026 CF-6).
+/// matrix, closed by the DBM's own code and accepted by the core's data
+/// constructor, which refuses a matrix that is not canonical (ADR-026 CF-6).
 pub(super) fn core_zone(zone: &Dbm) -> Result<Zone, Halt> {
     let dim = zone.dim();
     let mut bounds = Vec::with_capacity(dim * dim);
@@ -292,7 +293,8 @@ pub(super) fn core_zone(zone: &Dbm) -> Result<Zone, Halt> {
             });
         }
     }
-    Zone::from_matrix(dim, bounds).map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
+    Zone::from_canonical_matrix(dim, bounds)
+        .map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("core-zone")))
 }
 
 /// TD-6's witness over the certificate's edges: `witness`'s moves followed

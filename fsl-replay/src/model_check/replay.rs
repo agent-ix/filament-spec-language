@@ -76,8 +76,10 @@ use ix_trace_rs::implements;
 
 #[cfg(test)]
 mod handoff_supply_tests;
+pub(crate) mod identity;
 mod task_product;
 mod timed;
+mod undefined;
 pub use task_product::replay_task_product_counterexample;
 
 #[cfg(test)]
@@ -91,7 +93,7 @@ use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
 use crate::model_check::counterexample::{
-    undefined_finding, ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
+    ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use crate::model_check::hyper_counterexample::HyperUndefined;
@@ -1574,12 +1576,10 @@ fn replay_model_trace_from_package_with_target(
                     },
                 })
             })?;
-        let identity = super::identity::ClauseIdentity::of_admitted(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
             .map_err(|_| fault("package-clause-identity"))?;
-        let expected = OccurrenceKey::new(
-            envelope.clause_node().clone(),
-            identity.occurrence().origin().clone(),
-        );
+        let expected =
+            OccurrenceKey::new(envelope.clause_node().clone(), occurrence.origin().clone());
         if expected != *envelope.occurrence_key() {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
@@ -2436,22 +2436,18 @@ pub fn replay_protocol_trace_from_package(
                     },
                 })
             })?;
-        let identity = super::identity::ClauseIdentity::of_admitted(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
             .map_err(|_| fault("package-clause-identity"))?;
-        let expected = OccurrenceKey::new(
-            envelope.clause_node().clone(),
-            identity.occurrence().origin().clone(),
-        );
-        if expected != *envelope.occurrence_key()
-            || identity.occurrence().node() != envelope.clause_node()
-        {
+        let expected =
+            OccurrenceKey::new(envelope.clause_node().clone(), occurrence.origin().clone());
+        if expected != *envelope.occurrence_key() || occurrence.node() != envelope.clause_node() {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
                 occurrence_key: Box::new(envelope.occurrence_key().clone()),
-                expected_node: identity.occurrence().node().clone(),
+                expected_node: occurrence.node().clone(),
                 expected_key: Box::new(OccurrenceKey::new(
-                    identity.occurrence().node().clone(),
-                    identity.occurrence().origin().clone(),
+                    occurrence.node().clone(),
+                    occurrence.origin().clone(),
                 )),
             }));
         }
@@ -4623,7 +4619,9 @@ fn undefined<S: SubjectSystem>(
             Ok(bounded) => bounded,
             Err(_) => return Ok(no_value()),
         };
-        let found = if let Some((locus, guard_of, cause)) = undefined_finding(&expansion.findings) {
+        let found = if let Some((locus, guard_of, cause)) =
+            undefined::first_undefined(&expansion.findings)
+        {
             Some(UndefinedEvaluation {
                 site: site(locus, guard_of),
                 cause,

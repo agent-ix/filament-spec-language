@@ -30,8 +30,8 @@ use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::graph_settle::{GraphReplayResult, GraphReplaySettlement};
-use crate::model_check::identity::StateGraphIdentity;
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use crate::model_check::replay::identity::{hyper_occurrence, state_graph_occurrence};
 use crate::model_check::replay::{
     fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
 };
@@ -151,7 +151,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         });
     }
     if let Some(claim) = claim {
-        let identity = StateGraphIdentity::resolve(
+        let occurrence = state_graph_occurrence(
             package,
             &compiled.packages,
             claim,
@@ -160,13 +160,13 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
         .map_err(claim_root_refusal)?;
-        if identity.occurrence() != envelope.occurrence_key() {
+        if &occurrence != envelope.occurrence_key() {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });
         }
     } else if let Some(clause) = hyper_clause {
-        let identity = crate::model_check::identity::HyperIdentity::resolve(
+        let occurrence = hyper_occurrence(
             package,
             &compiled.packages,
             clause,
@@ -175,7 +175,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
         .map_err(claim_root_refusal)?;
-        if identity.occurrence() != envelope.occurrence_key() {
+        if &occurrence != envelope.occurrence_key() {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
             });

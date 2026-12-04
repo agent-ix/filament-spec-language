@@ -146,12 +146,18 @@ fn looser(left: &Cell, right: &Cell) -> Cell {
     }
 }
 
+/// The all-zero zone a node holds until its hull replaces it.
+fn placeholder_zone(dim: usize) -> Option<Zone> {
+    let cells = vec![Some((Integer::from_big(BigInt::from(0)), false)); dim.checked_mul(dim)?];
+    Zone::from_canonical_matrix(dim, cells).ok()
+}
+
 fn core_zone(dim: usize, cells: Vec<Cell>) -> Option<Zone> {
     let cells: Vec<_> = cells
         .into_iter()
         .map(|cell| cell.map(|(value, strict)| (Integer::from_big(value), strict)))
         .collect();
-    Zone::from_matrix(dim, cells).ok()
+    Zone::from_canonical_matrix(dim, cells).ok()
 }
 
 /// Whether a cycle's effects advance time by a fixed positive amount: some
@@ -261,7 +267,7 @@ pub fn task_product_certificate(
             nodes.push(CertNode {
                 state_key: vertex.key.clone(),
                 automaton_state: 0,
-                zone: Zone::zero(dim),
+                zone: placeholder_zone(dim).ok_or(Refusal::Shape)?,
                 locked: false,
                 product: None,
             });

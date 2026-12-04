@@ -95,8 +95,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
-    SubjectSystem, SubjectTransition, TransitionSystem, ZeroProgress, ZeroProgressError,
-    BOUND_POSITIONS,
+    SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -121,6 +120,9 @@ use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBou
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package::TemporalClockSelection;
 use ix_trace_rs::implements;
+use zero_progress::{ZeroGraph, ZeroProgressStop};
+
+mod zero_progress;
 
 /// One product state of a certificate: its model state's
 /// `filament.simulation.state-key/v1` state key and its automaton state's
@@ -294,6 +296,18 @@ impl ClosureRefusal {
             }
             other => Self::NotSimulated(Box::new(other)),
         }
+    }
+}
+
+/// The refusal of a clause's fairness constraints that did not resolve.
+fn constraint_refusal(error: ConstraintError) -> ClosureRefusal {
+    match error {
+        ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
+        ConstraintError::UnknownOperation { name } => {
+            ClosureRefusal::Fairness(ProtocolFairnessError::UnknownOperation { name })
+        }
+        ConstraintError::Protocol(error) => ClosureRefusal::Fairness(error),
+        ConstraintError::Unnumbered => fault("a-constrained-transition-is-numbered"),
     }
 }
 
@@ -1101,12 +1115,8 @@ impl<S: SubjectSystem> Check<'_, S> {
                 recorded.identity(self.system, transition)
             })
             .map_err(|error| match error {
-                ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
-                ConstraintError::UnknownOperation { name } => {
-                    ClosureRefusal::Fairness(ProtocolFairnessError::UnknownOperation { name })
-                }
-                ConstraintError::Protocol(error) => ClosureRefusal::Fairness(error),
                 ConstraintError::Unnumbered => fault("every-recorded-transition-is-numbered"),
+                other => constraint_refusal(other),
             })?;
         // The negated liveness automaton has no successor for any initial
         // letter when the claim already holds at every initial state: no
@@ -1964,7 +1974,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         let ModelCheckItem::Clause { clause, .. } = self.item else {
             return Err(fault("clause-item-translation").into());
         };
-        let mut graph = ZeroProgress::<S>::new();
+        let mut graph = ZeroGraph::<S>::new();
         let mut vertex_of = BTreeMap::new();
         let mut keys = Vec::with_capacity(zero.enabled.len());
         for (key, enabled) in &zero.enabled {
@@ -1977,28 +1987,22 @@ impl<S: SubjectSystem> Check<'_, S> {
             };
             graph.edge(self.system, *from, *to, transition)?;
         }
-        let found = match graph.fair_loop(self.system, clause.fairness(), self.cancel) {
-            Ok(found) => found,
-            Err(ZeroProgressError::Cancelled) => {
+        let fair = match graph.fair_states(self.system, clause.fairness(), self.cancel) {
+            Ok(fair) => fair,
+            Err(ZeroProgressStop::Cancelled) => {
                 self.poll()?;
                 return Err(fault("a-cancelled-run-has-a-cause").into());
             }
-            Err(ZeroProgressError::Encoding(refusal)) => return Err(refusal.into()),
-            Err(ZeroProgressError::Fairness(error)) => {
-                return Err(ClosureRefusal::Fairness(error).into());
+            Err(ZeroProgressStop::Constraint(error)) => {
+                return Err(constraint_refusal(error).into())
             }
-            Err(ZeroProgressError::Graph) => {
+            Err(ZeroProgressStop::Graph) => {
                 return Err(fault("the-zero-progress-graph-is-built-from-states").into());
             }
         };
-        let Some(found) = found else {
-            return Ok(Vec::new());
-        };
-        found
-            .fair_vertices
-            .iter()
+        fair.iter()
             .map(|vertex| {
-                keys.get(vertex.index())
+                keys.get(*vertex)
                     .cloned()
                     .ok_or_else(|| fault("a-vertex-is-a-state").into())
             })

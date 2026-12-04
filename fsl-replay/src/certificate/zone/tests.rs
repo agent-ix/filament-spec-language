@@ -821,3 +821,51 @@ fn checker_zone_closed_hull_preserves_native_denial_and_cancellation() {
     assert_eq!(storage, spent);
     assert_eq!(zone, original);
 }
+
+/// The matrix of `x1 in [0, 2]` and `x2 - x1 <= 3` over the reference clock
+/// `x0`, closed by hand: `x2 - x0 <= 5` and `x1 - x2 <= 2` follow from the
+/// two given bounds.
+fn closed_three_clock_matrix() -> Vec<Option<(Integer, bool)>> {
+    let bound = |value: i64| Some((Integer::from(value), false));
+    vec![
+        bound(0),
+        bound(0),
+        bound(0),
+        bound(2),
+        bound(0),
+        bound(2),
+        bound(5),
+        bound(3),
+        bound(0),
+    ]
+}
+
+/// A writer's own closed matrix is accepted unchanged, the same zone the
+/// closing reader makes of it; a self-consistent matrix the writer left open
+/// (the bound `x2 - x0 <= 5` missing, or looser than its closure) is refused.
+#[trace("FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn a_written_matrix_is_accepted_only_when_it_is_already_canonical() {
+    let honest = closed_three_clock_matrix();
+    assert_eq!(
+        Zone::<Integer>::from_canonical_matrix(3, honest.clone()),
+        Zone::<Integer>::from_matrix(3, honest.clone())
+    );
+    for forged in [None, Some((Integer::from(9_i64), false))] {
+        let mut open = honest.clone();
+        open[6] = forged;
+        assert_eq!(
+            Zone::<Integer>::from_canonical_matrix(3, open),
+            Err(ZoneError::NotCanonical { dim: 3 })
+        );
+    }
+    assert_eq!(
+        Zone::<Integer>::from_canonical_matrix(3, [None]),
+        Err(ZoneError::MatrixShape { cells: 1, dim: 3 })
+    );
+    let zero = vec![Some((Integer::from(0_i64), false)); 4];
+    assert_eq!(
+        Zone::<Integer>::from_canonical_matrix(2, zero),
+        Ok(Zone::<Integer>::zero(2))
+    );
+}
