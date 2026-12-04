@@ -2416,3 +2416,52 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
     };
     assert_eq!(at.automaton_state, rejecting);
 }
+
+/// FR-205-AC-16, failing: EN-1 explores finitely many product states for an
+/// unbounded `repeat` whose business-effect ordinals no clause reads, and
+/// settles `Holds`. Today the production check keeps one new product state
+/// per loop step (709318 states at depth 709317 before it stops on the
+/// 4 GiB `AnalysisRetainedBytes` limit, request r12013), because the product
+/// search keys states with the concrete state key, which holds the effect
+/// ordinals; only lasso lifting uses the cycle key. `max_states` is capped
+/// at 2000 so the failure is fast, far above any finite closure of this
+/// fixture.
+#[trace("TC-650", "FR-205-AC-16")]
+#[test]
+fn an_unread_effect_loop_settles_holds_in_the_production_check() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("always holds(k.v = 0)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let letters = CellV(|value| value == 0);
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: None,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        .expect("the protocol checks");
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "an unread effect loop closes and is proved: {outcome:?}"
+    );
+}
