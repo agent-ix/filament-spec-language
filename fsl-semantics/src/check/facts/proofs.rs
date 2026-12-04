@@ -13,11 +13,29 @@ fn any_interval() -> Interval<i64> {
     let lower = end();
     let upper = end();
     kani::assume(lower <= upper);
+    // Exclude singleton infinity markers: every admitted interval then has
+    // at least one integer member, so set inclusion has an integer witness.
+    kani::assume(lower != End::PositiveInfinity);
+    kani::assume(upper != End::NegativeInfinity);
     Interval { lower, upper }
 }
 
 fn contains(interval: &Interval<i64>, value: i64) -> bool {
     interval.lower <= End::Finite(value) && End::Finite(value) <= interval.upper
+}
+
+fn contains_wide(interval: &Interval<i64>, value: i128) -> bool {
+    let above_lower = match &interval.lower {
+        End::NegativeInfinity => true,
+        End::Finite(lower) => i128::from(*lower) <= value,
+        End::PositiveInfinity => false,
+    };
+    let below_upper = match &interval.upper {
+        End::NegativeInfinity => false,
+        End::Finite(upper) => value <= i128::from(*upper),
+        End::PositiveInfinity => true,
+    };
+    above_lower && below_upper
 }
 
 #[kani::proof]
@@ -27,10 +45,10 @@ fn interval_add_is_sound() {
     let left = any_interval();
     let right = any_interval();
     let sum = left.add(&right);
-    let x = kani::any_where(|value: &i64| (-8..=8).contains(value));
-    let y = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    let x = kani::any::<i64>();
+    let y = kani::any::<i64>();
     if contains(&left, x) && contains(&right, y) {
-        assert!(contains(&sum, x + y));
+        assert!(contains_wide(&sum, i128::from(x) + i128::from(y)));
     }
 }
 
@@ -41,10 +59,10 @@ fn interval_mul_is_sound() {
     let left = any_interval();
     let right = any_interval();
     let product = left.mul(&right);
-    let x = kani::any_where(|value: &i64| (-8..=8).contains(value));
-    let y = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    let x = kani::any::<i64>();
+    let y = kani::any::<i64>();
     if contains(&left, x) && contains(&right, y) {
-        assert!(contains(&product, x * y));
+        assert!(contains_wide(&product, i128::from(x) * i128::from(y)));
     }
     assert_eq!(
         End::<i64>::Finite(0).mul(&End::PositiveInfinity),
@@ -58,10 +76,9 @@ fn interval_mul_is_sound() {
 fn interval_negate_is_sound() {
     let interval = any_interval();
     let negated = interval.negate();
-    for value in -8..=8 {
-        if contains(&interval, value) {
-            assert!(contains(&negated, -value));
-        }
+    let value = kani::any::<i64>();
+    if contains(&interval, value) {
+        assert!(contains_wide(&negated, -i128::from(value)));
     }
     assert_eq!(negated.negate(), interval);
 }
@@ -85,6 +102,23 @@ fn interval_lattice_laws() {
         right.lower <= left.lower && left.upper <= right.upper
     );
     assert!(!left.within(&right) || !left_has || right_has);
+    if !left.within(&right) {
+        let outside = if left.lower < right.lower {
+            match (&left.lower, &right.lower) {
+                (End::Finite(value), _) => *value,
+                (End::NegativeInfinity, End::Finite(value)) => *value - 1,
+                _ => unreachable!(),
+            }
+        } else {
+            match (&left.upper, &right.upper) {
+                (End::Finite(value), _) => *value,
+                (End::PositiveInfinity, End::Finite(value)) => *value + 1,
+                _ => unreachable!(),
+            }
+        };
+        assert!(contains(&left, outside));
+        assert!(!contains(&right, outside));
+    }
     assert!(left.intersect(&right).within(&left));
     assert!(left.intersect(&right).within(&right));
     assert!(left.within(&left.hull(&right)));
@@ -97,6 +131,7 @@ fn interval_lattice_laws() {
 fn interval_relate_keeps_satisfying_members() {
     let interval = any_interval();
     let literal = kani::any_where(|value: &i64| (-8..=8).contains(value));
+    let value = kani::any::<i64>();
     let relation = match kani::any::<u8>() % 6 {
         0 => Relation::Less,
         1 => Relation::LessOrEqual,
@@ -106,17 +141,15 @@ fn interval_relate_keeps_satisfying_members() {
         _ => Relation::NotEqual,
     };
     let refined = relate_interval(interval.clone(), relation, &literal);
-    for value in -8..=8 {
-        let satisfies = match relation {
-            Relation::Less => value < literal,
-            Relation::LessOrEqual => value <= literal,
-            Relation::Greater => value > literal,
-            Relation::GreaterOrEqual => value >= literal,
-            Relation::Equal => value == literal,
-            Relation::NotEqual => value != literal,
-        };
-        if contains(&interval, value) && satisfies {
-            assert!(contains(&refined, value));
-        }
+    let satisfies = match relation {
+        Relation::Less => value < literal,
+        Relation::LessOrEqual => value <= literal,
+        Relation::Greater => value > literal,
+        Relation::GreaterOrEqual => value >= literal,
+        Relation::Equal => value == literal,
+        Relation::NotEqual => value != literal,
+    };
+    if contains(&interval, value) && satisfies {
+        assert!(contains(&refined, value));
     }
 }
