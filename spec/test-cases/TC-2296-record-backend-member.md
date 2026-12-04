@@ -1,6 +1,6 @@
 ---
 id: TC-2296
-title: "An analyze record names its backend exactly when a result settles it"
+title: "An analyze record names its backend when a result or an engine decision settles it"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-621
@@ -8,12 +8,13 @@ relationships:
   - target: ix://agent-ix/filament-spec-language/FR-625
     type: verifies
 ---
-# TC-2296: An analyze record names its backend exactly when a result settles it
+# TC-2296: An analyze record names its backend when a result or an engine decision settles it
 
 ## Description
 
-Verify the analyze record's `backend` member: present exactly when the
-record is settled by a result entry. Scope: FR-621-AC-10.
+Verify the analyze record's `backend` member: present when the
+record is settled by a result entry or by a disposition an engine that ran decided,
+and absent for a disposition no engine decided. Scope: FR-621-AC-10.
 
 ## Test Procedure
 

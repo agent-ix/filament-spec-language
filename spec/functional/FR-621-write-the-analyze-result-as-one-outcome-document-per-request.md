@@ -127,7 +127,7 @@ Each item, in request order, carries:
 | `claim_name` | The declared name the document used, or for a default item the claim's declared name; a derived item's anchor name. |
 | `request` | The admitted FSpec FR-331 request item that `ClaimItem::request_item_wire` writes, every default made explicit, so the item can be re-requested exactly. A `simulation` item carries its admitted `simulation` settings instead (FR-634). |
 | `category` | The item's ADR-013 O-16 category (FR-285). |
-| `record` | The FSpec FR-331 terminal record, in its wire spelling: the verdict in its `result` member (`proved`, `refuted`, `tested`, `measured`, `inconclusive`, `unsupported`, `declined`, `incomplete`, `failed`); an `invalid-request` disposition record carries no `result` (FSpec FR-331), its cause or proof basis, its `certification` for a proved record, `settled_by`, and `backend` exactly when `settled_by` is `result`. A disposition record carries its FR-272 `diagnostic` and no `cause`, as FR-286 states. |
+| `record` | The FSpec FR-331 terminal record, in its wire spelling: the verdict in its `result` member (`proved`, `refuted`, `tested`, `measured`, `inconclusive`, `unsupported`, `declined`, `incomplete`, `failed`); an `invalid-request` disposition record carries no `result` (FSpec FR-331), its cause or proof basis, its `certification` for a proved record, `settled_by`, and `backend` when `settled_by` is `result` and, for a disposition, only when an engine that ran decided it ("The record's `backend` member"). A disposition record carries its FR-272 `diagnostic` and no `cause`, as FR-286 states. |
 | `instance` | A state-graph claim's selected `over` binding when its record is refuted or is the first non-proved record: the first refuted instance, otherwise the first instance whose record is not proved. It uses FSpec FR-393's `{type: "instance", parameter, key}` shape and is present even when the selected record has no evidence. It is absent for proved records, claims without an `over` parameter and items with no admitted instance. |
 | `diagnostics` | An optional non-empty array of this item's FSL diagnostics, distinct from the terminal record and the document-level `diagnostics`. For an unusable provider counterexample it contains exactly one `{code, cause, reason}` object as FR-290 defines; the member is absent when the item has no such diagnostic. |
 | `identity` | For a `measured` record whose claim one domain package owns: the obligation's FSpec FR-412 `CertificateIdentity` `{node_id, model, ordinal}`, written as a certificate identity is ("Node ids in an item"), so reruns of one obligation under another seed or method are matched by it (FR-191). Absent for every other record. |
@@ -309,13 +309,17 @@ FSpec FR-331 keeps two artifacts per item: the result entry, which carries
 accounting record, whose `settled_by` says whether the item was settled by
 that result entry (`result`) or by a negotiation disposition with no result
 entry (`disposition`). The item's `record` is the two merged in FSpec FR-331's
-spellings, so it SHALL carry `backend`, copied from the result entry, exactly
-when `settled_by` is `result`, and SHALL carry no `backend` when `settled_by`
-is `disposition`: a disposition (`invalid-request`, or a negotiation
-`unsupported` that no candidate met) has no producing backend, and
+spellings, so it SHALL carry `backend`, copied from the result entry, when
+`settled_by` is `result`. When `settled_by` is `disposition` it SHALL carry
+`backend` only for a disposition an engine that ran decided: an `unsupported`
+or `invalid-request` record that the engine refused after negotiation chose it
+(FR-281 "Engine refusals") names that engine, so "an engine ran and refused" is
+told from "no engine was chosen" by the member and not by the diagnostic text.
+A disposition no engine decided (an unknown claim, an unregistered backend, a
+negotiation `unsupported` that no candidate met) carries no `backend`, and
 writing one would claim an engine decided what negotiation refused. No other
-member names the backend, so a reader finds the deciding engine of every
-result-settled item in one place, whatever its verdict.
+member names the backend, so a reader finds the deciding engine of every item
+an engine decided in one place, whatever its verdict.
 
 ### Items over several claim instances
 
@@ -488,6 +492,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-34 | Malformed or unknown closed members, wrong types, duplicate/missing/reordered indices, wrong backend, invalid category/terminal pairs and invalid required evidence produce typed refusal; a result bound to different package/request meaning is refused. | Test |
 | FR-621-AC-35 | Reading observes explicit encoded-byte and native-reader quotas and cancellation, returning original typed refusal sources rather than constructing a partial result or resetting invocation budgets. | Test |
 | FR-621-AC-36 | Read and fresh typed facts distinguish provider origin, cancellation, deadline/time-incomplete, internal failure, wall-time-bearing details and deterministic resource-incomplete outcomes without diagnostic-string classification. Other NativeResult command families are unchanged. | Test |
+| FR-621-AC-37 | An item an engine refused after negotiation chose it, settled `unsupported` (an EN-5 or EN-1 `RequiresBound` or unsupported-with-detail refusal) or `invalid-request` (an engine's invalid option value), writes `record.settled_by` `disposition` and `record.backend` naming that engine (`en-5` or `en-1`); the `invalid-request` item of an unknown claim and a negotiation `unsupported` that no candidate met write `settled_by` `disposition` and no `backend` member. The record constructors and `producer` carry the engine now; the `into_terminal` wiring and the item-level test land in QSL-4178 round 2. | Test |
 
 ## Dependencies
 
