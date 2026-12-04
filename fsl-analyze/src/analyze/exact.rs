@@ -16,6 +16,7 @@ mod charge_tests;
 mod claim_subject;
 mod cyclic_admission;
 mod elapsed;
+mod fair_gate;
 mod fairness_records;
 mod instances;
 mod keys;
@@ -2574,6 +2575,15 @@ fn run_timed_mean(
         _ => false,
     };
     let holds = starts.iter().all(|start| holds_for(start));
+    // FR-198: a fairness set builds no refuting chain. A bound that fails, or one
+    // the fairness-free twin would search a chain for (every region route that
+    // is not an infinite minimum), stays the typed fairness stop.
+    if fair && lower_product.is_none() && (!holds || (region && !(infinite && matches!(bound, Bound::AtLeast(_))))) {
+        return settled(
+            &ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
+            subject,
+        );
+    }
     if lower_product.is_some() {
         if !holds || !matches!(bound, Bound::AtLeast(_)) || fair || workload {
             return max_states_limit(&limits, subject);
@@ -2919,6 +2929,25 @@ fn region_not_built(
                 ExactProbBuildIssue::RegionNotBuilt(
                     fsl_eval::simulation::model::RegionCause::MixedDelays,
                 )
+            }
+        }
+        Some(TimedRoute::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness))
+            if fair_gate::candidate(request.claim) =>
+        {
+            // FR-198: a claim whose only reason to be unbuilt is its fairness set
+            // takes its fairness-free twin's route once the premise scan passes.
+            fair_gate::admit(&system, &timed, request, cancel, subject)?;
+            match crate::exact_probabilistic::fairness_free_route(
+                &system,
+                &timed,
+                request.claim,
+                &request.limits,
+                cancel,
+            ) {
+                None => return Ok(None),
+                Some(TimedRoute::Product { region }) => return Ok(Some(region)),
+                Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
+                Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
             }
         }
         Some(TimedRoute::Product { region }) => return Ok(Some(region)),

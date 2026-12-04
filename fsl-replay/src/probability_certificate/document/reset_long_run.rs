@@ -2300,6 +2300,156 @@ fn source_graph(
     Ok(graph)
 }
 
+
+/// FR-921 "Independent check of a fairness set on an expected elapsed claim":
+/// whether the premises of FR-198's fairness profile hold, read from this
+/// checker's own reset-root reconstruction (every live clock retained, every
+/// `over` binding). A reconstruction outside this staged family is a failed
+/// premise; every other error keeps its own cause.
+#[implements("FR-921-AC-37", "FR-921-AC-29", "FR-198-AC-12")]
+pub(super) fn fairness_premises_hold(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<bool, ProbabilityDocumentError> {
+    let ProbForm::MeanTime { until, .. } = &claim.form else {
+        return Ok(false);
+    };
+    if !matches!(
+        claim.activation,
+        fsl_semantics::check::ClaimActivation::Origin
+    ) || !matches!(claim.scheduler, ProbScheduler::Every)
+        || until.clock_parts().is_some()
+    {
+        return Ok(false);
+    }
+    let mut cx = Context::new(limits, cancel, work);
+    let input = system.input();
+    let Some(model) = input.timed_model_in(&claim.subject.alias, &claim.subject.package.identity)
+    else {
+        return Ok(false);
+    };
+    let Some(source) = input
+        .time_sources
+        .iter()
+        .find(|source| model.is_timed_by(source))
+    else {
+        return Ok(false);
+    };
+    if !matches!(source.source, fsl_semantics::check::TimeSourceKind::Dense) {
+        return Ok(false);
+    }
+    let outside = |error: ProbabilityDocumentError| match error {
+        ProbabilityDocumentError::Build(issue)
+            if matches!(
+                *issue,
+                crate::ExactProbBuildIssue::RegionNotBuilt(
+                    fsl_eval::simulation::model::RegionCause::DelayWeightedFraction
+                )
+            ) =>
+        {
+            Ok(false)
+        }
+        other => Err(other),
+    };
+    let scale = match source_scale(model, &mut cx) {
+        Ok(scale) => scale,
+        Err(error) => return outside(error),
+    };
+    let worker = system
+        .scoped_probability_worker(cx.scope.clone(), cx.cancel)
+        .map_err(|failure| worker_failure(failure, cx.cancel))?;
+    let Ok(timed) = TimedSystem::for_subject(&worker, &claim.subject) else {
+        return Ok(false);
+    };
+    let graph = match source_graph(
+        &worker,
+        &timed,
+        claim,
+        until,
+        scale,
+        ResetLongRunProjection::Reset,
+        &mut cx,
+    ) {
+        Ok(graph) => graph,
+        Err(error) => return outside(error),
+    };
+    // Exactly one original initial state: a root is named by its position.
+    if graph.roots.iter().any(|root| root.position != 0) {
+        return Ok(false);
+    }
+    let mut index = BTreeMap::new();
+    for (key, node) in &graph.nodes {
+        cx.work(1)?;
+        if node.stage == Stage::Reset {
+            let next = index.len();
+            index.insert(key, next);
+        }
+    }
+    let mut roots = Vec::with_capacity(index.len());
+    for (_, node) in &graph.nodes {
+        cx.work(1)?;
+        if node.stage != Stage::Reset {
+            continue;
+        }
+        let mut locked = false;
+        let mut actions = Vec::with_capacity(node.actions.len());
+        for action in &node.actions {
+            cx.work(1)?;
+            let [(next, _)] = action.successors.as_slice() else {
+                return Ok(false);
+            };
+            let Some(endpoint) = graph.nodes.get(next) else {
+                return Ok(false);
+            };
+            match endpoint.stage {
+                Stage::Lock => locked = true,
+                Stage::Endpoint => {
+                    let [law] = endpoint.actions.as_slice() else {
+                        return Ok(false);
+                    };
+                    let mut draws = Vec::with_capacity(law.successors.len());
+                    for (draw_key, probability) in &law.successors {
+                        cx.work(1)?;
+                        let Some(draw) = graph.nodes.get(draw_key) else {
+                            return Ok(false);
+                        };
+                        let [post] = draw.actions.as_slice() else {
+                            // two posts for one draw: a nondeterministic effect
+                            return Ok(false);
+                        };
+                        let [(post_key, _)] = post.successors.as_slice() else {
+                            return Ok(false);
+                        };
+                        let Some(post_root) = index.get(&post_key) else {
+                            return Ok(false);
+                        };
+                        draws.push((*post_root, probability.clone()));
+                    }
+                    actions.push(draws);
+                }
+                _ => return Ok(false),
+            }
+        }
+        roots.push(super::fair_elapsed::Root {
+            target: node.held,
+            terminal: node.terminal,
+            locked,
+            actions,
+        });
+    }
+    cx.reserve(
+        roots
+            .len()
+            .saturating_mul(std::mem::size_of::<super::fair_elapsed::Root>()),
+    )?;
+    super::fair_elapsed::premises_hold(&roots, |count, bytes| {
+        cx.reserve(bytes)?;
+        cx.work(u64::try_from(count).unwrap_or(u64::MAX))
+    })
+}
 fn malformed(member: &'static str) -> ProbabilityDocumentError {
     ProbabilityDocumentError::MalformedMember(member)
 }

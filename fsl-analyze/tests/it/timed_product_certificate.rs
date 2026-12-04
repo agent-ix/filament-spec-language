@@ -706,7 +706,6 @@ fn an_expected_time_threshold_leaves_the_certificate_scale_alone() {
 /// in independently checked expected-elapsed documents.
 #[trace("TC-633", "FR-198-AC-6")]
 #[test]
-#[ignore = "QSL-4042: a fairness set on the region route is not built"]
 fn fair_expected_elapsed_certifies_both_extrema() {
     let claims = concat!(
         "probabilistic MeanLow using inf on M over (c: M::Msg) under every scheduler fair strong Msg::send on origin { expected elapsed until holds(c.late) >= 1 ms }\n",

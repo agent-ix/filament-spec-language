@@ -21,7 +21,6 @@ mod chain;
 mod chain_replay;
 mod class_race;
 mod elapsed;
-mod fair_elapsed;
 mod source_action;
 pub(in crate::probability_certificate) use elapsed::{
     check_general_long_run, first_free_undefined_race, replay_general_long_run,
