@@ -1267,7 +1267,7 @@ impl<'p> BarePackage<'p> {
         descriptor: &ProtocolSlotDescriptor,
         node: &'node Node,
         op: ControlOperation,
-        reader: &TypeReader<'_>,
+        reader: &TypeReader<'node>,
         admission: &preparation::SlotAdmission<'_>,
         checker: bool,
     ) -> Result<Resolved<'node>, preparation::SlotFailure> {

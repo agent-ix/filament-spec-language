@@ -1542,6 +1542,7 @@ dependencies = [
  "filament-checked",
  "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",
