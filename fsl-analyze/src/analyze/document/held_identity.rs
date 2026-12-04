@@ -188,7 +188,7 @@ pub(super) fn hold(
     let mut held = match composition {
         None => graph
             .document_value(value)
-            .map_err(HeldIdentityError::NotInGraph)?,
+            .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?,
         Some(scope) => hold_composition(value, graph, scope)?,
     };
     complete_identity_models(&mut held, model);
@@ -291,7 +291,7 @@ fn hold_composition(
     }
     let mut held = graph
         .document_value(&rest)
-        .map_err(HeldIdentityError::NotInGraph)?;
+        .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
     let mut assumed = scope.assumptions.iter();
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
@@ -311,7 +311,7 @@ fn hold_composition(
         } else {
             graph.document_value(&id)
         };
-        let written = written.map_err(HeldIdentityError::NotInGraph)?;
+        let written = written.map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
         }

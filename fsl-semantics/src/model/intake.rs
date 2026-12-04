@@ -1541,6 +1541,11 @@ struct CachedPackageDocument {
     document: Option<Arc<PackageDocument>>,
 }
 
+/// A package identity held by both inputs of [`PackageInput::append`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct DuplicatePackageIdentity(pub String);
+
 impl PackageInput {
     /// Creates an empty request-local package input.
     pub fn new() -> Self {
@@ -1618,13 +1623,13 @@ impl PackageInput {
     }
 
     /// Appends documents from another input, refusing any duplicate identity.
-    pub fn append(&mut self, other: Self) -> Result<(), String> {
+    pub fn append(&mut self, other: Self) -> Result<(), DuplicatePackageIdentity> {
         if let Some(identity) = other
             .bytes
             .keys()
             .find(|identity| self.bytes.contains_key(*identity))
         {
-            return Err(identity.clone());
+            return Err(DuplicatePackageIdentity(identity.clone()));
         }
         let parse_count = other.parse_count();
         self.bytes.extend(other.bytes);
@@ -5742,25 +5747,43 @@ fn read_rational_value_type(
     })
 }
 
+/// Why a scalar bound operand is refused.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub(crate) enum BoundOperandError {
+    /// The operand is neither a safe JSON integer nor a string.
+    #[error("operands.value: missing or not an integer")]
+    NotAnInteger,
+    /// The text is not a canonical decimal integer in the `i128` range.
+    #[error(
+        "operands.value: {text:?} for keyword {keyword:?} is not a canonical decimal integer in i128::MIN..=i128::MAX"
+    )]
+    NotCanonical {
+        /// The written value.
+        text: String,
+        /// The constraint keyword.
+        keyword: String,
+    },
+}
+
 /// Parse a scalar bound exactly in `i128::MIN..=i128::MAX` (FR-056).
 /// The caller admits safe JSON integers through ±2^53 or canonical signed-64
 /// decimal strings under FSpec FR-154 / TC-981. `Err` names `keyword` and the
 /// written value.
-fn bound_operand(operand: &Value, keyword: &str) -> Result<i128, String> {
+fn bound_operand(operand: &Value, keyword: &str) -> Result<i128, BoundOperandError> {
     if let Some(number) = operand.as_i64() {
         return Ok(i128::from(number));
     }
     let Some(text) = operand.as_str() else {
-        return Err("operands.value: missing or not an integer".to_owned());
+        return Err(BoundOperandError::NotAnInteger);
     };
     // Canonical: no sign but `-`, no leading zero, no `-0`; so it prints
     // back as it was written.
     match text.parse::<i128>() {
         Ok(value) if value.to_string() == text => Ok(value),
-        Ok(_) | Err(_) => Err(format!(
-            "operands.value: {text:?} for keyword {keyword:?} is not a canonical decimal \
-             integer in i128::MIN..=i128::MAX"
-        )),
+        Ok(_) | Err(_) => Err(BoundOperandError::NotCanonical {
+            text: text.to_owned(),
+            keyword: keyword.to_owned(),
+        }),
     }
 }
 
@@ -9786,6 +9809,41 @@ mod tests {
         assert_eq!(
             document.tree(),
             &serde_json::from_slice::<Value>(&bytes).unwrap()
+        );
+    }
+
+    /// FR-056-AC-2: appending an input that holds an identity this one holds
+    /// is the typed duplicate-identity refusal.
+    #[trace("TC-145", "FR-056-AC-2")]
+    #[test]
+    fn appending_a_held_identity_is_the_typed_duplicate_refusal() {
+        let mut held = PackageInput::new();
+        held.insert(
+            "acme/orders".to_owned(),
+            Arc::new(package_bytes("acme/orders", "1")),
+        );
+        let other = held.clone();
+        assert_eq!(
+            held.append(other),
+            Err(DuplicatePackageIdentity("acme/orders".to_owned()))
+        );
+    }
+
+    /// FR-056-AC-16: a bound that is no canonical decimal integer is the
+    /// typed bound-operand refusal naming the keyword and the written text.
+    #[trace("TC-911", "FR-056-AC-16")]
+    #[test]
+    fn a_non_canonical_bound_is_the_typed_bound_operand_refusal() {
+        assert_eq!(
+            bound_operand(&serde_json::json!("007"), "min"),
+            Err(BoundOperandError::NotCanonical {
+                text: "007".to_owned(),
+                keyword: "min".to_owned(),
+            })
+        );
+        assert_eq!(
+            bound_operand(&serde_json::json!(true), "min"),
+            Err(BoundOperandError::NotAnInteger)
         );
     }
 

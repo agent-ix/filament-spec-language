@@ -503,7 +503,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let graph = self
             .inputs
             .wire_graph(&self.selection)
-            .map_err(AnalyzeReadError::Identity)?;
+            .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
         document.validate_accounting_references(&graph, &Default::default())?;
         let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
@@ -523,7 +523,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
                 || graph
                     .structural_value(&read.request)
-                    .map_err(AnalyzeReadError::Identity)?
+                    .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?
                     != *expected
             {
                 return Err(AnalyzeReadError::Context("/items/request"));
@@ -709,7 +709,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .ok_or(AnalyzeReadError::Context("/items/counterexample"))?;
         let structural = graph
             .structural_value(found)
-            .map_err(AnalyzeReadError::Identity)?;
+            .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
         let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));

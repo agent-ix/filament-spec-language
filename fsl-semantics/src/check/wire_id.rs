@@ -698,11 +698,74 @@ fn held_error(
     }
 }
 
+/// Why a slot key's assumptions differ from the declaration-derived slots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum AssumptionsRefusal {
+    /// The key carries no assumptions but the declaration derives some.
+    #[error("missing declaration-derived assumption slots")]
+    Missing,
+    /// The assumptions are not an array.
+    #[error("assumptions must be slot indices")]
+    NotSlotIndices,
+    /// The assumptions differ from the derived slots.
+    #[error("assumptions differ from the declaration-derived slots")]
+    Differ,
+}
+
+/// Why a canonical document's operand index segments cannot be walked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum OperandIndexError {
+    /// The bytes are no canonical document.
+    #[error("invalid canonical operand index")]
+    Unreadable,
+    /// An index segment is not a number.
+    #[error("invalid canonical operand index")]
+    IndexNotNumber,
+    /// An index segment is not an unsigned integer.
+    #[error("invalid canonical operand index")]
+    IndexNotU64,
+    /// A dependency position names no package string.
+    #[error("invalid canonical dependency package")]
+    DependencyPackage,
+}
+
+/// Why a checked-package document or JSON id has no graph or id conversion.
+#[derive(Debug, thiserror::Error)]
+pub enum WireGraphError {
+    /// The document is no JSON of the graph's shape.
+    #[error("{0}")]
+    Document(serde_json::Error),
+    /// The document has no `semantic_graph.nodes` array.
+    #[error("the document has no semantic_graph.nodes array")]
+    NoNodes,
+    /// A graph node has no `node_id`.
+    #[error("a semantic_graph node has no node_id")]
+    NodeWithoutId,
+    /// A JSON node id is unreadable.
+    #[error("{0}")]
+    NodeIdRead(serde_json::Error),
+    /// The `operand_rows` are unreadable.
+    #[error("{0}")]
+    OperandRows(serde_json::Error),
+    /// A resolved node id does not write as JSON.
+    #[error("{0}")]
+    IdWrite(serde_json::Error),
+    /// A structural key does not convert to or from its JSON form.
+    #[error("{0}")]
+    NodeWire(fsl_foundation::node_wire::NodeWireError),
+    /// A node id has no key or wire form in the graph.
+    #[error(transparent)]
+    Id(#[from] WireIdError),
+    /// A component key's assumptions differ from the declared slots.
+    #[error(transparent)]
+    Assumptions(#[from] AssumptionsRefusal),
+}
+
 /// The JSON node id `value` as a [`CheckedNodeId`], read from the borrowed
 /// tree: writing it out as text first would recurse once per level of
 /// whatever it holds (ADR-030 D-1), and a flat node id does not.
-fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, String> {
-    CheckedNodeId::deserialize(value).map_err(|error| error.to_string())
+fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, WireGraphError> {
+    CheckedNodeId::deserialize(value).map_err(WireGraphError::NodeIdRead)
 }
 
 /// The index segments `id` holds anywhere in its path, in path order.
@@ -736,12 +799,12 @@ fn index_segments(id: &CheckedNodeId) -> Vec<u64> {
 ///
 /// A message when the document has no `semantic_graph.nodes` and
 /// `operand_rows` arrays, or a slot names no entry of its node's row.
-pub fn resolve_operand_slots(wire: &mut serde_json::Value) -> Result<(), String> {
+pub fn resolve_operand_slots(wire: &mut serde_json::Value) -> Result<(), WireGraphError> {
     let graph = WireGraph::of_package_value(wire)?;
     let semantic_graph = &mut wire["semantic_graph"];
     let nodes = semantic_graph["nodes"]
         .as_array_mut()
-        .ok_or("the document has no semantic_graph.nodes array")?;
+        .ok_or(WireGraphError::NoNodes)?;
     for (holder, node) in nodes.iter_mut().enumerate() {
         *node = graph.document_value_in_row(holder, node)?;
     }
@@ -765,15 +828,15 @@ pub fn resolve_operand_slots(wire: &mut serde_json::Value) -> Result<(), String>
 pub fn canonical_operand_entries(
     bytes: &[u8],
     byte_limit: u64,
-) -> Result<Vec<CheckedOperandEntry>, String> {
+) -> Result<Vec<CheckedOperandEntry>, OperandIndexError> {
     use quire_canonical::{Items, Members, Node, NodeRef};
     enum Pending<'a> {
         Value(NodeRef<'a>),
         Members(Members<'a>),
         Items(Items<'a>),
     }
-    let document = quire_canonical::read(bytes, byte_limit)
-        .map_err(|_| "invalid canonical operand index".to_owned())?;
+    let document =
+        quire_canonical::read(bytes, byte_limit).map_err(|_| OperandIndexError::Unreadable)?;
     let mut pending = vec![Pending::Value(document.root())];
     let mut indices = Vec::new();
     while let Some(next) = pending.pop() {
@@ -805,19 +868,17 @@ pub fn canonical_operand_entries(
                         for segment in segments {
                             if let Some(index) = segment.get("node") {
                                 let Node::Number(number) = index.node() else {
-                                    return Err("invalid canonical operand index".to_owned());
+                                    return Err(OperandIndexError::IndexNotNumber);
                                 };
                                 let node: u64 = number
                                     .text()
                                     .parse()
-                                    .map_err(|_| "invalid canonical operand index".to_owned())?;
+                                    .map_err(|_| OperandIndexError::IndexNotU64)?;
                                 indices.push(match segment.get("package") {
                                     None => CheckedOperandEntry::Node(node),
                                     Some(package) => {
                                         let Node::String(package) = package.node() else {
-                                            return Err(
-                                                "invalid canonical dependency package".to_owned()
-                                            );
+                                            return Err(OperandIndexError::DependencyPackage);
                                         };
                                         CheckedOperandEntry::Dependency(CheckedDependencyOperand {
                                             package: package.into(),
@@ -937,9 +998,9 @@ pub fn write_operand_rows(wire: &mut serde_json::Value) {
 /// # Errors
 ///
 /// The JSON reader's message, or the [`resolve_operand_slots`] refusal.
-pub fn resolved_package_value(bytes: &[u8]) -> Result<serde_json::Value, String> {
+pub fn resolved_package_value(bytes: &[u8]) -> Result<serde_json::Value, WireGraphError> {
     let mut wire: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        serde_json::from_slice(bytes).map_err(WireGraphError::Document)?;
     resolve_operand_slots(&mut wire)?;
     Ok(wire)
 }
@@ -984,7 +1045,7 @@ pub fn certificate_identity(object: &serde_json::Map<String, serde_json::Value>)
 
 /// Why a component-guarantee slot key (FSpec FR-322 "Scope") has no
 /// structural form.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ComponentKeyRefusal {
     /// The key's guarantee names no component, or its subject identity
     /// carries a package other than the component's: `invalid_runtime_input`
@@ -1006,7 +1067,7 @@ pub enum ComponentKeyRefusal {
     },
     /// Some other id of the key does not resolve.
     #[error("{0}")]
-    Unresolved(String),
+    Unresolved(WireGraphError),
 }
 
 /// The package identity a `component-guarantee` key's subject identity
@@ -1143,23 +1204,26 @@ pub fn check_component_key_package(
 /// Equality also binds each index to that declaration's component guarantee,
 /// rather than resolving an integer in a package's semantic graph.
 #[implements("FR-530-AC-10", "FR-1044-AC-15")]
-fn check_component_assumptions(key: &serde_json::Value, expected: &[usize]) -> Result<(), String> {
+fn check_component_assumptions(
+    key: &serde_json::Value,
+    expected: &[usize],
+) -> Result<(), AssumptionsRefusal> {
     let Some(carried) = key.pointer(ASSUMPTIONS) else {
         return if expected.is_empty() {
             Ok(())
         } else {
-            Err("missing declaration-derived assumption slots".to_owned())
+            Err(AssumptionsRefusal::Missing)
         };
     };
     let slots = carried
         .as_array()
-        .ok_or("assumptions must be slot indices")?;
+        .ok_or(AssumptionsRefusal::NotSlotIndices)?;
     if slots.len() != expected.len() || !expected.windows(2).all(|pair| pair[0] < pair[1]) {
-        return Err("assumptions differ from the declaration-derived slots".to_owned());
+        return Err(AssumptionsRefusal::Differ);
     }
     for (slot, expected) in slots.iter().zip(expected) {
         if slot.as_u64().and_then(|slot| usize::try_from(slot).ok()) != Some(*expected) {
-            return Err("assumptions differ from the declaration-derived slots".to_owned());
+            return Err(AssumptionsRefusal::Differ);
         }
     }
     Ok(())
@@ -1183,7 +1247,8 @@ pub fn component_key_structural(
     assumptions: &[usize],
 ) -> Result<serde_json::Value, ComponentKeyRefusal> {
     check_component_key_package(package, key)?;
-    check_component_assumptions(key, assumptions).map_err(ComponentKeyRefusal::Unresolved)?;
+    check_component_assumptions(key, assumptions)
+        .map_err(|refusal| ComponentKeyRefusal::Unresolved(refusal.into()))?;
     let len = graph.keys().len();
     if let Some((pointer, index)) = out_of_range_segment(key, len) {
         return Err(ComponentKeyRefusal::IndexOutOfRange {
@@ -1210,7 +1275,7 @@ pub fn component_key_held(
     graph: &WireGraph,
     key: &serde_json::Value,
     assumptions: &[usize],
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, WireGraphError> {
     check_component_assumptions(key, assumptions)?;
     graph.document_value(key)
 }
@@ -1455,24 +1520,26 @@ impl WireGraph {
     /// The JSON reader's message when the bytes hold no such graph, or the
     /// [`WireGraph::new`] refusal.
     pub fn of_package_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::read_package_bytes(bytes).map_err(|error| error.to_string())
+    }
+
+    /// [`WireGraph::of_package_bytes`] with its typed refusal.
+    ///
+    /// # Errors
+    ///
+    /// [`WireGraphError`].
+    pub fn read_package_bytes(bytes: &[u8]) -> Result<Self, WireGraphError> {
         let envelope: PackageGraphEnvelope =
-            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        let graph = envelope
-            .semantic_graph
-            .ok_or("the document has no semantic_graph.nodes array")?;
-        let nodes = graph
-            .nodes
-            .ok_or("the document has no semantic_graph.nodes array")?;
+            serde_json::from_slice(bytes).map_err(WireGraphError::Document)?;
+        let graph = envelope.semantic_graph.ok_or(WireGraphError::NoNodes)?;
+        let nodes = graph.nodes.ok_or(WireGraphError::NoNodes)?;
         let ids = nodes
             .into_iter()
-            .map(|node| {
-                node.node_id
-                    .ok_or_else(|| "a semantic_graph node has no node_id".to_owned())
-            })
+            .map(|node| node.node_id.ok_or(WireGraphError::NodeWithoutId))
             .collect::<Result<Vec<_>, _>>()?;
         match graph.operand_rows {
-            Some(rows) => Self::with_operand_rows(&ids, &rows).map_err(|error| error.to_string()),
-            None => Self::new(&ids).map_err(|error| error.to_string()),
+            Some(rows) => Ok(Self::with_operand_rows(&ids, &rows)?),
+            None => Ok(Self::new(&ids)?),
         }
     }
 
@@ -1481,21 +1548,21 @@ impl WireGraph {
     /// # Errors
     ///
     /// As [`WireGraph::of_package_bytes`].
-    pub fn of_package_value(envelope: &serde_json::Value) -> Result<Self, String> {
+    pub fn of_package_value(envelope: &serde_json::Value) -> Result<Self, WireGraphError> {
         let nodes = envelope["semantic_graph"]["nodes"]
             .as_array()
-            .ok_or("the document has no semantic_graph.nodes array")?;
+            .ok_or(WireGraphError::NoNodes)?;
         let ids = nodes
             .iter()
             .map(|node| id_of_value(&node["node_id"]))
             .collect::<Result<Vec<_>, _>>()?;
         if envelope["semantic_graph"].get("operand_rows").is_none() {
-            return Self::new(&ids).map_err(|error| error.to_string());
+            return Ok(Self::new(&ids)?);
         }
         let rows: Vec<Vec<CheckedOperandEntry>> =
             Deserialize::deserialize(&envelope["semantic_graph"]["operand_rows"])
-                .map_err(|error: serde_json::Error| error.to_string())?;
-        Self::with_operand_rows(&ids, &rows).map_err(|error| error.to_string())
+                .map_err(WireGraphError::OperandRows)?;
+        Ok(Self::with_operand_rows(&ids, &rows)?)
     }
 
     /// The graph whose nodes, in graph order, are the JSON `nodes`.
@@ -1503,12 +1570,12 @@ impl WireGraph {
     /// # Errors
     ///
     /// As [`WireGraph::of_package_bytes`].
-    pub fn of_node_values(nodes: &[serde_json::Value]) -> Result<Self, String> {
+    pub fn of_node_values(nodes: &[serde_json::Value]) -> Result<Self, WireGraphError> {
         let ids = nodes
             .iter()
             .map(|node| id_of_value(&node["node_id"]))
             .collect::<Result<Vec<_>, _>>()?;
-        Self::new(&ids).map_err(|error| error.to_string())
+        Ok(Self::new(&ids)?)
     }
 
     /// The key of the JSON node id `id` this document holds.
@@ -1516,9 +1583,8 @@ impl WireGraph {
     /// # Errors
     ///
     /// The JSON reader's message, or the [`WireGraph::key`] refusal.
-    pub fn key_of_value(&self, id: &serde_json::Value) -> Result<NodeKey, String> {
-        self.key(&id_of_value(id)?)
-            .map_err(|error| error.to_string())
+    pub fn key_of_value(&self, id: &serde_json::Value) -> Result<NodeKey, WireGraphError> {
+        Ok(self.key(&id_of_value(id)?)?)
     }
 
     /// The wire id of `key` in this document, as JSON.
@@ -1540,7 +1606,10 @@ impl WireGraph {
     ///
     /// The [`WireGraph::key_of_value`] refusal of the first id that does not
     /// resolve.
-    pub fn structural_value(&self, value: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pub fn structural_value(
+        &self,
+        value: &serde_json::Value,
+    ) -> Result<serde_json::Value, WireGraphError> {
         self.identity_value(value, None, IdentityView::Structural)
     }
 
@@ -1553,7 +1622,7 @@ impl WireGraph {
         &self,
         holder: usize,
         value: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, WireGraphError> {
         self.identity_value(value, Some(holder), IdentityView::Structural)
     }
 
@@ -1568,7 +1637,7 @@ impl WireGraph {
         &self,
         holder: usize,
         value: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, WireGraphError> {
         self.identity_value(value, Some(holder), IdentityView::Document)
     }
 
@@ -1583,7 +1652,10 @@ impl WireGraph {
     ///
     /// Refuses an id that is no structural key or names an operand outside
     /// this graph.
-    pub fn document_value(&self, value: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pub fn document_value(
+        &self,
+        value: &serde_json::Value,
+    ) -> Result<serde_json::Value, WireGraphError> {
         self.identity_value(value, None, IdentityView::Document)
     }
 
@@ -1592,7 +1664,7 @@ impl WireGraph {
         value: &serde_json::Value,
         holder: Option<usize>,
         view: IdentityView,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, WireGraphError> {
         let mut value = value.clone();
         let mut pending = vec![(&mut value, holder)];
         while let Some((current, mut holder)) = pending.pop() {
@@ -1604,7 +1676,7 @@ impl WireGraph {
             }
             if holder.is_none() && !self.rows.is_empty() && current.get("node_tag").is_some() {
                 let id = id_of_value(&current["node_id"])?;
-                let key = self.key(&id).map_err(|error| error.to_string())?;
+                let key = self.key(&id)?;
                 holder = self
                     .index_of(&key)
                     .and_then(|index| usize::try_from(index).ok());
@@ -1618,15 +1690,13 @@ impl WireGraph {
             if is_id {
                 if matches!(view, IdentityView::Document) && is_nested_structural(current) {
                     let key = fsl_foundation::node_wire::node_key_from_json(current)
-                        .map_err(|error| error.to_string())?;
-                    *current = self.wire_value(&key).map_err(|error| error.to_string())?;
+                        .map_err(WireGraphError::NodeWire)?;
+                    *current = self.wire_value(&key)?;
                     continue;
                 }
                 let id = id_of_value(current)?;
                 let id = match holder {
-                    Some(holder) => self
-                        .resolved_in_row(holder, &id)
-                        .map_err(|error| error.to_string())?,
+                    Some(holder) => self.resolved_in_row(holder, &id)?,
                     None => id,
                 };
                 // A dependency position names a node of another package's
@@ -1636,16 +1706,14 @@ impl WireGraph {
                     .iter()
                     .any(|segment| matches!(segment, CheckedNodePathSegment::Dependency { .. }));
                 if names_dependency && matches!(view, IdentityView::Document) {
-                    *current = serde_json::to_value(&id).map_err(|error| error.to_string())?;
+                    *current = serde_json::to_value(&id).map_err(WireGraphError::IdWrite)?;
                     continue;
                 }
-                let key = self.key(&id).map_err(|error| error.to_string())?;
+                let key = self.key(&id)?;
                 *current = match view {
                     IdentityView::Structural => fsl_foundation::node_wire::node_key_to_json(&key)
-                        .map_err(|error| error.to_string())?,
-                    IdentityView::Document => {
-                        self.wire_value(&key).map_err(|error| error.to_string())?
-                    }
+                        .map_err(WireGraphError::NodeWire)?,
+                    IdentityView::Document => self.wire_value(&key)?,
                 };
                 continue;
             }
@@ -2676,5 +2744,40 @@ mod component_slot_tests {
             assert!(component_key_held(&own, &key, &[3, 7]).is_err());
             assert!(component_key_structural(&own, Some("a"), &key, &[3, 7]).is_err());
         }
+    }
+
+    /// The assumption check refuses with the typed reason.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn assumption_refusals_are_typed() {
+        let (own, structural) = assumed_key();
+        assert!(matches!(
+            component_key_held(&own, &structural, &[3, 8]),
+            Err(WireGraphError::Assumptions(AssumptionsRefusal::Differ))
+        ));
+        let mut key = structural.clone();
+        key["temporal"]["subject"]["assumptions"] = serde_json::json!(null);
+        assert_eq!(
+            check_component_assumptions(&key, &[3, 7]),
+            Err(AssumptionsRefusal::NotSlotIndices)
+        );
+        assert_eq!(
+            check_component_assumptions(&serde_json::json!({}), &[3]),
+            Err(AssumptionsRefusal::Missing)
+        );
+    }
+
+    /// A document without a graph and unreadable operand bytes are typed.
+    #[trace("FR-530-AC-10")]
+    #[test]
+    fn graph_and_operand_index_refusals_are_typed() {
+        assert!(matches!(
+            WireGraph::of_package_value(&serde_json::json!({})),
+            Err(WireGraphError::NoNodes)
+        ));
+        assert_eq!(
+            canonical_operand_entries(b"not canonical", 64),
+            Err(OperandIndexError::Unreadable)
+        );
     }
 }

@@ -42,8 +42,34 @@ impl StatisticalVerdictRead {
     }
 }
 
+/// Why the published FR-410 schema could not be loaded.
+#[derive(Debug, thiserror::Error)]
+pub enum SchemaDefinitionError {
+    /// The pinned backend-provider schema is not published.
+    #[error("the pinned backend-provider schema is not published")]
+    BackendProviderUnpublished,
+    /// The backend-provider schema is not JSON.
+    #[error("the published schema is invalid JSON: {0}")]
+    BackendProviderJson(serde_json::Error),
+    /// The backend-provider schema has no `StatisticalVerdict` definition.
+    #[error("the published schema has no StatisticalVerdict definition")]
+    NoVerdictDefinition,
+    /// The pinned checked-package schema is not published.
+    #[error("the pinned checked-package schema is not published")]
+    CheckedPackageUnpublished,
+    /// The checked-package schema is not JSON.
+    #[error("the published checked-package schema is invalid JSON: {0}")]
+    CheckedPackageJson(serde_json::Error),
+    /// The `StatisticalVerdict` schema does not compile.
+    #[error("the StatisticalVerdict schema cannot compile: {reason}")]
+    Compile {
+        /// The compiler's reason.
+        reason: String,
+    },
+}
+
 /// Why one FR-410 statistical verdict could not be read against its claim.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum StatisticalVerdictReadError {
     /// Its bound is absent, malformed or differs from the checked claim.
     #[error(transparent)]
@@ -58,7 +84,7 @@ pub enum StatisticalVerdictReadError {
     },
     /// The published FR-410 schema is unavailable or cannot be compiled.
     #[error("the published FR-410 schema could not be loaded: {0}")]
-    SchemaDefinition(String),
+    SchemaDefinition(SchemaDefinitionError),
 }
 
 impl StatisticalVerdictReadError {
@@ -143,25 +169,23 @@ fn statistical_verdict_schema() -> Result<jsonschema::JSONSchema, StatisticalVer
 
 /// The published `StatisticalVerdict` schema, compiled for one read: the
 /// reader keeps no process-wide cache (FR-284-AC-4).
-fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, String> {
+fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, SchemaDefinitionError> {
     let bytes = filament_specification::published_file("proposals/backend-provider-v1/schema.json")
-        .ok_or_else(|| "the pinned backend-provider schema is not published".to_owned())?;
-    let published: Value = serde_json::from_slice(bytes)
-        .map_err(|error| format!("the published schema is invalid JSON: {error}"))?;
+        .ok_or(SchemaDefinitionError::BackendProviderUnpublished)?;
+    let published: Value =
+        serde_json::from_slice(bytes).map_err(SchemaDefinitionError::BackendProviderJson)?;
     if published
         .get("$defs")
         .and_then(|definitions| definitions.get("StatisticalVerdict"))
         .is_none()
     {
-        return Err("the published schema has no StatisticalVerdict definition".to_owned());
+        return Err(SchemaDefinitionError::NoVerdictDefinition);
     }
     let checked_package_bytes =
         filament_specification::published_file("proposals/checked-package-v2/schema.json")
-            .ok_or_else(|| "the pinned checked-package schema is not published".to_owned())?;
-    let checked_package: Value =
-        serde_json::from_slice(checked_package_bytes).map_err(|error| {
-            format!("the published checked-package schema is invalid JSON: {error}")
-        })?;
+            .ok_or(SchemaDefinitionError::CheckedPackageUnpublished)?;
+    let checked_package: Value = serde_json::from_slice(checked_package_bytes)
+        .map_err(SchemaDefinitionError::CheckedPackageJson)?;
     let mut options = jsonschema::JSONSchema::options();
     options
         .with_draft(jsonschema::Draft::Draft202012)
@@ -174,7 +198,9 @@ fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, String
         .compile(&json!({
             "$ref": "urn:filament:backend-provider:v1#/$defs/StatisticalVerdict"
         }))
-        .map_err(|error| format!("the StatisticalVerdict schema cannot compile: {error}"))
+        .map_err(|error| SchemaDefinitionError::Compile {
+            reason: error.to_string(),
+        })
 }
 
 /// Verify a serialized FR-410 statistical result's `bound` against the

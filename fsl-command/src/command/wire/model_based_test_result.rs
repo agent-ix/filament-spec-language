@@ -66,10 +66,15 @@ impl UnsignedDecimal {
     }
 }
 
-impl TryFrom<String> for UnsignedDecimal {
-    type Error = String;
+/// The refusal of a spelled number that is not a canonical unsigned decimal.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("`{0}` is not a canonical unsigned decimal string")]
+pub struct NotCanonicalUnsignedDecimal(pub String);
 
-    fn try_from(text: String) -> Result<Self, String> {
+impl TryFrom<String> for UnsignedDecimal {
+    type Error = NotCanonicalUnsignedDecimal;
+
+    fn try_from(text: String) -> Result<Self, NotCanonicalUnsignedDecimal> {
         let canonical = !text.is_empty()
             && text.bytes().all(|byte| byte.is_ascii_digit())
             && (text.len() == 1 || !text.starts_with('0'))
@@ -77,9 +82,7 @@ impl TryFrom<String> for UnsignedDecimal {
         if canonical {
             Ok(Self(text))
         } else {
-            Err(format!(
-                "`{text}` is not a canonical unsigned decimal string"
-            ))
+            Err(NotCanonicalUnsignedDecimal(text))
         }
     }
 }
@@ -95,14 +98,19 @@ impl From<UnsignedDecimal> for String {
 #[serde(try_from = "u64", into = "u64")]
 pub struct Count(u64);
 
-impl TryFrom<u64> for Count {
-    type Error = String;
+/// The refusal of a count above 2^53 - 1.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("a count is at most 2^53 - 1")]
+pub struct CountAboveMaximum;
 
-    fn try_from(value: u64) -> Result<Self, String> {
+impl TryFrom<u64> for Count {
+    type Error = CountAboveMaximum;
+
+    fn try_from(value: u64) -> Result<Self, CountAboveMaximum> {
         if value <= fsl_eval::simulation::model::MAX_CASES_COUNT {
             Ok(Self(value))
         } else {
-            Err("a count is at most 2^53 - 1".to_owned())
+            Err(CountAboveMaximum)
         }
     }
 }
@@ -648,29 +656,118 @@ impl<'de> Deserialize<'de> for ModelBasedTestResultRecord {
     }
 }
 
+/// Whether the state-model members are present beside a refused member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StateModelBeside {
+    /// `limits.max_trace_length` is present.
+    Present,
+    /// `limits.max_trace_length` is absent.
+    Absent,
+}
+
+impl std::fmt::Display for StateModelBeside {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Present => "`limits.max_trace_length` is present",
+            Self::Absent => "`limits.max_trace_length` is absent",
+        })
+    }
+}
+
+fn beside_suffix(beside: &Option<StateModelBeside>) -> String {
+    beside.map_or_else(String::new, |beside| format!(": {beside}"))
+}
+
+/// A refused FR-190 presence rule of a result record.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum PresenceError {
+    /// A member the record needs is missing.
+    #[error("missing member `{member}`{}", beside_suffix(.beside))]
+    Missing {
+        /// The member.
+        member: &'static str,
+        /// The state-model condition the rule rests on, if any.
+        beside: Option<StateModelBeside>,
+    },
+    /// A member the record must not carry is present.
+    #[error("unexpected member `{member}`{}", beside_suffix(.beside))]
+    Unexpected {
+        /// The member.
+        member: &'static str,
+        /// The state-model condition the rule rests on, if any.
+        beside: Option<StateModelBeside>,
+    },
+    /// Only one of `operations` and `coverage` is `null`.
+    #[error("`operations` and `coverage` are `null` together")]
+    NullTogether,
+    /// The counterexample is of the wrong form for the record.
+    #[error("unexpected member `counterexample` of this form: {beside}")]
+    CounterexampleForm {
+        /// The state-model condition.
+        beside: StateModelBeside,
+    },
+    /// `cases.discarded_by` does not hold its four reasons.
+    #[error("`cases.discarded_by` holds each of its four reasons")]
+    DiscardedByReasons,
+    /// `limits.max_cases` is zero.
+    #[error("`limits.max_cases` is at least 1")]
+    MaxCasesZero,
+    /// An undefined-evaluation disposition in a state-model record.
+    #[error("`retained.disposition` `undefined-evaluation` is not read: {beside}")]
+    UndefinedDispositionNotRead {
+        /// The state-model condition.
+        beside: StateModelBeside,
+    },
+    /// The `cause` does not belong to the `result`.
+    #[error("unexpected member `cause` for this `result`")]
+    CauseForResult,
+}
+
+impl PresenceError {
+    fn beside(self, condition: StateModelBeside) -> Self {
+        match self {
+            Self::Missing { member, .. } => Self::Missing {
+                member,
+                beside: Some(condition),
+            },
+            Self::Unexpected { member, .. } => Self::Unexpected {
+                member,
+                beside: Some(condition),
+            },
+            other => other,
+        }
+    }
+}
+
 impl ModelBasedTestResultRecord {
     /// FSpec FR-190 "Result record" presence rules that span members: the
     /// state-model members come together, `counterexample` and `retained`
     /// come with `refuted`, and `cause` and `diagnostic` follow the result.
     /// The refusal names the member.
-    fn check_presence(&self) -> Result<(), String> {
+    fn check_presence(&self) -> Result<(), PresenceError> {
         let state_model = self.limits.max_trace_length.is_some();
         let present = |member: &'static str, found: bool, wanted: bool| {
             if found == wanted {
                 Ok(())
             } else if wanted {
-                Err(format!("missing member `{member}`"))
+                Err(PresenceError::Missing {
+                    member,
+                    beside: None,
+                })
             } else {
-                Err(format!("unexpected member `{member}`"))
+                Err(PresenceError::Unexpected {
+                    member,
+                    beside: None,
+                })
             }
         };
         let beside = if state_model {
-            "`limits.max_trace_length` is present"
+            StateModelBeside::Present
         } else {
-            "`limits.max_trace_length` is absent"
+            StateModelBeside::Absent
         };
         let state_member = |member: &'static str, found: bool| {
-            present(member, found, state_model).map_err(|error| format!("{error}: {beside}"))
+            present(member, found, state_model).map_err(|error| error.beside(beside))
         };
         state_member("operations", self.operations.is_some())?;
         state_member("coverage", self.coverage.is_some())?;
@@ -681,7 +778,7 @@ impl ModelBasedTestResultRecord {
         let operations_null = matches!(self.operations, Some(None));
         let coverage_null = matches!(self.coverage, Some(None));
         if operations_null != coverage_null {
-            return Err("`operations` and `coverage` are `null` together".to_owned());
+            return Err(PresenceError::NullTogether);
         }
         let refuted = self.result == ModelBasedTestEvidence::Refuted;
         present("counterexample", self.counterexample.is_some(), refuted)?;
@@ -689,16 +786,14 @@ impl ModelBasedTestResultRecord {
         if let Some(counterexample) = &self.counterexample {
             let over_a_model = !matches!(counterexample, Counterexample::Assignments(_));
             if over_a_model != state_model {
-                return Err(format!(
-                    "unexpected member `counterexample` of this form: {beside}"
-                ));
+                return Err(PresenceError::CounterexampleForm { beside });
             }
         }
         if self.cases.discarded_by.len() != 4 {
-            return Err("`cases.discarded_by` holds each of its four reasons".to_owned());
+            return Err(PresenceError::DiscardedByReasons);
         }
         if self.limits.max_cases.get() == 0 {
-            return Err("`limits.max_cases` is at least 1".to_owned());
+            return Err(PresenceError::MaxCasesZero);
         }
         let unsupported = self.result == ModelBasedTestEvidence::Unsupported;
         present("diagnostic", self.diagnostic.is_some(), unsupported)?;
@@ -713,9 +808,7 @@ impl ModelBasedTestResultRecord {
             .retained
             .is_some_and(|retained| retained.disposition == Disposition::UndefinedEvaluation);
         if undefined && state_model {
-            return Err(format!(
-                "`retained.disposition` `undefined-evaluation` is not read: {beside}"
-            ));
+            return Err(PresenceError::UndefinedDispositionNotRead { beside });
         }
         present(
             "cause",
@@ -729,7 +822,7 @@ impl ModelBasedTestResultRecord {
                 ),
         )?;
         if cause_result.is_some_and(|result| result != self.result) {
-            return Err("unexpected member `cause` for this `result`".to_owned());
+            return Err(PresenceError::CauseForResult);
         }
         Ok(())
     }
@@ -748,4 +841,51 @@ pub fn read_model_based_test_result(
     limits: NativeRunLimits,
 ) -> Result<RouteResult<ModelBasedTestDocument>, NativeRunReadError> {
     read_route_result(bytes, limits)
+}
+
+#[cfg(test)]
+mod typed_error_tests {
+    use super::{
+        Count, CountAboveMaximum, NotCanonicalUnsignedDecimal, PresenceError, StateModelBeside,
+        UnsignedDecimal,
+    };
+    use ix_trace_rs::trace;
+
+    /// A spelled number that is not canonical is the typed refusal.
+    #[test]
+    #[trace("FSpec-FR-190-AC-28")]
+    fn a_non_canonical_decimal_is_the_typed_refusal() {
+        assert_eq!(
+            UnsignedDecimal::try_from("01".to_owned()),
+            Err(NotCanonicalUnsignedDecimal("01".to_owned()))
+        );
+    }
+
+    /// A count above 2^53 - 1 is the typed refusal.
+    #[test]
+    #[trace("FSpec-FR-190-AC-9")]
+    fn a_count_above_the_maximum_is_the_typed_refusal() {
+        assert_eq!(
+            Count::try_from(fsl_eval::simulation::model::MAX_CASES_COUNT + 1),
+            Err(CountAboveMaximum)
+        );
+    }
+
+    /// A refused member names the state-model condition it rests on.
+    #[test]
+    #[trace("FSpec-FR-190-AC-24")]
+    fn a_missing_member_carries_the_state_model_condition() {
+        let missing = PresenceError::Missing {
+            member: "operations",
+            beside: None,
+        };
+        assert_eq!(
+            missing.clone().beside(StateModelBeside::Present),
+            PresenceError::Missing {
+                member: "operations",
+                beside: Some(StateModelBeside::Present),
+            }
+        );
+        assert_eq!(missing.to_string(), "missing member `operations`");
+    }
 }

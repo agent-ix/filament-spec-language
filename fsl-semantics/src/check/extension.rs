@@ -490,7 +490,7 @@ impl Builder<'_, '_, '_> {
                                 clause: clause.name.name.clone(),
                                 span,
                                 expected: production_clause.type_ref.clone(),
-                                actual,
+                                actual: actual.to_string(),
                             },
                         ));
                     }
@@ -573,7 +573,7 @@ impl Builder<'_, '_, '_> {
         clause: &ExtensionClauseForm,
         word: &str,
         location: &Location,
-    ) -> Result<ValueType, String> {
+    ) -> Result<ValueType, UnboundedMismatch> {
         // A `rational(n, d)` or `decimal(c, s)` literal takes its type from
         // an expected domain, so the domain it needs stands as its own.
         let hint = match self.value_root(clause) {
@@ -599,7 +599,7 @@ impl Builder<'_, '_, '_> {
                 .and_then(|form| {
                     resolve_type_form(&self.input.scope.in_source(None), &form, location).ok()
                 })
-                .ok_or_else(|| "unknown".to_owned());
+                .ok_or(UnboundedMismatch::Unknown);
         }
         let mut used = *self.nodes;
         let mut typer = Self::typer(self.input, &mut used, self.cx);
@@ -609,8 +609,8 @@ impl Builder<'_, '_, '_> {
         match inferred {
             Ok(value_type @ ValueType::Rational(_)) if word == "Rational" => Ok(value_type),
             Ok(value_type @ ValueType::Decimal(_)) if word == "Decimal" => Ok(value_type),
-            Ok(other) => Err(spelling(&other)),
-            Err(_) => Err("unknown".to_owned()),
+            Ok(other) => Err(UnboundedMismatch::Inferred(other)),
+            Err(_) => Err(UnboundedMismatch::Unknown),
         }
     }
 
@@ -745,6 +745,17 @@ fn root_span(value: &ExpressionForm) -> Span {
 }
 
 /// A checked value type in the core's `type-ref` spelling.
+/// Why a bare `Rational` or `Decimal` clause value has no type of that scalar.
+#[derive(Debug, thiserror::Error)]
+enum UnboundedMismatch {
+    /// The value's type cannot be inferred, or the needed domain is unknown.
+    #[error("unknown")]
+    Unknown,
+    /// The value has another type, spelled in the core's spelling.
+    #[error("{}", spelling(.0))]
+    Inferred(ValueType),
+}
+
 fn spelling(value_type: &ValueType) -> String {
     // The `Option` layers are counted down the chain and written once around
     // the leaf, so the native stack does not grow with them and the text is

@@ -75,6 +75,50 @@ fn written_ceiling(held_bytes: usize) -> Option<quire_canonical::Limits> {
     Some(quire_canonical::Limits::new(held.saturating_mul(2)))
 }
 
+/// Why a typed value cannot be respelled: each variant carries the JSON
+/// pointer of the member at fault, which displays as that pointer.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub(crate) enum RespellRefusal {
+    /// A reference whose `identity` has no spelling.
+    #[error("{pointer}")]
+    Identity {
+        /// The pointer to the `identity`.
+        pointer: String,
+    },
+    /// A collection with an item whose canonical bytes exceed the limits.
+    #[error("{pointer}")]
+    Collection {
+        /// The pointer to the collection.
+        pointer: String,
+    },
+    /// The walk left no value.
+    #[error("{pointer}")]
+    Walk {
+        /// The pointer the walk started at.
+        pointer: String,
+    },
+}
+
+impl RespellRefusal {
+    /// The pointer to the member at fault.
+    pub(crate) fn pointer(&self) -> &str {
+        match self {
+            Self::Identity { pointer } | Self::Collection { pointer } | Self::Walk { pointer } => {
+                pointer
+            }
+        }
+    }
+
+    /// The pointer, owned.
+    pub(crate) fn into_pointer(self) -> String {
+        match self {
+            Self::Identity { pointer } | Self::Collection { pointer } | Self::Walk { pointer } => {
+                pointer
+            }
+        }
+    }
+}
+
 /// Respell the identity of every reference in the typed value at `pointer`,
 /// nested ones included, with `spell`. A set, bag or map holding such a
 /// reference is then put back into FSpec FR-181's order, by the JCS bytes of
@@ -92,7 +136,7 @@ fn respell_references(
     pointer: &str,
     spell: &impl Fn(&str) -> Option<String>,
     limits: quire_canonical::Limits,
-) -> Result<bool, String> {
+) -> Result<bool, RespellRefusal> {
     /// A container waiting for its children, which the walk has taken out of
     /// it onto the task stack so no call recurses.
     enum Shape {
@@ -128,8 +172,10 @@ fn respell_references(
                 if let Some(object) = value.as_object_mut() {
                     if object.get("type").and_then(Value::as_str) == Some("reference") {
                         if let Some(Value::String(identity)) = object.get_mut("identity") {
-                            *identity = spell(identity)
-                                .ok_or_else(|| format!("{}/identity", spelled(&paths, place)))?;
+                            *identity =
+                                spell(identity).ok_or_else(|| RespellRefusal::Identity {
+                                    pointer: format!("{}/identity", spelled(&paths, place)),
+                                })?;
                             respelled = true;
                         }
                     }
@@ -197,8 +243,11 @@ fn respell_references(
                     };
                     if let Some((member, key)) = sorted {
                         if let Some(Value::Array(items)) = value.get_mut(member) {
-                            sort_by_bytes(items, key, limits)
-                                .ok_or_else(|| spelled(&paths, place))?;
+                            sort_by_bytes(items, key, limits).ok_or_else(|| {
+                                RespellRefusal::Collection {
+                                    pointer: spelled(&paths, place),
+                                }
+                            })?;
                         }
                     }
                 }
@@ -206,7 +255,9 @@ fn respell_references(
             }
         }
     }
-    let (rebuilt, respelled) = results.pop().ok_or_else(|| pointer.to_owned())?;
+    let (rebuilt, respelled) = results.pop().ok_or_else(|| RespellRefusal::Walk {
+        pointer: pointer.to_owned(),
+    })?;
     *value = rebuilt;
     Ok(respelled)
 }
@@ -258,7 +309,7 @@ fn spell_identities(
         |identity: &str| -> Option<String> { identity_digits(identity).map(Iterator::collect) };
     respell_references(value, pointer, &spell, limits)
         .map(|_| ())
-        .map_err(|at| WireDefect::new(at, WireDefectKind::Invalid))
+        .map_err(|refusal| WireDefect::new(refusal.into_pointer(), WireDefectKind::Invalid))
 }
 
 /// The wire form of the protocol transition identity `transition`: the
@@ -421,7 +472,7 @@ impl<'a> TransitionIdentity<'a> {
         let text = |value: &Value, pointer: &str| {
             let mut value = value.clone();
             respell_references(&mut value, pointer, &identity_from_wire, limits)
-                .map_err(|at| refuse(&at, WireDefectKind::Invalid))?;
+                .map_err(|refusal| refuse(refusal.pointer(), WireDefectKind::Invalid))?;
             serde_json::to_string(&value).map_err(|_| refuse(pointer, WireDefectKind::Invalid))
         };
         let receiver = members
@@ -679,7 +730,7 @@ mod tests {
 
 #[cfg(test)]
 mod deep_tests {
-    use super::respell_references;
+    use super::{respell_references, RespellRefusal};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -705,5 +756,20 @@ mod deep_tests {
             .expect("the thread starts")
             .join()
             .expect("the walk does not overflow the stack");
+    }
+
+    /// FR-267-AC-32: an identity with no spelling is refused at its pointer.
+    #[trace("FR-267-AC-32")]
+    #[test]
+    fn an_unspelled_identity_is_the_typed_refusal_at_its_pointer() {
+        let mut value = json!({"type": "reference", "identity": "abc"});
+        let spell = |_: &str| None;
+        let limits = quire_canonical::Limits::new(1 << 20);
+        assert_eq!(
+            respell_references(&mut value, "", &spell, limits),
+            Err(RespellRefusal::Identity {
+                pointer: "/identity".to_owned()
+            })
+        );
     }
 }
