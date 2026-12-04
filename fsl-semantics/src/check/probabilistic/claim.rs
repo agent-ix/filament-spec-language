@@ -998,7 +998,7 @@ impl CheckedProbabilisticClaim {
     /// Read an admitted exact claim without constructing a source body or
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,

@@ -279,6 +279,8 @@ impl BarePackage<'_> {
             || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
             || (!mean_time && !read.rewards.is_empty())
             || (!mean_time && !read.delays.is_empty())
+            || (read.confidence.is_some()
+                && (!matches!(read.activation, ProbabilisticActivation::Origin) || !each_admitted))
         {
             return Err(pending("probabilistic-exact-eventual-form"));
         }
