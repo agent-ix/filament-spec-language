@@ -620,7 +620,6 @@ pub use state_clause::StateClauseCounterexample;
 // separating witness, which the clause run and the replay share.
 mod derivation;
 pub(crate) use derivation::{derive_package_separating_witness, derive_separating_witness};
-#[cfg(test)]
 pub(crate) use derivation::Derived;
 pub(crate) use derivation::{decisive_package_stop, decisive_stop};
 pub use derivation::{derive_state_clause_witness, DerivationRefusal};
