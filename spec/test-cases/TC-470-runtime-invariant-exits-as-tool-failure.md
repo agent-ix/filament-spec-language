@@ -16,8 +16,8 @@ Scope: FR-096-AC-12.
 
 ## Test Procedure
 
-1. For every `Code::all()`, assert `exit_code()` is 30 exactly for
-   `RuntimeInvariant` and otherwise in 20..=22.
+1. For every `Code::all()`, assert `exit_code()` is 30 for
+   `RuntimeInvariant` and `OutputFailure` and otherwise in 20..=22.
 2. Corrupt a validated evaluation context so `evaluate` refuses with
    `runtime_invariant`; assert the diagnostic's `exit_code()` is 30.
 
@@ -28,8 +28,8 @@ Tag the tests `#[trace("TC-470", "FR-096-AC-12")]`.
 
 ## Expected Results
 
-1. `Code::RuntimeInvariant` maps to exit status 30, and every other `Code` in
-   `Code::all()` maps to 20, 21 or 22 (`only_runtime_invariant_exits_as_tool_failure`,
+1. `Code::RuntimeInvariant` and `Code::OutputFailure` map to exit status 30, and every other `Code` in
+   `Code::all()` maps to 20, 21 or 22 (`only_runtime_invariant_and_output_failure_exit_as_tool_failure`,
    `tests/it/native_boundaries.rs`).
 2. With a validated context's private snapshot corrupted after a completed
    evaluation, `evaluate` returns `EvaluationOutcome::Refused` with a diagnostic of

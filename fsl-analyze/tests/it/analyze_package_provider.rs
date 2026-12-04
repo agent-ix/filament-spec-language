@@ -18,6 +18,7 @@ use crate::analyze_cli_support::{
     analyze_with_providers, bounded, counter_request, label, package_selection, request_members,
     Run, Workspace,
 };
+use crate::provider_test_support::answers;
 
 const SMT: &str = "fsl.test-smt";
 
@@ -40,12 +41,12 @@ impl ExternalProvider for Spy {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         self.seen
             .lock()
             .expect("the spy's log")
             .push(serde_json::to_value(request).expect("the request serializes"));
-        vec![self.verdict.clone(); request.items().len()]
+        answers(request, vec![self.verdict.clone(); request.items().len()])
     }
 }
 
@@ -757,13 +758,12 @@ mod admitted_real_cg {
             &self,
             request: &ProviderRequest<'_>,
             cancel: &filament_exact::Cancel,
-        ) -> Vec<ProviderVerdict> {
+        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
             use fsl_analyze::value_check::{check_value_target, ValueOutcome};
             self.0.fetch_add(1, Ordering::SeqCst);
-            request
-                .targets()
-                .iter()
-                .map(|target| {
+            crate::provider_test_support::answers(
+                request,
+                request.targets().iter().map(|target| {
                     let ProviderTarget::Value(target) = target else {
                         panic!("native value target")
                     };
@@ -782,8 +782,8 @@ mod admitted_real_cg {
                             "the real native checker must decide the bounded fixture: {other:?}"
                         ),
                     }
-                })
-                .collect()
+                }),
+            )
         }
     }
 

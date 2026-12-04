@@ -746,3 +746,35 @@ fn real_workspace_decisions_keep_every_package_whose_compile_changes() {
     // The benchmark's counters feature is enabled only by the all-features lane.
     assert_eq!(verdict("fsl-bench"), &Verdict::Run(KeepReason::OwnFeatures));
 }
+
+#[test]
+fn the_kani_proof_lane_is_outside_the_aggregate_gate() {
+    let makefile = fs::read_to_string(workspace().join("Makefile")).unwrap();
+    let ci_checks = makefile
+        .lines()
+        .find(|line| line.starts_with("CI_CHECKS :="))
+        .expect("the aggregate CI check list exists");
+    assert!(
+        ci_checks.split_whitespace().all(|name| name != "proofs"),
+        "proofs is a separate, slow lane and stays out of CI_CHECKS"
+    );
+    let mut recipe_lines = makefile.lines().peekable();
+    while let Some(line) = recipe_lines.next() {
+        if line.starts_with("ci:") || line.starts_with("ci-internal:") {
+            assert!(
+                line.split_whitespace().all(|word| word != "proofs"),
+                "a CI target does not depend on proofs: {line}"
+            );
+            while let Some(body) = recipe_lines.next_if(|next| next.starts_with('\t')) {
+                assert!(
+                    !body.contains("xtask -- proofs"),
+                    "a CI recipe does not run proofs: {body}"
+                );
+            }
+        }
+    }
+    assert!(
+        makefile.lines().any(|line| line.starts_with("proofs:")),
+        "the proofs target exists"
+    );
+}

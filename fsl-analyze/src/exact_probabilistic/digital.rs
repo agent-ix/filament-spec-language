@@ -743,8 +743,6 @@ enum Form<'c> {
     /// `eventually[0, D] holds(P)` or `holds(A) until[0, D] holds(B)`.
     Deadline {
         kind: DeadlineKind,
-        /// The closed lower end of the time window.
-        lower: Rational,
         /// `D` in the model's time unit.
         bound: Rational,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
@@ -1381,7 +1379,6 @@ impl<'c> Form<'c> {
                     let bound = interval.upper().ok_or_else(|| shape_at(&[root_at]))?;
                     return Ok(Self::Deadline {
                         kind,
-                        lower: interval.lower().clone(),
                         bound: bound.clone(),
                         reads: atoms
                             .into_iter()
@@ -1878,8 +1875,7 @@ fn scale_of_in(
         }
     }
     match form {
-        Form::Deadline { lower, bound, .. } => {
-            note(lower)?;
+        Form::Deadline { bound, .. } => {
             note(bound)?;
         }
         Form::WindowFormula { shape, .. } => {
@@ -1889,7 +1885,10 @@ fn scale_of_in(
                 note(constant)?;
             }
         }
-        Form::MeanTime { bound, .. } => note(bound)?,
+        // The threshold is compared with the solved value as a rational; on the
+        // region route it is no clock constant and adds no region unit (FR-922).
+        Form::MeanTime { bound, .. } if !region => note(bound)?,
+        Form::MeanTime { .. } => {}
         Form::Elapsed {
             threshold, window, ..
         } => {
@@ -2110,10 +2109,10 @@ fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClai
 }
 
 /// Whether the form is a plain deadline monitor: one `eventually`, `until` or
-/// `always` over a window opening at zero (FR-196 "Idle tail of a plain
-/// deadline monitor"). A window not opening at zero keeps the grid walk.
+/// `always` over a closed window opening at zero (FR-196 "Idle tail of a plain
+/// deadline monitor"); `Form::of` builds no other deadline.
 fn plain_form(form: &Form<'_>) -> bool {
-    matches!(form, Form::Deadline { lower, .. } if lower.numerator().as_big().is_zero())
+    matches!(form, Form::Deadline { .. })
 }
 
 /// A rational time constant as a count of digital units.
@@ -4011,6 +4010,15 @@ impl<'c> Builder<'_, '_, 'c> {
         units(bound, self.scale).ok_or_else(|| fault("constant-scales").into())
     }
 
+    /// Whether a predicate the claim reads compares a clock, so that a later
+    /// region of an idle wait can change its letter.
+    fn reads_clock(&self) -> bool {
+        self.form
+            .reads()
+            .iter()
+            .any(|(_, predicate)| predicate.clock_parts().into_iter().flatten().next().is_some())
+    }
+
     #[implements("FR-204-AC-21")]
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn deadline_bound(&self) -> Step<Option<u64>> {
@@ -4026,14 +4034,6 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|horizon| self.bound_units(horizon).map(Some))
                 .unwrap_or(Ok(None)),
             Form::WindowFormula { .. } | Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
-        }
-    }
-
-    #[implements("FR-204-AC-21")]
-    fn deadline_lower(&self) -> Step<Option<u64>> {
-        match &self.form {
-            Form::Deadline { lower, .. } => self.bound_units(lower).map(Some),
-            _ => Ok(None),
         }
     }
 
@@ -5315,25 +5315,15 @@ impl<'c> Builder<'_, '_, 'c> {
     // -- the deadline event --------------------------------------------------
 
     /// The event's phase after reading one letter.
-    fn read_letter(
-        kind: DeadlineKind,
-        phase: DeadlinePhase,
-        truths: &[bool],
-        elapsed: u64,
-        lower: u64,
-    ) -> DeadlinePhase {
+    fn read_letter(kind: DeadlineKind, phase: DeadlinePhase, truths: &[bool]) -> DeadlinePhase {
         if phase != DeadlinePhase::Pending {
             return phase;
         }
         match (kind, truths) {
-            (DeadlineKind::Eventually, [target]) if elapsed >= lower && *target => {
-                DeadlinePhase::Accept
-            }
-            (DeadlineKind::Always, [target]) if elapsed >= lower && !*target => {
-                DeadlinePhase::Reject
-            }
+            (DeadlineKind::Eventually, [target]) if *target => DeadlinePhase::Accept,
+            (DeadlineKind::Always, [target]) if !*target => DeadlinePhase::Reject,
             (DeadlineKind::Until, [from, until]) => {
-                if elapsed >= lower && *until {
+                if *until {
                     DeadlinePhase::Accept
                 } else if !*from {
                     DeadlinePhase::Reject
@@ -5369,16 +5359,9 @@ impl<'c> Builder<'_, '_, 'c> {
                 }))
             }
             Form::Deadline { kind, .. } => {
-                let lower = self.deadline_lower()?.unwrap_or(0);
                 Ok(Some(MonitorState::Deadline {
                     kind: *kind,
-                    phase: Self::read_letter(
-                        *kind,
-                        DeadlinePhase::Pending,
-                        truths,
-                        state.deadline.unwrap_or(0),
-                        lower,
-                    ),
+                    phase: Self::read_letter(*kind, DeadlinePhase::Pending, truths),
                 }))
             }
             Form::WindowFormula { .. } => {
@@ -5463,8 +5446,6 @@ impl<'c> Builder<'_, '_, 'c> {
         };
         let bound = self.deadline_bound()?;
         let mut phase = phase;
-        let lower = self.deadline_lower()?.unwrap_or(0);
-        let elapsed = reached.deadline.unwrap_or(0);
         if phase == DeadlinePhase::Pending {
             if let (Some(t), Some(bound)) = (reached.deadline, bound) {
                 if t > bound {
@@ -5476,7 +5457,7 @@ impl<'c> Builder<'_, '_, 'c> {
             }
         }
         for truths in letters {
-            phase = Self::read_letter(kind, phase, truths, elapsed, lower);
+            phase = Self::read_letter(kind, phase, truths);
         }
         Ok(Some(MonitorState::Deadline { kind, phase }))
     }
@@ -6719,6 +6700,12 @@ impl<'c> Builder<'_, '_, 'c> {
             return Ok(());
         }
         let state = &self.packed_representative(state)?;
+        // FR-196 "Idle tails of the idempotent region monitors": a region product
+        // of these forms builds no tail state, since waiting for ever is the
+        // unbounded region's wait.
+        if self.subdivisions > 1 && !matches!(self.form, Form::MeanTime { .. }) {
+            return self.region_delay(at, state, local, planned);
+        }
         if let Some(first_delay) = self.unit_delay(local, state)? {
             if self.subdivisions == 1 {
                 let unit = self.delay_move(DelayMove {
@@ -6746,7 +6733,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     planned,
                 )?;
             }
-            if local.quiescent {
+            // An expected time over a target that reads no clock has no tail state
+            // on the region route either (its unbounded wait is the tail).
+            let tail_state = self.subdivisions == 1 || self.reads_clock();
+            if local.quiescent && tail_state {
                 Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
                 planned.push(self.delay_move(DelayMove {
                     at,
@@ -6930,8 +6920,8 @@ impl<'c> Builder<'_, '_, 'c> {
     /// first region the walk reaches that differs from the one `state` is in,
     /// both read under the tail `tail`.
     ///
-    /// Interim: a walk over a finer grid, not the symbolic region MDP of
-    /// ADR-038 RL-3 (QSL-3495), and no claim of exactness.
+    /// A walk over a finer grid, not the symbolic region MDP of
+    /// ADR-038 RL-3; it remains for the window forms (QSL-4210) and expected-time forms.
     #[implements("FR-922-AC-4")]
     fn successor_delay(
         &mut self,

@@ -2258,6 +2258,7 @@ mod package_run;
 #[cfg(feature = "test-support")]
 pub use package_run::simulation_extents;
 pub(crate) mod package_value;
+pub use package_value::{clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim};
 
 pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
@@ -4272,6 +4273,7 @@ impl ClaimItem {
     ///
     /// When the claim's node key or a fairness constraint has no wire
     /// spelling.
+    #[implements("FR-621-AC-39")]
     pub fn request_item_wire(
         &self,
         subject: &SubjectSelection,
@@ -4337,6 +4339,10 @@ impl ClaimItem {
             );
         }
         if let Some(ItemForm::Hybrid(hybrid)) = &self.form {
+            item.insert("requirements".to_owned(), json!(["hybrid-dynamics"]));
+            if let Some(budget) = hybrid.limits.hybrid_member() {
+                item.insert("hybrid".to_owned(), budget);
+            }
             if !hybrid.options.is_empty() {
                 item.insert("options".to_owned(), json!(hybrid.options));
             }
@@ -5844,6 +5850,7 @@ struct SettledParts {
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 #[implements("FSpec-FR-833-AC-1")]
+#[implements("FR-338-AC-13")]
 #[allow(
     clippy::too_many_arguments,
     reason = "The single owning writer receives the existing settled, evidence and route contexts directly."
@@ -5862,6 +5869,16 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    // The base FR-621 writer turns an unlisted certificate-rejection pair
+    // into an internal-failure document. Do not then overlay the original
+    // inconclusive item or derive its exit code and aggregate from that stale
+    // record: propagate the route fault before publishing any of them.
+    if records
+        .iter()
+        .any(|record| record.value().is_unlisted_certificate_rejection())
+    {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     let entered_stage = records
         .iter()
         .map(|record| {
@@ -5927,6 +5944,11 @@ fn write_run(
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
+        let accounting = match detail {
+            Some(detail) => detail.accounting.clone(),
+            None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record),
+        }
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -5958,6 +5980,7 @@ fn write_run(
         let mut item = item_document(
             written,
             ItemMembers {
+                accounting,
                 claim_name,
                 request: echo.map(|echo| echo.request.clone()),
                 identity: echo.and_then(|echo| echo.identity.clone()),
@@ -5971,7 +5994,7 @@ fn write_run(
                 disposed,
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
-        );
+        )?;
         if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
@@ -6149,9 +6172,11 @@ fn unavailable_graph_item(
     let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
-    Ok(item_document(
+    item_document(
         document["items"][0].clone(),
         ItemMembers {
+            accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
+                .map_err(|_| AnalyzeDocumentError::Fault)?,
             claim_name: claim_name.as_str().map(str::to_owned),
             request: None,
             identity: None,
@@ -6163,7 +6188,7 @@ fn unavailable_graph_item(
             disposed: true,
             smt_cross_check_disagreement: None,
         },
-    ))
+    )
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries
@@ -6291,6 +6316,7 @@ struct Echo {
 
 /// The FR-621 members [`item_document`] adds to an FR-286 item.
 struct ItemMembers {
+    accounting: fsl_replay::outcome::accounting::ItemAccounting,
     claim_name: Option<String>,
     request: Option<Value>,
     identity: Option<Value>,
@@ -6495,8 +6521,10 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
-fn item_document(written: Value, members: ItemMembers) -> Value {
+#[implements("FR-621-AC-37")]
+fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
+        accounting,
         claim_name,
         request,
         identity,
@@ -6509,7 +6537,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         smt_cross_check_disagreement,
     } = members;
     let Value::Object(mut record) = written else {
-        return written;
+        return Err(AnalyzeDocumentError::Fault);
     };
     let index = record.remove("request_index").unwrap_or(Value::Null);
     let category = record.remove("category").unwrap_or(Value::Null);
@@ -6528,6 +6556,10 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     notes.extend(smt_cross_check_disagreement);
     notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
+    item.insert(
+        "accounting".to_owned(),
+        serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::Fault)?,
+    );
     item.insert("request_index".to_owned(), index);
     item.insert(
         "claim_name".to_owned(),
@@ -6601,6 +6633,17 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     ] {
         if let Some(value) = record.get(member) {
             item.insert(member.to_owned(), value.clone());
+        }
+    }
+    if !disposed {
+        if let Some(identity) = detail
+            .as_ref()
+            .and_then(|detail| detail.recording_identity.as_ref())
+        {
+            item.insert(
+                "recording".to_owned(),
+                serde_json::to_value(identity).map_err(|_| AnalyzeDocumentError::Fault)?,
+            );
         }
     }
     // FR-290, FR-621 "diagnostics": an unusable provider counterexample
@@ -6727,7 +6770,75 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     if let Some(diagnostics) = diagnostics {
         item.insert("diagnostics".to_owned(), diagnostics);
     }
-    Value::Object(item)
+    Ok(Value::Object(item))
+}
+
+#[cfg(test)]
+mod unlisted_rejection_route_tests {
+    use super::*;
+    use fsl_replay::{CertificateLocus, CertificateRule, InconclusiveCause, QueryPart};
+    use ix_trace_rs::trace;
+
+    fn run_with_rejection(
+        operation: fsl_replay::Operation,
+        rule: CertificateRule,
+        at: CertificateLocus,
+    ) -> Result<SettledRun, AnalyzeDocumentError> {
+        let record = TerminalRecord::inconclusive(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("backend"),
+            InconclusiveCause::CertificateRejected { rule, at },
+        );
+        write_run(
+            SettledParts {
+                records: vec![record],
+                counterexamples: Vec::new(),
+                details: Vec::new(),
+                item_diagnostics: BTreeMap::new(),
+                protocol_conformance: BTreeMap::new(),
+                graphs: super::super::DocumentGraphs::default(),
+            },
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[],
+            &Engines::default(),
+            operation,
+        )
+    }
+
+    /// FR-338-AC-13: the analyze and prove FR-621 route must fault before it
+    /// exposes an unlisted rejection's record, inconclusive exit code, or
+    /// incomplete aggregate. A listed neighbor remains an ordinary
+    /// inconclusive item, with matching record, exit code and aggregate.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn analyze_and_prove_fault_instead_of_publishing_unlisted_rejection() {
+        let query_base = CertificateLocus::Query {
+            part: QueryPart::Base,
+        };
+        for operation in [fsl_replay::Operation::Analyze, fsl_replay::Operation::Prove] {
+            let fault =
+                run_with_rejection(operation, CertificateRule::BadState, query_base.clone());
+            assert!(
+                matches!(fault, Err(AnalyzeDocumentError::Fault)),
+                "{operation:?} must propagate the internal fault before producing an FR-621 record, exit code or aggregate"
+            );
+
+            let listed = run_with_rejection(
+                operation,
+                CertificateRule::NotRefutation,
+                query_base.clone(),
+            )
+            .expect("the listed neighbor remains a result");
+            assert_eq!(listed.category, Category::Inconclusive);
+            assert_eq!(listed.exit_code, Category::Inconclusive.exit_code());
+            assert_eq!(listed.document["category"], "inconclusive");
+            assert_eq!(listed.items[0]["record"]["result"], "inconclusive");
+            assert_eq!(listed.document["aggregate"]["status"], "incomplete");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -6805,6 +6916,11 @@ mod item_notes_tests {
         let item = super::item_document(
             written,
             super::ItemMembers {
+                accounting: fsl_replay::outcome::accounting::ItemAccounting::new(
+                    fsl_foundation::RequestIndex::new(0),
+                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                )
+                .expect("safe request index"),
                 claim_name: None,
                 request: None,
                 identity: None,
@@ -6816,7 +6932,8 @@ mod item_notes_tests {
                 disposed: false,
                 smt_cross_check_disagreement: Some(disagreement.clone()),
             },
-        );
+        )
+        .expect("complete item");
 
         assert_eq!(
             item["notes"],

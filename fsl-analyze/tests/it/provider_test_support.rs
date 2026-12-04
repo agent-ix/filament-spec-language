@@ -5,7 +5,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use filament_exact::Cancel;
-use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderVerdict};
+use fsl_analyze::provider::{ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict};
+
+pub(crate) fn answers(
+    request: &ProviderRequest<'_>,
+    verdicts: impl IntoIterator<Item = ProviderVerdict>,
+) -> Vec<ProviderAnswer> {
+    verdicts
+        .into_iter()
+        .enumerate()
+        .map(|(position, verdict)| {
+            ProviderAnswer::new(request.items()[position].index(), verdict)
+                .expect("a test request index is an FR-331-safe count")
+        })
+        .collect()
+}
 
 /// Counts invocations of an external provider that answers `Unknown`.
 #[derive(Debug, Clone, Default)]
@@ -26,8 +40,11 @@ impl CountingUnknownProvider {
 }
 
 impl ExternalProvider for CountingUnknownProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderVerdict> {
+    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        vec![ProviderVerdict::Unknown; request.items().len()]
+        answers(
+            request,
+            vec![ProviderVerdict::Unknown; request.items().len()],
+        )
     }
 }

@@ -11,6 +11,8 @@ pub(super) use fsl_foundation::wire_format::WireFormat as Format;
 pub(super) enum Stage {
     File,
     Request,
+    /// The strict checked-package read (FSpec FR-272-AC-21, FR-805-AC-13).
+    PackageRead,
     #[cfg(feature = "filament-extraction")]
     QuireContext,
     #[cfg(feature = "filament-extraction")]
@@ -32,6 +34,7 @@ impl Serialize for Stage {
         serializer.serialize_str(match self {
             Self::File => "file",
             Self::Request => "request",
+            Self::PackageRead => "package_read",
             #[cfg(feature = "filament-extraction")]
             Self::QuireContext => "quire-context",
             #[cfg(feature = "filament-extraction")]

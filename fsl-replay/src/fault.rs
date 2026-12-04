@@ -163,11 +163,6 @@ pub(crate) fn malformed_native_run<T>(
     }
 }
 
-/// Formats the malformed checked-expression refusal used by canonical output.
-pub(crate) fn malformed_canonical_expression(what: &str) -> String {
-    format!("checked expression is malformed: {what}")
-}
-
 /// Builds a source-free replay fault with the stable SV identity.
 pub(crate) fn fault(invariant: &'static str) -> ReplayRefusal {
     ReplayRefusal::Fault(identity("replay", invariant))

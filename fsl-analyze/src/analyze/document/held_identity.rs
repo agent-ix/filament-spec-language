@@ -188,7 +188,7 @@ pub(super) fn hold(
     let mut held = match composition {
         None => graph
             .document_value(value)
-            .map_err(HeldIdentityError::NotInGraph)?,
+            .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?,
         Some(scope) => hold_composition(value, graph, scope)?,
     };
     complete_identity_models(&mut held, model);
@@ -291,7 +291,7 @@ fn hold_composition(
     }
     let mut held = graph
         .document_value(&rest)
-        .map_err(HeldIdentityError::NotInGraph)?;
+        .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
     let mut assumed = scope.assumptions.iter();
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
@@ -311,7 +311,7 @@ fn hold_composition(
         } else {
             graph.document_value(&id)
         };
-        let written = written.map_err(HeldIdentityError::NotInGraph)?;
+        let written = written.map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
         }
@@ -379,6 +379,39 @@ mod tests {
             json!({"node": 1})
         );
         assert_eq!(held["claim"]["path"][1], json!({"node": 0}));
+    }
+
+    #[trace("FR-621-AC-38", "FR-621-AC-17", "FR-621-AC-31")]
+    #[test]
+    fn accounting_references_share_the_items_actual_graph_scope() {
+        use fsl_replay::outcome::accounting::ItemAccounting;
+        let value = json!({"accounting": {
+            "request_index": 2,
+            "settled_by": "result",
+            "constraint": id("own", "own", "leaf")
+        }});
+        let own = graph("own");
+        let held = hold(&value, &own, None, None).expect("whole item projection");
+        assert_eq!(
+            held["accounting"]["constraint"]["path"][1],
+            json!({"node": 0})
+        );
+        let core = ItemAccounting::read_native(held["accounting"].clone()).expect("held native id");
+        core.validate_references_in(&own).expect("actual own graph");
+        assert!(core
+            .validate_references_in(&WireGraph::of_node_values(&[]).unwrap())
+            .is_err());
+        let mut bad = held["accounting"].clone();
+        bad["constraint"]["path"][1] = json!({"node": 99});
+        ItemAccounting::read_native(bad)
+            .expect("syntactic index")
+            .validate_references_in(&own)
+            .expect_err("out of graph");
+        let structural = value["accounting"].clone();
+        assert!(
+            ItemAccounting::read_native(structural).is_err(),
+            "native read rejects unheld operands"
+        );
     }
 
     /// FR-621-AC-16, FSpec FR-412-AC-34: a certificate identity keeps its

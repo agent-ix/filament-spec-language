@@ -13,6 +13,121 @@ use filament_exact::{CollectionKind, Integer, NodeKey, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_semantics::check::{CheckedNode, NodeId};
 
+/// A checked-expression shape the printer refuses as malformed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum Malformation {
+    /// An operand binder outside an IEEE ordering composition.
+    #[error("a checker operand binder outside an IEEE ordering")]
+    OperandBinderOutsideOrdering,
+    /// An operand binder no operand reads.
+    #[error("a checker operand binder no operand reads")]
+    OperandBinderUnread,
+    /// An IEEE ordering operand reading one binder twice.
+    #[error("an IEEE ordering operand reading one binder twice")]
+    BinderReadTwice,
+}
+
+/// Why a checked expression or reader projection has no canonical label.
+///
+/// Every variant but [`Self::Json`] and [`Self::Malformed`] names an
+/// invariant of a checked expression that the printer found broken.
+#[derive(Debug, thiserror::Error)]
+pub enum CanonicalAtomError {
+    /// A reader call lacks its admitted function.
+    #[error("reader call has its admitted function")]
+    ReaderCallFunction,
+    /// The checked root is not retained.
+    #[error("checked expression root is retained")]
+    RootRetained,
+    /// A reader projection node lacks its children.
+    #[error("reader projection children are retained")]
+    ReaderChildren,
+    /// A reader projection node is not retained.
+    #[error("reader projection node is retained")]
+    ReaderNode,
+    /// A reader projection node lacks its type.
+    #[error("reader projection type is retained")]
+    ReaderType,
+    /// The reader projection root is not retained.
+    #[error("reader projection root is retained")]
+    ReaderRoot,
+    /// The root was never rendered.
+    #[error("checked expression root is rendered")]
+    RootRendered,
+    /// A node's operands are not retained.
+    #[error("checked expression operands are retained")]
+    OperandsRetained,
+    /// A case arm does not name every payload binder.
+    #[error("checked case arm names every payload binder")]
+    CaseArmBinders,
+    /// An operand is not rendered before its node.
+    #[error("checked expression operands precede their node")]
+    OperandsPrecede,
+    /// A node is printed before it is planned.
+    #[error("checked expression node is planned before it is printed")]
+    NodePlanned,
+    /// A binding site's operands are not planned.
+    #[error("checked binding site operands are planned")]
+    BindingSiteOperands,
+    /// A local has no binding site.
+    #[error("checked local has a binding site")]
+    LocalBindingSite,
+    /// A checker operand binder has no scope.
+    #[error("checker operand binder has a scope")]
+    OperandBinderScope,
+    /// A case lacks its union's declared members.
+    #[error("checked case has its union's declared members")]
+    CaseUnionMembers,
+    /// Case arms are not in declared member order.
+    #[error("checked case arms are in declared member order")]
+    CaseArmOrder,
+    /// A case arm names no declared member.
+    #[error("checked case arm names a declared member")]
+    CaseArmMember,
+    /// A union value has no canonical declaration identity.
+    #[error("union value has a canonical declaration identity")]
+    UnionDeclarationIdentity,
+    /// A union value lacks its union's declared members.
+    #[error("union value has its union's declared members")]
+    UnionMembers,
+    /// A union value names no declared member.
+    #[error("union value names a declared member")]
+    UnionMember,
+    /// A call has no canonical declaration identity.
+    #[error("checked call has a canonical declaration identity")]
+    CallIdentity,
+    /// An imported call has no canonical declaration identity.
+    #[error("imported call has a canonical declaration identity")]
+    ImportedCallIdentity,
+    /// A record constructor has no canonical declaration identity.
+    #[error("record constructor has a canonical declaration identity")]
+    RecordIdentity,
+    /// A record constructor has no declared field order.
+    #[error("record constructor has checked declaration field order")]
+    RecordFieldOrder,
+    /// A record constructor's slots do not match its declaration.
+    #[error("record constructor slots match its declaration")]
+    RecordSlots,
+    /// The form has no canonical printer.
+    #[error("checked expression has no canonical printer for this form")]
+    NoPrinter,
+    /// A package declaration has no canonical text identity.
+    #[error("package declaration has a canonical text identity")]
+    PackageDeclarationIdentity,
+    /// A literal has no canonical expression spelling.
+    #[error("checked literal has no canonical expression spelling")]
+    LiteralSpelling,
+    /// An enum atom's declaration key is unavailable.
+    #[error("enum atom declaration key is available")]
+    EnumDeclarationKey,
+    /// The expression is malformed.
+    #[error("checked expression is malformed: {0}")]
+    Malformed(#[source] Malformation),
+    /// A text literal does not encode as JSON.
+    #[error("{0}")]
+    Json(serde_json::Error),
+}
+
 #[derive(Clone)]
 struct ExpressionNode {
     kind: NodeKind<usize, CheckedLiteral>,
@@ -44,7 +159,7 @@ impl CanonicalRows {
     pub fn from_projection(
         projection: &fsl_package::ReaderProtocolProjection,
         declared: &[fsl_package::DeclaredComposite],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, CanonicalAtomError> {
         let expression = CheckedExpression::from_projection(projection)?;
         let mut rows = Self::default();
         // The names the package's own declaration nodes list, for a declaration
@@ -77,7 +192,7 @@ impl CanonicalRows {
                 } => {
                     let function = projection
                         .function(*function_index)
-                        .ok_or_else(|| "reader call has its admitted function".to_owned())?;
+                        .ok_or(CanonicalAtomError::ReaderCallFunction)?;
                     rows.functions
                         .insert(*function_index, canonical_identity(function.node)?);
                 }
@@ -111,7 +226,7 @@ pub(super) struct CheckedExpression {
 impl CheckedExpression {
     /// Normalize a source condition from the checked tree, without reading
     /// the expression's source span.
-    pub(super) fn from_source(root: CheckedNode<'_>) -> Result<Self, String> {
+    pub(super) fn from_source(root: CheckedNode<'_>) -> Result<Self, CanonicalAtomError> {
         let mut pending = vec![(root, false)];
         let mut visited = HashSet::new();
         let mut postorder = Vec::new();
@@ -149,7 +264,7 @@ impl CheckedExpression {
             .collect();
         let root = *indices
             .get(&root.id())
-            .ok_or_else(|| "checked expression root is retained".to_owned())?;
+            .ok_or(CanonicalAtomError::RootRetained)?;
         Ok(Self { nodes, root })
     }
 
@@ -159,7 +274,7 @@ impl CheckedExpression {
     /// through one implementation.
     pub(super) fn from_projection(
         projection: &fsl_package::ReaderProtocolProjection,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, CanonicalAtomError> {
         let root = projection.root();
         let mut pending = vec![(root, false)];
         let mut visited = HashSet::new();
@@ -174,7 +289,7 @@ impl CheckedExpression {
             }
             let children = projection
                 .children(index)
-                .ok_or_else(|| "reader projection children are retained".to_owned())?;
+                .ok_or(CanonicalAtomError::ReaderChildren)?;
             pending.push((index, true));
             pending.extend(children.iter().rev().map(|child| (*child, false)));
         }
@@ -188,14 +303,14 @@ impl CheckedExpression {
             .map(|index| {
                 let kind = projection
                     .kind(*index)
-                    .ok_or_else(|| "reader projection node is retained".to_owned())?
+                    .ok_or(CanonicalAtomError::ReaderNode)?
                     .map_ref(
                         |child| indices.get(child).copied().unwrap_or(usize::MAX),
                         Clone::clone,
                     );
                 let value_type = projection
                     .value_type(*index)
-                    .ok_or_else(|| "reader projection type is retained".to_owned())?
+                    .ok_or(CanonicalAtomError::ReaderType)?
                     .clone();
                 Ok(ExpressionNode {
                     kind,
@@ -203,10 +318,10 @@ impl CheckedExpression {
                     type_argument: projection.type_argument(*index).map(str::to_owned),
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, CanonicalAtomError>>()?;
         let root = *indices
             .get(&projection.root())
-            .ok_or_else(|| "reader projection root is retained".to_owned())?;
+            .ok_or(CanonicalAtomError::ReaderRoot)?;
         Ok(Self { nodes, root })
     }
 
@@ -221,7 +336,7 @@ impl CheckedExpression {
         &self,
         binders: &[String],
         rows: &CanonicalRows,
-    ) -> Result<String, String> {
+    ) -> Result<String, CanonicalAtomError> {
         let binders = binders
             .iter()
             .enumerate()
@@ -237,7 +352,7 @@ impl CheckedExpression {
         &self,
         binders: &[(usize, String)],
         rows: &CanonicalRows,
-    ) -> Result<String, String> {
+    ) -> Result<String, CanonicalAtomError> {
         let mut scopes = Vec::<Scope>::new();
         let mut root_env: Env = None;
         for (slot, name) in binders {
@@ -290,7 +405,7 @@ impl CheckedExpression {
             .memo
             .get(&(self.root, root_env))
             .map(|(text, _)| text.clone())
-            .ok_or_else(|| "checked expression root is rendered".to_owned())
+            .ok_or(CanonicalAtomError::RootRendered)
     }
 }
 
@@ -388,12 +503,12 @@ impl Printer<'_> {
     /// The nodes `index` renders from, each with the scope it is read under,
     /// in the order the binding sites' operands evaluate.
     #[ix_trace_rs::string_edge]
-    fn plan(&mut self, index: usize, env: Env) -> Result<Vec<Key>, String> {
+    fn plan(&mut self, index: usize, env: Env) -> Result<Vec<Key>, CanonicalAtomError> {
         let node = self
             .expression
             .nodes
             .get(index)
-            .ok_or_else(|| "checked expression operands are retained".to_owned())?;
+            .ok_or(CanonicalAtomError::OperandsRetained)?;
         // FR-931 "Binders": the checker's ordering composition prints as one
         // comparison, so only its two operands are rendered.
         if let Some((lesser, greater, _)) = self.composition(index, env) {
@@ -458,7 +573,7 @@ impl Printer<'_> {
                 let mut plan = vec![(*scrutinee, env)];
                 for arm in arms {
                     if arm.names.len() != arm.binders.len() {
-                        return Err("checked case arm names every payload binder".to_owned());
+                        return Err(CanonicalAtomError::CaseArmBinders);
                     }
                     let mut inner = env;
                     for (slot, name) in arm.binders.iter().zip(&arm.names) {
@@ -481,14 +596,14 @@ impl Printer<'_> {
         })
     }
 
-    fn text_of(&self, key: Key) -> Result<&(String, u8), String> {
+    fn text_of(&self, key: Key) -> Result<&(String, u8), CanonicalAtomError> {
         self.memo
             .get(&key)
-            .ok_or_else(|| "checked expression operands precede their node".to_owned())
+            .ok_or(CanonicalAtomError::OperandsPrecede)
     }
 
     /// Text and precedence of a plain operand read under the node's scope.
-    fn operand(&self, index: usize, env: Env) -> Result<(String, u8), String> {
+    fn operand(&self, index: usize, env: Env) -> Result<(String, u8), CanonicalAtomError> {
         self.text_of((index, env)).cloned()
     }
 
@@ -640,21 +755,22 @@ impl Printer<'_> {
     }
 
     #[ix_trace_rs::string_edge]
-    fn print(&self, index: usize, env: Env) -> Result<Printed, String> {
+    fn print(&self, index: usize, env: Env) -> Result<Printed, CanonicalAtomError> {
         let rows = self.rows;
         let node = &self.expression.nodes[index];
-        let plan =
-            self.plans.get(&(index, env)).cloned().ok_or_else(|| {
-                "checked expression node is planned before it is printed".to_owned()
-            })?;
+        let plan = self
+            .plans
+            .get(&(index, env))
+            .cloned()
+            .ok_or(CanonicalAtomError::NodePlanned)?;
         let rendered = |child: usize| self.operand(child, env);
         let child = |child: usize| rendered(child).map(|(text, _)| text);
         let child_prec = |child: usize| rendered(child).map(|(_, precedence)| precedence);
-        let planned = |position: usize| -> Result<(String, u8), String> {
+        let planned = |position: usize| -> Result<(String, u8), CanonicalAtomError> {
             let key = plan
                 .get(position)
                 .copied()
-                .ok_or_else(|| "checked binding site operands are planned".to_owned())?;
+                .ok_or(CanonicalAtomError::BindingSiteOperands)?;
             self.text_of(key).cloned()
         };
         let mut reads = None;
@@ -674,7 +790,7 @@ impl Printer<'_> {
             NodeKind::Local(slot) => {
                 let scope = self
                     .lookup(env, *slot)
-                    .ok_or_else(|| "checked local has a binding site".to_owned())?;
+                    .ok_or(CanonicalAtomError::LocalBindingSite)?;
                 match &self.scopes[scope].entry {
                     Entry::Name(name) => (name.clone(), 10),
                     Entry::Operand { value } => self.text_of(*value)?.clone(),
@@ -687,17 +803,13 @@ impl Printer<'_> {
                     // FR-931 "Binders": the checker's operand `let` is part of
                     // the comparison it wraps and prints as that comparison.
                     let inner = plan[1];
-                    let own = inner
-                        .1
-                        .ok_or_else(|| "checker operand binder has a scope".to_owned())?;
+                    let own = inner.1.ok_or(CanonicalAtomError::OperandBinderScope)?;
                     let mut needed = self.reads.get(&inner).cloned().ok_or_else(|| {
-                        crate::fault::malformed_canonical_expression(
-                            "a checker operand binder outside an IEEE ordering",
-                        )
+                        CanonicalAtomError::Malformed(Malformation::OperandBinderOutsideOrdering)
                     })?;
                     if !needed.remove(&own) {
-                        return Err(crate::fault::malformed_canonical_expression(
-                            "a checker operand binder no operand reads",
+                        return Err(CanonicalAtomError::Malformed(
+                            Malformation::OperandBinderUnread,
                         ));
                     }
                     reads = Some(needed);
@@ -713,15 +825,15 @@ impl Printer<'_> {
                 let members = rows
                     .union_members
                     .get(declaration)
-                    .ok_or_else(|| "checked case has its union's declared members".to_owned())?;
+                    .ok_or(CanonicalAtomError::CaseUnionMembers)?;
                 let mut printed_arms = String::new();
                 if !arms.windows(2).all(|pair| pair[0].member < pair[1].member) {
-                    return Err("checked case arms are in declared member order".to_owned());
+                    return Err(CanonicalAtomError::CaseArmOrder);
                 }
                 for (position, arm) in arms.iter().enumerate() {
                     let member = members
                         .get(arm.member)
-                        .ok_or_else(|| "checked case arm names a declared member".to_owned())?;
+                        .ok_or(CanonicalAtomError::CaseArmMember)?;
                     let (body, _) = planned(position + 1)?;
                     let binders = if arm.names.is_empty() {
                         String::new()
@@ -740,14 +852,14 @@ impl Printer<'_> {
                 let identity = rows
                     .declarations
                     .get(declaration)
-                    .ok_or_else(|| "union value has a canonical declaration identity".to_owned())?;
+                    .ok_or(CanonicalAtomError::UnionDeclarationIdentity)?;
                 let members = rows
                     .union_members
                     .get(declaration)
-                    .ok_or_else(|| "union value has its union's declared members".to_owned())?;
+                    .ok_or(CanonicalAtomError::UnionMembers)?;
                 let member = members
                     .get(*member)
-                    .ok_or_else(|| "union value names a declared member".to_owned())?;
+                    .ok_or(CanonicalAtomError::UnionMember)?;
                 let arguments = arguments
                     .iter()
                     .map(|argument| child(*argument))
@@ -902,9 +1014,10 @@ impl Printer<'_> {
                 function,
                 arguments,
             } => {
-                let function = rows.functions.get(function).ok_or_else(|| {
-                    "checked call has a canonical declaration identity".to_owned()
-                })?;
+                let function = rows
+                    .functions
+                    .get(function)
+                    .ok_or(CanonicalAtomError::CallIdentity)?;
                 let arguments = arguments
                     .iter()
                     .map(|argument| child(*argument))
@@ -915,9 +1028,10 @@ impl Printer<'_> {
             NodeKind::ImportedCall {
                 callee, arguments, ..
             } => {
-                let function = rows.declarations.get(callee).ok_or_else(|| {
-                    "imported call has a canonical declaration identity".to_owned()
-                })?;
+                let function = rows
+                    .declarations
+                    .get(callee)
+                    .ok_or(CanonicalAtomError::ImportedCallIdentity)?;
                 let arguments = arguments
                     .iter()
                     .map(|argument| child(*argument))
@@ -926,14 +1040,16 @@ impl Printer<'_> {
                 (format!("{function}({arguments})"), 10)
             }
             NodeKind::Record { declaration, slots } => {
-                let identity = rows.declarations.get(declaration).ok_or_else(|| {
-                    "record constructor has a canonical declaration identity".to_owned()
-                })?;
-                let fields = rows.record_fields.get(declaration).ok_or_else(|| {
-                    "record constructor has checked declaration field order".to_owned()
-                })?;
+                let identity = rows
+                    .declarations
+                    .get(declaration)
+                    .ok_or(CanonicalAtomError::RecordIdentity)?;
+                let fields = rows
+                    .record_fields
+                    .get(declaration)
+                    .ok_or(CanonicalAtomError::RecordFieldOrder)?;
                 if fields.len() != slots.len() {
-                    return Err("record constructor slots match its declaration".to_owned());
+                    return Err(CanonicalAtomError::RecordSlots);
                 }
                 let members = fields
                     .iter()
@@ -1045,7 +1161,7 @@ impl Printer<'_> {
                 (format!("{prefix}({population})"), 10)
             }
             _ => {
-                return Err("checked expression has no canonical printer for this form".to_owned());
+                return Err(CanonicalAtomError::NoPrinter);
             }
         };
         Ok(Printed {
@@ -1064,7 +1180,7 @@ impl Printer<'_> {
         lesser: usize,
         greater: usize,
         strict: bool,
-    ) -> Result<Printed, String> {
+    ) -> Result<Printed, CanonicalAtomError> {
         let lesser_binder = self.operand_binder(lesser, env);
         let greater_binder = self.operand_binder(greater, env);
         let (left, left_precedence) = self.operand(lesser, env)?;
@@ -1076,9 +1192,7 @@ impl Printer<'_> {
         if needed.len()
             != usize::from(lesser_binder.is_some()) + usize::from(greater_binder.is_some())
         {
-            return Err(crate::fault::malformed_canonical_expression(
-                "an IEEE ordering operand reading one binder twice",
-            ));
+            return Err(CanonicalAtomError::Malformed(Malformation::BinderReadTwice));
         }
         // The outer `let` (the source's left operand) is the earlier scope.
         let greater_is_source_left = matches!(
@@ -1115,7 +1229,7 @@ fn postfix_base(base: String, precedence: u8) -> String {
     }
 }
 
-fn canonical_identity(key: &NodeKey) -> Result<String, String> {
+fn canonical_identity(key: &NodeKey) -> Result<String, CanonicalAtomError> {
     let path = key
         .view()
         .path()
@@ -1125,11 +1239,11 @@ fn canonical_identity(key: &NodeKey) -> Result<String, String> {
         })
         .collect::<Option<Vec<_>>>()
         .filter(|path| !path.is_empty())
-        .ok_or_else(|| "package declaration has a canonical text identity".to_owned())?;
+        .ok_or(CanonicalAtomError::PackageDeclarationIdentity)?;
     Ok(format!("ix://{}/{}", key.package(), path.join("/")))
 }
 
-pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, String> {
+pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, CanonicalAtomError> {
     let view = key.view();
     let mut path = view.path();
     // NodeOwner::nominal_key places a model unit's actual declaration
@@ -1153,7 +1267,7 @@ pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, String> {
 /// positional clause binders. Source slices are deliberately not involved.
 pub fn source_labels(
     valuation: &crate::spine::TemporalValuation,
-) -> Result<BTreeMap<fsl_semantics::check::FormulaNodeId, String>, String> {
+) -> Result<BTreeMap<fsl_semantics::check::FormulaNodeId, String>, CanonicalAtomError> {
     let clause = &valuation.clause;
     let mut binders = vec![clause.over().0.clone()];
     if let Some((trigger, _)) = clause.trigger() {
@@ -1179,7 +1293,7 @@ pub fn source_labels(
 pub fn package_label(
     term: &fsl_package::BareClauseTerm,
     rows: &CanonicalRows,
-) -> Result<String, String> {
+) -> Result<String, CanonicalAtomError> {
     let slots = term
         .named_binders()
         .map(|(slot, name)| (slot, name.to_owned()))
@@ -1263,7 +1377,10 @@ fn declaration_uri(package: &str, node: &str) -> String {
     format!("ix://{package}/{node}")
 }
 
-fn literal_text(value: &Value, declarations: &BTreeMap<NodeKey, String>) -> Result<String, String> {
+fn literal_text(
+    value: &Value,
+    declarations: &BTreeMap<NodeKey, String>,
+) -> Result<String, CanonicalAtomError> {
     match value {
         Value::Boolean(value) => Ok(value.to_string()),
         Value::Float(value) => Ok(match value.width() {
@@ -1280,7 +1397,7 @@ fn literal_text(value: &Value, declarations: &BTreeMap<NodeKey, String>) -> Resu
             let unit = value
                 .unit()
                 .declared_key()
-                .ok_or_else(|| "checked literal has no canonical expression spelling".to_owned())?;
+                .ok_or(CanonicalAtomError::LiteralSpelling)?;
             Ok(format!(
                 "rational({}, {}) {}",
                 value.magnitude().numerator(),
@@ -1293,17 +1410,19 @@ fn literal_text(value: &Value, declarations: &BTreeMap<NodeKey, String>) -> Resu
             value.representation().coefficient(),
             value.representation().scale()
         )),
-        Value::Text(value) => serde_json::to_string(value.retained()).map_err(|e| e.to_string()),
-        Value::String(value) => serde_json::to_string(value).map_err(|e| e.to_string()),
+        Value::Text(value) => {
+            serde_json::to_string(value.retained()).map_err(CanonicalAtomError::Json)
+        }
+        Value::String(value) => serde_json::to_string(value).map_err(CanonicalAtomError::Json),
         Value::Enum(member) => {
             let owner = member.variant().owner();
             let identity = declarations
                 .get(owner)
                 .cloned()
-                .ok_or_else(|| "enum atom declaration key is available".to_owned())?;
+                .ok_or(CanonicalAtomError::EnumDeclarationKey)?;
             Ok(format!("{identity}::{}", member.variant().case()))
         }
-        _ => Err("checked literal has no canonical expression spelling".to_owned()),
+        _ => Err(CanonicalAtomError::LiteralSpelling),
     }
 }
 
@@ -1411,7 +1530,7 @@ mod tests {
         )
     }
 
-    fn render(nodes: Vec<ExpressionNode>, root: usize) -> Result<String, String> {
+    fn render(nodes: Vec<ExpressionNode>, root: usize) -> Result<String, CanonicalAtomError> {
         CheckedExpression { nodes, root }.render(&[], &CanonicalRows::default())
     }
 
@@ -1562,7 +1681,12 @@ mod tests {
             NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
         );
         let root = operand_let(&mut nodes, 0, value, body);
-        assert!(render(nodes, root).unwrap_err().contains("malformed"));
+        assert!(matches!(
+            render(nodes, root),
+            Err(CanonicalAtomError::Malformed(
+                Malformation::OperandBinderOutsideOrdering
+            ))
+        ));
     }
 
     /// FR-931 "Parenthesisation": a `case` or `let` under a field read is
@@ -1686,7 +1810,7 @@ mod tests {
         let fault = CheckedExpression { nodes, root }
             .render(&[], &rows)
             .unwrap_err();
-        assert!(fault.contains("declared member order"), "{fault}");
+        assert!(matches!(fault, CanonicalAtomError::CaseArmOrder), "{fault}");
     }
 
     /// FR-931-AC-14: an author's `let ieee_operand_0 = e in ...` is an

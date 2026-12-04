@@ -261,12 +261,12 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
+pub use run_value::{
+    admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
+};
 pub(crate) use run_value::{
     catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
     reference_error_code, reference_error_pointer,
-};
-pub use run_value::{
-    admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
 };
 
 pub(crate) mod clause;
@@ -313,6 +313,7 @@ pub use refinement::{
     RefinementClass, RefusalCause, RunClassification,
 };
 mod native_result;
+pub(crate) use native_result::fairness_wire;
 mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;
@@ -322,10 +323,10 @@ pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
-    read_outcome_diagnostics, read_route_result, temporal_disposition_json,
-    write_clause_run_result, write_clause_run_result_for, CallLocation, CallLocusRecord,
-    CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
-    DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
+    read_outcome_diagnostics, read_route_result, same_clause_run_disposition,
+    temporal_disposition_json, write_clause_run_result, write_clause_run_result_for, CallLocation,
+    CallLocusRecord, CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord,
+    CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
     Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits,
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
@@ -442,26 +443,15 @@ pub enum CompileRefusal {
     Assembly {
         /// Every assembly error, never empty.
         refusal: AssemblyRefusal,
-        /// The region of the first error.
-        region: Option<SourceRegion>,
         /// The region of each error, in assembly order.
         regions: Vec<Option<SourceRegion>>,
     },
     /// E3: the checker refused the package.
-    #[error("{}", check_message(.refusals))]
+    #[error("{}", check_refusals_message(.refusals))]
     Check {
-        /// Every check refusal, never empty.
-        refusals: Vec<SemanticCheckRefusal>,
-        /// The region of the first refusal, when it names one.
-        region: Option<SourceRegion>,
-    },
-    /// E3: the checker refused the package with one optional region per refusal.
-    #[error("the checker refused the package: {}", check_message(.refusals))]
-    CheckDiagnostics {
-        /// Every check refusal in deterministic source/check order.
-        refusals: Vec<SemanticCheckRefusal>,
-        /// Each refusal's first source region, aligned with `refusals`.
-        regions: Vec<Option<SourceRegion>>,
+        /// Every check refusal in deterministic source/check order, each with
+        /// the region it names.
+        refusals: CheckRefusals,
     },
     /// ADR-015 D-1: the dependency input refused. Closure-level: reported
     /// unwrapped, with no source region.
@@ -504,6 +494,94 @@ pub enum CompileRefusal {
     /// (ADR-011 §2.3).
     #[error("the checked-package/v2 wire would omit {} node(s)", .0.len())]
     Omitted(Vec<OmittedNode>),
+}
+
+/// One checker refusal with the region of the unit it names.
+#[derive(Clone, Debug)]
+pub struct LocatedCheckRefusal {
+    /// The checker's refusal.
+    pub refusal: SemanticCheckRefusal,
+    /// The refusal's first source region, when it names one.
+    pub region: Option<SourceRegion>,
+}
+
+/// The checker refusals of one package in deterministic source/check order,
+/// each paired with its own region. Never empty.
+#[derive(Clone, Debug)]
+pub struct CheckRefusals(Vec<LocatedCheckRefusal>);
+
+impl CheckRefusals {
+    /// The refusals with their regions, or `None` when there are none.
+    pub fn new(
+        located: impl IntoIterator<Item = (SemanticCheckRefusal, Option<SourceRegion>)>,
+    ) -> Option<Self> {
+        let located: Vec<_> = located
+            .into_iter()
+            .map(|(refusal, region)| LocatedCheckRefusal { refusal, region })
+            .collect();
+        (!located.is_empty()).then_some(Self(located))
+    }
+
+    /// The refusals with `region` on the first and none on the rest, or
+    /// `None` when there are none.
+    pub fn at_first(
+        refusals: Vec<SemanticCheckRefusal>,
+        region: Option<SourceRegion>,
+    ) -> Option<Self> {
+        let mut region = Some(region);
+        Self::new(
+            refusals
+                .into_iter()
+                .map(|refusal| (refusal, region.take().flatten())),
+        )
+    }
+
+    /// The first refusal with its region.
+    pub fn head(&self) -> &LocatedCheckRefusal {
+        &self.0[0]
+    }
+
+    /// The region of the first refusal, when it names one.
+    pub fn first_region(&self) -> Option<&SourceRegion> {
+        self.head().region.as_ref()
+    }
+
+    /// Every refusal with its region, in order.
+    pub fn as_slice(&self) -> &[LocatedCheckRefusal] {
+        &self.0
+    }
+
+    /// Every refusal, in order, without its region.
+    pub fn into_refusals(self) -> Vec<SemanticCheckRefusal> {
+        self.0.into_iter().map(|located| located.refusal).collect()
+    }
+}
+
+impl std::ops::Deref for CheckRefusals {
+    type Target = [LocatedCheckRefusal];
+    fn deref(&self) -> &[LocatedCheckRefusal] {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for LocatedCheckRefusal {
+    type Target = SemanticCheckRefusal;
+    fn deref(&self) -> &SemanticCheckRefusal {
+        &self.refusal
+    }
+}
+
+/// The message of a check refusal: the checker's one refusal as it is, or
+/// several under a shared lead-in.
+fn check_refusals_message(refusals: &CheckRefusals) -> String {
+    if refusals.len() > 1 {
+        format!(
+            "the checker refused the package: {}",
+            check_message(refusals.iter().map(|located| &located.refusal))
+        )
+    } else {
+        check_message(refusals.iter().map(|located| &located.refusal))
+    }
 }
 
 /// A library's own refusal, held under its [`CompileRefusal::Dependency`].
@@ -643,9 +721,7 @@ impl CompileRefusal {
                 .errors
                 .first()
                 .map_or(Code::RuntimeInvariant, |error| error.cause.code()),
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => refusals
-                .first()
-                .map_or(Code::RuntimeInvariant, |refusal| refusal.cause.code()),
+            Self::Check { refusals } => refusals.head().refusal.cause.code(),
             Self::DependencyInput(refusal) => refusal.code(),
             Self::Import { refusal, .. } => refusal.code(),
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
@@ -673,9 +749,7 @@ impl CompileRefusal {
                 Some("not-yet-implemented")
             }
             Self::SourceDiagnostics { diagnostics } => Some(diagnostics.first()?.cause.as_str()),
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => {
-                refusals.first()?.cause.cause()
-            }
+            Self::Check { refusals } => refusals.head().refusal.cause.cause(),
             Self::Assembly { refusal, .. } => refusal
                 .errors
                 .first()
@@ -740,10 +814,12 @@ impl CompileRefusal {
             }
             // FR-302: a family that stopped on a caller-budget ceiling
             // reports its retained charge.
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => {
+            Self::Check { refusals } => {
                 let mut fields = refusals
-                    .first()
-                    .and_then(|refusal| refusal.cause.type_check_fields())
+                    .head()
+                    .refusal
+                    .cause
+                    .type_check_fields()
                     .or_else(|| {
                         refusals
                             .iter()
@@ -792,7 +868,7 @@ impl CompileRefusal {
             Self::Assembly { .. } | Self::Profile { .. } | Self::Extension(_) => {
                 SpineStage::Assembly
             }
-            Self::Check { .. } | Self::CheckDiagnostics { .. } => SpineStage::Check,
+            Self::Check { .. } => SpineStage::Check,
             Self::Link(_) | Self::Emit(..) | Self::Omitted(_) => SpineStage::Emit,
             Self::Limit(limit) => match limit.setting() {
                 // Formatting, rendering, generation and backend prepare are never compile stages.
@@ -961,11 +1037,10 @@ impl CompileRefusal {
                 .and_then(|diagnostic| diagnostic.region.as_ref()),
             Self::Forms { region, .. }
             | Self::Intake { region, .. }
-            | Self::Assembly { region, .. }
             | Self::Profile { region, .. }
-            | Self::Import { region, .. }
-            | Self::Check { region, .. } => region.as_ref(),
-            Self::CheckDiagnostics { regions, .. } => regions.first().and_then(Option::as_ref),
+            | Self::Import { region, .. } => region.as_ref(),
+            Self::Assembly { regions, .. } => regions.first().and_then(Option::as_ref),
+            Self::Check { refusals } => refusals.first_region(),
             Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Emit(_, region) => region.as_ref(),
             Self::Limit(limit) => match limit.locus() {
@@ -986,9 +1061,8 @@ impl CompileRefusal {
     pub fn unbounded_parameter_origin(
         &self,
     ) -> Option<Option<&fsl_semantics::check::PlanParameterOrigin>> {
-        let refusals = match self {
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => refusals,
-            _ => return None,
+        let Self::Check { refusals } = self else {
+            return None;
         };
         refusals.iter().find_map(|refusal| match &*refusal.cause {
             CheckCause::PlanUnboundedParameter { origin, .. } => Some(origin.as_deref()),
@@ -1003,11 +1077,10 @@ impl CompileRefusal {
     pub fn imported_check_origin(
         &self,
     ) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
-        let refusals = match self {
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => refusals,
-            _ => return None,
+        let Self::Check { refusals } = self else {
+            return None;
         };
-        refusals.first().and_then(checked_imported_origin)
+        checked_imported_origin(&refusals.head().refusal)
     }
 
     /// Project every retained cause as an outcome diagnostic in source or
@@ -1038,9 +1111,7 @@ impl CompileRefusal {
                     .collect(),
                 _ => vec![OutcomeDiagnostic::from_compile_refusal(self)],
             },
-            Self::Assembly {
-                refusal, regions, ..
-            } => refusal
+            Self::Assembly { refusal, regions } => refusal
                 .errors
                 .iter()
                 .enumerate()
@@ -1057,25 +1128,15 @@ impl CompileRefusal {
                     .with_selection(MissingSelection::of_assembly_cause(&error.cause))
                 })
                 .collect(),
-            Self::CheckDiagnostics { refusals, regions } => refusals
-                .iter()
-                .zip(regions)
-                .map(|(refusal, region)| checked_diagnostic(refusal, region.as_ref()))
-                .collect(),
-            Self::Check { refusals, region }
-                if refusals
-                    .iter()
-                    .any(|refusal| checked_imported_origin(refusal).is_some()) =>
+            Self::Check { refusals }
+                if refusals.len() > 1
+                    || refusals
+                        .iter()
+                        .any(|refusal| checked_imported_origin(refusal).is_some()) =>
             {
                 refusals
                     .iter()
-                    .enumerate()
-                    .map(|(index, refusal)| {
-                        checked_diagnostic(
-                            refusal,
-                            (index == 0).then_some(region.as_ref()).flatten(),
-                        )
-                    })
+                    .map(|located| checked_diagnostic(&located.refusal, located.region.as_ref()))
                     .collect()
             }
             _ => vec![OutcomeDiagnostic::from_compile_refusal(self)],
@@ -1611,15 +1672,12 @@ fn interval_source(interval: &ProvedInterval) -> String {
 }
 
 /// A readable account of every checker refusal, in check order.
-fn check_message(refusals: &[SemanticCheckRefusal]) -> String {
-    if refusals.is_empty() {
+fn check_message<'a>(refusals: impl IntoIterator<Item = &'a SemanticCheckRefusal>) -> String {
+    let messages: Vec<_> = refusals.into_iter().map(check_message_one).collect();
+    if messages.is_empty() {
         return "no refusal recorded".to_owned();
     }
-    refusals
-        .iter()
-        .map(check_message_one)
-        .collect::<Vec<_>>()
-        .join("\n")
+    messages.join("\n")
 }
 
 #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
@@ -3922,11 +3980,14 @@ mod tests {
                     let location = Location::at(Origin::Expression, &[7, 2]);
                     assert_eq!(cause.type_check_stage(), Some(CheckingStage::Typing));
                     let refusal = CompileRefusal::Check {
-                        refusals: vec![SemanticCheckRefusal {
-                            cause: Box::new(cause),
-                            location: location.clone(),
-                        }],
-                        region: None,
+                        refusals: crate::spine::CheckRefusals::at_first(
+                            vec![SemanticCheckRefusal {
+                                cause: Box::new(cause),
+                                location: location.clone(),
+                            }],
+                            None,
+                        )
+                        .expect("a check refusal names a cause"),
                     };
                     assert_eq!(refusal.code(), Code::ResourceExhausted);
                     assert_eq!(refusal.cause(), Some(tag));
@@ -3935,7 +3996,7 @@ mod tests {
                         refusal.fields(),
                         Some(BTreeMap::from([(field, format!("{name}:{amount}"))]))
                     );
-                    let CompileRefusal::Check { refusals, .. } = refusal else {
+                    let CompileRefusal::Check { refusals } = refusal else {
                         unreachable!()
                     };
                     assert_eq!(refusals[0].location, location);
@@ -3973,32 +4034,38 @@ mod tests {
         }));
         assert_eq!(cause.type_check_stage(), None);
         let refusal = CompileRefusal::Check {
-            refusals: vec![SemanticCheckRefusal {
-                location: Location::root(Origin::Expression),
-                cause: Box::new(cause),
-            }],
-            region: None,
+            refusals: crate::spine::CheckRefusals::at_first(
+                vec![SemanticCheckRefusal {
+                    location: Location::root(Origin::Expression),
+                    cause: Box::new(cause),
+                }],
+                None,
+            )
+            .expect("a check refusal names a cause"),
         };
         assert_eq!(refusal.code(), Code::IllTyped);
         assert_eq!(refusal.cause(), Some("type-mismatch"));
         assert_eq!(refusal.fields(), None);
         let refusal = CompileRefusal::Check {
-            refusals: vec![
-                SemanticCheckRefusal {
-                    location: Location::root(Origin::Expression),
-                    cause: Box::new(CheckCause::IllTyped(
-                        filament_exact::IllTypedCause::TypeMismatch,
-                    )),
-                },
-                SemanticCheckRefusal {
-                    location: Location::root(Origin::Expression),
-                    cause: Box::new(CheckCause::TypeCheckCapacity(StorageRequest::new(
-                        23,
-                        StorageUnit::AdditionalElements,
-                    ))),
-                },
-            ],
-            region: None,
+            refusals: crate::spine::CheckRefusals::at_first(
+                vec![
+                    SemanticCheckRefusal {
+                        location: Location::root(Origin::Expression),
+                        cause: Box::new(CheckCause::IllTyped(
+                            filament_exact::IllTypedCause::TypeMismatch,
+                        )),
+                    },
+                    SemanticCheckRefusal {
+                        location: Location::root(Origin::Expression),
+                        cause: Box::new(CheckCause::TypeCheckCapacity(StorageRequest::new(
+                            23,
+                            StorageUnit::AdditionalElements,
+                        ))),
+                    },
+                ],
+                None,
+            )
+            .expect("a check refusal names a cause"),
         };
         assert_eq!(refusal.code(), Code::IllTyped);
         assert_eq!(refusal.cause(), Some("type-mismatch"));
@@ -4462,11 +4529,14 @@ mod tests {
         use fsl_semantics::check::{CheckCause, ProbabilisticCause, SemanticCheckRefusal};
         let render = |cause: ProbabilisticCause| {
             CompileRefusal::Check {
-                refusals: vec![SemanticCheckRefusal {
-                    location: Location::root(Origin::Expression),
-                    cause: Box::new(CheckCause::Probabilistic(Box::new(cause))),
-                }],
-                region: None,
+                refusals: crate::spine::CheckRefusals::at_first(
+                    vec![SemanticCheckRefusal {
+                        location: Location::root(Origin::Expression),
+                        cause: Box::new(CheckCause::Probabilistic(Box::new(cause))),
+                    }],
+                    None,
+                )
+                .expect("a check refusal names a cause"),
             }
             .to_string()
         };
@@ -4510,18 +4580,21 @@ mod tests {
         };
         use fsl_semantics::check::{CheckCause, ProbabilisticCause, SemanticCheckRefusal};
         let refusal = CompileRefusal::Check {
-            refusals: vec![SemanticCheckRefusal {
-                location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::Probabilistic(Box::new(
-                    ProbabilisticCause::UnitMismatch {
-                        claim: "P95".to_owned(),
-                        threshold: "Length".to_owned(),
-                        reward: "Time".to_owned(),
-                        span: fsl_foundation::Span { start: 0, end: 1 },
-                    },
-                ))),
-            }],
-            region: None,
+            refusals: crate::spine::CheckRefusals::at_first(
+                vec![SemanticCheckRefusal {
+                    location: Location::root(Origin::Expression),
+                    cause: Box::new(CheckCause::Probabilistic(Box::new(
+                        ProbabilisticCause::UnitMismatch {
+                            claim: "P95".to_owned(),
+                            threshold: "Length".to_owned(),
+                            reward: "Time".to_owned(),
+                            span: fsl_foundation::Span { start: 0, end: 1 },
+                        },
+                    ))),
+                }],
+                None,
+            )
+            .expect("a check refusal names a cause"),
         };
         let message = refusal.to_string();
         assert!(message.contains("ill_typed (unit-mismatch)"), "{message}");
@@ -4560,7 +4633,7 @@ mod tests {
         )
         .expect_err("a protocol with unchecked content must not compile to a package");
         match refusal.as_ref() {
-            CompileRefusal::Check { refusals, .. } => {
+            CompileRefusal::Check { refusals } => {
                 // Every part is checked now: the undeclared input, role and
                 // binder types and the undeclared channel each refuse.
                 assert!(

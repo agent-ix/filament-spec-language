@@ -277,6 +277,9 @@ struct StoredAnalyze {
 #[serde(deny_unknown_fields)]
 struct ReadItem {
     request_index: u64,
+    // The enclosing strict reader retains the canonical typed accounting owner.
+    #[serde(rename = "accounting")]
+    _accounting: serde::de::IgnoredAny,
     claim_name: Option<String>,
     request: Value,
     category: String,
@@ -442,6 +445,7 @@ impl<'a> AnalyzeReadContext<'a> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-33", "FR-621-AC-36")]
+    #[implements("FR-621-AC-38")]
     fn validate(
         &self,
         bytes: &[u8],
@@ -499,7 +503,8 @@ impl<'a> AnalyzeReadContext<'a> {
         let graph = self
             .inputs
             .wire_graph(&self.selection)
-            .map_err(AnalyzeReadError::Identity)?;
+            .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
+        document.validate_accounting_references(&graph, &Default::default())?;
         let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
         let mut origins = Vec::new();
@@ -518,7 +523,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
                 || graph
                     .structural_value(&read.request)
-                    .map_err(AnalyzeReadError::Identity)?
+                    .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?
                     != *expected
             {
                 return Err(AnalyzeReadError::Context("/items/request"));
@@ -689,9 +694,11 @@ impl<'a> AnalyzeReadContext<'a> {
                     .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
             }
             Package::Admitted(_, _, _, native) => {
+                let function = fsl_package::AnalysisView::value_function(*native, name)
+                    .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
                 fsl_replay::value_check::ValueTarget::select_package(
                     native,
-                    name,
+                    &function,
                     &request.key.claim,
                 )
                 .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
@@ -704,7 +711,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .ok_or(AnalyzeReadError::Context("/items/counterexample"))?;
         let structural = graph
             .structural_value(found)
-            .map_err(AnalyzeReadError::Identity)?;
+            .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
         let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));

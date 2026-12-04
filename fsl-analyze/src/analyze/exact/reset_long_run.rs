@@ -25,11 +25,13 @@ use document::document;
 
 #[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-12")]
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::LongRunFraction {
@@ -50,7 +52,15 @@ pub(super) fn run(
         || !claim.fairness.is_empty()
         || predicate.clock_parts().is_some()
     {
-        return outside_stage(request, cancel, tamper, tamper_witness, work, subject);
+        return outside_stage(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+            subject,
+            accounting,
+        );
     }
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
@@ -68,12 +78,16 @@ pub(super) fn run(
         scalar_bits: limits.max_rational_bits,
         accounting: simulation.meter,
     };
-    let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
+    let mut candidate = CandidateBudget::new(
+        accounting::candidate(accounting, document_limits),
+        &work,
+        cancel,
+    );
     let source = match kernel::source(
         &system,
         &timed,
         &claim.subject,
-        &limits,
+        accounting::timed_model(accounting, &limits),
         cancel,
         &mut candidate.meter,
     ) {
@@ -85,6 +99,7 @@ pub(super) fn run(
                 tamper,
                 tamper_witness,
                 work.clone(),
+                accounting,
             )
         }
         Err(BuildError::OutsideStage) => {
@@ -95,6 +110,7 @@ pub(super) fn run(
                 tamper_witness,
                 work.clone(),
                 subject,
+                accounting,
             )
         }
         Err(error) => return build_error(error, subject),
@@ -175,6 +191,7 @@ pub(super) fn run(
                             tamper,
                             tamper_witness,
                             work.clone(),
+                            accounting,
                         );
                     }
                     None => return broken(),
@@ -218,7 +235,7 @@ pub(super) fn run(
             &expanded.product,
             &predicate,
             objective,
-            &limits,
+            accounting::solver(accounting, &limits),
             cancel,
             &mut candidate.meter,
         ) {
@@ -296,7 +313,13 @@ pub(super) fn run(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
+            checker.replay_witness_with_work_scope(
+                &item,
+                &witness,
+                accounting::replay(accounting, &limits),
+                cancel,
+                Some(&work),
+            ),
             claim,
             &system,
             ReplayWitness {
@@ -317,7 +340,7 @@ pub(super) fn run(
     }
     let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
         &document,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
     ) {
         Ok(bytes) => bytes,
@@ -332,7 +355,7 @@ pub(super) fn run(
         &item,
         &bytes,
         fsl_replay::CertificateRole::Claim,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
         &work,
     );
@@ -381,6 +404,7 @@ pub(super) fn bindings(
 /// route.
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
 #[implements("FR-921-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -388,6 +412,7 @@ pub(super) fn outside_stage(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: WorkScope,
     subject: SubjectLimits<'_>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
@@ -408,6 +433,7 @@ pub(super) fn outside_stage(
             tamper,
             tamper_witness,
             work,
+            accounting,
         );
     }
 
@@ -419,8 +445,11 @@ pub(super) fn outside_stage(
         claim,
         limits,
     };
-    match crate::exact_probabilistic::build_retaining_monitor_in_scope(probe, work.clone(), cancel)
-    {
+    match crate::exact_probabilistic::build_retaining_monitor_in_scope(
+        accounting::product(accounting, probe),
+        work.clone(),
+        cancel,
+    ) {
         Ok((ProbBuild::Undefined(path), monitor)) => super::undefined::run(
             simulation,
             claim,
@@ -431,6 +460,7 @@ pub(super) fn outside_stage(
             subject,
             tamper_witness,
             &work,
+            accounting,
         ),
         Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
         // The digital product's form and timing refusals are the subject being
@@ -450,6 +480,7 @@ pub(super) fn outside_stage(
             tamper,
             tamper_witness,
             work,
+            accounting,
         ),
         Err(error) => build_refusal(error, subject),
     }

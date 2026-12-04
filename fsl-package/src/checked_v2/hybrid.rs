@@ -1178,6 +1178,7 @@ impl Reader<'_> {
                     None => None,
                 },
                 upper_open: upper.is_null(),
+                source: None,
             }));
         }
         let end = |name: &str| -> Result<bool, HybridReadError> {
@@ -1195,6 +1196,7 @@ impl Reader<'_> {
                 Some(shape(timed_bound!(upper))?)
             },
             upper_open: end("upper_end")?,
+            source: None,
         }))
     }
 }

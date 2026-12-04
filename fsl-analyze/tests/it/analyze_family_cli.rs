@@ -123,6 +123,7 @@ fn refinement_request(ws: &Workspace, body: &str, items: Value) -> std::path::Pa
 /// the first concrete `inc` maps to an abstract `inc` the abstract contract
 /// rejects: `abstract-step-disabled` (RS-4, `AbstractStepRejected`).
 #[trace("TC-1590", "FR-630-AC-1")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_refinement_proves_and_a_wrong_mapping_refutes() {
     let body = refinement("Same", "self.value", "")
@@ -136,6 +137,34 @@ fn a_refinement_proves_and_a_wrong_mapping_refutes() {
                 "abstract_subject": abstract_start("spec-start-one")}}]),
     ));
     assert_eq!(results(&run, 2), ["proved", "refuted"]);
+    for index in 0..2 {
+        let item = run.item(index);
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(accounting["method"], "exploration");
+        let defaults = fsl_replay::ModelCheckLimits::default();
+        assert_eq!(
+            accounting["limits"]["max_states"],
+            defaults.limits.max_states
+        );
+        assert_eq!(
+            accounting["limits"]["max_transitions"],
+            defaults.limits.max_transitions
+        );
+        for absent in [
+            "seed",
+            "witness_samples",
+            "fingerprint",
+            "spill_memory_ceiling_bytes",
+            "load_buffering_diagnostics",
+        ] {
+            assert!(
+                accounting.get(absent).is_none(),
+                "refinement did not use {absent}: {item}"
+            );
+        }
+    }
     assert_eq!(run.item(0)["record"]["certification"], "certified");
     let refuted = run.item(1);
     assert_eq!(refuted["replay"]["reproduced"], true);
@@ -210,6 +239,7 @@ fn a_refuted_refinement_names_its_first_failing_edge_and_abstract_images() {
 /// "Budgets" (FR-625): a refinement item whose product reaches
 /// `max_states` 1 settles `incomplete` naming the limit, never `proved`.
 #[trace("TC-1590")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_refinement_budget_of_one_state_is_incomplete() {
     let ws = Workspace::new("family-refinement-budget");
@@ -222,6 +252,8 @@ fn a_refinement_budget_of_one_state_is_incomplete() {
     let item = run.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
     assert!(item["record"].to_string().contains("max_states"), "{item}");
+    assert_eq!(item["accounting"]["limits"]["max_states"], 1);
+    assert_eq!(item["accounting"]["reached"], json!(["max_states"]));
 }
 
 /// FR-143: a strong abstract fairness constraint gives the
@@ -488,6 +520,7 @@ fn a_nested_reference_row_checks_and_proves() {
 /// FR-631-AC-1: non-interference proves for the secure vault and refutes
 /// for the leaky one with a two-trace counterexample.
 #[trace("TC-1591", "FR-631-AC-1")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn non_interference_proves_and_refutes() {
     use crate::hyper_world::{
@@ -497,15 +530,41 @@ fn non_interference_proves_and_refutes() {
         let (unit, model, snapshots) =
             request_files_over_starts(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
         let ws = Workspace::new(&format!("family-hyper-{expected}"));
+        let mut invocation = crate::analyze_cli_support::function_invocation();
+        invocation["authority"] = json!("test");
+        invocation["identity"] = json!(format!("hyper-{expected}"));
         let run = analyze(&request_over(
             &ws,
             &unit,
             &model,
             &snapshots,
-            json!({"items": [{"claim": "NonInterference"}]}),
+            json!({"items": [{"claim": "NonInterference"}],
+                "invocation":invocation}),
         ));
         let item = run.item(0);
-        assert_eq!(label(&item), expected);
+        assert_eq!(item["record"]["result"], expected, "{}", run.document());
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], 0);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(accounting["method"], "reduced-exploration");
+        let defaults = fsl_replay::ModelCheckLimits::default();
+        for (name, bound) in defaults.used() {
+            assert_eq!(accounting["limits"][name.as_str()], bound);
+        }
+        for unused in ["max_witness_set", "max_relation_tuples"] {
+            assert!(accounting["limits"].get(unused).is_none(), "{item}");
+        }
+        for absent in [
+            "seed",
+            "witness_samples",
+            "spill_memory_ceiling_bytes",
+            "load_buffering_diagnostics",
+        ] {
+            assert!(
+                accounting.get(absent).is_none(),
+                "universal hyper did not use {absent}: {item}"
+            );
+        }
         if expected == "refuted" {
             assert_eq!(
                 item["counterexample"]["traces"].as_array().map(Vec::len),
@@ -538,6 +597,7 @@ fn an_object_free_hyper_clause_is_analyzed() {
 /// FR-632-AC-1: the no-late-reply claim proves with a zone certificate at
 /// timeout 4 and refutes with exact delays at timeout 3.
 #[trace("TC-1592", "FR-632-AC-1")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn zone_items_prove_with_certificates_and_refute_with_exact_delays() {
     let claim = "temporal NoLateReply using tt over (c: M::Call) clock \"model-time\" on origin \
@@ -553,6 +613,48 @@ fn zone_items_prove_with_certificates_and_refute_with_exact_delays() {
         ));
         let item = run.item(0);
         assert_eq!(label(&item), expected, "T = {t}");
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], 0);
+        assert_eq!(accounting["settled_by"], "result");
+        let zone = fsl_analyze::zone_check::ZoneCheckLimits::default();
+        assert_eq!(
+            accounting["limits"]["max_symbolic_states"],
+            zone.max_symbolic_states
+        );
+        assert_eq!(
+            accounting["limits"]["max_symbolic_transitions"],
+            zone.max_symbolic_transitions
+        );
+        assert_eq!(accounting["limits"]["max_zone_bytes"], zone.max_zone_bytes);
+        for absent in [
+            "method",
+            "max_depth",
+            "seed",
+            "witness_samples",
+            "load_buffering_diagnostics",
+        ] {
+            assert!(
+                accounting.get(absent).is_none(),
+                "zone did not use {absent}: {item}"
+            );
+        }
+        assert!(accounting["limits"].get("max_states").is_none());
+        if expected == "proved" {
+            let checker = fsl_replay::CertificateCheckLimits::default();
+            assert_eq!(
+                accounting["limits"]["max_certificate_edges"],
+                checker.max_certificate_edges
+            );
+            assert_eq!(
+                accounting["limits"]["max_check_work"],
+                checker.max_check_work
+            );
+        } else {
+            assert!(
+                accounting["limits"].get("max_check_work").is_none(),
+                "no proof checker ran: {item}"
+            );
+        }
         if expected == "proved" {
             assert_eq!(item["record"]["basis"]["type"], "zone-certified");
             assert_eq!(item["record"]["certification"], "certified");
@@ -705,6 +807,7 @@ fn fixed_priority_schedulable_matches_en7_before_negotiation() {
 /// the fixpoint refutes with the miss evidence.
 #[trace("TC-1593", "FR-633-AC-1")]
 #[trace("TC-1593", "FR-633-AC-2")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn schedulability_proves_on_en7_and_a_tight_response_refutes() {
     let claims = "schedulable CtlFp on Ctl under fixed_priority;\n\
@@ -725,6 +828,28 @@ fn schedulability_proves_on_en7_and_a_tight_response_refutes() {
             {"claim": "Eleven"}]}),
     ));
     assert_eq!(results(&run, 3), ["proved", "proved", "refuted"]);
+    for index in 0..3 {
+        let item = run.item(index);
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(
+            accounting["limits"],
+            json!({"max_demand_points": 1_048_576})
+        );
+        for absent in [
+            "method",
+            "seed",
+            "witness_samples",
+            "reached",
+            "load_buffering_diagnostics",
+        ] {
+            assert!(
+                accounting.get(absent).is_none(),
+                "closed-form schedule did not use {absent}: {item}"
+            );
+        }
+    }
     let proved = run.item(0);
     assert_eq!(proved["record"]["basis"]["type"], "closed-form");
     assert_eq!(proved["record"]["basis"]["analysis"], "fixed-priority");
@@ -828,6 +953,7 @@ fn edf_and_amc_schedulability_items_settle_through_the_wire() {
 /// budgets: EDF's default QPA demand-point cap settles
 /// incomplete through the native-analyze request path.
 #[trace("TC-1593")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     let period = 1_048_580_u64;
@@ -860,6 +986,12 @@ fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     assert_eq!(cause["limit"], "max_demand_points", "{item}");
     assert_eq!(cause["value"], 1_048_576, "{item}");
     assert_eq!(cause["setting"], "schedule.max_demand_points", "{item}");
+    assert_eq!(
+        item["accounting"]["limits"],
+        json!({"max_demand_points": 1_048_576})
+    );
+    assert_eq!(item["accounting"]["reached"], json!(["max_demand_points"]));
+    assert_eq!(item["accounting"]["settled_by"], "result");
 }
 
 /// FR-635-AC-1, AC-2: an item naming a process provider handed to
@@ -922,12 +1054,12 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         assert_eq!(request.backend().as_str(), PROCESS_PROVIDER);
         for (item, target) in request.items().iter().zip(request.targets()) {
             assert_eq!(item.occurrence(), target.claim());
         }
-        vec![self.0.clone(); request.items().len()]
+        crate::provider_test_support::answers(request, vec![self.0.clone(); request.items().len()])
     }
 }
 
@@ -1034,7 +1166,7 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         // The package member is the v2 document's own bytes.
         let document: Value =
             serde_json::from_slice(request.package().bytes()).expect("the package is JSON");
@@ -1056,7 +1188,10 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
             .lock()
             .expect("the record")
             .push((wire, request.descriptor().id().to_string()));
-        vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()]
+        crate::provider_test_support::answers(
+            request,
+            vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+        )
     }
 }
 
@@ -1555,4 +1690,148 @@ fn an_image_outside_an_abstract_unit_bound_is_initial_not_abstract() {
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
     }
+}
+
+fn measured_search_controls(document: &Value, seed: &str, selected_items: usize) {
+    let items = document["items"].as_array().expect("native items");
+    assert!(
+        items.len() >= selected_items,
+        "caller-selected items are retained: {document}"
+    );
+    for (index, item) in items.iter().take(selected_items).enumerate() {
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(
+            accounting["spill_memory_ceiling_bytes"], 1024,
+            "actual retained native item: {item}"
+        );
+        assert_eq!(accounting["fingerprint"]["bits"], 64);
+        assert_eq!(accounting["fingerprint"]["seed"], seed);
+        let count = accounting["fingerprint"]["key_inputs"]
+            .as_str()
+            .expect("U64String key inputs")
+            .parse::<u64>()
+            .expect("decimal count");
+        assert!(count > 0, "real graph input events: {item}");
+        if item["record"]["result"] == "inconclusive" {
+            assert_eq!(
+                item["record"]["cause"]["kind"],
+                "fingerprint-collision-bound"
+            );
+            assert_eq!(item["record"]["cause"]["fingerprint_key_inputs"], count);
+        }
+    }
+    fsl_replay::read_outcome_document(&serde_json::to_vec(document).expect("native document JSON"))
+        .expect("strict native accounting read");
+}
+
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
+    use crate::hyper_world::{
+        non_interference, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
+    };
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    for (vault, expected) in [(Vault::Secure, "inconclusive"), (Vault::Leaky, "refuted")] {
+        let (unit, model, snapshots) =
+            request_files_over_starts(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
+        let ws = Workspace::new(&format!("native-hyper-search-{expected}"));
+        let path = request_over(
+            &ws,
+            &unit,
+            &model,
+            &snapshots,
+            json!({"items":[{"claim":"NonInterference"}],"invocation":crate::analyze_cli_support::function_invocation()}),
+        );
+        let document = crate::analyze_cli_support::native_with_search_controls(
+            &ws,
+            &path,
+            Some(FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed: FingerprintSeed::from_hex(&"54".repeat(32)).expect("selected seed"),
+            }),
+            Some(1024),
+        );
+        assert_eq!(
+            document["items"][0]["record"]["result"], expected,
+            "{document}"
+        );
+        measured_search_controls(&document, &"54".repeat(32), 1);
+        if expected == "refuted" {
+            assert_eq!(document["items"][0]["replay"]["reproduced"], true);
+        }
+    }
+}
+
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let body = refinement("Same", "self.value", "")
+        + &refinement("Off", "if self.value = 0 then 1 else self.value", "");
+    let ws = Workspace::new("native-refinement-search");
+    let path = refinement_request(
+        &ws,
+        &body,
+        json!([{"claim":"Same","kind":"refinement","temporal":{"item_kind":"refinement"}},{"claim":"Off","kind":"refinement","temporal":{"item_kind":"refinement","abstract_subject":abstract_start("spec-start-one")}}]),
+    );
+    let document = crate::analyze_cli_support::native_with_search_controls(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"55".repeat(32)).expect("selected seed"),
+        }),
+        Some(1024),
+    );
+    assert_eq!(
+        document["items"][0]["record"]["result"], "inconclusive",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][1]["record"]["result"], "refuted",
+        "{document}"
+    );
+    measured_search_controls(&document, &"55".repeat(32), 2);
+    assert_eq!(document["items"][1]["replay"]["reproduced"], true);
+}
+
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
+    use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let body = format!(
+        "{}\nrelation No using v over (x: V::Vault::step, y: V::Vault::step) {{ false }}",
+        crate::relation_claims_support::DETERMINISTIC
+    );
+    let (unit, model, snapshots) = request_files_over_starts(Vault::Secure, false, &STARTS, &body);
+    let ws = Workspace::new("native-relation-search");
+    let path = request_over(
+        &ws,
+        &unit,
+        &model,
+        &snapshots,
+        json!({"items":[{"claim":"Det"},{"claim":"No"}],"invocation":crate::analyze_cli_support::function_invocation()}),
+    );
+    let document = crate::analyze_cli_support::native_with_search_controls(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"56".repeat(32)).expect("selected seed"),
+        }),
+        Some(1024),
+    );
+    assert_eq!(
+        document["items"][0]["record"]["result"], "inconclusive",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][1]["record"]["result"], "refuted",
+        "{document}"
+    );
+    measured_search_controls(&document, &"56".repeat(32), 2);
+    assert_eq!(document["items"][1]["replay"]["reproduced"], true);
 }

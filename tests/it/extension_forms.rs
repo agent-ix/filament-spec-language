@@ -170,7 +170,7 @@ fn regions<'w>(wire: &'w Value, node_id: &Value, role: &str) -> Vec<&'w Value> {
 }
 
 fn refusal_cause(refusal: &CompileRefusal) -> &ExtensionCause {
-    let CompileRefusal::Check { refusals, .. } = refusal else {
+    let CompileRefusal::Check { refusals } = refusal else {
         panic!("expected a check refusal, got {refusal:?}");
     };
     let [first] = refusals.as_slice() else {
@@ -239,9 +239,10 @@ fn a_clause_value_of_the_wrong_type_refuses_ill_typed_naming_the_clause_and_both
     let source = format!("{HEADER}{declaration}\n");
     let at = source.find("\"thirty\"").expect("the value");
     assert_eq!((span.start, span.end), (at, at + "\"thirty\"".len()));
-    let CompileRefusal::Check { refusals, region } = &*refusal else {
+    let CompileRefusal::Check { refusals } = &*refusal else {
         unreachable!("refusal_cause matched a check refusal");
     };
+    let region = refusals.first_region();
     assert_eq!(refusals[0].cause.code(), Code::IllTyped);
     assert_eq!(refusals[0].cause.cause(), Some("type-mismatch"));
     let region = region.as_ref().expect("the refusal is located");
@@ -834,7 +835,7 @@ fn a_node_kind_clause_references_the_named_form_whatever_the_order() {
 fn a_node_kind_clause_naming_nothing_or_another_kind_refuses() {
     let missing = compile(&node_kind_catalog(), "archive Logs { policy: Missing }")
         .expect_err("`Missing` names no form");
-    let CompileRefusal::Check { refusals, .. } = &*missing else {
+    let CompileRefusal::Check { refusals } = &*missing else {
         panic!("expected a check refusal, got {missing:?}");
     };
     assert_eq!(refusals[0].cause.code(), Code::MissingDeclaration);
@@ -940,9 +941,7 @@ fn two_extension_forms_of_one_name_refuse_naming_both_declarations() {
 }
 
 fn extension_causes(refusal: &CompileRefusal) -> Vec<&ExtensionCause> {
-    let (CompileRefusal::Check { refusals, .. }
-    | CompileRefusal::CheckDiagnostics { refusals, .. }) = refusal
-    else {
+    let (CompileRefusal::Check { refusals }) = refusal else {
         panic!("expected a check refusal, got {refusal:?}");
     };
     refusals

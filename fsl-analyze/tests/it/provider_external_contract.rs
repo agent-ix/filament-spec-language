@@ -16,13 +16,17 @@ use fsl_analyze::analyze::{
     SubjectBinding,
 };
 use fsl_analyze::provider::{self, ProviderResults};
-use fsl_analyze::provider::{ExternalProvider, ProviderLimit, ProviderRequest, ProviderVerdict};
+use fsl_analyze::provider::{
+    ExternalProvider, ProviderAnswer, ProviderLimit, ProviderPluginInput, ProviderRequest,
+    ProviderVerdict,
+};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingRecord, AccountingSettlement};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
-    Certification, CertificationPolicy, IncompleteCause, InconclusiveCause, ProofBasis,
-    TerminalValue, ToolFailure,
+    Certification, CertificationPolicy, DeclineCode, IncompleteCause, InconclusiveCause,
+    OutcomeDiagnostic, ProofBasis, ProofRefusalCause, TerminalValue, ToolFailure,
 };
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::Disposition;
@@ -69,6 +73,15 @@ impl Fixture {
     }
 
     fn item(&self, engines: &Engines, extent: ExtentClassification) -> NegotiatedItem {
+        self.item_at(engines, extent, RequestIndex::new(7))
+    }
+
+    fn item_at(
+        &self,
+        engines: &Engines,
+        extent: ExtentClassification,
+        index: RequestIndex,
+    ) -> NegotiatedItem {
         let mut registry = fsl_route::Registry::new();
         for descriptor in engines.registrations() {
             registry
@@ -88,7 +101,7 @@ impl Fixture {
         };
         let mut item = ClaimItem::new(
             &self.package,
-            RequestIndex::new(7),
+            index,
             self.claim.clone(),
             Capability::ValueValidity,
             extent,
@@ -106,14 +119,60 @@ impl Fixture {
 }
 
 #[derive(Debug)]
+struct SequenceProvider {
+    answers: Vec<(ProviderVerdict, Option<ProviderPluginInput>)>,
+}
+
+impl ExternalProvider for SequenceProvider {
+    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
+        assert_eq!(request.items().len(), self.answers.len());
+        self.answers
+            .iter()
+            .zip(request.items())
+            .map(|((verdict, plugin), item)| {
+                let answer = ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a test request index is an FR-331-safe count");
+                match plugin.clone() {
+                    Some(plugin) => answer.with_plugin_input(plugin),
+                    None => answer,
+                }
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug)]
 struct RecordingProvider {
     verdict: ProviderVerdict,
     calls: Arc<AtomicUsize>,
     cancel_during_check: bool,
 }
 
+#[derive(Debug)]
+struct AccountingProvider;
+
+impl ExternalProvider for AccountingProvider {
+    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                let mut accounting =
+                    AccountingRecord::new(item.index(), AccountingSettlement::Result)
+                        .expect("a test request index is an FR-331-safe count");
+                accounting
+                    .set_limit("max_states", 37)
+                    .expect("a native model-checking accounting limit");
+                ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
+                    .expect("a test request index is an FR-331-safe count")
+                    .with_accounting(accounting)
+            })
+            .collect()
+    }
+}
+
 impl ExternalProvider for RecordingProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict> {
+    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer> {
         let verdict = {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.cancel_during_check {
@@ -121,7 +180,14 @@ impl ExternalProvider for RecordingProvider {
             }
             self.verdict.clone()
         };
-        vec![verdict; request.items().len()]
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a test request index is an FR-331-safe count")
+            })
+            .collect()
     }
 }
 
@@ -131,6 +197,24 @@ pub(crate) fn engines(
     origin: ProviderOrigin,
     cancel_during_check: bool,
 ) -> (Engines, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let engines = engines_for(
+        Box::new(RecordingProvider {
+            verdict,
+            calls: calls.clone(),
+            cancel_during_check,
+        }),
+        bounded,
+        origin,
+    );
+    (engines, calls)
+}
+
+fn engines_for(
+    provider: Box<dyn ExternalProvider>,
+    bounded: bool,
+    origin: ProviderOrigin,
+) -> Engines {
     let mut advertised = vec![(
         Some(Capability::ValueValidity.to_wire()),
         Some(Mode::Unbounded.to_wire()),
@@ -154,23 +238,18 @@ pub(crate) fn engines(
         },
     )
     .expect("the descriptor advertises the real external value arm");
-    let calls = Arc::new(AtomicUsize::new(0));
     let mut engines = Engines::fsl().expect("FSL manifests register");
     engines
         .with(
             Engine::external(
                 descriptor,
                 fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
-                Box::new(RecordingProvider {
-                    verdict,
-                    calls: calls.clone(),
-                    cancel_during_check,
-                }),
+                provider,
             )
             .expect("the provider advertises unbounded value-validity"),
         )
         .expect("the external backend is distinct");
-    (engines, calls)
+    engines
 }
 
 fn both_entries(
@@ -179,21 +258,37 @@ fn both_entries(
     extent: ExtentClassification,
     pre_cancelled: bool,
 ) -> (AnalyzeOutcome, ProviderResults) {
-    both_entries_under(
+    both_entries_with_items(
         fixture,
         engines,
         extent,
         pre_cancelled,
+        vec![fixture.item(engines, extent)],
+    )
+}
+
+fn both_entries_with_items(
+    fixture: &Fixture,
+    engines: &Engines,
+    _extent: ExtentClassification,
+    pre_cancelled: bool,
+    items: Vec<NegotiatedItem>,
+) -> (AnalyzeOutcome, ProviderResults) {
+    both_entries_under(
+        fixture,
+        engines,
+        pre_cancelled,
         CertificationPolicy::AdmitAny,
+        items,
     )
 }
 
 fn both_entries_under(
     fixture: &Fixture,
     engines: &Engines,
-    extent: ExtentClassification,
     pre_cancelled: bool,
     certification: CertificationPolicy,
+    items: Vec<NegotiatedItem>,
 ) -> (AnalyzeOutcome, ProviderResults) {
     let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no domain packages are required");
@@ -206,7 +301,7 @@ fn both_entries_under(
             universes: Vec::new(),
         },
         provision: SourceProvision::single(fixture.package.graph().source(), &fixture.source),
-        items: vec![fixture.item(engines, extent)],
+        items,
         certification,
         invocation: None,
     };
@@ -236,9 +331,13 @@ fn both_entries_under(
         &provider_cancel,
         certification,
     );
-    assert_eq!(analyzed.records.len(), 1);
+    assert_eq!(analyzed.records.len(), request.items.len());
     assert_eq!(analyzed.records, served.records);
-    assert_eq!(analyzed.records[0].request_index(), RequestIndex::new(7));
+    assert!(analyzed
+        .records
+        .iter()
+        .zip(&request.items)
+        .all(|(record, item)| record.request_index() == item.item.request_index));
     (analyzed, served)
 }
 
@@ -320,10 +419,10 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
     }
 }
 
-/// Process-provider assignments settle only after the native replay agrees.
+/// FR-281-AC-27: process-provider assignments settle only after the native replay agrees.
 /// This exercises the reproduced and parity cases; the external-provider
 /// fixture cannot express AC-2's missing named-function-parameter refusal.
-#[trace("TC-1337", "FR-288-AC-4")]
+#[trace("TC-1337", "FR-288-AC-4", "FR-281-AC-27")]
 #[test]
 fn process_counterexamples_require_replay_agreement_before_terminal_settlement() {
     let reproduced = Fixture::new(UNBOUNDED);
@@ -455,7 +554,7 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
     assert!(served.counterexamples.is_empty());
 }
 
-#[trace("TC-1337", "FR-281-AC-18", "TC-761", "FR-280-AC-2")]
+#[trace("TC-1337", "FR-281-AC-18", "FR-281-AC-27", "TC-761", "FR-280-AC-2")]
 #[test]
 fn external_proofs_preserve_the_selected_provider_origin_through_both_entries() {
     let fixture = Fixture::new(FINITE_HOLDING);
@@ -481,6 +580,301 @@ fn external_proofs_preserve_the_selected_provider_origin_through_both_entries() 
         assert!(analyzed.counterexamples.is_empty());
         assert!(served.counterexamples.is_empty());
     }
+}
+
+fn invalid_runtime_diagnostic(message: &str) -> OutcomeDiagnostic {
+    OutcomeDiagnostic::new(
+        Some("invalid-value"),
+        "invalid_runtime_input",
+        None,
+        message,
+    )
+}
+
+/// FR-281-AC-27: a process provider's admitted decline keeps its native code,
+/// cause, plugin identity and complete diagnostic through item settlement.
+#[trace("FR-281-AC-27")]
+#[test]
+fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let diagnostic = invalid_runtime_diagnostic("plugin rejected this runtime value");
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![(
+                ProviderVerdict::Unknown,
+                Some(ProviderPluginInput::Terminal {
+                    value: Box::new(TerminalValue::Declined {
+                        cause: ProofRefusalCause::InvalidInput,
+                        code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                    }),
+                    diagnostic: Some(Box::new(diagnostic.clone())),
+                }),
+            )],
+        }),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (outcome, served) = both_entries(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+    );
+    for result in [&outcome.records[0], &served.records[0]] {
+        assert_eq!(
+            result.value(),
+            &TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            }
+        );
+        assert_eq!(result.backend().map(BackendId::as_str), Some(EXTERNAL));
+    }
+    let document = serde_json::to_value(outcome.document().expect("analyze document"))
+        .expect("document serializes");
+    assert_eq!(document["diagnostics"][0]["code"], "invalid_runtime_input");
+    assert_eq!(document["diagnostics"][0]["cause"], "invalid-value");
+    assert_eq!(document["diagnostics"][0]["message"], diagnostic.message());
+}
+
+/// FR-281-AC-27: provider accounting joins the existing per-item accounting
+/// core and keeps the native request identity after provider-local rebinding.
+#[trace("FR-281-AC-27")]
+#[test]
+fn external_provider_accounting_is_captured_by_item_detail() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(Box::new(AccountingProvider), false, ProviderOrigin::Process);
+    let (outcome, _) = both_entries(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+    );
+    let detail = outcome
+        .details
+        .iter()
+        .find(|detail| detail.request_index == RequestIndex::new(7))
+        .expect("the provider item's detail");
+    let accounting = detail.accounting.as_ref().expect("provider accounting");
+    assert_eq!(accounting.request_index(), 7);
+    assert_eq!(accounting.configured_limit("max_states"), Some(37));
+}
+
+/// FR-281-AC-27: a request-body refusal carries a distinct diagnostic for
+/// every routed item while each item keeps the plugin's `failed` terminal.
+#[trace("FR-281-AC-27")]
+#[test]
+fn external_request_body_refusal_keeps_each_items_diagnostic() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let first = invalid_runtime_diagnostic("item 0: non-canonical package spelling");
+    let second = invalid_runtime_diagnostic("item 1: non-canonical package spelling");
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![
+                (
+                    ProviderVerdict::Unknown,
+                    Some(ProviderPluginInput::Terminal {
+                        value: Box::new(TerminalValue::Failed),
+                        diagnostic: Some(Box::new(first.clone())),
+                    }),
+                ),
+                (
+                    ProviderVerdict::Unknown,
+                    Some(ProviderPluginInput::Terminal {
+                        value: Box::new(TerminalValue::Failed),
+                        diagnostic: Some(Box::new(second.clone())),
+                    }),
+                ),
+            ],
+        }),
+        false,
+        ProviderOrigin::Process,
+    );
+    let items = vec![
+        fixture.item_at(
+            &engines,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+            RequestIndex::new(7),
+        ),
+        fixture.item_at(
+            &engines,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+            RequestIndex::new(8),
+        ),
+    ];
+    let (outcome, served) = both_entries_with_items(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+        items,
+    );
+    assert_eq!(outcome.records.len(), 2);
+    assert_eq!(outcome.records, served.records);
+    assert!(outcome
+        .records
+        .iter()
+        .all(|record| record.value() == &TerminalValue::Failed));
+    assert_eq!(outcome.diagnostics[0].0, RequestIndex::new(7));
+    assert_eq!(outcome.diagnostics[0].1.message(), first.message());
+    assert_eq!(outcome.diagnostics[1].0, RequestIndex::new(8));
+    assert_eq!(outcome.diagnostics[1].1.message(), second.message());
+    let document = serde_json::to_value(outcome.document().expect("analyze document"))
+        .expect("document serializes");
+    assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(2));
+    assert_eq!(document["diagnostics"][0]["message"], first.message());
+    assert_eq!(document["diagnostics"][1]["message"], second.message());
+}
+
+/// FR-281-AC-27: the owner plugin reader's typed refusal settles failed with
+/// its own diagnostic, including both supported FSL-only and unknown wire
+/// spellings.
+#[trace("FR-281-AC-27")]
+#[test]
+fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
+    let fixture = Fixture::new(UNBOUNDED);
+    for spelling in [
+        "replay-parity",
+        "replay-refused",
+        "kani_vacuous_proof",
+        "kani-vacuous-proof",
+    ] {
+        let refusal = fsl_replay::read_plugin_inconclusive_cause(&serde_json::json!({
+            "type": spelling,
+        }))
+        .expect_err("a plugin cannot claim an FSL-only or unknown cause");
+        let engines = engines_for(
+            Box::new(SequenceProvider {
+                answers: vec![(
+                    ProviderVerdict::Unknown,
+                    Some(ProviderPluginInput::ResultRefusal {
+                        refusal,
+                        result_index: 0,
+                        received: spelling.to_owned(),
+                    }),
+                )],
+            }),
+            false,
+            ProviderOrigin::Process,
+        );
+        let (outcome, _) = both_entries(
+            &fixture,
+            &engines,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+            false,
+        );
+        assert_eq!(outcome.records[0].value(), &TerminalValue::Failed);
+        assert_eq!(
+            outcome.records[0].backend().map(BackendId::as_str),
+            Some(EXTERNAL)
+        );
+        let document = serde_json::to_value(outcome.document().expect("analyze document"))
+            .expect("document serializes");
+        assert_eq!(document["diagnostics"][0]["code"], "invalid_result");
+        assert_eq!(document["diagnostics"][0]["cause"], "unknown-cause");
+        assert!(document["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(spelling)));
+    }
+}
+
+/// FR-281-AC-27: free-form provider detail changes only the diagnostic, never
+/// the typed terminal chosen for the item.
+#[trace("FR-281-AC-27")]
+#[test]
+fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let run = |message: &str| {
+        let engines = engines_for(
+            Box::new(SequenceProvider {
+                answers: vec![(
+                    ProviderVerdict::Unknown,
+                    Some(ProviderPluginInput::Diagnostic(Box::new(
+                        invalid_runtime_diagnostic(message),
+                    ))),
+                )],
+            }),
+            false,
+            ProviderOrigin::Process,
+        );
+        both_entries(
+            &fixture,
+            &engines,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+            false,
+        )
+        .0
+    };
+    let first = run("request parse failed: package member");
+    let second = run("request parse failed with different free text");
+    assert_eq!(first.records, second.records);
+    let first = serde_json::to_value(first.document().expect("first document"))
+        .expect("first document serializes");
+    let second = serde_json::to_value(second.document().expect("second document"))
+        .expect("second document serializes");
+    assert_eq!(first["items"], second["items"]);
+    assert_ne!(first["diagnostics"], second["diagnostics"]);
+}
+
+/// FR-281-AC-27: a valid wire form outside the FSL provider mapping remains a
+/// typed owner refusal and cannot fall through to a generic provider result.
+#[trace("FR-281-AC-27")]
+#[test]
+fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let refusal = fsl_replay::planner::ResultEntryRefusal {
+        item_index: 0,
+        pointer: "/basis/type".to_owned(),
+        cause: fsl_replay::planner::EntryCause::UnsupportedFeature {
+            feature: "zone-certified".to_owned(),
+        },
+    };
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![(
+                ProviderVerdict::Unknown,
+                Some(ProviderPluginInput::EntryRefusal {
+                    refusal,
+                    received: "zone-certified".to_owned(),
+                }),
+            )],
+        }),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (outcome, _) = both_entries(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+    );
+    assert_eq!(outcome.records[0].value(), &TerminalValue::Failed);
+    let document = serde_json::to_value(outcome.document().expect("analyze document"))
+        .expect("document serializes");
+    assert_eq!(
+        document["diagnostics"][0]["code"],
+        "unknown_required_feature"
+    );
+    assert_eq!(document["diagnostics"][0]["cause"], "unsupported-feature");
+    assert!(document["diagnostics"][0]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("zone-certified")));
 }
 
 #[trace("TC-1337", "FR-281-AC-19", "TC-763", "FR-281-AC-12")]
@@ -669,9 +1063,9 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
         let (analyzed, _) = both_entries_under(
             &fixture,
             &engines,
-            ExtentClassification::Bounded,
             false,
             CertificationPolicy::RequireCertified,
+            vec![fixture.item(&engines, ExtentClassification::Bounded)],
         );
         assert_eq!(
             analyzed.records[0].value(),

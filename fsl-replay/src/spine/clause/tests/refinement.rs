@@ -57,14 +57,17 @@ fn location() -> Location {
 
 fn check(causes: Vec<CheckCause>) -> CompileRefusal {
     CompileRefusal::Check {
-        refusals: causes
-            .into_iter()
-            .map(|cause| SemanticCheckRefusal {
-                location: location(),
-                cause: Box::new(cause),
-            })
-            .collect(),
-        region: None,
+        refusals: crate::spine::CheckRefusals::at_first(
+            causes
+                .into_iter()
+                .map(|cause| SemanticCheckRefusal {
+                    location: location(),
+                    cause: Box::new(cause),
+                })
+                .collect(),
+            None,
+        )
+        .expect("a check refusal names a cause"),
     }
 }
 
@@ -669,7 +672,6 @@ fn an_assembly_type_limit_is_incomplete_naming_the_limit() {
                 span: fsl_foundation::Span { start: 0, end: 1 },
             }],
         },
-        region: None,
     };
     let classified = classify_refusal(&refusal);
     assert_eq!(classified.class, RefinementClass::Incomplete);
@@ -714,7 +716,6 @@ fn a_population_bound_refusal_is_a_typed_refusal_of_the_content() {
                     span,
                 }],
             },
-            region: None,
         };
         let classified = classify_refusal(&refusal);
         assert_eq!(classified.class, RefinementClass::Refused);

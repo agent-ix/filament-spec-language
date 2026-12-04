@@ -73,6 +73,7 @@
 //! before any state is explored (FR-125).
 
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -866,7 +867,7 @@ pub(super) fn reject_zero_spill_ceiling(
     }
 }
 
-#[implements("FR-331-AC-75", "FR-331-AC-76")]
+#[implements("FSpec-FR-331-AC-75", "FSpec-FR-331-AC-76")]
 #[implements("FR-126-AC-33")]
 fn reject_unsupported_search_options(
     item: ModelCheckItem<'_>,
@@ -946,6 +947,7 @@ pub fn check_model(
         &retained,
         #[cfg(feature = "engine-probe")]
         None,
+        None,
     )
     .map(|run| run.outcome)
 }
@@ -958,7 +960,8 @@ pub fn check_model_with_probe_counters(
     probe: &super::ModelCheckProbe,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(&request.subject, cancel);
-    check_model_with_probe(request, cancel, false, &retained, Some(probe)).map(|run| run.outcome)
+    check_model_with_probe(request, cancel, false, &retained, Some(probe), None)
+        .map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -980,6 +983,7 @@ pub(crate) fn check_model_with_stutter_closure(
         stutter_closure,
         retained,
         #[cfg(feature = "engine-probe")]
+        None,
         None,
     )
     .map(|run| run.outcome)
@@ -1016,16 +1020,58 @@ pub(crate) fn check_model_retaining_system<'a>(
         retained,
         #[cfg(feature = "engine-probe")]
         None,
+        None,
     )
 }
 
+/// Retain the original model runtime and actual search accounting through native failures.
+#[implements("FR-621-AC-37")]
+pub(crate) fn check_model_retaining_system_with_accounting<'a>(
+    request: ModelCheckRequest<'a>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+        Some(accounting),
+    )
+}
+
+/// Decide a model item while retaining actual entered-search metadata on its caller's core.
+#[implements("FR-621-AC-37")]
+pub(crate) fn check_model_with_stutter_closure_with_accounting(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_retaining_system_with_accounting(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
+        accounting,
+    )
+    .map(|run| run.outcome)
+}
+
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
+#[implements("FR-621-AC-37")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     reject_unsupported_search_options(
@@ -1061,12 +1107,21 @@ fn check_model_with_probe<'a>(
                 retained,
                 #[cfg(feature = "engine-probe")]
                 probe,
+                accounting.as_deref_mut(),
             );
         }
     }
     if !request.reductions.is_empty() {
         return first_refuted_instance(request.limits, |cap, limits, listed| {
-            check_reduced(&request, cancel, cap, limits, listed, retained)
+            check_reduced(
+                &request,
+                cancel,
+                cap,
+                limits,
+                listed,
+                retained,
+                accounting.as_deref_mut(),
+            )
         });
     }
     first_refuted_instance(request.limits, |cap, limits, listed| {
@@ -1079,6 +1134,7 @@ fn check_model_with_probe<'a>(
             retained,
             #[cfg(feature = "engine-probe")]
             probe,
+            accounting.as_deref_mut(),
         )
     })
 }
@@ -1305,6 +1361,7 @@ fn restat(
 #[implements("FR-126-AC-9")]
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
+#[implements("FR-621-AC-37")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1313,6 +1370,7 @@ fn check_safety<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -1388,6 +1446,7 @@ fn check_safety<'a>(
             instances.truncate(cap);
         }
         let mut run = Run {
+            accounting,
             system: &system,
             fairness: item.fairness(),
             reducer: Some(&system),
@@ -1591,6 +1650,29 @@ pub(crate) fn check_protocol_retaining(
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    check_protocol_retaining_inner(request, reductions, cancel, retained, None)
+}
+
+/// Decide a protocol while retaining actual entered-search metadata through native failures.
+#[implements("FR-621-AC-37")]
+pub(crate) fn check_protocol_retaining_with_accounting(
+    request: ProtocolCheckRequest<'_>,
+    reductions: &Reductions,
+    cancel: &Cancel,
+    retained: &Budget,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    check_protocol_retaining_inner(request, reductions, cancel, retained, Some(accounting))
+}
+
+#[implements("FR-621-AC-37")]
+fn check_protocol_retaining_inner(
+    request: ProtocolCheckRequest<'_>,
+    reductions: &Reductions,
+    cancel: &Cancel,
+    retained: &Budget,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     reject_unsupported_search_options(
         request.item,
@@ -1615,6 +1697,7 @@ pub(crate) fn check_protocol_retaining(
                 reductions.partial_order,
                 cancel,
                 retained,
+                accounting.as_deref_mut(),
             );
         }
     }
@@ -1722,7 +1805,8 @@ pub(crate) fn check_protocol_retaining(
         };
     }
     refuse_capture_read(request.item)?;
-    let protocol_run = ProtocolRun {
+    let mut protocol_run = ProtocolRun {
+        accounting,
         item: &item,
         instances: &instances,
         root_cancelled,
@@ -1847,12 +1931,14 @@ fn new_protocol_system<'a, M: MemoryModel>(
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-34")]
+#[implements("FR-621-AC-37")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     partial_order: bool,
     cancel: &Cancel,
     retained: &Budget,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let subject = &request.subject;
     let model = ModelSystem::new(subject.model.simulation.clone())
@@ -1942,6 +2028,7 @@ fn check_protocol_liveness(
                         retained,
                     },
                     cancel,
+                    accounting.as_deref_mut(),
                 )
             })
         }
@@ -1973,6 +2060,7 @@ fn check_protocol_liveness(
                         retained,
                     },
                     cancel,
+                    accounting.as_deref_mut(),
                 )
             })
         }
@@ -1999,6 +2087,7 @@ fn check_protocol_liveness(
                     retained,
                 },
                 cancel,
+                accounting,
             )
         }),
     };
@@ -2041,7 +2130,8 @@ fn construction_refusal(
 
 /// What [`check_protocol`] runs over its protocol system, whichever memory
 /// model the subject's resolved models need.
-struct ProtocolRun<'r> {
+struct ProtocolRun<'r, 'capture> {
+    accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     item: &'r Item<'r>,
     instances: &'r [Instance],
     root_cancelled: Option<filament_exact::CancelCause>,
@@ -2067,7 +2157,7 @@ struct ProtocolRun<'r> {
     partial_order: bool,
 }
 
-impl ProtocolRun<'_> {
+impl ProtocolRun<'_, '_> {
     fn loop_proof_target(&self) -> Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget> {
         use fsl_eval::simulation::protocol::{
             ProtocolLoopProofKind as Kind, ProtocolLoopProofTarget,
@@ -2089,8 +2179,9 @@ impl ProtocolRun<'_> {
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
     #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-225-AC-4")]
+    #[implements("FR-621-AC-37")]
     fn decide<M>(
-        &self,
+        &mut self,
         system: &ProtocolSystem<'_, M>,
         automaton: Box<dyn SafetyAutomaton>,
         bound: Option<MemoryBound>,
@@ -2122,6 +2213,7 @@ impl ProtocolRun<'_> {
             .then(|| protocol_ample_of(system, self.item, self.constraint))
             .transpose()?;
         let mut run = Run {
+            accounting: self.accounting.as_deref_mut(),
             system,
             fairness: &fairness,
             reducer: (self.constraint.is_some() || self.partial_order)
@@ -2321,6 +2413,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-126-AC-26")]
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
+#[implements("FR-621-AC-37")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -2328,6 +2421,7 @@ fn check_reduced<'a>(
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
@@ -2421,6 +2515,7 @@ fn check_reduced<'a>(
                 None
             };
             let mut run = Run {
+                accounting: accounting.as_deref_mut(),
                 system: &system,
                 fairness: item.fairness(),
                 reducer: Some(&system),
@@ -2468,6 +2563,7 @@ fn check_reduced<'a>(
                 instance_bound: None,
                 instance_limited: BTreeSet::new(),
             };
+            run.capture_search_entry();
             let explored = run.explore();
             total = sum(total, run.stats());
             fingerprint_key_inputs =
@@ -3429,7 +3525,8 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
     }
 }
 
-struct Run<'r, S: SubjectSystem + RetainedTransitionSystem> {
+struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
+    accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     system: &'r S,
     /// The item's fairness set over the subject, which every counterexample
     /// carries: empty for the deadlock-freedom item (FR-123, FR-212).
@@ -3530,7 +3627,7 @@ struct DeferredLocalAccess {
     shape: Box<WeakAccessShape>,
 }
 
-impl<S> Run<'_, S>
+impl<S> Run<'_, '_, S>
 where
     S: SubjectSystem + RetainedTransitionSystem + Sync,
     S::State: Send,
@@ -4064,6 +4161,26 @@ where
         self.monitor.is_rejecting(state).map_err(Self::automaton)
     }
 
+    #[implements("FR-621-AC-37")]
+    fn capture_search_entry(&mut self) {
+        if let Some(accounting) = self.accounting.as_deref_mut() {
+            crate::analyze::accounting::update(accounting, |record| {
+                record.set_limit("max_candidates", self.max_candidates)?;
+                if let Some(bytes) = self.spill_memory_ceiling_bytes {
+                    record.set_spill_memory_ceiling(bytes)?;
+                }
+                if let Some(options) = self.fingerprint {
+                    record.add_fingerprint_key_inputs(
+                        options.bits.get(),
+                        &options.seed.bytes(),
+                        0,
+                    )?;
+                }
+                Ok(())
+            });
+        }
+    }
+
     /// An unreduced run's outcome: explore, then settle what it found. Under
     /// the trivial group the path to a violation is already concrete, so no
     /// expansion runs that could stop.
@@ -4072,6 +4189,7 @@ where
         &mut self,
         instances: &[Instance],
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
+        self.capture_search_entry();
         if self
             .spill_memory_ceiling_bytes
             .is_some_and(|ceiling| ceiling < 64)
@@ -5019,6 +5137,7 @@ where
     /// or add it to the frontier. A state whose letter is undefined or whose
     /// monitor rejects is added as the run's first bad state.
     #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+    #[implements("FR-621-AC-37")]
     fn create(
         &mut self,
         key: Vec<u8>,
@@ -5035,6 +5154,13 @@ where
         });
         if self.fingerprint.is_some() {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+            if let (Some(options), Some(accounting)) =
+                (self.fingerprint, self.accounting.as_deref_mut())
+            {
+                crate::analyze::accounting::update(accounting, |record| {
+                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+                });
+            }
             #[cfg(feature = "engine-probe")]
             if let Some(probe) = self.probe {
                 probe.fingerprint_key_input();
@@ -5954,7 +6080,7 @@ where
     }
 }
 
-impl Run<'_, ModelSystem<'_>> {
+impl Run<'_, '_, ModelSystem<'_>> {
     /// The canonical path to node `at`: its breadth-first tree path,
     /// concretised under symmetry (FR-161).
     fn model_counterexample(

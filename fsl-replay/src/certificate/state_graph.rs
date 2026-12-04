@@ -333,6 +333,7 @@ impl Check<'_, '_> {
             })
     }
 
+    #[implements("FR-169-AC-9")]
     fn run(&self, form: &StateGraphForm) -> Step<()> {
         self.poll()?;
         let mut initial = StateKeyMap::default();
@@ -356,7 +357,7 @@ impl Check<'_, '_> {
             return Err(reject(CertificateRule::InitialMissing, (*missing).clone()));
         }
         let mut reached = self.explore(&initial)?;
-        self.read_predicates(reached.iter_mut().into_iter())?;
+        self.read_predicates(reached.iter_mut())?;
         match form {
             StateGraphForm::Possible { .. } => {
                 let ranks = self.ranks()?;

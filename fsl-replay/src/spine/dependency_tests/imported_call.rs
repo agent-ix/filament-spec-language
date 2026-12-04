@@ -92,7 +92,7 @@ fn a_library_that_makes_an_unproved_call_is_refused_as_a_dependency() {
         panic!("expected a wrapped refusal, got {wrapped:?}");
     };
     assert_eq!(*path, [lib("test/a")]);
-    let CompileRefusal::Check { refusals, .. } = &**refusal else {
+    let CompileRefusal::Check { refusals } = &**refusal else {
         panic!("expected the library's check refusal, got {refusal:?}");
     };
     assert_eq!(refusals.len(), 1, "{refusals:?}");
@@ -186,7 +186,7 @@ fn imported_and_local_calls_match_for_the_acceptance_cases() {
         panic!("expected a dependency refusal, got {refusal:?}");
     };
     assert_eq!(*path, [lib("test/geometry")]);
-    let CompileRefusal::Check { refusals, .. } = &**refusal else {
+    let CompileRefusal::Check { refusals } = &**refusal else {
         panic!("expected the dependency's own check refusal, got {refusal:?}");
     };
     assert_eq!(refusals.len(), 1, "{refusals:?}");

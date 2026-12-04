@@ -607,8 +607,7 @@ fn recursive_predicate_cycles_without_measures_refuse_on_the_spine() {
     )
     .expect_err("both recursive SCCs require measures");
     let refusals = match refusal.as_ref() {
-        fsl_replay::spine::CompileRefusal::Check { refusals, .. }
-        | fsl_replay::spine::CompileRefusal::CheckDiagnostics { refusals, .. } => refusals,
+        fsl_replay::spine::CompileRefusal::Check { refusals } => refusals,
         _ => panic!("recursive predicates must refuse at check, got {refusal:?}"),
     };
     let cycles: Vec<_> = refusals
@@ -682,7 +681,7 @@ fn recursive_predicate_cycles_with_decreasing_measures_admit_on_the_spine() {
             &DependencyInput::default(),
         )
         .expect_err("a measure that does not decrease refuses");
-        let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = *refusal else {
+        let fsl_replay::spine::CompileRefusal::Check { refusals } = *refusal else {
             panic!("an undecreasing measure refuses at check, got {refusal:?}");
         };
         assert!(
@@ -824,11 +823,10 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
                 .any(|cause| cause.code.as_str() == "ill_typed"),
             "the call refusal remains ill_typed: {refusal:?}"
         );
-        let fsl_replay::spine::CompileRefusal::Check {
-            region: Some(region),
-            ..
-        } = refusal.as_ref()
-        else {
+        let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+            panic!("the call refusal must identify its original check span: {refusal:?}");
+        };
+        let Some(region) = refusals.first_region() else {
             panic!("the call refusal must identify its original check span: {refusal:?}");
         };
         let start = usize::try_from(region.start()).unwrap();
@@ -860,11 +858,10 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
             .any(|cause| cause.code.as_str() == "ill_typed"),
         "the unit mismatch remains ill_typed: {refusal:?}"
     );
-    let fsl_replay::spine::CompileRefusal::Check {
-        region: Some(region),
-        ..
-    } = refusal.as_ref()
-    else {
+    let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+        panic!("the unit mismatch identifies its source span: {refusal:?}");
+    };
+    let Some(region) = refusals.first_region() else {
         panic!("the unit mismatch identifies its source span: {refusal:?}");
     };
     let start = usize::try_from(region.start()).unwrap();
@@ -885,7 +882,7 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
     // The refused predicate `D` is reported once, at its own body; the
     // callers `Caller` and `Dependent` have no package to emit, so the unit
     // as a whole refuses and nothing is emitted for them.
-    let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("the division refusal is a check refusal: {refusal:?}");
     };
     assert_eq!(
@@ -906,11 +903,10 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
         }),
         "the division refusal remains unproved-nonzero: {refusal:?}"
     );
-    let fsl_replay::spine::CompileRefusal::Check {
-        region: Some(region),
-        ..
-    } = refusal.as_ref()
-    else {
+    let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+        panic!("the division refusal must identify its authored span: {refusal:?}");
+    };
+    let Some(region) = refusals.first_region() else {
         panic!("the division refusal must identify its authored span: {refusal:?}");
     };
     let start = usize::try_from(region.start()).unwrap();
@@ -938,11 +934,10 @@ fn predicate_call_errors_and_partial_division_are_checked_on_the_spine() {
         }),
         "the integer division refusal is unproved-nonzero: {refusal:?}"
     );
-    let fsl_replay::spine::CompileRefusal::Check {
-        region: Some(region),
-        ..
-    } = refusal.as_ref()
-    else {
+    let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+        panic!("the integer division refusal identifies its span: {refusal:?}");
+    };
+    let Some(region) = refusals.first_region() else {
         panic!("the integer division refusal identifies its span: {refusal:?}");
     };
     let start = usize::try_from(region.start()).unwrap();

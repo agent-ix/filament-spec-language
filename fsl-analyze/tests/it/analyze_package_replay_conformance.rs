@@ -226,14 +226,16 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
         "Flow::Main::Decide::yes",
         2,
         &mut source_meter,
-    );
+    )
+    .expect("source subject metadata");
     let package = fsl_analyze::protocol_analysis::recording::recording_predicate_package(
         &owner.input(),
         &payload,
         "Flow::Main::Decide::yes",
         2,
         &mut package_meter,
-    );
+    )
+    .expect("package subject metadata");
     assert!(matches!(source, Some(ExactValue::Boolean(true))));
     match (&package, &source) {
         (Some(ExactValue::Boolean(actual)), Some(ExactValue::Boolean(expected))) => {
@@ -268,6 +270,7 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             2,
             &mut Meter::new(crate::counter::UNLIMITED),
         )
+        .expect("selected subject metadata")
         .is_none()
     );
     assert!(
@@ -278,6 +281,7 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             2,
             &mut Meter::new(crate::counter::UNLIMITED),
         )
+        .expect("selected subject metadata")
         .is_none()
     );
 }
@@ -306,7 +310,13 @@ fn assert_equal_with_context(source: &Run, package: &Run, context: &str) {
 
 /// FR-636-AC-3, FR-850-AC-2: a supplied trace of `Placed`, `Got` and `Ship`
 /// replays `proved` from the package exactly as from the source.
-#[trace("TC-2410", "FR-850-AC-2")]
+#[trace(
+    "TC-2410",
+    "FR-850-AC-2",
+    "FR-990-AC-12",
+    "FR-990-AC-14",
+    "FSpec-FR-059-AC-7"
+)]
 #[test]
 fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
@@ -320,6 +330,45 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_equal(&source, &package);
+    let item = source.item(0);
+    let rows = item["obligations"]
+        .as_array()
+        .expect("recording obligations");
+    let identities: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["obligation"]["kind"].as_str().expect("kind"),
+                row["obligation"]["node"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        identities,
+        vec![
+            ("channel-premise", Some("Order")),
+            ("enabledness", Some("Flow::Done")),
+            ("constraint", Some("Flow::Done")),
+            ("enabledness", Some("Flow::Main::Decide::yes")),
+            ("control", Some("Flow::Main::Decide")),
+            ("enabledness", Some("Flow::Main::Got")),
+            ("constraint", Some("Flow::Main::Got")),
+            (
+                "causal-order",
+                Some("Flow::Main::Placed -> Flow::Main::Got")
+            ),
+            (
+                "causal-order",
+                Some("Flow::Main::Placed -> Flow::Main::Got")
+            ),
+            ("enabledness", Some("Flow::Main::Placed")),
+            ("constraint", Some("Flow::Main::Placed")),
+            ("closure", None),
+        ]
+    );
+    assert_eq!(rows[7]["witness"], json!([1, 0]));
+    assert_eq!(rows[8]["witness"], json!([1, 0]));
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
 }
 
 #[trace("FR-850-AC-2", "FR-941-AC-4")]
