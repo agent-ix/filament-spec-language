@@ -122,6 +122,7 @@ mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
 mod let_binder;
+mod lock_profile_selection;
 mod mapping_support;
 mod native_row_budget;
 mod navigation;
