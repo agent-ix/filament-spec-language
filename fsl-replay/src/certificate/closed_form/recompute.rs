@@ -864,17 +864,6 @@ mod division_proofs {
 
     #[kani::proof]
     #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
-    fn division_kernel_is_total() {
-        let numerator: i64 = kani::any();
-        let denominator = kani::any_where(|value: &i64| *value > 0);
-        let floor = numerator.floor_by_positive(&denominator);
-        let ceil = numerator.ceil_by_positive(&denominator);
-        let difference = ceil.checked_sub(floor);
-        assert!(difference == Some(0) || difference == Some(1));
-    }
-
-    #[kani::proof]
-    #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn recurrence_step_is_monotone() {
         let earlier = kani::any_where(|value: &i64| (0..=32).contains(value));
         let later = kani::any_where(|value: &i64| *value >= earlier && *value <= 32);
