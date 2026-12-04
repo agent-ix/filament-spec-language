@@ -1264,3 +1264,65 @@ fn a_product_budget_stop_returns_no_partial_key() {
         "expected exact_prob.max_transitions=0 refusal, received {result:?}"
     );
 }
+
+/// The reset-policy rows are the canonical `["identity",<triple>]` or
+/// `["reset"]` forms; the honest document round-trips and a forged identity
+/// that names no offered choice is a malformed policy member.
+#[trace("FR-196-AC-18")]
+#[test]
+fn reset_policy_identity_rows_round_trip_and_forged_identity_is_malformed() {
+    let world = reset_conditioned_scc_model(false, [false, false], false, false);
+    let claim = world.claim("Min");
+    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(claim).expect("claim identity");
+    let limits = ProbabilityDocumentLimits::for_exact(
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let fsl_replay::OnEachOutcome::Holds { document } = world
+        .checker()
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .expect("the proper SCC optimum settles")
+    else {
+        panic!("the conditioned SCC optimum has a certificate");
+    };
+    let parsed: Value = serde_json::from_slice(&document).expect("canonical proof");
+    let accepted = world
+        .checker()
+        .check_document(claims, &item, &document, limits, &Cancel::new())
+        .expect("the honest document checks");
+    assert!(matches!(
+        accepted,
+        fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)
+    ));
+    let policy = parsed["conditional"]["reset"]["policy"]
+        .as_array()
+        .expect("policy rows");
+    let identity_rows = policy
+        .iter()
+        .filter(|row| row["choice"][0] == json!("identity"))
+        .count();
+    assert!(identity_rows > 0, "the optimum selects a native identity");
+    let mut forged = parsed.clone();
+    let rows = forged["conditional"]["reset"]["policy"]
+        .as_array_mut()
+        .expect("policy rows");
+    let row = rows
+        .iter_mut()
+        .find(|row| row["choice"][0] == json!("identity"))
+        .expect("an identity row");
+    row["choice"][1][0]["package"] = json!("forged/package");
+    let forged = serde_json::to_vec(&forged).expect("forged proof");
+    let result = world
+        .checker()
+        .check_document(claims, &item, &forged, limits, &Cancel::new());
+    assert!(
+        matches!(
+            result,
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(ref rejection))
+                if rejection.rule == fsl_replay::ProbabilityCertificateRule::Malformed
+                    && rejection.at == fsl_replay::ProbabilityCertificateLocus::Member("policy")
+        ),
+        "forged identity result: {result:?}"
+    );
+}
