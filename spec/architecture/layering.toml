@@ -307,7 +307,7 @@ normal = [
     "agent-ix-extraction-frontend",
     "agent-ix-semantic-ir",
     "filament-checked",
-    # check/ half is temporary; a follow-up removes it (QSL-4181 scope); see ADR-011 §6.1 row 3
+    # check/ half is temporary, one row per import in the ADR-011 §6.1.1 table (QSL-4181 scope); see §6.1 row 3
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
