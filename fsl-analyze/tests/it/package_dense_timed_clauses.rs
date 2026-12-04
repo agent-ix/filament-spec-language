@@ -515,7 +515,7 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
 }
 
 /// Unsupported punctual clauses retain the complete public source locus.
-#[trace("FR-234-AC-3", "FR-940-AC-6", "FSpec-FR-322-AC-664")]
+#[trace("FR-234-AC-3", "FR-940-AC-6")]
 #[test]
 fn punctual_model_time_clause_preserves_public_locus_from_bytes() {
     let formula = "always (holds(c.phase = 0) implies eventually[2 ms, 2 ms] holds(c.phase = 1))";

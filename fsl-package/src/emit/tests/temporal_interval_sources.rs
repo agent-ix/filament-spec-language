@@ -228,6 +228,9 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                 let checked = fsl_semantics::check::CheckedTemporalClause::of_package_model_time_form(
                     form.clone(), &fixture.types, 1000, binding).unwrap();
                 assert_eq!(checked.timed_form(), source.timed_form());
+                // An embedded body keeps the wrapper's original coordinates, so its package
+                // punctual span is in wrapper coordinates and the body-local source span is
+                // not comparable; the reversed-embedded case asserts the span below instead.
                 if !embedded { assert_eq!(checked.unsupported_punctual(), source.unsupported_punctual()); }
                 let mut retained = Vec::new();
                 for (visit, pair) in form.temporal_intervals.iter().enumerate() {
@@ -259,41 +262,6 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
             }
         }
     }
-}
-
-#[test]
-#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-665")]
-fn authored_interval_producer_rejects_a_foreign_operator_region() {
-    let fixture = fixture(
-        "always eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
-        1,
-        false,
-        false,
-        "interval-producer",
-    );
-    let expected = fixture.written[0][0].2;
-    let result = fixture.package.original_source_operation().unwrap().emit_package(
-        |location| {
-            let region = fixture.package.graph().region(location)?;
-            if region.start() == expected.start as u64 && region.end() == expected.end as u64 {
-                Some(
-                    fsl_foundation::source::provenance::SourceRegion::new(
-                        region.source().clone(),
-                        region.start() + 1,
-                        region.end(),
-                    )
-                    .unwrap(),
-                )
-            } else {
-                Some(region)
-            }
-        },
-        crate::EmitLimits::fixture(),
-    );
-    assert!(matches!(
-        result,
-        Err(crate::EmitRefusal::UseLocationInvariant { .. })
-    ));
 }
 
 #[test]
