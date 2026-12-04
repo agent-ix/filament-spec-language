@@ -115,6 +115,35 @@ fn parse_helpers(source: &str, path: &Path) -> Result<Vec<Helper>> {
     Ok(result)
 }
 
+fn collect_fault_modules(items: &[Item], module: &mut Vec<String>, out: &mut BTreeSet<String>) {
+    for item in items {
+        if let Item::Mod(child) = item {
+            if is_test_only(&child.attrs) {
+                continue;
+            }
+            module.push(child.ident.to_string());
+            if designated_module(module) {
+                out.insert(module.join("::"));
+            }
+            if let Some((_, items)) = &child.content {
+                collect_fault_modules(items, module, out);
+            }
+            module.pop();
+        }
+    }
+}
+
+fn parse_fault_modules(source: &str, path: &Path) -> Result<BTreeSet<String>> {
+    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let mut modules = BTreeSet::new();
+    let mut module = source_module(path);
+    if designated_module(&module) {
+        modules.insert(module.join("::"));
+    }
+    collect_fault_modules(&parsed.items, &mut module, &mut modules);
+    Ok(modules)
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
@@ -164,11 +193,7 @@ fn current_designated_modules(root: &Path, crate_name: &str) -> Result<BTreeSet<
         }
         let current =
             fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
-        for helper in parse_helpers(&current, &path)? {
-            if let Some((_, module)) = helper_module(crate_name, &helper) {
-                modules.insert(module);
-            }
-        }
+        modules.extend(parse_fault_modules(&current, &path)?);
     }
     Ok(modules)
 }
@@ -264,7 +289,8 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        designated_module, has_one_designated_module, helper_module, is_new, parse_helpers,
+        designated_module, has_one_designated_module, helper_module, is_new, parse_fault_modules,
+        parse_helpers,
     };
     use ix_trace_rs::trace;
     use std::path::Path;
@@ -308,6 +334,35 @@ mod tests {
         assert_eq!(helpers.len(), 1);
         let module = helper_module("fsl-package", &helpers[0]).unwrap();
         assert_eq!(module, ("fsl-package".to_owned(), "bare::fault".to_owned()));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn one_fault_module_is_accepted_without_named_helpers() {
+        let modules = parse_fault_modules(
+            "fn identity() {}",
+            Path::new("fsl-package/src/bare/fault.rs"),
+        )
+        .unwrap();
+        assert_eq!(modules, ["bare::fault".to_owned()].into_iter().collect());
+        assert!(has_one_designated_module(&modules));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn arbitrary_helpers_do_not_hide_a_second_fault_module() {
+        let fault_file =
+            parse_fault_modules("fn identity() {}", Path::new("fsl-eval/src/fault.rs")).unwrap();
+        let declared_nested = parse_fault_modules(
+            "mod replay { mod fault { fn identity() {} } }",
+            Path::new("fsl-eval/src/lib.rs"),
+        )
+        .unwrap();
+        let modules: std::collections::BTreeSet<String> =
+            fault_file.union(&declared_nested).cloned().collect();
+        assert!(modules.contains("fault"));
+        assert!(modules.contains("replay::fault"));
+        assert!(!has_one_designated_module(&modules));
     }
 
     #[test]
