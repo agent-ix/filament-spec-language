@@ -385,6 +385,24 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
                 Ok(admitted) => {
                     let result = settle_declared(&declaration, &admitted, Budget::default())
                         .expect("an admitted mutation settles");
+                    if name == "composition"
+                        && mutant.pointer.starts_with("/guarantees/")
+                        && mutant.pointer.contains("/request/claim/occurrence/")
+                    {
+                        assert_eq!(
+                            result.value,
+                            PlannerValue::Inconclusive,
+                            "{} {} changes the premise occurrence",
+                            mutant.pointer,
+                            mutant.change
+                        );
+                        assert!(
+                            super::tests::premise(&result).is_some(),
+                            "{} {} must retain the typed unproved-premise cause",
+                            mutant.pointer,
+                            mutant.change
+                        );
+                    }
                     if result.value == PlannerValue::Proved {
                         match ALLOWED_GENERALIZATIONS.iter().position(|allowed| {
                             allowed.fixture == name
