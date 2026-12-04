@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-37")]
+    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-38")]
     fn a_prove_disposition_has_no_invented_terminal_result() {
         let mut document = serde_json::json!({
             "format": "filament-outcome/1",
@@ -253,11 +253,20 @@ mod tests {
             "registry": [],
             "aggregate": {"status": "complete", "gaps": []}
         });
-        assert!(OutcomeDocumentRead::prove(document).is_err());
+        match OutcomeDocumentRead::prove(document) {
+            Err(fsl_replay::OutcomeReadError::Schema { pointer, message }) => {
+                assert_eq!(pointer, "/items/0");
+                assert!(
+                    message.contains("\"record\" is a required property"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a schema refusal naming the missing record, got {other:?}"),
+        }
     }
 
     #[test]
-    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-37")]
+    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-38")]
     fn a_result_settled_prove_item_keeps_its_fr331_record_and_result() {
         let document = serde_json::json!({
             "format": "filament-outcome/1",
