@@ -7,7 +7,6 @@
 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
-use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
 use fsl_semantics::source::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
 use ix_trace_rs::implements;
@@ -16,7 +15,7 @@ use super::window::{WindowRead, WindowSource};
 use super::{LetterStop, TemporalPosition, UndefinedCause};
 
 fn fault(code: &'static str) -> LetterStop {
-    LetterStop::Fault(InternalFault::new("temporal.observed-aggregate", code))
+    LetterStop::Fault(super::fault_identity("temporal.observed-aggregate", code))
 }
 
 /// One checked expression as a state predicate of the clause evaluator.

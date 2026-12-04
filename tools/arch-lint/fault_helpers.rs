@@ -156,6 +156,10 @@ fn helper_module(crate_name: &str, helper: &Helper) -> Option<(String, String)> 
     Some((crate_name.to_owned(), helper.module.join("::")))
 }
 
+fn has_one_designated_module(modules: &BTreeSet<String>) -> bool {
+    modules.len() <= 1
+}
+
 /// Checks only Rust files changed from `base`, comparing new helper definitions
 /// with their prior module/name/signature identities.
 pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
@@ -188,7 +192,7 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
         }
     }
     for (crate_name, modules) in helper_modules {
-        if modules.len() > 1 {
+        if !has_one_designated_module(&modules) {
             findings.push((
                 crate_name.clone(),
                 Helper {
@@ -224,7 +228,9 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{designated_module, helper_module, is_new, parse_helpers};
+    use super::{
+        designated_module, has_one_designated_module, helper_module, is_new, parse_helpers,
+    };
     use ix_trace_rs::trace;
     use std::path::Path;
 
@@ -258,15 +264,37 @@ mod tests {
 
     #[test]
     #[trace("FR-059-AC-16")]
-    fn an_inline_fault_module_is_designated_with_its_parent_path() {
+    fn an_inline_fault_module_keeps_its_crate_module_path() {
         let helpers = parse_helpers(
             "mod fault { fn malformed() {} }",
             Path::new("fsl-package/src/bare.rs"),
         )
         .unwrap();
         assert_eq!(helpers.len(), 1);
-        let module = helper_module("fsl-replay", &helpers[0]).unwrap();
-        assert_eq!(module, ("fsl-replay".to_owned(), "fault".to_owned()));
+        let module = helper_module("fsl-package", &helpers[0]).unwrap();
+        assert_eq!(module, ("fsl-package".to_owned(), "bare::fault".to_owned()));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn multiple_new_fault_modules_are_distinct_crate_helpers() {
+        let first = parse_helpers(
+            "mod fault { fn fault() {} }",
+            Path::new("fsl-package/src/bare.rs"),
+        )
+        .unwrap();
+        let second = parse_helpers(
+            "mod fault { fn malformed() {} }",
+            Path::new("fsl-package/src/protocol_view.rs"),
+        )
+        .unwrap();
+        let modules = [first[0].module.join("::"), second[0].module.join("::")]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+
+        assert!(!has_one_designated_module(&modules));
+        assert!(modules.contains("bare::fault"));
+        assert!(modules.contains("protocol_view::fault"));
     }
 
     #[test]

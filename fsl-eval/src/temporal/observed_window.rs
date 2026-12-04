@@ -12,7 +12,6 @@
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
-use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::CheckedExpression;
@@ -47,7 +46,7 @@ pub struct ObservedWindowSource<'a> {
 }
 
 fn fault(code: &'static str) -> LetterStop {
-    LetterStop::Fault(InternalFault::new("temporal.observed-window", code))
+    LetterStop::Fault(super::fault_identity("temporal.observed-window", code))
 }
 
 impl<'a> ObservedWindowSource<'a> {
