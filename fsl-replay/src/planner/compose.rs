@@ -8,13 +8,14 @@
 //!
 //! The planner decides exactly one entailment, FR-489 "Implication": a
 //! supplied guarantee discharges a `rely` or `liveness-dependency` slot when
-//! its request item has the slot's peer subject and peer guarantee clause,
-//! its result is `proved` and every constraint of its fairness set is implied
-//! by a constraint the composition supplies. It never decides that a stronger
-//! or different clause discharges a premise, and a result that is not
-//! `proved` (an `inconclusive` one included) discharges nothing. It computes
-//! no fixed point: a composition whose dependency graph holds a cycle has no
-//! planner declaration.
+//! its request item has the slot's peer subject and clause, its claim
+//! occurrence matches the source-derived peer item key, its result is
+//! `proved`, and every constraint of its fairness set is implied by a
+//! constraint the composition supplies. It never decides that a stronger or
+//! different clause or occurrence discharges a premise, and a result that is
+//! not `proved` (an `inconclusive` one included) discharges nothing. It
+//! computes no fixed point: a composition whose dependency graph holds a cycle
+//! has no planner declaration.
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::selection::DefinitionRef;
