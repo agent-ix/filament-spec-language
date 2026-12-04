@@ -19,10 +19,10 @@
 version = 1
 
 [ratchet]
-upward = 94
+upward = 92
 sideways = 0
 scc_modules = 36
-items_upward = 213
+items_upward = 210
 items_sideways = 0
 
 [[crates]]
@@ -39,7 +39,7 @@ paths = [
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
     "model_check::limits", "model_check::outcome", "model_check::state_graph",
-    "model_check::subject_identity",
+    "model_check::subject_identity", "statistical::claim",
 ]
 
 [[crates]]
