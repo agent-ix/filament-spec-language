@@ -2273,6 +2273,59 @@ mod stack_safe_tests {
         LeafTerm::reference(key(index))
     }
 
+    /// FR-212-AC-3: a protocol root carried as a pending fairness target is
+    /// visited by the checked graph and replaced when its group settles.
+    #[trace("FR-212-AC-3")]
+    #[test]
+    fn pending_protocol_root_fairness_reference_survives_body_settlement() {
+        let pending = NodeRef::Pending(PlaceholderId(42));
+        let body = BodyTerm::application(
+            Operator::TemporalFairness,
+            Operation {
+                member: Some(Member::Fairness {
+                    kind: filament_semantic_value::fairness::FairnessKind::Weak,
+                    granularity: filament_semantic_value::fairness::FairnessGranularity::Whole,
+                    target: crate::value::member::FairnessTarget::ProtocolRoot {
+                        node: pending.clone(),
+                    },
+                }),
+                ..Operation::plain("filament.op.temporal.fair")
+            },
+            key(0),
+            Vec::new(),
+        );
+
+        let mut references = Vec::new();
+        body.for_each_ref(&mut |reference| references.push(reference.clone()));
+        assert!(
+            references.contains(&pending),
+            "the SCC graph sees the root edge"
+        );
+
+        let root = NodeRef::Admitted(key(1));
+        let settled = body
+            .map_refs(&mut |reference| {
+                if reference == &pending {
+                    root.clone()
+                } else {
+                    reference.clone()
+                }
+            })
+            .expect("root fairness references can be substituted");
+        let member = match &settled {
+            BodyTerm::Application(application) => application.operation.member.as_ref(),
+            _ => None,
+        };
+        let Some(Member::Fairness {
+            target: crate::value::member::FairnessTarget::ProtocolRoot { node },
+            ..
+        }) = member
+        else {
+            panic!("settled temporal fairness member");
+        };
+        assert_eq!(node, &root);
+    }
+
     /// The old recursive bodies of the three walks, on both terms of the
     /// cycle.
     fn value_for_each_leaf_recursive(value: &BindingValue, visit: &mut impl FnMut(&LeafTerm)) {
