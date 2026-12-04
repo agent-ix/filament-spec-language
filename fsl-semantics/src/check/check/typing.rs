@@ -2756,7 +2756,7 @@ impl<'a> Typer<'a> {
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
         operand: &'e ExprId,
-        field: &'e String,
+        field: &'e str,
         member_span: &'e Option<Span>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
@@ -2825,7 +2825,7 @@ impl<'a> Typer<'a> {
             )));
         }
         frames.push(Frame::Field(field, *member_span, location));
-        return Ok(Step::Descend(Goal::Infer(operand, None, operand_location)));
+        Ok(Step::Descend(Goal::Infer(operand, None, operand_location)))
     }
 
     fn infer_pre<'e, 'r>(
@@ -2907,7 +2907,7 @@ impl<'a> Typer<'a> {
         // FR-153: `pre(e)` is identity-typed; only the anchor that
         // `allInstances`/`lookup` read underneath it changes.
         let goal = Goal::Infer(operand, hint, location.child(0));
-        return Ok(Self::unary(Unary::Pre, goal, location, frames));
+        Ok(Self::unary(Unary::Pre, goal, location, frames))
     }
 
     fn infer_call<'e, 'r>(
@@ -3150,7 +3150,7 @@ impl<'a> Typer<'a> {
             | ValueType::Population(_) => None,
         };
         let goal = Goal::Infer(operand, operand_hint, location.child(0));
-        return Ok(Self::unary(Unary::Convert(target), goal, location, frames));
+        Ok(Self::unary(Unary::Convert(target), goal, location, frames))
     }
 
     fn infer_dispatch<'e, 'r>(
@@ -3159,7 +3159,7 @@ impl<'a> Typer<'a> {
         location: Location,
         frames: &mut Vec<Frame<'e, 'r>>,
         receiver: &'e ExprId,
-        member: &'e String,
+        member: &'e str,
         arguments: &'e [ExprId],
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where

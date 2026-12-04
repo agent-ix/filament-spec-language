@@ -95,8 +95,9 @@ limit-literals:
 trace-ids:
 	cargo run --package xtask -- trace-ids
 
-# QSL-4184: fails when a non-test function in the named crates (default: the
-# crates already split) spans more than 1,000 lines. No allow-list.
+# QSL-4184: fails when a non-test function in the named crates (default:
+# fsl-semantics and fsl-conformance) spans more than 1,000 lines. No allow-list.
+# In no gate and no test until the last split.
 function-size:
 	cargo run --package xtask -- function-size
 
