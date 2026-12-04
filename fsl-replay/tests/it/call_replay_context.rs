@@ -10,7 +10,6 @@
 //! `PluginReplayContext::request` builds a request for and `replay` decides
 //! as the application claim at the member's occurrence (FR-098-AC-22).
 
-
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
         "fixture",
@@ -866,4 +865,78 @@ fn refusals_are_run_with_requirements_refusals() {
         .expect_err("refuses");
         assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
     }
+}
+
+/// FR-290-AC-12, FR-290-AC-13: a `process-provider` identity is the tuple of
+/// its declared domains (the proof bounds, ascending by key), node,
+/// occurrence role and ordinal. Two identities are equal exactly when the
+/// tuples are equal, a change of the domain tuple alone changes the identity,
+/// no bound gives an empty entry list, and the request carries the identity
+/// of its item's tuple.
+#[trace("TC-774", "FR-290-AC-12", "FR-290-AC-13")]
+#[test]
+fn a_process_provider_identity_carries_its_declared_domain_tuple() {
+    let source = unit("");
+    let result = run_q(&source);
+    let member = &result.requirements().members()[0];
+    let parameter = parameter(&source, "q");
+    let request = |bounds: &[ProofBound]| {
+        result
+            .context()
+            .request(
+                result.context().run_token(),
+                member.request_index(),
+                bounds,
+                &plugin(),
+                assign(parameter.clone(), 0),
+            )
+            .expect("a member is an application item")
+            .obligation_identity
+    };
+    let node = member.occurrence().node();
+    let origin = member.occurrence().origin();
+    let range = |upper: i64| {
+        ProofBound::new(
+            DomainKey::Node {
+                node: parameter.clone(),
+                path: vec![],
+            },
+            Some(DomainKind::Integer),
+            FiniteBound::integer_range(Integer::from(0_i64), Integer::from(upper)).unwrap(),
+        )
+        .unwrap()
+    };
+    let tuple = |bounds: &[ProofBound]| {
+        fsl_package::ObligationIdentity::process_provider(node.clone(), origin, bounds).unwrap()
+    };
+
+    // The request carries the identity of its item's tuple, domains included.
+    let with_bound = request(&[range(9)]);
+    assert_eq!(with_bound, tuple(&[range(9)]));
+    assert_eq!(with_bound.declared_domains(), Some(&[range(9)][..]));
+    assert_eq!(with_bound.node(), node);
+    assert_eq!(
+        with_bound.ordinal(),
+        u32::try_from(origin.ordinal()).unwrap()
+    );
+
+    // Equal tuples give equal identities; only the domain tuple differs here.
+    assert_eq!(request(&[range(9)]), with_bound);
+    assert_ne!(request(&[range(8)]), with_bound);
+    assert_ne!(request(&[]), with_bound);
+
+    // No bound: the entry list is empty and nothing else differs.
+    let unbounded = request(&[]);
+    assert_eq!(unbounded.declared_domains(), Some(&[][..]));
+    assert_eq!(unbounded, tuple(&[]));
+    assert_eq!(unbounded.node(), with_bound.node());
+    assert_eq!(unbounded.ordinal(), with_bound.ordinal());
+    assert_eq!(unbounded.model(), with_bound.model());
+
+    // The tag `process-provider` keeps it distinct from a CG identity of the
+    // same node and ordinal.
+    assert_ne!(
+        unbounded,
+        fsl_package::ObligationIdentity::new(node.clone(), None, with_bound.ordinal())
+    );
 }

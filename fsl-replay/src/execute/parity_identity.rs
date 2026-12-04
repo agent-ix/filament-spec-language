@@ -164,20 +164,20 @@ pub fn value_parity_obligation(
     Ok(ObligationIdentity::new(preimage.node.clone(), None, 0))
 }
 
-/// FR-290: the obligation identity of a process-provider item: its
-/// occurrence's node, no owning model and the occurrence's ordinal. A
-/// process item has no CG obligation (ADR-029 PV-4 ruling 3), so FSL mints
-/// it. The harness bounds are carried by the item, not by its identity.
+/// FR-290-AC-13: the obligation identity of a process-provider item: the
+/// tuple of its declared domains (the item's bounds), the occurrence's node,
+/// role and ordinal, and the `process-provider` subject kind. A process item
+/// has no CG obligation (ADR-029 PV-4 ruling 3), so FSL mints it.
 pub(crate) fn process_provider_obligation(
     node: &NodeKey,
     occurrence: &Origin,
-    _bounds: &BoundEntries,
+    bounds: &BoundEntries,
 ) -> Result<ObligationIdentity, IdentityEncodeError> {
-    Ok(ObligationIdentity::new(
-        node.clone(),
-        None,
-        ordinal_of(occurrence)?,
-    ))
+    ObligationIdentity::process_provider(node.clone(), occurrence, bounds.entries()).map_err(|_| {
+        IdentityEncodeError::IntegerBeyondEncoder {
+            magnitude: i128::from(occurrence.ordinal()),
+        }
+    })
 }
 
 #[cfg(test)]
