@@ -2534,7 +2534,7 @@ mod tests {
     fn the_checker_reads_the_on_each_activation_from_the_checked_activation() {
         let on_each = |guard| CheckedActivation::OnEach {
             binder: "opened".to_owned(),
-            record_type: Box::new(filament_exact::ValueType::Bool),
+            record_type: Box::new(filament_exact::ValueType::Boolean),
             guard,
             guard_slot_names: Vec::new(),
         };
