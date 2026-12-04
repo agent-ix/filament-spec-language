@@ -4137,11 +4137,17 @@ fn run(
         _ => cancel.tripped(),
     };
     if let Some(source) = verdict_cancel {
-        return record(terminal(TerminalRecord::incomplete(
+        // The engine ran: keep its accounting owner so the incomplete item
+        // still reports its limits, warnings and tool (FR-621-AC-37).
+        let ran = settle(index, kind, engine, report);
+        let mut cancelled = record(terminal(TerminalRecord::incomplete(
             index,
             backend,
             IncompleteCause::Cancelled { source },
         )));
+        cancelled.accounting = ran.accounting;
+        accounting::finish(&mut cancelled, engine);
+        return cancelled;
     }
     let mut record = AnalyzeRecord {
         claim,
@@ -6263,6 +6269,55 @@ mod tests {
         assert_eq!(records[1].terminal().map(TerminalRecord::value), cancelled);
         assert_eq!(records[2].terminal().map(TerminalRecord::value), cancelled);
         assert!(!third_ran.get());
+    }
+    /// FR-621-AC-37: a cancellation observed after the engine ran settles the
+    /// item incomplete but keeps the engine's limits and tool in its accounting.
+    #[trace("FR-621-AC-37")]
+    #[test]
+    fn a_verdict_phase_cancel_keeps_the_engine_accounting() {
+        let mut engines = Engines::default();
+        engines.with(engine_all("test-all")).expect("one engine");
+        let item = AnalyzeItem::new(
+            RequestIndex::new(0),
+            Capability::OperationContract,
+            Some(DeclarationFamily::StateModel),
+            Mode::Bounded,
+            "test-all",
+            |cancel: &Cancel| {
+                cancel.cancel(CancelCause::Requested);
+                assert!(cancel.poll(), "the item's last charge sees the cancel");
+                let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+                    RequestIndex::new(0),
+                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                );
+                if let Ok(owner) = accounting.as_mut() {
+                    owner.set_limit("max_states", 7).expect("a valid limit");
+                }
+                EngineReport::Accounted {
+                    original: Box::new(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))),
+                    accounting: Box::new(accounting),
+                }
+            },
+        );
+        let records = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
+
+        assert_eq!(
+            records[0].terminal().map(TerminalRecord::value),
+            Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }))
+        );
+        let accounting = records[0].accounting.as_ref().expect("accounting");
+        assert_eq!(accounting.configured_limit("max_states"), Some(7));
+        assert!(accounting.tool().is_some());
     }
     /// FR-276 Behavior: the operation reads the handle's `tripped()` cause. A
     /// handle cancelled after an item's last charge is not tripped, so that

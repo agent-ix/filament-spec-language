@@ -331,10 +331,9 @@ fn settle_model_item_inner(
                 _ => None,
             };
             EngineReport::Clause(Box::new(record), over, None, output)
-        },
-        Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
         }
-    )();
+        Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+    })();
     report.with_accounting(accounting)
 }
 
@@ -555,7 +554,8 @@ pub fn statistical_item<'a>(
                         use fsl_replay::outcome::accounting::ItemAccounting;
                         use fsl_replay::statistical::{StatisticalMethod, StatisticalOutcome};
                         let mut accounting = ItemAccounting::new(index, settlement)?;
-                        if settlement == fsl_replay::outcome::accounting::AccountingSettlement::Result
+                        if settlement
+                            == fsl_replay::outcome::accounting::AccountingSettlement::Result
                         {
                             let provenance = match &outcome {
                                 StatisticalOutcome::Completed(verdict) => &verdict.provenance,
@@ -594,9 +594,9 @@ pub fn statistical_item<'a>(
                     match settled {
                         Ok(record) => EngineReport::Statistical(Box::new(record), transition)
                             .with_accounting(accounting),
-                        Err(
-                            fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop),
-                        ) => EngineReport::Refused(match stop.allocation_requested {
+                        Err(fsl_replay::statistical::UnsettledRefusal::NativeConstruction(
+                            stop,
+                        )) => EngineReport::Refused(match stop.allocation_requested {
                             Some(requested) => Refusal::Allocation {
                                 requested,
                                 location: None,

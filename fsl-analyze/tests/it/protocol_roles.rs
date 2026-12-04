@@ -2967,8 +2967,14 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         replay_counterexample, ConformanceCounterexample, ConformanceReplay,
     };
     let world = World::new(
-        &unit(ORIGIN, "", "", "sequence Main { event Work by w as (worked: Boolean) { worked }; }"),
-        &["c"], &[0],
+        &unit(
+            ORIGIN,
+            "",
+            "",
+            "sequence Main { event Work by w as (worked: Boolean) { worked }; }",
+        ),
+        &["c"],
+        &[0],
     );
     let subject = world.subject();
     let recording = serde_json::json!({

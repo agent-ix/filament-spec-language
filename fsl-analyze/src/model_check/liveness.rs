@@ -1195,7 +1195,14 @@ where
             anchor_reads: product.anchor_reads.clone(),
             has_fairness: !run.fairness.is_empty(),
         };
-        retained(run, product, &binding.group, Some(&ample), limits, accounting)
+        retained(
+            run,
+            product,
+            &binding.group,
+            Some(&ample),
+            limits,
+            accounting,
+        )
     }
 
     fn reduced_second_phase(

@@ -6628,9 +6628,10 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
             .as_ref()
             .and_then(|detail| detail.recording_identity.as_ref())
         {
-            if let Ok(identity) = serde_json::to_value(identity) {
-                item.insert("recording".to_owned(), identity);
-            }
+            item.insert(
+                "recording".to_owned(),
+                serde_json::to_value(identity).map_err(|_| AnalyzeDocumentError::Fault)?,
+            );
         }
     }
     // FR-290, FR-621 "diagnostics": an unusable provider counterexample

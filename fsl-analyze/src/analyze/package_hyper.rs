@@ -298,11 +298,9 @@ impl<'a> PackageHyperSubject<'a> {
                     }
                 }
                 Err(refusal) => match refusal.allocation_requested() {
-                    Some(requested) => {
-                        EngineReport::Refused(super::items::native_construction(
-                            fsl_eval::simulation::ExpansionStop::allocation(requested),
-                        ))
-                    }
+                    Some(requested) => EngineReport::Refused(super::items::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    )),
                     None => EngineReport::Refused(Refusal::Failed(BROKEN)),
                 },
             }

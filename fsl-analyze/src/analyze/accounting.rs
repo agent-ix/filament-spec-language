@@ -100,11 +100,7 @@ pub(crate) fn hyper_parameters(
         fingerprint_key_inputs,
     }) = &hyper.value
     {
-        accounting.set_fingerprint(
-            *fingerprint_bits,
-            fingerprint_seed,
-            *fingerprint_key_inputs,
-        )?;
+        accounting.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
     }
     for used in &hyper.limits {
         match used.limit {

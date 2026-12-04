@@ -5052,6 +5052,65 @@ mod tests {
     use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
 
+    /// FR-621-AC-38: an item that names a dependency package resolves its
+    /// accounting references in that dependency's graph, not the request's own.
+    #[test]
+    #[trace("FR-621-AC-38")]
+    fn accounting_references_resolve_in_the_named_dependency_graph() {
+        use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
+        use fsl_semantics::check::wire_id::WireGraph;
+
+        let constraint = CheckedNodeId {
+            package: "dep".into(),
+            path: vec![CheckedNodePathSegment::Name("claim".into())],
+            ordinal: 0,
+        };
+        let mut accounting = accounting::ItemAccounting::new(
+            RequestIndex::new(0),
+            accounting::AccountingSettlement::Result,
+        )
+        .expect("accounting");
+        accounting
+            .set_constraint(constraint.clone())
+            .expect("a result item keeps its constraint");
+        let document = |item: Value| {
+            let mut document: OutcomeDocumentRead = serde_json::from_value(json!({
+                "format": "filament-outcome/1",
+                "operation": "analyze",
+                "last_stage": null,
+                "category": "ok",
+                "items": [item],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": null
+            }))
+            .expect("a shape-only document");
+            document.accounting = vec![Some(accounting.clone())];
+            document
+        };
+        let own = WireGraph::new(std::iter::empty()).expect("an empty own graph");
+        let dependency = WireGraph::new([&constraint]).expect("a dependency graph");
+        let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
+
+        document(json!({"request_index": 0, "package": "dep"}))
+            .validate_accounting_references(&own, &dependencies)
+            .expect("the reference resolves in the named dependency graph");
+        let own_scope = document(json!({"request_index": 0}))
+            .validate_accounting_references(&own, &dependencies)
+            .expect_err("the own graph does not hold the dependency node");
+        assert!(matches!(
+            own_scope,
+            OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/accounting"
+        ));
+        let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
+            .validate_accounting_references(&own, &dependencies)
+            .expect_err("an unnamed dependency graph is refused");
+        assert!(matches!(
+            unknown,
+            OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/package"
+        ));
+    }
+
     #[test]
     #[trace("FR-286-AC-44")]
     fn generate_outcome_writes_typed_items_and_artifacts() {

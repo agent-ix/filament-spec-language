@@ -143,7 +143,14 @@ pub(in crate::analyze::exact) fn run_in_scope(
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
     if matches!(request.claim.activation, ClaimActivation::Each { .. }) {
-        return conditional::run_in_scope(request, cancel, tamper, tamper_witness, work, accounting);
+        return conditional::run_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+            accounting,
+        );
     }
     let claim = request.claim;
     let ProbForm::LongRunFraction {
