@@ -175,11 +175,40 @@ fn assert_symmetry_refusals(document: &Value, case: &ProtocolCase, route: &str) 
     }
 }
 
+fn assert_package_deadlock_symmetry_admitted(document: &Value, baseline: &Value) {
+    let items = document["items"].as_array().expect("item records");
+    let baseline_items = baseline["items"].as_array().expect("baseline records");
+    assert_eq!(items.len(), 2, "{document}");
+    assert_eq!(baseline_items.len(), 2, "{baseline}");
+    for (index, result) in items.iter().enumerate() {
+        assert_eq!(label(result), "refuted", "{document}");
+        assert_eq!(
+            label(result),
+            label(&baseline_items[0]),
+            "package deadlock symmetry changed the unreduced verdict: {document}"
+        );
+        assert_eq!(result["record"]["cause"], Value::Null, "{result}");
+        assert!(result.get("exploration").is_some(), "{result}");
+        assert_eq!(result["counterexample"]["kind"], "deadlock", "{result}");
+        assert!(
+            result["counterexample"].to_string().contains("full-queue"),
+            "{result}"
+        );
+        assert_eq!(result["replay"]["reproduced"], true, "{result}");
+        assert_eq!(
+            result["axes"]["settlement"], "decisive-counterexample",
+            "package deadlock symmetry result {index} must replay its concrete deadlock: {result}"
+        );
+    }
+}
+
 /// Compare source and package protocol runs for safe, violated, and deadlocked
 /// subjects. Partial-order runs must agree with their unreduced baseline and
 /// replay each refutation after concretising it. All three subjects retain
 /// typed symmetry and combined-reduction refusal coverage on both routes
-/// (FR-160-AC-8).
+/// where the selected route does not admit symmetry (FR-160-AC-8). The
+/// package-derived deadlock route admits these selections and must preserve
+/// its unreduced, concretely replayed deadlock verdict.
 #[trace("TC-886", "FR-160-AC-6", "FR-160-AC-8")]
 #[test]
 fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() {
@@ -246,6 +275,13 @@ fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() 
             "analyze-package-symmetry.json",
             symmetry_items,
         ));
-        assert_symmetry_refusals(&package_symmetry.document(), &case, "package");
+        if case.name == "deadlocked-order" {
+            assert_package_deadlock_symmetry_admitted(
+                &package_symmetry.document(),
+                &packaged.document(),
+            );
+        } else {
+            assert_symmetry_refusals(&package_symmetry.document(), &case, "package");
+        }
     }
 }
