@@ -3655,6 +3655,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     ProtocolReferenceUnsupported,
                 ))));
             }
+            // FR-828: a step-identity read names a protocol position the `Value`
+            // family has none of, and FSL source has no form that writes one.
+            NodeKind::StepRead { .. } => return Err(invariant("step-read-outside-protocol-position")),
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone (`E0004`, this seam's evidence). The arm below exists
             // only in the probe's build of the crates above `fsl-eval`

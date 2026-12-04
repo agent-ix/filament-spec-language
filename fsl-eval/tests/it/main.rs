@@ -47,8 +47,6 @@ mod equality_matrix;
 mod evaluation_ignores_display_strings;
 mod evaluation_rulings;
 mod evaluator_closure_cases;
-mod evaluator_corpus;
-mod evaluator_differential;
 mod execution_coverage;
 mod fairness_kernels;
 mod family_sums;

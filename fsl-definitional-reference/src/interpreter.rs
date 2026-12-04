@@ -1189,6 +1189,7 @@ pub(crate) fn node_name<Child, Literal>(kind: &NodeKind<Child, Literal>) -> &'st
         NodeKind::Pre(_) => "pre-state expression",
         NodeKind::Reaches { .. } | NodeKind::ReachesEnd { .. } => "reachability predicate",
         NodeKind::ProtocolReference { .. } => "protocol reference",
+        NodeKind::StepRead { .. } => "step identity read",
         NodeKind::Dispatch { .. } => "dispatched function call",
         NodeKind::Case { .. } => "union case selection",
         NodeKind::History { .. } => "history read",

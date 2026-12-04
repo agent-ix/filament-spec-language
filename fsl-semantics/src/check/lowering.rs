@@ -6754,6 +6754,17 @@ impl<'a> Lowering<'a> {
                     .map(CapturedLeaf::atomic)
                     .map(LowerStep::Lowered);
             }
+            // FSL source has no form that writes a step-identity read, so the
+            // checker never builds one; a package that carries one is outside
+            // this lowering.
+            NodeKind::StepRead { .. } => {
+                return Err(refuse(
+                    node.location(),
+                    CheckCause::UnsupportedFeature {
+                        loci: vec![node.location().clone()],
+                    },
+                ));
+            }
             // FR-063/S3 seam: no arm for `NodeKind::__SeamProbe`
             // under `--cfg seam_probe` alone -- this match (already
             // `#[deny(clippy::wildcard_enum_match_arm)]`, this function's own
