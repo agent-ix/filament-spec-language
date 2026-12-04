@@ -1,0 +1,19 @@
+{
+  "fixture": "plan-authority",
+  "authority_limits": [1024,1024,1024,1024,1024,1024,1024,1024,1024,1024,1024,1024,1024],
+  "read_limits": [67108864,1000000,10000000,10000000,10000,1000000000],
+  "order_bytes": 1048576,
+  "budget": [100000000,100000000,100000000],
+  "locus": [37,"fsl_authority_selection"],
+  "program": "monitor.native",
+  "models": ["model.semantic-ir.json"],
+  "progress": "progress.json",
+  "events": null,
+  "source": ["agent-ix","monitor-root"],
+  "checked_source": ["agent-ix","monitor-root"],
+  "package": "fixture",
+  "clause": "C",
+  "checked_claim": ["fixture",{"package":"fixture","path":["C"],"ordinal":0},{"role":"claim","ordinal":0},"C"],
+  "target": ["counter","us",12,{"kind":"rational","numerator":"0","denominator":"1"},{"kind":"rational","numerator":"1","denominator":"500"},3600,8],
+  "agreement_horizon": 8
+}

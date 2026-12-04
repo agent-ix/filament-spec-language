@@ -1,0 +1,1 @@
+{"clockIdentity":"clock:event-time","clockRevision":"1","cutoffInstantNanos":"70","cutoffRule":"ingestion-time-at-or-before","cutoffRuleRevision":"1","identityVersion":"filament.observation.late-cutoff-identity/v1-draft.1"}

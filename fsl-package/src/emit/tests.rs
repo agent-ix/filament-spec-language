@@ -150,7 +150,6 @@ mod protocol_occurrence;
 mod protocol_recursion;
 mod protocol_reference;
 mod protocol_requirements;
-mod protocol_round_trip;
 mod protocol_terminal;
 mod protocol_view;
 mod reachability;

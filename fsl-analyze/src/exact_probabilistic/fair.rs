@@ -1670,61 +1670,19 @@ fn scheduler_indices(choice: &SchedulerChoice) -> Vec<usize> {
 }
 
 pub(crate) fn bottom_components(adjacency: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let count = adjacency.len();
-    let mut reverse = vec![Vec::new(); count];
-    for (from, successors) in adjacency.iter().enumerate() {
-        for to in successors {
-            reverse[*to].push(from);
-        }
-    }
-    let mut visited = vec![false; count];
-    let mut order = Vec::with_capacity(count);
-    for root in 0..count {
-        if visited[root] {
-            continue;
-        }
-        visited[root] = true;
-        let mut stack = vec![(root, 0_usize)];
-        while let Some((state, next)) = stack.pop() {
-            if next < adjacency[state].len() {
-                stack.push((state, next + 1));
-                let successor = adjacency[state][next];
-                if !visited[successor] {
-                    visited[successor] = true;
-                    stack.push((successor, 0));
-                }
-            } else {
-                order.push(state);
-            }
-        }
-    }
-    visited.fill(false);
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        if visited[root] {
-            continue;
-        }
-        visited[root] = true;
-        let mut component = Vec::new();
-        let mut stack = vec![root];
-        while let Some(state) = stack.pop() {
-            component.push(state);
-            for predecessor in &reverse[state] {
-                if !visited[*predecessor] {
-                    visited[*predecessor] = true;
-                    stack.push(*predecessor);
-                }
-            }
-        }
-        if component.iter().all(|state| {
+    // The one shared SCC kernel; a bottom component keeps every edge inside.
+    crate::model_check::component_groups(adjacency.len(), |node, next| {
+        adjacency[node].get(next).copied()
+    })
+    .into_iter()
+    .filter(|component| {
+        component.iter().all(|state| {
             adjacency[*state]
                 .iter()
-                .all(|target| component.contains(target))
-        }) {
-            components.push(component);
-        }
-    }
-    components
+                .all(|target| component.binary_search(target).is_ok())
+        })
+    })
+    .collect()
 }
 
 fn uniform(choices: Vec<usize>) -> SchedulerChoice {

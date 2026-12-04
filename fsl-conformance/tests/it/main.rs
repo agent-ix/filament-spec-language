@@ -22,6 +22,7 @@ mod monitor_row;
 mod parity;
 mod plugin_invariance;
 mod prove_row;
+mod runtime_authority;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod s2_clock_quantity_type_positions;

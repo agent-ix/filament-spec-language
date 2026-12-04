@@ -182,6 +182,14 @@ pub(crate) struct Rule {
     /// function is resolved for the report. `false` for T12-A, a textual
     /// scan of CG's tree.
     pub(crate) shipped_only: bool,
+    /// The crates (by `src` root, as in [`AllowedCaller::crate_src`]) the rule
+    /// scans; `&[]` scans every crate of its role.
+    pub(crate) scan_crates: &'static [&'static str],
+    /// For a rule whose `call_patterns[0]` is `krate::module` (T12-H): the
+    /// only items of that module a scanned crate may name. A reference to any
+    /// other item, to the module itself or through a glob is a violation.
+    /// `&[]` for every other rule.
+    pub(crate) permitted_items: &'static [&'static str],
 }
 
 /// The T-12 rules (ADR-011 §3 FB-05, T-12; FR-400 "Checking authority").
@@ -219,6 +227,8 @@ pub(crate) const RULES: &[Rule] = &[
         scope_note: None,
         constructors: &[],
         shipped_only: false,
+        scan_crates: &[],
+        permitted_items: &[],
     },
     Rule {
         id: "T12-G",
@@ -258,6 +268,39 @@ pub(crate) const RULES: &[Rule] = &[
             }],
         }],
         shipped_only: true,
+        scan_crates: &[],
+        permitted_items: &[],
+    },
+    Rule {
+        id: "T12-H",
+        description: "production `fsl-eval` names only the `ValueFunctionFamily` and \
+                      `ProtocolClauseFamily` markers at the `fsl_semantics::check` path \
+                      (ADR-011 FB-14, FR-060); crate-root re-exports are not followed",
+        role: Role::Fsl,
+        // `fsl_semantics::check` is the checker's own module; `fsl-eval` may
+        // name only its two marker items. A use leaf (plain, aliased, nested
+        // or glob), a path or a macro argument counts. `#[cfg(test)]` and
+        // `test-support` items, out-of-line test modules, comments and
+        // strings are not production.
+        call_patterns: &["fsl_semantics::check"],
+        forbidden_patterns: &[],
+        forbidden_modules: &[],
+        allowed_callers: &[],
+        requires_path: None,
+        pending_reason: "",
+        scope_note: Some(
+            "scoped to `fsl-eval/src`; matches the literal `fsl_semantics::check` path only: \
+             crate-root re-exports of `check` items (`evaluator`, `CheckedExpression`, \
+             `CheckedNode`, `FormedUnits`, `CheckedGraph`, `PackageDeclarations`, \
+             `clock_reference_target`, `RewardEvaluator`, `StatePredicate`) are not followed \
+             (open gap, expires when the checked graph moves to `filament-checked` or the dual \
+             graph is deleted, QSL-4181); a reference through a re-export of `fsl_semantics` in \
+             another crate is not followed",
+        ),
+        constructors: &[],
+        shipped_only: true,
+        scan_crates: &["fsl-eval/src"],
+        permitted_items: &["ValueFunctionFamily", "ProtocolClauseFamily"],
     },
 ];
 
@@ -343,18 +386,33 @@ fn module_allowed(crate_src: &str, module: &str, allowed: &[AllowedCaller]) -> b
 
 /// Whether `attrs` includes `#[cfg(test)]` -- FR-060 Behavior, shipped code
 /// only.
+#[implements("FR-060-AC-10")]
 fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    /// Whether one `cfg` predicate is `test`, `feature = "test-support"` or an
+    /// `all(..)` containing either; `any` and `not` are consumed, not matched.
+    fn visit(meta: syn::meta::ParseNestedMeta<'_>, found: &mut bool) -> syn::Result<()> {
+        if meta.path.is_ident("test") {
+            *found = true;
+        } else if meta.path.is_ident("feature") {
+            let feature: syn::LitStr = meta.value()?.parse()?;
+            *found |= feature.value() == "test-support";
+        } else if meta.path.is_ident("all") {
+            meta.parse_nested_meta(|inner| visit(inner, found))?;
+        } else if meta.input.peek(syn::token::Paren) {
+            let content;
+            syn::parenthesized!(content in meta.input);
+            content.parse::<proc_macro2::TokenStream>()?;
+        } else if meta.input.peek(syn::Token![=]) {
+            meta.value()?.parse::<syn::Lit>()?;
+        }
+        Ok(())
+    }
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("cfg") {
             return false;
         }
         let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("test") {
-                found = true;
-            }
-            Ok(())
-        });
+        let _ = attr.parse_nested_meta(|meta| visit(meta, &mut found));
         found
     })
 }
@@ -618,6 +676,7 @@ pub(crate) fn cfg_test_lines(parsed: &syn::File) -> BTreeSet<usize> {
             syn::ItemMacro,
             syn::visit::visit_item_macro
         );
+        skip_if_cfg_test!(visit_item_use, syn::ItemUse, syn::visit::visit_item_use);
     }
     let mut visitor = CfgTestVisitor {
         lines: BTreeSet::new(),
@@ -897,6 +956,8 @@ fn scan_shipped_file(
     let forbidden_lines = pattern_match_lines(&tokens, &compile(rule.forbidden_patterns));
     let call_lines = if module_allowed(crate_src, module, rule.allowed_callers) {
         BTreeSet::new()
+    } else if !rule.permitted_items.is_empty() {
+        module_item_violation_lines(&parsed, &tokens, rule)
     } else if rule.constructors.is_empty() {
         pattern_match_lines(&tokens, &compile(rule.call_patterns))
     } else {
@@ -918,6 +979,55 @@ fn scan_shipped_file(
         })
         .collect();
     Ok(sites)
+}
+
+/// Every line that references an item of the rule's module
+/// (`call_patterns[0]`, `krate::module`) outside `rule.permitted_items`, or
+/// the module itself or a glob of the crate (T12-H). References are found as
+/// in [`constructor_violation_lines`]: a `use` leaf or a path through the crate
+/// or an alias of it, and a token run for a macro argument `syn` does not parse.
+#[implements("FR-060-AC-9")]
+fn module_item_violation_lines(
+    parsed: &syn::File,
+    tokens: &[LocatedToken],
+    rule: &Rule,
+) -> BTreeSet<usize> {
+    let Some((krate, module)) = rule.call_patterns[0].split_once("::") else {
+        return BTreeSet::new();
+    };
+    let mut aliases = CrateAliases {
+        krate,
+        names: BTreeSet::from([krate.to_owned()]),
+    };
+    aliases.visit_file(parsed);
+    let mut references = ConstructorReferences {
+        aliases: &aliases.names,
+        module,
+        found: Vec::new(),
+    };
+    references.visit_file(parsed);
+    let mut lines = BTreeSet::new();
+    let mut parsed_lines = BTreeSet::new();
+    for (line, item) in references.found {
+        parsed_lines.insert(line);
+        if !item
+            .as_deref()
+            .is_some_and(|item| rule.permitted_items.contains(&item))
+        {
+            lines.insert(line);
+        }
+    }
+    let mut permitted_lines = BTreeSet::new();
+    for item in rule.permitted_items {
+        let pattern = CallPattern::compile(&format!("{}::{item}", rule.call_patterns[0]));
+        permitted_lines.extend(pattern_match_lines(tokens, &[pattern]));
+    }
+    for line in pattern_match_lines(tokens, &[CallPattern::compile(rule.call_patterns[0])]) {
+        if !parsed_lines.contains(&line) && !permitted_lines.contains(&line) {
+            lines.insert(line);
+        }
+    }
+    lines
 }
 
 /// Every line in `module` that references a constructor of the rule's
@@ -1157,6 +1267,9 @@ pub(crate) fn evaluate(
             .expect("a source root is under its scan root")
             .to_string_lossy()
             .replace('\\', "/");
+        if !rule.scan_crates.is_empty() && !rule.scan_crates.contains(&crate_src.as_str()) {
+            continue;
+        }
         let mut files = Vec::new();
         walk_rs_files(&src_root, &mut files)?;
         let modules: Vec<(PathBuf, String)> = files
@@ -1581,6 +1694,26 @@ mod tests {
     /// tests (allowed prefix `check` of `fsl-semantics`).
     fn t12g() -> &'static Rule {
         RULES.iter().find(|rule| rule.id == "T12-G").unwrap()
+    }
+
+    fn t12h() -> &'static Rule {
+        RULES.iter().find(|rule| rule.id == "T12-H").unwrap()
+    }
+
+    /// Violations of T12-H as (file relative to `root`, line, module).
+    fn t12h_found(root: &Path) -> Vec<(String, usize, String)> {
+        let outcome = evaluate(t12h(), root, Some(root)).unwrap();
+        assert_eq!(outcome.status, RuleStatus::Live);
+        let mut found: Vec<_> = outcome
+            .violations
+            .iter()
+            .map(|site| {
+                let file = site.file.strip_prefix(root).unwrap();
+                (file.display().to_string(), site.line, site.module.clone())
+            })
+            .collect();
+        found.sort();
+        found
     }
 
     /// One checked-term constructor reference, outside any allow-list.
@@ -2165,6 +2298,122 @@ mod tests {
         .map(|(file, line)| (file.to_owned(), line))
         .collect();
         assert_eq!(found, expected, "{:?}", outcome.violations);
+    }
+
+    /// tc_arch_lint_api_surface_032 (T12-H, FR-060-AC-9): a production
+    /// `fsl-eval` reference to a `fsl_semantics::check` item other than the two
+    /// markers fails, plain, aliased, nested, glob or as a path, naming file,
+    /// line and module; the markers pass, and the same line in `fsl-semantics`
+    /// is not scanned.
+    #[trace("TC-157", "FR-060-AC-9")]
+    #[test]
+    fn tc_arch_lint_api_surface_032_check_items_in_eval_are_violations() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure_fsl_roots(dir.path());
+        let files = [
+            ("fsl-eval/src/x.rs", "use fsl_semantics::check::CheckedExpression;\n"),
+            (
+                "fsl-eval/src/alias.rs",
+                "use fsl_semantics::check::CheckedExpression as C;\n",
+            ),
+            (
+                "fsl-eval/src/group.rs",
+                "use fsl_semantics::check::{ValueFunctionFamily, CheckedExpression};\n",
+            ),
+            ("fsl-eval/src/glob.rs", "use fsl_semantics::check::*;\n"),
+            (
+                "fsl-eval/src/path.rs",
+                "use fsl_semantics as fs;\nfn f() { let _ = fs::check::SCALAR_LIMITS_UNLIMITED; }\n",
+            ),
+            (
+                "fsl-eval/src/markers.rs",
+                "use fsl_semantics::check::ValueFunctionFamily;\nuse fsl_semantics::check::ProtocolClauseFamily;\n",
+            ),
+            ("fsl-semantics/src/x.rs", "use fsl_semantics::check::CheckedExpression;\n"),
+        ];
+        for (path, text) in files {
+            write(dir.path(), path, text);
+        }
+        let found = t12h_found(dir.path());
+        let expected: Vec<(String, usize, String)> = [
+            ("fsl-eval/src/alias.rs", 1, "alias"),
+            ("fsl-eval/src/glob.rs", 1, "glob"),
+            ("fsl-eval/src/group.rs", 1, "group"),
+            ("fsl-eval/src/path.rs", 2, "path"),
+            ("fsl-eval/src/x.rs", 1, "x"),
+        ]
+        .into_iter()
+        .map(|(file, line, module)| (file.to_owned(), line, module.to_owned()))
+        .collect();
+        assert_eq!(found, expected);
+    }
+
+    /// tc_arch_lint_api_surface_033 (T12-H, FR-060-AC-10): a `#[cfg(test)]`
+    /// item, a `test-support` item, a doc comment and a file under `tests/`
+    /// are not production, so none is a violation.
+    #[trace("TC-157", "FR-060-AC-10")]
+    #[test]
+    fn tc_arch_lint_api_surface_033_check_items_outside_production_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure_fsl_roots(dir.path());
+        let files = [
+            (
+                "fsl-eval/src/cfg_test.rs",
+                "#[cfg(test)]\nmod tests {\n    use fsl_semantics::check::CheckedExpression;\n}\n",
+            ),
+            (
+                "fsl-eval/src/support.rs",
+                "#[cfg(feature = \"test-support\")]\nmod chains;\n#[cfg(all(test, unix))]\nuse fsl_semantics::check::X;\n",
+            ),
+            (
+                "fsl-eval/src/support/chains.rs",
+                "use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;\n",
+            ),
+            (
+                "fsl-eval/src/docs.rs",
+                "/// See `fsl_semantics::check::CheckedExpression`.\n// fsl_semantics::check::Y\nfn f() { let _ = \"fsl_semantics::check::Z\"; }\n",
+            ),
+            (
+                "fsl-eval/src/any_test.rs",
+                "#[cfg(any(test, feature = \"x\"))]\nuse fsl_semantics::check::CheckedExpression;\n",
+            ),
+            (
+                "fsl-eval/src/not_test.rs",
+                "#[cfg(not(test))]\nuse fsl_semantics::check::W;\n",
+            ),
+        ];
+        for (path, text) in files {
+            write(dir.path(), path, text);
+        }
+        write(
+            dir.path(),
+            "fsl-eval/tests/it.rs",
+            "use fsl_semantics::check::CheckedExpression;\n",
+        );
+        let found = t12h_found(dir.path());
+        assert_eq!(
+            found,
+            vec![
+                ("fsl-eval/src/any_test.rs".to_owned(), 2, "any_test".to_owned()),
+                ("fsl-eval/src/not_test.rs".to_owned(), 2, "not_test".to_owned()),
+            ],
+            "only the `cfg(any(test, ..))` and `cfg(not(test))` items are reported"
+        );
+    }
+
+    /// tc_arch_lint_api_surface_034 (T12-H on this repository's own tree,
+    /// FR-060-AC-9): production `fsl-eval` names no other `check` item.
+    #[trace("TC-157", "FR-060-AC-9")]
+    #[test]
+    fn tc_arch_lint_api_surface_034_check_items_live_tree_is_clean() {
+        let fsl_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        assert_is_fsl_root(&fsl_root).unwrap();
+        let outcome = evaluate(t12h(), &fsl_root, Some(&fsl_root)).unwrap();
+        assert_eq!(outcome.status, RuleStatus::Live);
+        assert!(outcome.violations.is_empty(), "{:?}", outcome.violations);
     }
 
     /// tc_arch_lint_api_surface_030 (T12-G on this repository's own tree,

@@ -1070,11 +1070,15 @@ impl<S: SubjectSystem> Check<'_, S> {
         let recorded = recording
             .finish()
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
+        let evaluator_clause = clause.evaluator_view();
         let constraints = self
             .system
-            .clause_constraints(clause.fairness(), &recorded.transitions, &|transition| {
-                recorded.identity(self.system, transition)
-            })
+            .clause_constraints(
+                clause.fairness(),
+                evaluator_clause.protocol_fairness(),
+                &recorded.transitions,
+                &|transition| recorded.identity(self.system, transition),
+            )
             .map_err(|error| match error {
                 ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
                 ConstraintError::UnknownOperation { name } => {

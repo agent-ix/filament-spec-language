@@ -23,6 +23,22 @@ use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 mod native_analyze;
 mod native_run;
 mod replay;
+mod runtime_authority;
+mod runtime_authority_observation;
+mod runtime_i11;
+mod runtime_query;
+mod runtime_query_components_input;
+mod runtime_query_context_input;
+mod runtime_query_input;
+mod specialized_run;
+
+#[cfg(test)]
+mod runtime_owner_lifetime_tests;
+
+pub(super) use runtime_i11::{
+    requires_caller as requires_i11_caller, with_settlement as execute_i11_with_settlement,
+};
+pub(super) use specialized_run::requires_host as requires_specialized_host;
 
 pub(super) struct Schemas {
     call: jsonschema::JSONSchema,
@@ -539,32 +555,37 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
 }
 
 #[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27")]
-pub(super) fn execute(
+fn execute(
     vector: &Vector,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schemas: &Schemas,
-    parser_context: &fsl_cst::ParserContext,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    inputs: &Inputs<'_>,
 ) -> Result<Execution, Failure> {
-    let inputs = Inputs::read(vector, root)?;
+    let parser_context = fsl_cst::ParserContext::new();
     match (vector.subject.consumer_type, &vector.subject.operation) {
         (ConsumerType::Runtime, Operation::Replay) => {
-            replay::execute(&inputs, root, limits, overrides, &schemas.replay)
+            replay::execute(inputs, root, limits, overrides, &schemas.replay)
         }
         (ConsumerType::Runtime, Operation::Run) => {
             if let Some((file, bytes)) =
-                native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
+                native_run::request(inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
             {
-                native_run::execute(&inputs, file, bytes, overrides)
+                let document = fsl_command::unique_json::read(bytes)
+                    .map_err(|message| Failure::decode("/input/files", message))?;
+                if specialized_run::selects(&document) {
+                    return specialized_run::execute(inputs, file, bytes, overrides, analysis);
+                }
+                native_run::execute(inputs, file, bytes, overrides)
             } else {
-                run(&inputs, limits, overrides, &schemas.call)
+                run(inputs, limits, overrides, &schemas.call)
             }
         }
         (ConsumerType::Runtime, Operation::Analyze) => {
             let (file, bytes) = native_run::request(
-                &inputs,
+                inputs,
                 fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
             )?
             .ok_or_else(|| {
@@ -573,11 +594,11 @@ pub(super) fn execute(
                     "analyze requires one native-analyze/1 request",
                 )
             })?;
-            native_analyze::execute(&inputs, file, bytes, overrides, analysis)
+            native_analyze::execute(inputs, file, bytes, overrides, analysis)
         }
         (ConsumerType::Language, Operation::Compile) => {
             if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {
-                return compile_native_request(&inputs, request_file, request_bytes);
+                return compile_native_request(inputs, request_file, request_bytes);
             }
             let (source, bytes) = inputs.one(InputKind::Source)?;
             match fsl_replay::compile_package(
@@ -606,7 +627,7 @@ pub(super) fn execute(
         (ConsumerType::Tool, Operation::Format) => {
             let (source, bytes) = inputs.one(InputKind::Source)?;
             let result = fsl_cst::parse(
-                parser_context,
+                &parser_context,
                 fsl_foundation::SourceIdentity::new("agent-ix", &source.path),
                 &source.path,
                 bytes,
@@ -1306,4 +1327,61 @@ mod file_reference_tests {
             .join()
             .expect("collector and existing Deep disposal fit a 512 KiB stack");
     }
+}
+
+#[implements("FR-1061-AC-6", "FR-1062-AC-3", "FR-1063-AC-3")]
+fn panic_to_tool<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|payload| Err(Failure::panic(payload)))
+}
+
+/// Owner-native values outlive the callback that constructs the full report.
+#[implements("FR-1062-AC-3", "FR-1063-AC-2", "FR-1063-AC-3")]
+pub(super) fn with_settlement<R>(
+    vector: &Vector,
+    root: &Path,
+    limits: &fsl_replay::CallerLimits,
+    overrides: &[String],
+    schemas: &Schemas,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    settle: impl Fn(Result<Execution, Failure>) -> R,
+) -> R {
+    let inputs = match panic_to_tool(|| Inputs::read(vector, root)) {
+        Ok(inputs) => inputs,
+        Err(failure) => return settle(Err(failure)),
+    };
+    if vector.subject.consumer_type == ConsumerType::Runtime
+        && vector.subject.operation == Operation::Run
+    {
+        match panic_to_tool(|| runtime_authority::request(&inputs)) {
+            Err(failure) => return settle(Err(failure)),
+            Ok(Some((file, bytes))) => {
+                return runtime_authority::with_settlement(
+                    &inputs,
+                    file,
+                    bytes,
+                    &vector.expected,
+                    limits.spine,
+                    |execution, _, _| settle(execution),
+                )
+            }
+            Ok(None) => {}
+        }
+        match panic_to_tool(|| runtime_query::request(&inputs)) {
+            Err(failure) => return settle(Err(failure)),
+            Ok(Some((file, bytes))) => {
+                return runtime_query::with_settlement(
+                    &inputs,
+                    file,
+                    bytes,
+                    &vector.expected,
+                    |execution, _, _, _| settle(execution),
+                )
+            }
+            Ok(None) => {}
+        }
+    }
+    let result =
+        panic_to_tool(|| execute(vector, root, limits, overrides, schemas, analysis, &inputs));
+    settle(result)
 }

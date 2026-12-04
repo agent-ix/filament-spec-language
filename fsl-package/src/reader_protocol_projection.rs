@@ -6741,3 +6741,94 @@ mod declared_unit_tests {
         assert_eq!(declared_unit_of(&identities, &declaration, || None), None);
     }
 }
+
+#[cfg(test)]
+mod select_occurrence_tests {
+    use super::*;
+    use filament_contract_model::{
+        CheckedNodePathSegment, CheckedOccurrenceRole, CheckedSourceMapEntry, CheckedSourceRef,
+        CheckedSourceRegion,
+    };
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    fn node_id(name: &str) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "pkg".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 0,
+        }
+    }
+
+    fn region(start: u64, end: u64) -> CheckedSourceRegion {
+        CheckedSourceRegion {
+            source: CheckedSourceRef {
+                authority: "a".into(),
+                identity: "s".into(),
+            },
+            start,
+            end,
+        }
+    }
+
+    fn entry(node: &str, ordinal: u64, start: u64, end: u64) -> CheckedSourceMapEntry {
+        CheckedSourceMapEntry {
+            node_id: node_id(node),
+            role: CheckedOccurrenceRole::Expression,
+            ordinal,
+            regions: vec![region(start, end)],
+            temporal_intervals: None,
+        }
+    }
+
+    fn projection_of(node: &str) -> ReaderProtocolProjection {
+        let mut leaf = ReaderProjectedNode::leaf(
+            NodeKind::Literal(CheckedLiteral(filament_exact::Value::Boolean(true))),
+            ValueType::Boolean,
+        );
+        leaf.term = Some(node_id(node));
+        leaf.key =
+            Some(NodeKey::new("pkg", vec![PathSegment::Text(node.to_owned())], 0).expect("a key"));
+        ReaderProtocolProjection {
+            nodes: vec![leaf],
+            runtime_positions: vec![None],
+            functions: Vec::new(),
+            root: 0,
+            selected_function: None,
+            selected_function_node: None,
+            frame_slots: 0,
+            locals: BTreeMap::new(),
+        }
+    }
+
+    fn selected(
+        source_map: &[CheckedSourceMapEntry],
+        declaration: &CheckedSourceRegion,
+    ) -> Option<u64> {
+        let mut projection = projection_of("shared");
+        projection.select_occurrences_within(source_map, declaration);
+        projection.occurrence(0).map(|key| key.origin().ordinal())
+    }
+
+    #[trace("FR-1039-AC-14")]
+    #[test]
+    fn a_shared_node_takes_the_one_occurrence_inside_the_clause() {
+        let map = [entry("shared", 0, 10, 20), entry("shared", 1, 40, 50)];
+        assert_eq!(selected(&map, &region(30, 60)), Some(1));
+        assert_eq!(selected(&map, &region(0, 25)), Some(0));
+    }
+
+    #[trace("FR-1039-AC-14")]
+    #[test]
+    fn a_shared_node_with_two_occurrences_inside_the_clause_stays_unnamed() {
+        let map = [entry("shared", 0, 10, 20), entry("shared", 1, 22, 28)];
+        assert_eq!(selected(&map, &region(0, 60)), None);
+    }
+
+    #[trace("FR-1039-AC-14")]
+    #[test]
+    fn a_shared_node_with_no_occurrence_inside_the_clause_stays_unnamed() {
+        let map = [entry("shared", 0, 10, 20), entry("other", 0, 40, 50)];
+        assert_eq!(selected(&map, &region(30, 60)), None);
+    }
+}
