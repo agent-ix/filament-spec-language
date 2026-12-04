@@ -8,7 +8,7 @@
 //! `temporal-aggregate-vectors.json`, read in place from `$pinned FSpec fixture view`.
 
 use super::temporal_clause::{
-    clause_node, compile, document, formula_root, node_key, parameter_named, prepared_graph,
+    clause_node, compile, document, emit_selected, formula_root, node_key, parameter_named, prepared_graph,
     reaches, target, unit, EVENT,
 };
 use super::*;
@@ -298,7 +298,7 @@ fn a_duration_window_outside_the_clock_unit_node_refuses() {
             )
         })
         .collect();
-    let refusal = crate::emit::emit_checked_with_temporal_selections(
+    let refusal = emit_selected(
         &CheckedPackage::link_prepared(graph, owner).expect("source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
@@ -428,7 +428,7 @@ fn emit_with_clock(
         span,
         clock_in(timestamp_unit),
     )];
-    Ok(crate::emit::emit_checked_with_temporal_selections(
+    Ok(emit_selected(
         &CheckedPackage::link_prepared(graph, owner).expect("source owner links"),
         &selections,
         crate::EmitLimits::fixture(),

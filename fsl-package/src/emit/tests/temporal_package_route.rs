@@ -10,7 +10,7 @@ use filament_contract_model::{
 };
 
 use super::temporal_clause::{
-    compile, compile_with, declared, declared_on, evidence, fixture_clock, prepared_graph, unit,
+    compile, compile_with, declared, declared_on, emit_selected, evidence, fixture_clock, prepared_graph, unit,
     EVENT,
 };
 use super::*;
@@ -97,7 +97,7 @@ fn native_use_slot_corpus(
         ))
     }));
     let checked = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
-    let emission = crate::emit::emit_checked_with_temporal_selections(
+    let emission = emit_selected(
         &checked,
         &selections,
         EmitLimits::fixture(),
@@ -965,6 +965,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             .collect::<Vec<_>>();
         let package = CheckedPackage::link_prepared(graph, owner)?;
         let graph = package.graph();
+        let mut owner = package.source_use_owner().expect("original owner").lock().expect("owner");
         emit_package_nodes(
             &package,
             |location| graph.region(location),
@@ -976,6 +977,7 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             false,
             None,
             probe,
+            Some(&mut *owner),
         )
     };
     let mut measured = Spend::default();

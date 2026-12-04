@@ -1198,7 +1198,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
     use fsl_eval::temporal::evidence::EvidencePackage;
     use fsl_foundation::SourceIdentity;
     use fsl_package::{
-        emit_checked_with_temporal_selections, read_evaluation_emission, CheckedPackage,
+        read_evaluation_emission, CheckedPackage,
         ClockConfiguration, TemporalClockSelection, V2ReadLimits,
     };
     use fsl_semantics::check::PackageDeclarations;
@@ -1265,12 +1265,12 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         })
         .collect::<Vec<_>>();
     let package = CheckedPackage::link_prepared(graph, owner).expect("original source owner links");
-    let emission = emit_checked_with_temporal_selections(
-        &package,
-        &selections,
-        fsl_package::EmitLimits::fixture(),
-    )
-    .expect("the package emits");
+    let emission = package
+        .original_source_operation()
+        .and_then(|mut operation| {
+            operation.emit_with_temporal_selections(&selections, fsl_package::EmitLimits::fixture())
+        })
+        .expect("the package emits");
 
     // The strict reader admits this package shape although the source emitter
     // assigns consecutive ordinals. Keep every occurrence-keyed wire table

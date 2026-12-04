@@ -12,7 +12,7 @@ use filament_contract_model::{
 };
 use filament_semantic_value::checking::CheckMode;
 
-use super::temporal_clause::{node_with, target};
+use super::temporal_clause::{emit_selected, node_with, target};
 use super::*;
 use crate::checked_v2::{read_checked_package_v2, V2ReadRefusal};
 use crate::emit::{EmitRefusal, TemporalClockSelection};
@@ -114,7 +114,10 @@ fn member<'n>(node: &'n Value, name: &str) -> &'n Value {
 fn emitted(unit: &str) -> (Emission, Value) {
     let (graph, owner) = prepared(unit);
     let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
-    let emission = emit_checked(&package).expect("the package emits");
+    let emission = package
+        .original_source_operation()
+        .and_then(|mut operation| operation.emit_checked(ceiling()))
+        .expect("the package emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);
     (emission, wire)
@@ -246,7 +249,7 @@ fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
         },
     ] {
         let selection = TemporalClockSelection::new(source.clone(), span, clock);
-        let refusal = crate::emit::emit_checked_with_temporal_selections(
+        let refusal = emit_selected(
             &package,
             &[selection],
             crate::EmitLimits::fixture(),
@@ -334,7 +337,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
         },
     );
     let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
-    let emission = crate::emit::emit_checked_with_temporal_selections(
+    let emission = emit_selected(
         &package,
         &[selection],
         crate::EmitLimits::fixture(),
