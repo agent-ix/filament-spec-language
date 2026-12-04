@@ -303,7 +303,7 @@ pub use clause::{
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation, TemporalVerdict,
     TemporalWindowRefusal, TimedObservation, TimestampedCover, TimestampedMissingValuation,
     TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
-    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure, run_value_invariants,
     ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
     DEFAULT_MODEL_MAX_CANDIDATES, EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };

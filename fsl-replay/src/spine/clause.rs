@@ -2635,6 +2635,9 @@ pub enum ValueInvariantsBatchFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
+    /// The package route's funded read of its invariant table was denied or
+    /// cancelled by the caller's original native ledger.
+    Funding(fsl_package::BareFundingFailure),
 }
 
 /// Why the mixed item batch could not use one common program compilation.
@@ -2871,13 +2874,54 @@ fn run_compiled_value_invariants(
 
     let package = compiled.program.checked.package();
     let graph = package.graph();
+    run_value_invariants(
+        graph.model_inputs(),
+        graph.scope().types(),
+        graph.scope().operations(),
+        &compiled.packages,
+        compiled.model_limits,
+        request,
+        |observations, meter| {
+            package
+                .evaluate_value_invariant_selection(observations, meter)
+                .map_err(ValueInvariantsBatchFailure::Evaluation)
+        },
+    )
+}
+
+/// FR-652, FR-940: admit one no-clause value-invariant selection against a
+/// model's types and operations, then evaluate it under the item's own meter.
+/// The checked-source and admitted-package routes share this selection,
+/// admission and accounting; only `evaluate` differs, the one place a route
+/// chooses the invariant bodies' evaluator.
+///
+/// # Errors
+///
+/// [`ValueInvariantsBatchFailure::Admission`] when FR-106 admission refuses
+/// or is incomplete, otherwise whatever `evaluate` refuses with.
+#[allow(clippy::too_many_arguments)]
+pub fn run_value_invariants<'m>(
+    model_selections: impl Into<fsl_semantics::model::observation::ModelSelections<'m>>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    operations: &fsl_semantics::model::operation::OperationTable,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    request: ValueInvariantsBatchRequest,
+    evaluate: impl FnOnce(
+        &fsl_semantics::model::observation::ValueInvariantObservations,
+        &mut Meter,
+    ) -> Result<
+        crate::spine_eval_api::SpineEvalValueInvariantEvaluation,
+        ValueInvariantsBatchFailure,
+    >,
+) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let (observations, admission_usage) =
         fsl_semantics::model::observation::admit_value_invariant_selection(
-            graph.model_inputs(),
-            graph.scope().types(),
-            graph.scope().operations(),
-            &compiled.packages,
-            compiled.model_limits,
+            model_selections,
+            types,
+            operations,
+            packages,
+            model_limits,
             &fsl_semantics::model::observation::Provisions {
                 snapshots: &request.snapshots,
                 invocations: &request.invocations,
@@ -2888,9 +2932,7 @@ fn run_compiled_value_invariants(
         )
         .map_err(ValueInvariantsBatchFailure::Admission)?;
     let mut meter = Meter::new(request.accounting);
-    let evaluation = package
-        .evaluate_value_invariant_selection(&observations, &mut meter)
-        .map_err(ValueInvariantsBatchFailure::Evaluation)?;
+    let evaluation = evaluate(&observations, &mut meter)?;
     Ok(ValueInvariantsBatchOutcome {
         evaluation,
         admission_usage,

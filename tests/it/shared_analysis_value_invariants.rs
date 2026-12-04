@@ -10,6 +10,33 @@ fn models() -> Value {
         "source":source("model.semantic-ir.json", "K2")}])
 }
 
+/// The `value_invariants_run` model without its state machine and process.
+/// A strict read-back of a guarded state machine is refused today (the
+/// checked-package reader admits a transition guard only as a
+/// `{clauseId, language}` object, which model intake does not yet produce),
+/// and the package route's model world holds no state-machine or process
+/// object type its snapshot admission would need. Nothing here depends on
+/// either; `Money`'s invariant and the `Order` objects are the original
+/// model's.
+fn package_model() -> Value {
+    let mut document = model();
+    document["types"]
+        .as_array_mut()
+        .expect("types")
+        .retain(|declared| {
+            let identity = declared["identity"].as_str().unwrap_or("");
+            !identity.ends_with("/OrderLifecycle") && !identity.ends_with("/Fulfilment")
+        });
+    document["constructs"]
+        .as_array_mut()
+        .expect("constructs")
+        .retain(|construct| {
+            let name = construct["kind"]["name"].as_str().unwrap_or("");
+            name != "lifecycle" && name != "saga"
+        });
+    document
+}
+
 fn items() -> Value {
     json!({"observations":{"s1":"snapshot.json"},
         "selections":[{"value_invariants":{"snapshot":"s1"}}]})
@@ -19,7 +46,7 @@ fn write_inputs(directory: &Path, amount: i64) {
     std::fs::write(directory.join("unit.native"), UNIT).unwrap();
     std::fs::write(
         directory.join("model.semantic-ir.json"),
-        model().to_string(),
+        package_model().to_string(),
     )
     .unwrap();
     let mut state = snapshot(amount);

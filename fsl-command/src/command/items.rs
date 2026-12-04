@@ -30,11 +30,11 @@ struct CallOutput {
     packages: fsl_semantics::model::intake::PackageInput,
 }
 
-struct ValueInvariantInput<'a> {
-    selection: &'a Value,
-    observations: &'a Value,
-    accounting: Option<&'a Value>,
-    observation_limits: Option<&'a Value>,
+pub(super) struct ValueInvariantInput<'a> {
+    pub(super) selection: &'a Value,
+    pub(super) observations: &'a Value,
+    pub(super) accounting: Option<&'a Value>,
+    pub(super) observation_limits: Option<&'a Value>,
 }
 
 struct PreparedValueInvariants {
@@ -381,26 +381,45 @@ pub(super) fn run_bytes(
         }
         let single_bytes = serde_json::to_vec(&single).map_err(RunCause::Json)?;
         let execution = if kind == "value_invariants" {
-            let prepared = prepare_value_invariants(
-                directory,
-                &single_bytes,
-                limits.dependent_bytes,
-                overrides,
-                ValueInvariantInput {
-                    selection: &value,
-                    observations: &observations,
-                    accounting: accounting.as_ref(),
-                    observation_limits: observation_limits.as_ref(),
-                },
-            )?;
-            set_compilation(&mut compilation, prepared.compilation)?;
-            ItemExecution::Batch {
-                selection: Some(Box::new(
-                    fsl_replay::spine::ProgramBatchSelection::ValueInvariants(Box::new(
-                        prepared.request,
+            let input = ValueInvariantInput {
+                selection: &value,
+                observations: &observations,
+                accounting: accounting.as_ref(),
+                observation_limits: observation_limits.as_ref(),
+            };
+            let parsed: super::wire::Request =
+                super::request_with_overrides(&single_bytes, overrides)?;
+            if let Some(package) = &parsed.package {
+                // FR-940: the package route runs from the admitted package's
+                // own facts through the same selection, admission and
+                // accounting; no source is read or compiled.
+                let prepared = super::package_run::prepare_value_invariants(
+                    directory,
+                    &parsed,
+                    package,
+                    limits.dependent_bytes,
+                    overrides,
+                    &input,
+                )?;
+                let (result, package_id) = super::package_run::execute_value_invariants(prepared)?;
+                ItemExecution::ValueInvariants(value_invariant_items(result, Some(&package_id)))
+            } else {
+                let prepared = prepare_value_invariants(
+                    directory,
+                    &single_bytes,
+                    limits.dependent_bytes,
+                    overrides,
+                    input,
+                )?;
+                set_compilation(&mut compilation, prepared.compilation)?;
+                ItemExecution::Batch {
+                    selection: Some(Box::new(
+                        fsl_replay::spine::ProgramBatchSelection::ValueInvariants(Box::new(
+                            prepared.request,
+                        )),
                     )),
-                )),
-                call_output: None,
+                    call_output: None,
+                }
             }
         } else {
             match prepare_run_bytes(directory, &single_bytes, limits.dependent_bytes, overrides) {
@@ -983,6 +1002,9 @@ fn value_invariant_items(
             filament_eval::CallFailure::Fault(_),
         )) => Err(RunCause::ItemsFault),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
+            Err(refused("evaluation", failure.to_string()))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
             Err(refused("evaluation", failure.to_string()))
         }
     }
