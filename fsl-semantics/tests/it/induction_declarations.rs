@@ -78,9 +78,18 @@ fn a_well_formed_induction_is_admitted() {
 #[test]
 fn a_missing_base_step_or_order_is_refused() {
     for (source, word) in [
-        ("induction I of Holds { step Extends; order Measure; }", "base"),
-        ("induction I of Holds { base IsBase; order Measure; }", "step"),
-        ("induction I of Holds { base IsBase; step Extends; }", "order"),
+        (
+            "induction I of Holds { step Extends; order Measure; }",
+            "base",
+        ),
+        (
+            "induction I of Holds { base IsBase; order Measure; }",
+            "step",
+        ),
+        (
+            "induction I of Holds { base IsBase; step Extends; }",
+            "order",
+        ),
     ] {
         let refused = refusal(source);
         malformed(&refused);

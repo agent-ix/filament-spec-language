@@ -44,22 +44,21 @@ obligation: proving or refuting is the induction-capable backend's work
 
 ## Use case
 
-An author proves that a recursive `List` sums to a non-negative number. The
-author writes the property as a predicate over a list, the base case as the
-predicate that holds of the empty list, the step as the predicate relating a
-list to the list that extends it, and the order as a function returning the
-list's length:
+An author proves a property of the integers by counting up from zero. The
+author writes the property as a predicate, the base case as the predicate
+that holds of the minimal element, the step as the predicate relating a value
+to the value built from it, and the order as a function returning an integer:
 
 ```
-predicate NonNegative(xs: List): Boolean { sum(xs) >= 0 }
-predicate IsEmpty(xs: List): Boolean { xs.next = absent }
-predicate Extends(smaller: List, next: List): Boolean { next.next = present(smaller) }
-function Length(xs: List): Integer pure { size(xs) }
+predicate Holds(x: Integer): Boolean { true }
+predicate IsBase(x: Integer): Boolean { x = 0 }
+predicate Extends(a: Integer, b: Integer): Boolean { b = a + 1 }
+function Measure(x: Integer): Integer pure { x }
 
-induction SumNonNegative of NonNegative {
-    base IsEmpty;
+induction I of Holds {
+    base IsBase;
     step Extends;
-    order Length;
+    order Measure;
 }
 ```
 
