@@ -2829,6 +2829,11 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             .map_err(|_| Unmapped::Unsupported)?,
                     ),
                     ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                    // FSpec FR-322-AC-44: ill bounds or a profile outside the
+                    // six give the member no type.
+                    ScalarValueDomain::UncheckedText { .. } => {
+                        return Err(Unmapped::Untyped(String::new()));
+                    }
                     ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
                     ScalarValueDomain::Rational {
                         domain: Some(domain),
