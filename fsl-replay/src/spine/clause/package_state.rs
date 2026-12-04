@@ -401,17 +401,7 @@ pub fn package_function_claim_refusal(
     match package.project_function(name) {
         Ok(None) => Some(bound(ClauseDisposition::MissingName {
             name: name.to_owned(),
-        })),|actual: String| {
-        Box::new(undecided_report(ClauseDisposition::NotAPredicate {
-            name: name.to_owned(),
-            actual,
-            result_type_locus: None,
-        }))
-    };
-    match package.project_function(name) {
-        Ok(None) => Some(Box::new(undecided_report(ClauseDisposition::MissingName {
-            name: name.to_owned(),
-        }))),
+        })),
         Ok(Some(projection)) => {
             let selected = projection.selected_function()?;
             (!matches!(selected.result_type, filament_exact::ValueType::Boolean))
