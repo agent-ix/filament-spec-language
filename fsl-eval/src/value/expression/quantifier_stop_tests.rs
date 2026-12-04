@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! TC-3019 (FR-1039-AC-14, FR-265): a `forall` that stops reports the same
+//! stop, its quantifier, element, index and value path, from the admitted
+//! package as from the checked source.
+
+use filament_checked::node::NodeKind;
+use filament_exact::Meter;
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::observation::{ClauseFacts, ModelSelections};
+use ix_trace_rs::trace;
+
+use super::native_allocation_tests::{observations, observations_from};
+use super::{CheckedPackageEvaluation, QualifiedName};
+use crate::simulation::model::PackageModelInput;
+
+/// The source route's and the admitted package's stop report, as `Debug`
+/// text, at each quantifier of the invariant `clause` of the model's
+/// clock fixture.
+fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
+    let checked = crate::test_native_clock::checked_with(&format!(
+        "invariant {clause} using m on C::Call at current {{ {body} }}
+         invariant {clause}Twin using m on C::Call at current {{ {body} }}"
+    ));
+    let package = CheckedPackage::link(checked.graph);
+    let snapshots = crate::test_native_clock::snapshots();
+    let name = QualifiedName::unqualified(clause).expect("declared clause name");
+
+    let source_observations = observations(
+        clause,
+        &package,
+        package.graph().scope().types(),
+        &checked.packages,
+        &snapshots,
+    );
+    let from_source = package
+        .evaluate_clause(
+            &name,
+            &source_observations,
+            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .expect("the source evaluates the clause");
+    assert_eq!(from_source.completed_boolean(), Some(false), "{body}");
+
+    let read = fsl_package::read_evaluation_package(
+        &package,
+        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+            .expect("actual library name"),
+        &checked.packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .expect("the package reads");
+    let identities = read
+        .emission()
+        .identity_rows(
+            read.admitted(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identity rows");
+    let equality = read
+        .emission()
+        .equality_witness(
+            read.admitted(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("equality witness");
+    let bare = BarePackage::new(read.admitted())
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the package supplies its identities")
+        .with_call_model(&checked.packages, ModelNormalizationLimits::default());
+    let prepared = PackageModelInput::of_timed_trace(
+        &bare,
+        &checked.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the package's model input prepares");
+    let input = prepared.input();
+    let declaration = prepared
+        .state_clauses()
+        .iter()
+        .find(|declaration| declaration.name == clause)
+        .expect("the admitted declaration");
+    let selected_model = bare
+        .selection_of_object(&declaration.context)
+        .expect("the declared context has one package owner")
+        .expect("the context belongs to a selected model");
+    let selected_model = input
+        .model_selections
+        .iter()
+        .find(|selection| selection.identity == selected_model)
+        .expect("the owner is a retained selection");
+    let clock_declarations = bare
+        .clock_declaration_table()
+        .expect("the package authenticates its Clock declarations");
+    let facts = ClauseFacts {
+        identity: declaration.identity.clone(),
+        kind: StateClauseKind::Invariant,
+        context: declaration.context.clone(),
+        operation: None,
+        operations: input.operations.clone(),
+        named_populations: package
+            .graph()
+            .state_clause(clause)
+            .expect("checked clause")
+            .named_reads(),
+    };
+    let package_observations = observations_from(
+        clause,
+        ModelSelections::new(std::slice::from_ref(selected_model), &[])
+            .with_clock_declaration_table(&clock_declarations),
+        input.types,
+        &facts,
+        &checked.packages,
+        &snapshots,
+    );
+    let from_package = bare
+        .evaluate_clause(
+            &name,
+            &package_observations,
+            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        )
+        .expect("the package evaluates the clause");
+    assert_eq!(
+        from_package.completed_boolean(),
+        Some(false),
+        "{body}: {:?}",
+        from_package.evaluation.outcome
+    );
+
+    let mut pending = vec![package
+        .graph()
+        .state_clause(clause)
+        .expect("checked clause")
+        .body()
+        .evaluator_node()];
+    let mut stops = Vec::new();
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Query { .. }) {
+            stops.push((
+                format!("{:?}", from_source.stop(node.location())),
+                format!("{:?}", from_package.stop(node.location())),
+            ));
+        }
+        pending.extend(node.children().into_iter().rev());
+    }
+    stops
+}
+
+/// FR-1039-AC-14: a `forall` over a collection built in the claim stops at the
+/// same element, with the same report, from the package as from the source.
+#[trace("TC-3019", "FR-1039-AC-14")]
+#[test]
+fn a_forall_over_a_built_domain_stops_the_same_from_the_package() {
+    let stops = source_and_package_stops(
+        "Built",
+        "let q: Sequence<Integer>[2, 2] = sequence[0, 5] in forall(n in q: n < 2)",
+    );
+    assert!(
+        stops.iter().any(|(source, _)| source != "None"),
+        "the source route stops at its counterexample: {stops:?}"
+    );
+    for (source, package) in &stops {
+        assert_eq!(package, source);
+    }
+}
+
+/// FR-1039-AC-14: a `forall` over a named population stops at the same
+/// element, with the same report, from the package as from the source.
+#[trace("TC-3019", "FR-1039-AC-14")]
+#[test]
+fn a_forall_over_a_population_stops_the_same_from_the_package() {
+    let stops = source_and_package_stops("Populated", "forall(c in C::calls: c.n > 1)");
+    assert!(
+        stops.iter().any(|(source, _)| source != "None"),
+        "the source route stops at its counterexample: {stops:?}"
+    );
+    for (source, package) in &stops {
+        assert_eq!(package, source);
+    }
+}

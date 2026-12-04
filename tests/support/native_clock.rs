@@ -185,3 +185,9 @@ impl filament_exact::Reservation for FailNativeAllocation {
         Ok(())
     }
 }
+
+/// The authenticated Clock fixture's model with `declarations` after its
+/// time declarations, checked.
+pub fn checked_with(declarations: &str) -> ring_queue::Checked {
+    checked_clock_declarations(declarations)
+}
