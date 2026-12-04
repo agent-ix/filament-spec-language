@@ -19,6 +19,7 @@ use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, Node
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use crate::fault::hyper_clause as fault;
 use crate::model::clause_observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
@@ -1955,10 +1956,6 @@ impl Found {
     }
 }
 
-fn fault(invariant: &'static str) -> StageFailure<SemanticCheckRefusal> {
-    StageFailure::Fault(InternalFault::new(STAGE, invariant))
-}
-
 /// The earliest refusal of `found`, as a failure; `Ok` when there is none.
 fn earliest(found: Vec<Found>) -> Result<(), StageFailure<SemanticCheckRefusal>> {
     match found.into_iter().min_by_key(Found::start) {
@@ -2809,37 +2806,35 @@ fn body_refusal_at(
             location,
         );
     }
-    let cause = match *refusal.cause {
-        CheckCause::MissingName(_) if missing_member.is_some() => HyperCause::BodyMissing {
-            name: missing_member.expect("checked above"),
-            span,
+    let missing_body = match (missing_member, &*refusal.cause) {
+        (
+            Some(name),
+            CheckCause::MissingName(_) | CheckCause::IllTyped(_) | CheckCause::StateModel(_),
+        ) => Some(HyperCause::BodyMissing { name, span }),
+        _ => None,
+    };
+    let cause = match missing_body {
+        Some(cause) => cause,
+        None => match *refusal.cause {
+            CheckCause::MissingName(name) => HyperCause::BodyMissing { name, span },
+            CheckCause::MissingQualifiedName(name) => HyperCause::BodyMissing {
+                name: name.name,
+                span,
+            },
+            CheckCause::MissingSegment { name, .. } => HyperCause::BodyMissing { name, span },
+            CheckCause::AmbiguousName { name, .. } => HyperCause::BodyShadows { name, span },
+            CheckCause::IllTyped(filament_exact::IllTypedCause::AmbiguousLiteral) => {
+                HyperCause::BodyAmbiguousLiteral { span }
+            }
+            CheckCause::Unproved(obligation) => HyperCause::BodyUnproved { obligation, span },
+            CheckCause::Hyper(_) => HyperCause::BodyUnsupported { span },
+            CheckCause::UnsupportedNavigation(_)
+            | CheckCause::ObjectReadInValueInvariant
+            | CheckCause::PopulationFormOutsideRefinement
+            | CheckCause::PopulationFormNotChecked { .. } => HyperCause::BodyUnsupported { span },
+            CheckCause::ProfileProhibitedOperator(_) => HyperCause::BodyIllTyped { span },
+            _ => HyperCause::BodyIllTyped { span },
         },
-        CheckCause::IllTyped(_) if missing_member.is_some() => HyperCause::BodyMissing {
-            name: missing_member.expect("checked above"),
-            span,
-        },
-        CheckCause::StateModel(_) if missing_member.is_some() => HyperCause::BodyMissing {
-            name: missing_member.expect("checked above"),
-            span,
-        },
-        CheckCause::MissingName(name) => HyperCause::BodyMissing { name, span },
-        CheckCause::MissingQualifiedName(name) => HyperCause::BodyMissing {
-            name: name.name,
-            span,
-        },
-        CheckCause::MissingSegment { name, .. } => HyperCause::BodyMissing { name, span },
-        CheckCause::AmbiguousName { name, .. } => HyperCause::BodyShadows { name, span },
-        CheckCause::IllTyped(filament_exact::IllTypedCause::AmbiguousLiteral) => {
-            HyperCause::BodyAmbiguousLiteral { span }
-        }
-        CheckCause::Unproved(obligation) => HyperCause::BodyUnproved { obligation, span },
-        CheckCause::Hyper(_) => HyperCause::BodyUnsupported { span },
-        CheckCause::UnsupportedNavigation(_)
-        | CheckCause::ObjectReadInValueInvariant
-        | CheckCause::PopulationFormOutsideRefinement
-        | CheckCause::PopulationFormNotChecked { .. } => HyperCause::BodyUnsupported { span },
-        CheckCause::ProfileProhibitedOperator(_) => HyperCause::BodyIllTyped { span },
-        _ => HyperCause::BodyIllTyped { span },
     };
     Found::Typed(cause, location)
 }

@@ -72,6 +72,38 @@ pub struct ArgumentDefect {
     pub unit_bound: Option<Box<UnitBoundDefect>>,
 }
 
+/// A canonical typed value read stopped before it produced its native form.
+#[derive(Debug)]
+pub enum CanonicalValueReadError {
+    /// The input is outside the declared type's canonical form.
+    Defect(ArgumentDefect),
+    /// An established reader invariant is broken.
+    Fault(&'static str),
+    /// An owning runtime refusal stopped admission.
+    Refusal(Box<super::RunRefusal>),
+}
+
+/// Admit one FR-181 typed canonical value and return its normalized FR-106
+/// form for consumers of the shared observation-value reader.
+#[implements("FR-650-AC-25")]
+pub fn admit_canonical_value_form(
+    form: &Json,
+    declared: &ValueType,
+    types: &TypeEnvironment,
+    enums: &[EnumBinding],
+    run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
+) -> Result<Json, CanonicalValueReadError> {
+    let forms = Forms::new(types, enums);
+    forms
+        .read_canonical_with_form(form, declared, 0, run)
+        .map(|(_, normalized)| normalized)
+        .map_err(|stop| match stop {
+            ReadStop::Defect(defect) => CanonicalValueReadError::Defect(defect),
+            ReadStop::Fault(invariant) => CanonicalValueReadError::Fault(invariant),
+            ReadStop::Refusal(refusal) => CanonicalValueReadError::Refusal(refusal),
+        })
+}
+
 /// Why a read stopped.
 #[derive(Debug)]
 pub(crate) enum ReadStop {

@@ -96,7 +96,7 @@ impl SymbolicOperation<'_> {
         receiver: &ObjectReference,
         arguments: &[Value],
     ) -> Result<ModelTransition, SmtEncodingRefusal> {
-        let broken = || fault("transition-identity-text");
+        let broken = || crate::fault::smt_refusal("transition-identity-text");
         let receiver = reference_enc(receiver)
             .canonical_text(text_limits())
             .map_err(|_| broken())?;
@@ -177,10 +177,6 @@ const MAX_DOMAIN: u128 = 1 << 16;
 /// The most values of a written field's domain kept for the candidates.
 const MAX_FIELD_VALUES: u128 = 1 << 16;
 
-fn fault(invariant: &'static str) -> SmtEncodingRefusal {
-    SmtEncodingRefusal::fault(invariant)
-}
-
 impl<'a> ModelSystem<'a> {
     /// The subject's universe objects, their operations and the initial
     /// states' values, for the SMT-LIB encoding (FR-315).
@@ -194,7 +190,7 @@ impl<'a> ModelSystem<'a> {
     pub fn symbolic(&self) -> Result<SymbolicSubject<'a>, SmtEncodingRefusal> {
         let package: &'a CheckedPackage = self
             .source_package()
-            .ok_or_else(|| fault("smt-encoding-reads-source-forms"))?;
+            .ok_or_else(|| crate::fault::smt_refusal("smt-encoding-reads-source-forms"))?;
         let first = self.initial_base.first().ok_or(Refusal::NoInitialState)?;
         let mut rows: Vec<(DeclarationKey, String, DeclarationKey)> = Vec::new();
         for (population, objects) in &first.state().populations {
@@ -262,11 +258,11 @@ impl<'a> ModelSystem<'a> {
             let type_id = self
                 .model
                 .type_identity(type_key)
-                .ok_or_else(|| fault("object-type-identity"))?;
+                .ok_or_else(|| crate::fault::smt_refusal("object-type-identity"))?;
             let reference = self
                 .model
                 .object_reference(type_key, key)
-                .map_err(|_| fault("object-reference"))?;
+                .map_err(|_| crate::fault::smt_refusal("object-reference"))?;
             references.push(reference.clone());
             identified.push((population, key, type_key, type_id, reference));
         }
@@ -276,7 +272,7 @@ impl<'a> ModelSystem<'a> {
             let mut fields: Vec<SymbolicField> = self
                 .fields
                 .get(type_key)
-                .ok_or_else(|| fault("type-fields"))?
+                .ok_or_else(|| crate::fault::smt_refusal("type-fields"))?
                 .iter()
                 .enumerate()
                 .map(|(declared, field)| {
@@ -360,7 +356,7 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<Vec<SymbolicOperation<'a>>, SmtEncodingRefusal> {
         let package: &'a CheckedPackage = self
             .source_package()
-            .ok_or_else(|| fault("smt-encoding-reads-source-forms"))?;
+            .ok_or_else(|| crate::fault::smt_refusal("smt-encoding-reads-source-forms"))?;
         let mut operations = Vec::new();
         for application in self.applications.get(&type_id).into_iter().flatten() {
             let effect = application.declaration.effect();
@@ -390,7 +386,7 @@ impl<'a> ModelSystem<'a> {
                                 &value_enc(&value, self.typing()),
                                 text_limits(),
                             )
-                            .map_err(|_| fault("result-canonical-bytes"))?;
+                            .map_err(|_| crate::fault::smt_refusal("result-canonical-bytes"))?;
                             keyed.push((bytes, value));
                         }
                         keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -454,7 +450,7 @@ impl<'a> ModelSystem<'a> {
                             package
                                 .graph()
                                 .state_clause(&clause.name)
-                                .ok_or_else(|| fault("clause-resolves"))
+                                .ok_or_else(|| crate::fault::smt_refusal("clause-resolves"))
                         })
                         .collect()
                 };

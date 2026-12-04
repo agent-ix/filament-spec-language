@@ -453,6 +453,7 @@ fn prepare(
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     candidate: &mut CandidateBudget<'_>,
+    accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
     let ClaimActivation::Each { value_type, .. } = &claim.activation else {
         return Err(Failure::Unavailable);
@@ -574,6 +575,7 @@ fn prepare(
             document_limits,
             cancel,
             candidate,
+            accounting,
         );
     }
     let mut parts = Vec::new();
@@ -970,6 +972,7 @@ pub(super) fn run_in_scope(
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
@@ -1024,6 +1027,7 @@ pub(super) fn run_in_scope(
         document_limits,
         cancel,
         &mut candidate,
+        accounting,
     );
     let (parts, mut document) = match prepared {
         Ok(prepared) => prepared,
@@ -1038,7 +1042,14 @@ pub(super) fn run_in_scope(
         | Err(Failure::Source(kernel::SourceError::Kernel(
             crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay,
         ))) => {
-            return super::super::run_in_scope(request, cancel, tamper, tamper_witness, work);
+            return super::super::run_in_scope(
+                request,
+                cancel,
+                tamper,
+                tamper_witness,
+                work,
+                accounting,
+            );
         }
         Err(Failure::Unavailable) => return unavailable(),
         Err(Failure::Document(error))

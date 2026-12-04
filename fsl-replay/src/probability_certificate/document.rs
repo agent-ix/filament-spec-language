@@ -51,6 +51,7 @@ pub use activation::{
     read_general_activation_probability_certificate,
     write_general_activation_probability_certificate,
 };
+mod fair_elapsed;
 mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]

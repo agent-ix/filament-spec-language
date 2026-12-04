@@ -550,7 +550,7 @@ fn ieee_intrinsic_calls_refuse_bad_arity_types_and_unknown_names() {
         Code::MissingDeclaration,
         "missing-name",
     );
-    let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = *refusal else {
+    let fsl_replay::spine::CompileRefusal::Check { refusals } = *refusal else {
         panic!("an unknown intrinsic refuses at checking");
     };
     assert!(matches!(
@@ -600,7 +600,7 @@ fn profile_admission_precedes_intrinsic_arity_and_argument_typing() {
             panic!("expected a package refusal from {source}");
         };
         assert_eq!(refusal.code(), Code::InvalidPackage, "{call}: {refusal:?}");
-        let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = *refusal else {
+        let fsl_replay::spine::CompileRefusal::Check { refusals } = *refusal else {
             panic!("{call}: the call refuses at checking");
         };
         assert!(

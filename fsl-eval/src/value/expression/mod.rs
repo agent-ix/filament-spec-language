@@ -19,6 +19,7 @@ pub use application_observation::{
 };
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
+pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_state_clause_with_types;
 pub(crate) use bare::{
     evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
@@ -384,8 +385,9 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                     cause.catalog_code(),
                     cause.catalog_fields().unwrap_or_default(),
                 );
-                failure.semantic_incomplete =
-                    Some(crate::semantic_incomplete::snapshot(cause.as_ref()));
+                failure.semantic_incomplete = Some(Box::new(crate::semantic_incomplete::snapshot(
+                    cause.as_ref(),
+                )));
                 Err(failure)
             }
             #[cfg(seam_probe)]
@@ -4207,7 +4209,7 @@ pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut dyn FnMut() -> Meter,
+    meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations)?;
     let graph = package.graph();
@@ -4223,20 +4225,25 @@ pub(crate) fn source_post_targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),
         |node| {
-            let mut meter = meter();
-            Machine::with_pre(
-                graph.evaluator_scope(),
-                graph,
-                setup.current,
-                setup.pre,
-                Some(&reads),
-                &mut meter,
-                graph.evaluator_dispatch_tables(),
-            )
-            .with_reference_origins(setup.reference_origins.clone())
-            .run_frame(node, frame.clone())
-            .map(|evaluation| evaluation.outcome)
-            .map_err(CallFailure::Fault)
+            let mut outcome = None;
+            meter(&mut |meter: &mut Meter| {
+                outcome = Some(
+                    Machine::with_pre(
+                        graph.evaluator_scope(),
+                        graph,
+                        setup.current,
+                        setup.pre,
+                        Some(&reads),
+                        meter,
+                        graph.evaluator_dispatch_tables(),
+                    )
+                    .with_reference_origins(setup.reference_origins.clone())
+                    .run_frame(node, frame.clone())
+                    .map(|evaluation| evaluation.outcome)
+                    .map_err(CallFailure::Fault),
+                );
+            });
+            outcome.expect("the meter lease runs its evaluation")
         },
     )
 }

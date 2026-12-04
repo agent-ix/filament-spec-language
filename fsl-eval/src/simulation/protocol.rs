@@ -86,6 +86,7 @@ pub use access::{
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
+pub use cycle::{CycleReads, EffectReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,
@@ -1661,7 +1662,7 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     /// An explicit message identity read set for cycle exploration.
     message_reads: Option<BTreeSet<String>>,
     /// Explicit business-effect identity reads for cycle-key construction.
-    effect_reads: BTreeSet<fsl_semantics::source::ProtocolNodeId>,
+    effect_reads: EffectReads,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
     governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, MemoryModelName>,
@@ -1686,6 +1687,8 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     over_values: BoundedDomain,
     /// Each static role's binding: role name, then model identity.
     roles: Vec<(String, String)>,
+    /// Static roles bound to a whole model, retained in terminal keys.
+    whole_model_roles: Vec<(String, String)>,
     /// The objects of each replicated role's population in the subject's
     /// universe (ADR-027 RR-1), by the role's index in the program.
     universes: Vec<Vec<ObjectReference>>,
@@ -1966,6 +1969,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
         })?;
         let mut roles = Vec::new();
+        let mut whole_model_roles = Vec::new();
         for role in protocol.roles.iter().filter(|role| !role.replicated) {
             if role.context.is_none() {
                 if subject
@@ -1982,7 +1986,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         role: role.name.clone(),
                     });
                 };
-                roles.push((role.name.clone(), model.clone()));
+                let binding = (role.name.clone(), model.clone());
+                roles.push(binding.clone());
+                whole_model_roles.push(binding);
                 continue;
             }
             let binding = subject
@@ -2095,7 +2101,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
-            effect_reads: BTreeSet::new(),
+            effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2105,6 +2111,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             initial_enabled: enabled,
             over_values,
             roles,
+            whole_model_roles,
             universes: Vec::new(),
             max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
             model_footprints: std::sync::Mutex::default(),
@@ -2165,6 +2172,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
             .map_err(PackageProgramRefusal::into_protocol)?;
         let mut roles = Vec::new();
+        let mut whole_model_roles = Vec::new();
         for role in package.roles.iter().filter(|role| !role.replicated) {
             if role.whole_model {
                 if subject
@@ -2176,7 +2184,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         role: role.name.clone(),
                     });
                 }
-                roles.push((role.name.clone(), role.model_package.clone()));
+                let binding = (role.name.clone(), role.model_package.clone());
+                roles.push(binding.clone());
+                whole_model_roles.push(binding);
                 continue;
             }
             let binding = subject
@@ -2315,7 +2325,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
-            effect_reads: BTreeSet::new(),
+            effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2325,6 +2335,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             initial_enabled: enabled,
             over_values,
             roles,
+            whole_model_roles,
             universes: Vec::new(),
             max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
             model_footprints: std::sync::Mutex::default(),
@@ -3294,6 +3305,26 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         "role",
                         vec![
                             ("instance", Enc::text(ordinal.to_string())),
+                            ("role", Enc::text(role.clone())),
+                        ],
+                    ),
+                    Enc::tagged(
+                        "model-binding",
+                        vec![("selection", Enc::text(model.clone()))],
+                    ),
+                ));
+            }
+        }
+        // Static whole-model role selections belong to the checked protocol
+        // subject, not to a live instance. Keep their typed identities in a
+        // terminal state's key after the last instance has been removed.
+        if state.instances.is_empty() {
+            for (role, model) in &self.whole_model_roles {
+                roles.push((
+                    Enc::tagged(
+                        "role",
+                        vec![
+                            ("instance", Enc::text("0")),
                             ("role", Enc::text(role.clone())),
                         ],
                     ),

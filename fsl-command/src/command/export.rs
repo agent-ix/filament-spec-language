@@ -689,6 +689,7 @@ fn target_path(
 }
 
 #[implements("FR-255-AC-51")]
+#[implements("FR-660-AC-10")]
 fn compile_and_map(
     directory: &Path,
     compile: &wire::CompileRequest,
@@ -788,11 +789,13 @@ fn compile_and_map(
                 &cancel,
             );
             let emitted = result.map_err(failure)?.into_value();
-            let evidence = fsl_package::checked_package_evidence(
+            let mut evidence = fsl_package::checked_package_evidence(
                 &packages,
                 &std::collections::BTreeMap::new(),
             )
             .map_err(admission_cause)?;
+            super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
+                .map_err(super::handoff::AdmissionFailure::for_run)?;
             let mut budget = spine_limits.imports.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),

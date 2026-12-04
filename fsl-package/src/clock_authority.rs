@@ -14,6 +14,7 @@ use fsl_semantics::model::clock_reference::normalization::{
     ClockDeclarationTable, SourceDeclarationFact, SourceDeclarations,
 };
 
+use crate::bare::fault::clock_authority as fault;
 use crate::{BarePackage, BareSelectionFailure, CheckedClockPlace, ClockPathStep};
 
 /// Original source and model declaration scopes retained by admitted nodes.
@@ -288,12 +289,6 @@ impl BarePackage<'_> {
             nodes,
         })
     }
-}
-
-fn fault(invariant: &'static str) -> BareSelectionFailure {
-    BareSelectionFailure::from(crate::protocol_selection::SlotSelectionFailure::Fault(
-        InternalFault::new("clock-declaration-projection", invariant),
-    ))
 }
 
 fn projection_fault(invariant: &'static str) -> InternalFault {

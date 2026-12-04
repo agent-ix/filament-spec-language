@@ -165,6 +165,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-1051-AC-4")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-128-AC-19")]
+#[implements("FR-621-AC-37")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -354,6 +355,7 @@ pub(super) fn protocol_clause_item<'a>(
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 settle_protocol_item(
+                    index,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
                             fingerprint: limits.model_check_search.fingerprint,

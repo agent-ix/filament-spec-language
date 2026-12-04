@@ -18,6 +18,7 @@ use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+use crate::fault::render as fault;
 use crate::{
     CounterexampleView, ModelCheckStateGraphView, OutcomeView, StateGraphView, TraceView, View,
 };
@@ -191,12 +192,6 @@ impl Rendered {
 
 type Failure = StageFailure<RenderCause>;
 type Step = Result<(), Failure>;
-
-fn fault(message: &'static str) -> Failure {
-    StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
-        "P", message,
-    ))
-}
 
 /// The one place output is produced (FR-298 "Limits and cancellation"). A
 /// unit is one line of text, one DOT statement or a whole JSON document. For

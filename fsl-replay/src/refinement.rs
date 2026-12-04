@@ -8,7 +8,7 @@
 mod clock_enabled;
 mod clock_rows;
 pub mod data;
-mod failure;
+pub(crate) mod failure;
 mod history;
 mod liveness;
 mod map;

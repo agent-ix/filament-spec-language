@@ -14,13 +14,15 @@ use filament_exact::{Cancel, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::{
-    check_model, check_protocol, inject_spill_failure_once, FingerprintBits, FingerprintOptions,
-    FingerprintSeed, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
+    check_model, check_protocol, check_protocol_with_cycle_reads, inject_spill_failure_once,
+    FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal, ModelCheckRequest,
+    ProtocolCheckRequest,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState};
 use fsl_eval::simulation::protocol::{
-    PositionAnchor, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
+    CycleReads, EffectReads, PositionAnchor, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
+    StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::{
@@ -1361,6 +1363,150 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
             .ordinal(),
         0
     );
+}
+
+/// FR-205-AC-17, partial evidence: an item whose effect read set holds the
+/// effect keeps the effect ordinals apart in the cycle key
+/// ([`ProtocolSystem::with_cycle_reads`], the setter every production check
+/// site uses), and an item that reads nothing still canonicalizes them. The
+/// production check over this unbounded repeat does not close even with an
+/// empty read set (709318 product states, `AnalysisRetainedBytes` 4 GiB), so
+/// the closed side is asserted on the cycle keys and the read side also
+/// through `check_protocol_with_cycle_reads`, as a never-proved guard that does
+/// not distinguish read from unread (an empty set also ends `BoundReached`). The read
+/// set is supplied; deriving it from a clause and the `on each` capture of the
+/// criterion's own claim are not covered here.
+#[trace("TC-650", "FR-205-AC-17")]
+#[test]
+fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_closes() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("always holds(k.v = 0)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let letters = CellV(|value| value == 0);
+    let subject = case.subject("Charge");
+    let effect = case
+        .checked
+        .graph()
+        .protocol("Charge")
+        .expect("the protocol checks")
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .expect("the Paid effect node checks")
+        .node;
+
+    // The states at `Pay` before the first, second and third effect.
+    let walker = crate::fill::concrete_sc_system(&subject);
+    let at_pay = |system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>| {
+        system
+            .successors(state)
+            .expect("the protocol expands")
+            .successors
+            .iter()
+            .any(|(step, _)| {
+                step.kind() == StepKind::Attempt
+                    && step.node().is_some_and(|node| node.ends_with("/Pay"))
+            })
+    };
+    let mut state = walker
+        .try_initial()
+        .expect("initial states settle")
+        .into_iter()
+        .next()
+        .expect("an initial state");
+    let mut pay_states = Vec::new();
+    let mut effects = 0;
+    while pay_states.len() < 3 {
+        let expansion = walker.successors(&state).expect("the protocol expands");
+        if at_pay(&walker, &state) && pay_states.len() == effects {
+            pay_states.push(state.clone());
+        }
+        let mut successors = expansion.successors;
+        let index = successors
+            .iter()
+            .position(|(step, _)| step.business_effect().is_some())
+            .inspect(|_| effects += 1)
+            .unwrap_or(0);
+        state = successors.remove(index).1;
+    }
+    let key = |reads: CycleReads, state: &ProtocolState<Sc>| {
+        crate::fill::concrete_sc_system(&subject)
+            .with_cycle_reads(reads)
+            .loop_state_key(state)
+            .expect("cycle key")
+    };
+    let read = || CycleReads {
+        effect: EffectReads::Nodes(std::collections::BTreeSet::from([effect])),
+        ..CycleReads::unread()
+    };
+    let all = || CycleReads {
+        effect: EffectReads::All,
+        ..CycleReads::unread()
+    };
+
+    // The item reads nothing: the ordinals are omitted and the keys coincide.
+    assert_eq!(
+        key(CycleReads::unread(), &pay_states[0]),
+        key(CycleReads::unread(), &pay_states[1])
+    );
+    assert_eq!(
+        key(CycleReads::unread(), &pay_states[1]),
+        key(CycleReads::unread(), &pay_states[2])
+    );
+    // The item reads the effect, by node or because the set is unknown: the
+    // ordinals stay and the three states have distinct keys.
+    for reads in [read(), all()] {
+        assert_ne!(
+            key(reads.clone(), &pay_states[0]),
+            key(reads.clone(), &pay_states[1])
+        );
+        assert_ne!(
+            key(reads.clone(), &pay_states[1]),
+            key(reads.clone(), &pay_states[2])
+        );
+        assert_ne!(
+            key(reads.clone(), &pay_states[0]),
+            key(reads.clone(), &pay_states[2])
+        );
+    }
+
+    // Through the production consumer: a guard, not a discriminator. The
+    // product search does not close this fixture for any read set (an empty
+    // one also ends `BoundReached` at this depth), so this only shows that a
+    // supplied read set is accepted and never yields a proof. The cycle-key
+    // assertions above are what tell a read effect from an unread one.
+    for reads in [read(), all()] {
+        let request = ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Charge"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            constraint: None,
+            max_depth: Some(8),
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        };
+        let outcome = check_protocol_with_cycle_reads(request, &reads, &Cancel::new())
+            .expect("the protocol checks");
+        assert!(
+            matches!(outcome, ModelCheckOutcome::BoundReached { .. }),
+            "a supplied read set is never proved over this unbounded repeat: {outcome:?}"
+        );
+    }
 }
 
 /// Offer `certificate` to the core checker as the proof of `case`'s claim.

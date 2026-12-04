@@ -98,17 +98,17 @@ impl CheckedHybridSynthesis {
 #[implements("FSpec-FR-819-AC-1")]
 pub(crate) fn check_forms(
     forms: &[SynthesisForm],
-    declarations: &[HybridDeclaration],
-    models: &[CheckedHybridModel],
-    index: &std::collections::BTreeMap<String, HybridModelIndex>,
-    scope: &Scope,
-    source_owners: &std::collections::BTreeMap<
-        String,
-        fsl_foundation::source::provenance::RawSourceRef,
-    >,
+    inputs: &SynthesisInputs<'_>,
     nodes_used: &mut u64,
-    node_limit: u64,
 ) -> Result<Vec<CheckedHybridSynthesis>, Vec<SemanticCheckRefusal>> {
+    let SynthesisInputs {
+        declarations,
+        models,
+        index,
+        scope,
+        source_owners,
+        node_limit,
+    } = inputs;
     let mut checked = Vec::new();
     for (source_index, form) in forms.iter().enumerate() {
         let Some(declaration) = declarations
@@ -171,7 +171,7 @@ pub(crate) fn check_forms(
         })?;
         let goal_nodes = goal_node_count(&goal);
         let reached = u128::from(*nodes_used) + u128::from(goal_nodes);
-        if reached > u128::from(node_limit) {
+        if reached > u128::from(*node_limit) {
             return Err(vec![SemanticCheckRefusal {
                 location: super::lowering::synthesis_satisfies_location(
                     source_index,
@@ -180,7 +180,7 @@ pub(crate) fn check_forms(
                 cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
                     stage: CheckingStage::Typing,
                     kind: CheckingLimitKind::Nodes,
-                    limit: node_limit,
+                    limit: *node_limit,
                     actual: reached,
                     region: None,
                 }))),
@@ -198,6 +198,17 @@ pub(crate) fn check_forms(
         });
     }
     Ok(checked)
+}
+
+/// Shared inputs for checking hybrid synthesis forms against checked models.
+pub(crate) struct SynthesisInputs<'a> {
+    pub(crate) declarations: &'a [HybridDeclaration],
+    pub(crate) models: &'a [CheckedHybridModel],
+    pub(crate) index: &'a std::collections::BTreeMap<String, HybridModelIndex>,
+    pub(crate) scope: &'a Scope,
+    pub(crate) source_owners:
+        &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
+    pub(crate) node_limit: u64,
 }
 
 #[implements("FSpec-FR-819-AC-1")]

@@ -1721,7 +1721,7 @@ fn a_window_aggregate_over_a_model_subject_is_refused_at_compile() {
     let ClauseDisposition::Compile(refusal) = &report.disposition else {
         panic!("expected a compile refusal, got {:?}", report.disposition);
     };
-    let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("expected a checker refusal, got {refusal:?}");
     };
     let [only] = refusals.as_slice() else {

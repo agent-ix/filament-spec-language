@@ -1267,7 +1267,7 @@ pub struct FairnessRead {
 
 impl FairnessRead {
     /// The typed constraint this record restores.
-    fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint {
+    pub(crate) fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint {
         use filament_semantic_value::fairness::{
             FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
         };
@@ -2316,6 +2316,7 @@ mod family_incomplete_reader_tests {
         let disposition = super::super::wire::Disposition::new(
             crate::ClauseRunStage::Evaluate,
             super::Category::Incomplete,
+            None,
         );
         super::validate_temporal(
             &disposition,

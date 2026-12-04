@@ -6,7 +6,7 @@
 
 use ix_trace_rs::trace;
 
-use super::reference::{self, RawZone, RefBound};
+use super::reference::{self, RawZone, RefBound, Update};
 use super::{Integer, Zone, ZoneError};
 
 #[test]
@@ -861,4 +861,151 @@ fn a_stored_zone_is_canonical_only_when_it_is_its_own_closure() {
     let mut short = honest;
     short.cells.pop();
     assert!(!short.is_canonical());
+}
+
+/// The scale and extent of the points the assertion functions below are
+/// tried at.
+const ASSERTION_SCALE: i64 = 2;
+const ASSERTION_TOP: i64 = 6 * ASSERTION_SCALE;
+
+/// The preimage assertion accepts the checker's preimage at every grid point
+/// and rejects a preimage one tighter, one looser, or refused.
+#[test]
+fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
+    let mut zone = Zone::universe(3);
+    zone.constrain(1, 0, &Integer::from(4_i64), false)
+        .expect("x is a clock");
+    zone.constrain(2, 0, &Integer::from(2_i64), false)
+        .expect("y is a clock");
+    let updates = [Update::Carry(2), Update::Reset(1)];
+    let carries = [(1, 2)];
+    let resets = [(2, Integer::from(1_i64))];
+    let exact = zone.preimage_clocks(&carries, &resets);
+    let points = grid(3, ASSERTION_TOP);
+    let agrees = |result: &Result<Zone, ZoneError>, p: &[i64]| {
+        reference::preimage_agrees(&zone, &updates, result, p, ASSERTION_SCALE)
+    };
+    assert!(points.iter().all(|p| agrees(&exact, p)));
+
+    let shifted = |limit: i64| {
+        let mut moved = exact.clone().expect("a valid assignment");
+        moved
+            .constrain(2, 0, &Integer::from(limit), false)
+            .expect("y is a clock");
+        Ok(moved)
+    };
+    assert!(
+        points.iter().any(|p| !agrees(&shifted(3), p)),
+        "a preimage that is tighter by one must fail the assertion"
+    );
+    let mut looser = Zone::universe(3);
+    looser
+        .constrain(2, 0, &Integer::from(5_i64), false)
+        .expect("y is a clock");
+    assert!(
+        points.iter().any(|p| !agrees(&Ok(looser.clone()), p)),
+        "a preimage that is looser by one must fail the assertion"
+    );
+    let refused = Err(ZoneError::ReassignReferenceClock);
+    assert!(!agrees(&refused, &points[0]));
+}
+
+/// The `from_matrix` assertion accepts the checker's zone and the shape
+/// refusal, and rejects a zone built from one bound off by one and an
+/// acceptance of a matrix with a missing cell.
+#[test]
+fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
+    let matrix = |upper: i64| -> Vec<Option<(i64, bool)>> {
+        vec![
+            Some((0, false)),
+            Some((0, false)),
+            Some((upper, false)),
+            Some((0, false)),
+        ]
+    };
+    let build = |cells: &[Option<(i64, bool)>]| {
+        Zone::from_matrix(
+            2,
+            cells
+                .iter()
+                .map(|bound| bound.map(|(c, strict)| (Integer::from(c), strict))),
+        )
+    };
+    let points = grid(2, ASSERTION_TOP);
+    let exact = matrix(4);
+    let agrees = |cells: &[Option<(i64, bool)>], result: &Result<Zone, ZoneError>, p: &[i64]| {
+        reference::from_matrix_agrees(2, cells, result, p, ASSERTION_SCALE)
+    };
+    assert!(points.iter().all(|p| agrees(&exact, &build(&exact), p)));
+    assert!(
+        points
+            .iter()
+            .any(|p| !agrees(&exact, &build(&matrix(5)), p)),
+        "a zone one looser must fail the assertion"
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| !agrees(&exact, &build(&matrix(3)), p)),
+        "a zone one tighter must fail the assertion"
+    );
+    let short = &exact[..3];
+    assert_eq!(
+        build(short),
+        Err(ZoneError::MatrixShape { cells: 3, dim: 2 })
+    );
+    assert!(agrees(short, &build(short), &points[0]));
+    assert!(
+        !agrees(short, &build(&exact), &points[0]),
+        "accepting a matrix with a missing cell must fail the assertion"
+    );
+    assert!(!agrees(&exact, &build(short), &points[0]));
+}
+
+/// The `bound` assertion accepts the checker's decoding and its range
+/// refusal, and rejects a decoded constant or strictness off by one and a
+/// refusal naming the wrong clock.
+#[test]
+fn the_bound_assertion_rejects_an_off_by_one_decoding() {
+    let mut zone = Zone::universe(2);
+    zone.constrain(1, 0, &Integer::from(4_i64), true)
+        .expect("x is a clock");
+    let agrees = |i: usize, j: usize, result: &Result<Option<(Integer, bool)>, ZoneError>| {
+        reference::bound_agrees(&zone, i, j, result)
+    };
+    for i in 0..4 {
+        for j in 0..4 {
+            assert!(agrees(i, j, &zone.bound(i, j)), "({i}, {j})");
+        }
+    }
+    let four = |constant: i64, strict: bool| Ok(Some((Integer::from(constant), strict)));
+    assert!(agrees(1, 0, &four(4, true)));
+    assert!(!agrees(1, 0, &four(5, true)), "the constant is off by one");
+    assert!(!agrees(1, 0, &four(3, true)), "the constant is off by one");
+    assert!(!agrees(1, 0, &four(4, false)), "the strictness is flipped");
+    assert!(!agrees(1, 0, &Ok(None)), "a bounded cell is not infinite");
+    assert!(!agrees(
+        1,
+        0,
+        &Err(ZoneError::ClockOutOfRange { clock: 1, dim: 2 })
+    ));
+    assert!(agrees(
+        2,
+        0,
+        &Err(ZoneError::ClockOutOfRange { clock: 2, dim: 2 })
+    ));
+    assert!(!agrees(
+        2,
+        0,
+        &Err(ZoneError::ClockOutOfRange { clock: 3, dim: 2 })
+    ));
+    assert!(
+        !agrees(0, 2, &four(0, false)),
+        "an index past the dimension is refused"
+    );
+    assert!(agrees(
+        3,
+        2,
+        &Err(ZoneError::ClockOutOfRange { clock: 3, dim: 2 })
+    ));
 }

@@ -28,6 +28,7 @@ use ix_trace_rs::implements;
 
 use crate::coverage::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
+use crate::fault::prepare as fault;
 use crate::translate::{register_kind, type_of, Compiler, Failure, Op, RegisterKind};
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 
@@ -118,10 +119,6 @@ impl<'a> CallableEntry<'a> {
         self.prepared
             .call_metered(self.name, arguments, environment, meter, run, cancel)
     }
-}
-
-fn fault(invariant: &'static str) -> PrepareFailure {
-    PrepareFailure::Fault(InternalFault::new("FR-560", invariant))
 }
 
 fn executable_memory_refusal(selection: &EntrySelection) -> (EntrySelection, UnsupportedEntry) {

@@ -88,15 +88,25 @@ struct WrittenNotDigitisable {
     span: Span,
 }
 
-impl TryFrom<WrittenNotDigitisable> for NotDigitisable {
-    type Error = String;
+/// A written span whose `start` exceeds its `end`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("span start {start} is after its end {end}")]
+pub struct SpanStartAfterEnd {
+    /// The written `start`.
+    pub start: usize,
+    /// The written `end`.
+    pub end: usize,
+}
 
-    fn try_from(written: WrittenNotDigitisable) -> Result<Self, String> {
+impl TryFrom<WrittenNotDigitisable> for NotDigitisable {
+    type Error = SpanStartAfterEnd;
+
+    fn try_from(written: WrittenNotDigitisable) -> Result<Self, SpanStartAfterEnd> {
         if written.span.start > written.span.end {
-            return Err(format!(
-                "span start {} is after its end {}",
-                written.span.start, written.span.end
-            ));
+            return Err(SpanStartAfterEnd {
+                start: written.span.start,
+                end: written.span.end,
+            });
         }
         Ok(Self {
             rule: written.rule,
@@ -148,5 +158,15 @@ mod tests {
         assert!(read(3, 3).is_ok());
         assert!(read(3, 9).is_ok());
         assert!(read(9, 3).is_err());
+    }
+
+    #[trace("TC-2290", "FR-243-AC-5")]
+    #[test]
+    fn the_refused_span_is_the_typed_start_after_end_error() {
+        let refused = NotDigitisable::try_from(super::WrittenNotDigitisable {
+            rule: super::NotDigitisableRule::UniquePath,
+            span: fsl_foundation::Span { start: 9, end: 3 },
+        });
+        assert_eq!(refused, Err(super::SpanStartAfterEnd { start: 9, end: 3 }));
     }
 }

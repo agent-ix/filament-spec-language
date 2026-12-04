@@ -195,6 +195,12 @@ pub enum TemporalRefusal {
     /// A finite recording whose completeness boundary precedes its last stamp.
     #[error("the timed trace's through stamp precedes its last position")]
     ThroughBeforeLastStamp,
+    /// A time-lock stamp before the trace's last position.
+    #[error("the time-lock stamp precedes the timed trace's last position")]
+    LockBeforeLastStamp,
+    /// A time-lock on a lasso, whose time diverges.
+    #[error("a timed lasso diverges in time and has no time-lock")]
+    LockedLasso,
     /// A position is outside the represented trace (FR-327 "Positions").
     #[error(transparent)]
     Position(#[from] PositionRefusal),
@@ -233,6 +239,8 @@ impl TemporalRefusal {
             | Self::NegativeStamp { .. }
             | Self::DecreasingStamp { .. }
             | Self::ThroughBeforeLastStamp
+            | Self::LockBeforeLastStamp
+            | Self::LockedLasso
             | Self::NonPositiveLoopDelay
             | Self::LoopReentersBeforeLastStamp
             | Self::NotFiniteWindowProfile { .. }

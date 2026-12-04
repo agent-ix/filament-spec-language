@@ -389,7 +389,7 @@ pub(crate) struct Compiled {
     /// `fsl_replay::source_inventory::fsl_inventory` over the check outcome
     /// with the formal identity of the source path (FR-517).
     pub(crate) inventory:
-        Result<filament_contract_model::source_obligation::SourceInventoryOutcome, String>,
+        Result<filament_contract_model::source_obligation::SourceInventoryOutcome, InventoryError>,
     /// The ceiling on each package emission the handoff writer makes
     /// (`emit.output_bytes`).
     pub(crate) emit: fsl_package::EmitLimits,
@@ -397,11 +397,25 @@ pub(crate) struct Compiled {
     pub(crate) emitted: EmittedUnit,
 }
 
+/// Why a unit has no source inventory.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum InventoryError {
+    /// The file name is not a `SourceDocumentId`.
+    #[error("{0:?}")]
+    SourceDocument(filament_contract_model::Diagnostic),
+    /// Revision 1 is not a `SourceRevision`.
+    #[error("{0:?}")]
+    SourceRevision(filament_contract_model::Diagnostic),
+    /// The check outcome has no inventory rows.
+    #[error("{0}")]
+    Refused(fsl_replay::source_inventory::InventoryRefusal),
+}
+
 /// The formal identity of the unit at `path` (FR-517 "The inventory file"):
 /// the file name with every character outside the `SourceDocumentId`
 /// alphabet replaced by `_`, prefixed with `u` unless it starts with an ASCII
 /// letter; revision 1.
-fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentity, String> {
+fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentity, InventoryError> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -420,9 +434,9 @@ fn formal_identity(path: &Path) -> Result<filament_contract_model::SourceIdentit
         document.insert(0, 'u');
     }
     let document = filament_contract_model::SourceDocumentId::new(document)
-        .map_err(|refused| format!("{refused:?}"))?;
-    let revision = filament_contract_model::SourceRevision::new(1)
-        .map_err(|refused| format!("{refused:?}"))?;
+        .map_err(InventoryError::SourceDocument)?;
+    let revision =
+        filament_contract_model::SourceRevision::new(1).map_err(InventoryError::SourceRevision)?;
     Ok(filament_contract_model::SourceIdentity::new(
         document, revision,
     ))
@@ -578,7 +592,7 @@ pub(crate) fn compile_inputs(
         );
     let inventory = formal_identity(&source_path).and_then(|formal| {
         fsl_replay::source_inventory::fsl_inventory(Some(&parsed), &outcome, &formal)
-            .map_err(|refused| refused.to_string())
+            .map_err(InventoryError::Refused)
     });
     let checked = outcome.map_err(refusal)?.into_value();
     let selections = clock_selections(&checked, &temporal_selections)?;

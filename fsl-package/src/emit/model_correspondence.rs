@@ -121,6 +121,7 @@ pub(super) fn append<'a>(
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![region],
+            temporal_intervals: None,
         });
         nodes.push(CheckedSemanticNodeV2 {
             owner_model: None,

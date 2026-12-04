@@ -2759,12 +2759,11 @@ fn refinement_internals_pointer(
         CompileRefusal::Dependency { path, refusal } => (Some(path.last()?), refusal.as_ref()),
         refusal => (None, refusal),
     };
-    let refusals = match refusal {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => refusals,
-        _ => return None,
+    let CompileRefusal::Check { refusals } = refusal else {
+        return None;
     };
-    let fsl_semantics::check::CheckCause::Refinement(refinement) = &*refusals.first()?.cause else {
+    let fsl_semantics::check::CheckCause::Refinement(refinement) = &*refusals.head().refusal.cause
+    else {
         return None;
     };
     let fsl_semantics::check::RefinementCause::InternalList(defect) = &refinement.cause else {

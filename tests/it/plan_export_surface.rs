@@ -146,6 +146,10 @@ fn plan_in(
 
 /// Real authored enum/reference invocations reach the ordinary native-run
 /// adapter, retaining canonical typed wire values and deterministic results.
+/// The unit's constraint reads both arguments by equality: FR-800-AC-1 makes an
+/// argument every operation takes a required field, which `present(...)`
+/// refuses. The test asserts the typed reference receiver, the enum argument
+/// and the replay, not the constraint.
 #[test]
 #[trace("FSpec-FR-800-AC-1", "FSpec-FR-804-AC-3", "FSpec-FR-804-AC-4")]
 
@@ -177,7 +181,7 @@ population robots: Robot;
 profile v = "filament.temporal.infinite-trace/v1";
 model M = "example/config-version";
 type Lengths = Int[1,1];
-synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in Reach.steps: present(s.arguments.r) and present(s.arguments.c)) };
+synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in Reach.steps: s.arguments.r = s.arguments.r and s.arguments.c = s.arguments.c) };
 "#;
     let (exit, first) = plan_in(
         directory.path(),
@@ -871,19 +875,20 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[test]
 #[trace("TC-2864", "FR-1014-AC-1")]
 #[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
-#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
+#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2", "TC-1418", "FR-120-AC-43")]
 #[trace("FSpec-TC-1962", "FSpec-FR-810-AC-3")]
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2794 pending #4630: O1's IR-main diagnostic overlay does not compile at PendingTypeEnvironment and ClockPlaceReference compatibility sites; rerun after #4630"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
-    let decimal =
-        |coefficient: &str| json!({"type": "decimal", "coefficient": coefficient, "scale": "2"});
     for (case, objective) in [
         ("o1-rollout", json!({"type": "integer", "value": "15"})),
-        ("o2-battery-dispatch", decimal("30")),
+        (
+            "o2-battery-dispatch",
+            // Exactly 0.30 at the declared `Cost` scale of 4.
+            json!({"type": "decimal", "coefficient": "3000", "scale": "4"}),
+        ),
         (
             "o3-production-schedule",
             json!({"type": "rational", "numerator": "60", "denominator": "1", "unit": "min"}),
@@ -893,7 +898,10 @@ fn the_six_reference_planning_examples_plan_as_specified() {
             "o5-robot-routing",
             json!({"type": "integer", "value": "10"}),
         ),
-        ("o6-autoscaling", decimal("80")),
+        (
+            "o6-autoscaling",
+            json!({"type": "decimal", "coefficient": "8000", "scale": "4"}),
+        ),
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
@@ -1812,6 +1820,78 @@ fn run_with_providers(
     }
 }
 
+#[test]
+#[trace("FR-1037-AC-4")]
+fn native_plan_grammar_refusals_retain_completed_package_stage() {
+    let state_plan = plan_unit("Int[0, 1]", "", "Reach.length >= 0");
+    let hybrid = tank_unit("Reach.final.mode = Tank::Mode::Drain");
+    for (unit, with_model, member, cause, path, hint) in [
+        (
+            &state_plan,
+            true,
+            json!({"declaration": "Reach"}),
+            "missing-member",
+            "/request/synthesis/initial",
+            "Add the required member to the request document.",
+        ),
+        (
+            &hybrid,
+            false,
+            tank_member(None),
+            "missing-member",
+            "/request/synthesis/dwell_grid",
+            "Add the required member to the request document.",
+        ),
+        (
+            &hybrid,
+            false,
+            json!({"declaration": "Reach", "initial": "must-not-be-read.json", "dwell_grid": rational("1", "1")}),
+            "unknown-member",
+            "/request/synthesis/initial",
+            "Remove the member that this request format does not define.",
+        ),
+    ] {
+        let directory = tempfile::tempdir().expect("request directory");
+        spine::write(directory.path(), Case::Healthy).expect("original model fixtures");
+        std::fs::write(directory.path().join("unit.native"), unit).expect("program file");
+        let models = if with_model {
+            json!([{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}])
+        } else {
+            json!([])
+        };
+        let request = json!({"format": "native-run/1", "request": {
+            "models": models, "program": {"source": source("unit.native")}, "synthesis": member
+        }});
+        let request_path = directory.path().join("request.json");
+        std::fs::write(
+            &request_path,
+            serde_json::to_vec(&request).expect("request JSON"),
+        )
+        .expect("request file");
+        let error = fsl_command::command::run(&request_path, &crate::negotiation::Fr290)
+            .expect_err("form admission refuses before any engine");
+        assert_eq!(error.category().exit_code(), 20);
+        let bytes = error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .expect("public native refusal");
+        let document: Value = serde_json::from_slice(&bytes).expect("native JSON");
+        assert_eq!(
+            document,
+            json!({
+                "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+                "category": "refusal", "items": [], "artifacts": [], "result": null,
+                "diagnostics": [{
+                    "code": "invalid_runtime_input", "cause": cause, "details": {"path": path},
+                    "hint": hint, "locus": null,
+                    "message": format!("invalid synthesis request member {path}: {cause}: invalid_runtime_input/{cause}: {path}")
+                }]
+            }),
+            "{document}"
+        );
+    }
+}
+
 fn rational(numerator: &str, denominator: &str) -> Value {
     json!({"type": "rational", "numerator": numerator, "denominator": denominator})
 }
@@ -2055,8 +2135,13 @@ fn fixture_request(
     let mut member: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
+    // A `null` member removes the fixture's own member.
     for (key, value) in synthesis.as_object().into_iter().flatten() {
-        member[key] = value.clone();
+        if value.is_null() {
+            member.as_object_mut().expect("a plan object").remove(key);
+        } else {
+            member[key] = value.clone();
+        }
     }
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json")}],
@@ -5316,4 +5401,168 @@ fn a_refinement_transfer_refuses_an_output_override() {
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["code"], "invalid-request", "{value}");
     names(&value, "output override");
+}
+
+/// FSpec FR-800-AC-1 and FR-810-AC-6: a step's `arguments` field that every
+/// operation takes reads at its own type, so O6's objective converts
+/// `s.arguments.r`; the `if` over decimal literals types from context.
+#[test]
+#[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
+#[trace("FSpec-TC-1950", "FSpec-FR-800-AC-1")]
+fn autoscaling_reads_step_arguments_at_their_own_type() {
+    let (exit, value) = fixture("o6-autoscaling", &|unit| unit, json!({}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    // Exactly 0.80 at the declared `Cost` scale of 4.
+    assert_eq!(
+        value["synthesis"]["objective"]["value"],
+        json!({"type": "decimal", "coefficient": "8000", "scale": "4"})
+    );
+}
+
+/// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
+/// reader work, so its published request states `i2.work_units`. With a bound
+/// above the need the package is read and the plan runs; below it the read
+/// refuses `stage_limit_exceeded` at `package_read`; absent, the default applies.
+#[test]
+#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
+fn the_i2_work_bound_governs_the_reader_of_o3() {
+    let o3 = "o3-production-schedule";
+    let (exit, value) = fixture(
+        o3,
+        &|unit| unit,
+        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 2_000_000}}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    let (exit, value) = fixture(
+        o3,
+        &|unit| unit,
+        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 1}}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
+    assert_eq!(value["cause"], "work-budget-exceeded", "{value}");
+    assert_eq!(value["stage"], "package_read", "{value}");
+    assert_eq!(value["details"]["kind"], "work-budget-exceeded", "{value}");
+    assert_eq!(value["details"]["bound"], "1", "{value}");
+    assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
+    assert!(value["details"]["actual"].is_string(), "{value}");
+    assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
+    // Absent member: the published default (1,000,000, FSpec FR-461) bounds the
+    // read and O3's package fits it, so O3 plans exactly as the run that
+    // states the default.
+    let (absent_exit, absent) = fixture(o3, &|unit| unit, json!({"i2": null}));
+    let (stated_exit, stated) = fixture(o3, &|unit| unit, json!({"i2": {"work_units": 1_000_000}}));
+    assert_eq!(absent_exit, 0, "{absent}");
+    assert_eq!(absent["synthesis"]["status"], "optimal", "{absent}");
+    assert_eq!(stated_exit, 0, "{stated}");
+    assert_eq!(absent, stated);
+}
+
+/// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
+/// the host `synthesis` member, exit 20.
+#[test]
+#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
+fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
+    for (i2, pointer, cause) in [
+        (
+            json!({"nodes": 1}),
+            "/request/synthesis/i2/nodes",
+            "unknown-member",
+        ),
+        (
+            json!({"work_units": 0}),
+            "/request/synthesis/i2/work_units",
+            "invalid-value",
+        ),
+        (
+            json!({"work_units": "5"}),
+            "/request/synthesis/i2/work_units",
+            "wrong-value-kind",
+        ),
+    ] {
+        let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
+        assert_eq!(exit, 20, "{value}");
+        names(&value, pointer);
+        names(&value, cause);
+    }
+}
+
+/// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation
+/// that assigns a decimal field (`self.soc = pre(self.soc) + 0.25`) has its
+/// successor under plan search, so O2 plans `charge, idle, discharge,
+/// discharge` at exactly 0.30 instead of idling through every hour; no plan state
+/// holds `soc` above 1, the field's own type bound, because a charge past it
+/// has no successor.
+#[test]
+#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2", "TC-1418", "FR-120-AC-43")]
+fn plan_search_solves_a_decimal_assignment_to_a_field() {
+    let (exit, value) = fixture("o2-battery-dispatch", &|unit| unit, json!({}));
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        operations(outcome),
+        ["charge", "idle", "discharge", "discharge"],
+        "{value}"
+    );
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type": "decimal", "coefficient": "3000", "scale": "4"}),
+        "{value}"
+    );
+    for state in outcome["plan"]["states"].as_array().unwrap() {
+        let soc = &state["populations"][0]["objects"][0]["fields"]["soc"];
+        let coefficient: i64 = soc["coefficient"].as_str().unwrap().parse().unwrap();
+        let scale: u32 = soc["scale"].as_str().unwrap().parse().unwrap();
+        let one = 10_i64.pow(scale);
+        // 0.25 <= soc <= 1: a charge past the type (soc above 1) never
+        // becomes a plan state.
+        assert!(4 * coefficient >= one, "soc below 0.25 in {soc}");
+        assert!(coefficient <= one, "soc above 1 in {soc}");
+    }
+}
+
+/// FR-120-AC-43: over the o2 `Battery` where only `charge` is available and
+/// the plan must end at `hour` 1, from `soc` 0.50 the one `charge` successor
+/// (`soc` 0.75) gives the plan `charge`; from `soc` 0.90 the charge to 1.15
+/// cannot be formed in `Decimal[0, 1]`, so it has no successor and no
+/// finding, and the search ends without a plan and without a stop.
+#[test]
+#[trace("TC-1418", "FR-120-AC-43")]
+fn a_decimal_charge_past_the_field_type_has_no_successor_and_no_finding() {
+    let only_charge = |unit: String| {
+        unit.replace(
+            "self.draw = 1 and self.previousDraw",
+            "self.draw = 1 and self.draw = 0 and self.previousDraw",
+        )
+        .replace(
+            "self.draw = 0 and self.previousDraw",
+            "self.draw = 0 and self.draw = 1 and self.previousDraw",
+        )
+        .replace("Reach.final.hour = 4", "Reach.final.hour = 1")
+    };
+    let run = |coefficient: &str| {
+        let (_directory, path) = fixture_request("o2-battery-dispatch", &only_charge, json!({}));
+        let snapshot_path = path.parent().unwrap().join("snapshot.json");
+        let mut snapshot: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        let soc = &mut snapshot["populations"][0]["objects"][0]["fields"]["soc"];
+        assert_eq!(soc["coefficient"], "50");
+        soc["coefficient"] = json!(coefficient);
+        std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        run_plan_path(&path)
+    };
+    let (exit, value) = run("50");
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(operations(&value["synthesis"]), ["charge"], "{value}");
+    let (exit, value) = run("90");
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 10, "{value}");
+    assert_eq!(outcome["status"], "infeasible", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+    assert!(outcome["cause"].is_null() && outcome["plan"].is_null(), "{value}");
+    assert_eq!(outcome["explored"]["states"], 1, "{value}");
 }

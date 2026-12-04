@@ -363,9 +363,7 @@ impl VariantCaseDeclaration {
 
 /// The staged model type admission, held until the conformance stage has
 /// judged every redefinition.
-pub struct StagedTypes(
-    pub filament_semantic_value::declaration::PendingTypeEnvironment<'static>,
-);
+pub struct StagedTypes(pub filament_semantic_value::declaration::PendingTypeEnvironment<'static>);
 
 impl std::fmt::Debug for StagedTypes {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -3466,6 +3464,11 @@ fn contextual(mut expression: ExprRef<'_>) -> bool {
             operator: BinaryOperator::Divide,
             ..
         } => true,
+        // A conditional whose two branches take their type from context does too:
+        // `(if c then 0.10 else 0.40) * x` types the branches from `x`.
+        ExprNode::If {
+            then, otherwise, ..
+        } => contextual(expression.at(*then)) && contextual(expression.at(*otherwise)),
         _ => false,
     }
 }
@@ -5329,6 +5332,11 @@ impl<'a> Typer<'a> {
                     ValueType::Quantity(self.units.form(unit)),
                 )
             }
+            _ if matches!(left_type, ValueType::Bytes | ValueType::JsonObject)
+                && left_type == right_type =>
+            {
+                return Err(ineligible(location));
+            }
             _ => {
                 let operator = match operator {
                     ArithmeticOperator::Add => BinaryOperator::Add,
@@ -6429,6 +6437,9 @@ impl<'a> Typer<'a> {
         member_span: Option<Span>,
         location: &Location,
     ) -> Result<Node, SemanticCheckRefusal> {
+        if matches!(operand.value_type, ValueType::Bytes | ValueType::JsonObject) {
+            return Err(ineligible(location));
+        }
         let ValueType::Composite(key) = &operand.value_type else {
             return Err(mismatch(location));
         };

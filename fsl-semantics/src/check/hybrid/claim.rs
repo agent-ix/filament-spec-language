@@ -554,6 +554,7 @@ fn interval(
             };
             (
                 HybridInterval {
+                    source: None,
                     lower: whole(steps.lower),
                     lower_open: false,
                     upper_open: upper.is_none(),
@@ -572,6 +573,7 @@ fn interval(
             };
             (
                 HybridInterval {
+                    source: None,
                     lower: quantity_seconds(&timed.lower, reading)?,
                     lower_open: !timed.lower_closed,
                     upper_open: upper.is_none() || !timed.upper_closed,
@@ -650,7 +652,12 @@ fn formula(
                 let interval =
                     interval(operator.interval.as_ref(), operator.operator_span, reading);
                 let interval = match interval {
-                    Ok(interval) => Some(interval),
+                    Ok(interval) => Some(interval.map(|mut interval| {
+                        interval.source = Some(super::IntervalSource {
+                            ordinal: id.index(),
+                        });
+                        interval
+                    })),
                     Err(stop) => {
                         stops.push(stop);
                         None

@@ -262,7 +262,7 @@ pub use terminal::{
     TerminalClauseKind, TerminalDeclaration, TerminalKeys, TerminalMismatch, TerminalMode,
     TerminalNode, TerminalRefusal,
 };
-mod type_form;
+pub(crate) mod type_form;
 mod type_invariant;
 pub use type_invariant::{
     CheckedTypeInvariant, TypeInvariantDeclaration, TypeInvariantRefusal, TypeSlot,
@@ -611,8 +611,8 @@ pub use hybrid::{
     CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
     HorizonOutOfRange, HybridActivation, HybridCapture, HybridCause, HybridClaimDeclaration,
     HybridClock, HybridDeclaration, HybridFairness, HybridFormula, HybridHorizon, HybridInterval,
-    HybridModelIndex, HybridTerm, InitialEntry, LogicOp, MalformedReason, ModeIndex,
-    ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
+    HybridModelIndex, HybridTerm, InitialEntry, IntervalSource, LogicOp, MalformedReason,
+    ModeIndex, ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
 };
 pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
@@ -5982,13 +5982,15 @@ impl PackageDeclarations {
         }
         let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
             &self.synthesis_forms,
-            &self.hybrids,
-            &checked_hybrid.models,
-            &checked_hybrid.index,
-            &scope,
-            &self.source_owners,
+            &hybrid_synthesis::SynthesisInputs {
+                declarations: &self.hybrids,
+                models: &checked_hybrid.models,
+                index: &checked_hybrid.index,
+                scope: &scope,
+                source_owners: &self.source_owners,
+                node_limit: limits.nodes(),
+            },
             &mut nodes_used,
-            limits.nodes(),
         )?;
         let checked_hybrid_models = checked_hybrid.models;
         let checked_hybrid_claim_list = checked_hybrid_claims.claims;
@@ -10628,6 +10630,19 @@ impl FslCheckedGraph {
     #[implements("FR-531-AC-65")]
     pub fn use_location_roots(&self) -> SourceUseRoots<'_> {
         self.use_captures.roots(&self.occurrences)
+    }
+
+    /// The authored interval site and original source arena ordinal of the
+    /// temporal operator occurrence located at `operator`, when its interval
+    /// was written (FSpec FR-322 "Authored temporal interval members").
+    pub fn authored_temporal_interval(
+        &self,
+        operator: &filament_semantic_value::location::ExpressionLocation,
+    ) -> Option<(&filament_semantic_value::location::ExpressionLocation, u64)> {
+        self.use_captures
+            .operator_intervals
+            .get(operator)
+            .map(|(site, ordinal)| (site, *ordinal))
     }
 
     /// Borrow selected original application occurrences for one exact root.

@@ -18,6 +18,7 @@ pub(super) fn original(
     candidate: &mut CandidateBudget<'_>,
     cancel: &Cancel,
     objective: UnboundedObjective,
+    accounting: &mut accounting::Capture,
 ) -> Result<LongRunResult, Failure> {
     if !source.dead.is_empty() {
         candidate.reserve(source.product.states.len())?;
@@ -122,7 +123,7 @@ pub(super) fn original(
         &predicate,
         &accepting,
         objective,
-        limits,
+        accounting::solver(accounting, limits),
         cancel,
         &mut candidate.meter,
     )?)

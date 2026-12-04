@@ -25,6 +25,7 @@ use quire_canonical::Encode;
 use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::spill::{Frontier, SeenSet, SpillStorageError};
 use super::ModelCheckRefusal;
+use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 
 /// The successors a state is expanded through under partial-order reduction.
 pub enum Choice<T> {
@@ -706,6 +707,23 @@ pub(super) fn retain_reduced_admitting<S: RetainedTransitionSystem>(
 where
     S::State: Clone,
 {
+    retain_reduced_admitting_with_accounting(system, group, ample, config, poll, admit, None)
+}
+
+/// Retain an admitted graph while preserving actual fingerprint and spill events.
+#[implements("FR-621-AC-37")]
+pub(super) fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
+    system: &S,
+    group: &SymmetryGroup,
+    ample: Option<&dyn Ample<S>>,
+    config: RetainConfig,
+    poll: impl FnMut() -> bool,
+    admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> RetainResult<S>
+where
+    S::State: Clone,
+{
     let identity = config.identity;
     let hooks = RetainHooks::<S, _, _, _, _>::new(
         |_: &S, _: &[S::State], _: usize| {},
@@ -713,7 +731,7 @@ where
         |state: &S::State| encode(&system.key(state), identity),
         admit,
     );
-    retain_reduced_with_key(system, group, ample, config, 1, hooks)
+    retain_reduced_with_key_with_accounting(system, group, ample, config, 1, hooks, accounting)
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
@@ -732,6 +750,28 @@ pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
     config: RetainConfig,
     workers: usize,
     hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+) -> RetainResult<S>
+where
+    S: RetainedTransitionSystem,
+    S::State: Clone,
+    Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
+    Poll: FnMut() -> bool,
+    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, quire_canonical::Error>,
+    Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+{
+    retain_reduced_with_key_with_accounting(system, group, ample, config, workers, hooks, None)
+}
+
+/// Retain a product while preserving its actual fingerprint input events across errors.
+#[implements("FR-621-AC-37")]
+pub(super) fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
+    system: &S,
+    group: &SymmetryGroup,
+    ample: Option<&dyn Ample<S>>,
+    config: RetainConfig,
+    workers: usize,
+    hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> RetainResult<S>
 where
     S: RetainedTransitionSystem,
@@ -766,6 +806,20 @@ where
     let mut transition_ids = BTreeMap::<Vec<u8>, Vec<usize>>::new();
     let mut initial = Vec::new();
     let mut fingerprint_key_inputs = 0_u64;
+    if let Some(bytes) = spill_memory_ceiling_bytes {
+        if let Some(accounting) = accounting.as_deref_mut() {
+            crate::analyze::accounting::update(accounting, |record| {
+                record.set_spill_memory_ceiling(bytes)
+            });
+        }
+    }
+    if let Some(options) = fingerprint_options {
+        if let Some(accounting) = accounting.as_deref_mut() {
+            crate::analyze::accounting::update(accounting, |record| {
+                record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 0)
+            });
+        }
+    }
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
         let state = match canonical(system, group, state, identity_limits) {
@@ -793,6 +847,13 @@ where
         if fingerprint_options.is_some() {
             fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
             graph.fingerprint_key_inputs = fingerprint_key_inputs;
+            if let (Some(options), Some(accounting)) =
+                (fingerprint_options, accounting.as_deref_mut())
+            {
+                crate::analyze::accounting::update(accounting, |record| {
+                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+                });
+            }
         }
         initial.push((state_key, identity, state));
     }
@@ -943,6 +1004,17 @@ where
             if fingerprint_options.is_some() {
                 fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
                 graph.fingerprint_key_inputs = fingerprint_key_inputs;
+                if let (Some(options), Some(accounting)) =
+                    (fingerprint_options, accounting.as_deref_mut())
+                {
+                    crate::analyze::accounting::update(accounting, |record| {
+                        record.add_fingerprint_key_inputs(
+                            options.bits.get(),
+                            &options.seed.bytes(),
+                            1,
+                        )
+                    });
+                }
             }
             let state_identity = fingerprint_options.map_or_else(
                 || state_key.clone(),

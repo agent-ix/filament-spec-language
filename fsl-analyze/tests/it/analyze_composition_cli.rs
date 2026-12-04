@@ -121,6 +121,7 @@ fn request_for(ws: &Workspace, body: &str, capped: &str, items: Option<Value>) -
     ws.write("model.json", &document(false));
     ws.write("start.json", &counter_snapshot(&[("a", 0)]));
     let mut request = request_members(items);
+    request["invocation"] = caller_invocation();
     let member = |identity: &str, file: &str| {
         json!({"identity": identity, "source": {"file": file, "authority": "test",
             "identity": file, "document": "Component", "formal_revision": 1}})
@@ -131,6 +132,17 @@ fn request_for(ws: &Workspace, body: &str, capped: &str, items: Option<Value>) -
     ]);
     let document = json!({"format": "native-analyze/1", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
+}
+
+/// A valid source and product invocation identity for requests that can emit
+/// a function-target replay (FR-620-AC-17).
+fn caller_invocation() -> Value {
+    json!({
+        "authority": "test",
+        "identity": "analyze",
+        "revision_namespace": "test",
+        "revision": "1"
+    })
 }
 
 fn request(ws: &Workspace, body: &str, items: Value) -> PathBuf {
@@ -250,9 +262,10 @@ use fsl_analyze::provider::{ProviderRequest, ProviderTarget, ProviderVerdict};
 use fsl_replay::planner::{InterfaceMismatch, MismatchReason};
 
 /// How a recording provider answers the items of one request.
-type ProviderAnswer = dyn Fn(&ProviderRequest<'_>) -> Vec<ProviderVerdict> + Send + Sync;
+type AnswerProvider =
+    dyn Fn(&ProviderRequest<'_>) -> Vec<fsl_analyze::provider::ProviderAnswer> + Send + Sync;
 
-struct Answer(Box<ProviderAnswer>);
+struct Answer(Box<AnswerProvider>);
 
 impl std::fmt::Debug for Answer {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -263,7 +276,14 @@ impl std::fmt::Debug for Answer {
 /// Every item answered with `verdict`.
 fn fixed(verdict: ProviderVerdict) -> Answer {
     Answer(Box::new(move |request| {
-        vec![verdict.clone(); request.items().len()]
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a test request index is an FR-331-safe count")
+            })
+            .collect()
     }))
 }
 
@@ -278,7 +298,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         self.0
             .lock()
             .expect("the record lock")
@@ -1267,10 +1287,13 @@ fn mismatch_answer(change: fn(InterfaceMismatch) -> InterfaceMismatch) -> Answer
             premise: 1,
             reason: MismatchReason::Absent,
         };
-        vec![
-            ProviderVerdict::Mismatch(change(found)),
-            ProviderVerdict::Proved,
-        ]
+        crate::provider_test_support::answers(
+            request,
+            [
+                ProviderVerdict::Mismatch(change(found)),
+                ProviderVerdict::Proved,
+            ],
+        )
     }))
 }
 
@@ -1379,15 +1402,18 @@ fn the_provider_witness_is_admitted_in_reason_major_order() {
             let wire = &target.premises()[premise - 3]["key"]["claim"]["node"];
             let interface =
                 fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
-            vec![
-                ProviderVerdict::Mismatch(InterfaceMismatch {
-                    component: "PA".to_owned(),
-                    interface,
-                    premise,
-                    reason,
-                }),
-                ProviderVerdict::Proved,
-            ]
+            crate::provider_test_support::answers(
+                request,
+                [
+                    ProviderVerdict::Mismatch(InterfaceMismatch {
+                        component: "PA".to_owned(),
+                        interface,
+                        premise,
+                        reason,
+                    }),
+                    ProviderVerdict::Proved,
+                ],
+            )
         }))
     };
     let items = || json!([provided("SysMixed"), provided("SysPeers")]);
@@ -1441,15 +1467,18 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
             let wire = &target.premises()[slot]["key"]["claim"]["node"];
             let interface =
                 fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
-            vec![
-                ProviderVerdict::Mismatch(InterfaceMismatch {
-                    component: "PA".to_owned(),
-                    interface,
-                    premise: 1,
-                    reason: MismatchReason::Absent,
-                }),
-                ProviderVerdict::Proved,
-            ]
+            crate::provider_test_support::answers(
+                request,
+                [
+                    ProviderVerdict::Mismatch(InterfaceMismatch {
+                        component: "PA".to_owned(),
+                        interface,
+                        premise: 1,
+                        reason: MismatchReason::Absent,
+                    }),
+                    ProviderVerdict::Proved,
+                ],
+            )
         }))
     };
     let answers: [(&str, Answer); 4] = [
@@ -1516,15 +1545,18 @@ fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
             let wire = &target.premises()[0]["key"]["claim"]["node"];
             let interface =
                 fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
-            vec![
-                ProviderVerdict::Mismatch(InterfaceMismatch {
-                    component: "PA".to_owned(),
-                    interface,
-                    premise: 0,
-                    reason: MismatchReason::Absent,
-                }),
-                ProviderVerdict::Proved,
-            ]
+            crate::provider_test_support::answers(
+                request,
+                [
+                    ProviderVerdict::Mismatch(InterfaceMismatch {
+                        component: "PA".to_owned(),
+                        interface,
+                        premise: 0,
+                        reason: MismatchReason::Absent,
+                    }),
+                    ProviderVerdict::Proved,
+                ],
+            )
         })),
     );
     let document = run.document();
@@ -1565,7 +1597,7 @@ fn package_handoff(ws: &Workspace, path: &std::path::Path) -> PathBuf {
 /// items, records and exit: every composition not under `assume-guarantee`
 /// (the cyclic ones settled by their cycle), each derived premise item once
 /// and the subject's derived item.
-#[trace("FR-1044-AC-10")]
+#[trace("TC-3220", "FR-1044-AC-10", "FR-1044-AC-16")]
 #[test]
 fn the_package_default_items_settle_every_composition_as_the_source_does() {
     let ws = Workspace::new("compose-package-default");
@@ -1880,6 +1912,7 @@ fn the_package_default_items_over_four_component_packages_match_the_source() {
     ws.write("model.json", &document(false));
     ws.write("start.json", &counter_snapshot(&[("a", 0)]));
     let mut request = request_members(None);
+    request["invocation"] = caller_invocation();
     request["libraries"] = json!(libraries);
     let path = ws.write(
         "analyze.json",
@@ -2120,4 +2153,58 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
     ));
     assert_eq!(run.document()["items"].as_array().expect("items").len(), 1);
     assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
+}
+
+/// A step relation, a hyperproperty and a schedulability claim beside the
+/// system, one per non-composition claim family the Counter fixture can hold
+/// (probabilistic, state-graph and refinement claims need other models).
+const FAMILIES: &str =
+    "relation Det using v over (x: M::Counter::inc, y: M::Counter::inc) { true }\n\
+     hyper Hy using t0 over behaviours (c: M::Counter) \
+     forall trace a of M { always holds(c.value @ a = c.value @ a) }\n\
+     dimension Time;\nunit ms : Time = rational(1, 1);\n\
+     taskset Ts {\ntask a periodic 10 ms deadline 10 ms wcet 5 ms priority 1 lo;\n}\n\
+     schedulable Sch on Ts under edf;\n";
+
+/// FR-940-AC-64: a `composition` selection over a state clause, a temporal clause,
+/// a step relation, a hyperproperty and a schedulability claim settles `inapplicable-kind` on both routes,
+/// equal to the source route's ordered items and exit.
+#[trace("FR-940-AC-64")]
+#[test]
+fn package_composition_over_non_composition_routes_matches_the_source() {
+    let ws = Workspace::new("compose-package-inapplicable-routes");
+    let body = format!("{}{}{FAMILIES}", system(), crate::counter::CONTRACT);
+    let path = request_for(
+        &ws,
+        &body,
+        BOUNDED,
+        Some(json!([
+            composition("CanInc"),
+            composition("Inc"),
+            composition("Local"),
+            composition("Det"),
+            composition("Hy"),
+            composition("Sch")
+        ])),
+    );
+    // A taskset needs the temporal-complete profile, declared in the header.
+    let program = String::from_utf8(std::fs::read(ws.path("program.fsl")).expect("program"))
+        .expect("utf8")
+        .replace(
+            "import \"test/part-a\"",
+            "profile tc = \"filament.temporal.complete/v1\";\nimport \"test/part-a\"",
+        );
+    ws.write("program.fsl", program.as_bytes());
+    let handoff = package_handoff(&ws, &path);
+    let by_source = analyze(&path);
+    let by_package = analyze(&handoff);
+    let source_document = by_source.document();
+    let package_document = by_package.document();
+    assert_eq!(package_document["items"], source_document["items"]);
+    assert_eq!(by_package.exit, by_source.exit);
+    let items = package_document["items"].as_array().expect("items");
+    assert_eq!(items.len(), 6, "{package_document}");
+    for item in items {
+        assert_eq!(cause(item), "inapplicable-kind", "{item}");
+    }
 }

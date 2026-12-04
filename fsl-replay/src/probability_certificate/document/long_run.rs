@@ -1205,13 +1205,6 @@ fn subject(
     })
 }
 
-fn malformed(member: &'static str) -> ExactProbabilityCertificateCheck {
-    ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
-        rule: ProbabilityCertificateRule::Malformed,
-        at: ProbabilityCertificateLocus::Member(member),
-    })
-}
-
 #[implements("FR-203-AC-30")]
 #[implements("FR-201-AC-2")]
 pub(super) fn check(
@@ -1588,10 +1581,14 @@ fn check_scheduled(
     let decoded = match read(bytes, cx) {
         Ok(document) => document,
         Err(ProbabilityDocumentError::MissingMember("components")) => {
-            return Ok(checked(malformed("components")));
+            return Ok(checked(crate::fault::malformed_probability_certificate(
+                "components",
+            )));
         }
         Err(ProbabilityDocumentError::MalformedMember(member)) => {
-            return Ok(checked(malformed(member)));
+            return Ok(checked(crate::fault::malformed_probability_certificate(
+                member,
+            )));
         }
         Err(error) => return Err(error),
     };
@@ -1616,7 +1613,9 @@ fn check_scheduled(
     let workload = subject.optimization == LongRunOptimization::Workload;
     if workload && document.components.iter().any(|c| c.policy.is_some()) {
         // Under a workload no choice exists to name.
-        return Ok(checked(malformed("policy")));
+        return Ok(checked(crate::fault::malformed_probability_certificate(
+            "policy",
+        )));
     }
     if workload && !scheduler.is_empty() {
         // A workload has no scheduler to rebuild a chain from.
@@ -1640,7 +1639,9 @@ fn check_scheduled(
         });
     }
     if !workload && !policy_matches_scheduler(&document, scheduler) {
-        return Ok(checked(malformed("policy")));
+        return Ok(checked(crate::fault::malformed_probability_certificate(
+            "policy",
+        )));
     }
     let scheduler_weights = if !workload && subject.weight.is_some() && cx.refutation {
         Some(scheduler_weights(
@@ -1863,18 +1864,26 @@ fn check_graph(
     let mut source = vec![None; keys.len()];
     for (index, component) in document.components.iter().enumerate() {
         let Some(first) = component.bias.first() else {
-            return Ok(malformed("components"));
+            return Ok(crate::fault::malformed_probability_certificate(
+                "components",
+            ));
         };
         let Some(&first_index) = positions.get(&first.state) else {
-            return Ok(malformed("components"));
+            return Ok(crate::fault::malformed_probability_certificate(
+                "components",
+            ));
         };
         for row in &component.bias {
             cx.work(1)?;
             let Some(&state) = positions.get(&row.state) else {
-                return Ok(malformed("components"));
+                return Ok(crate::fault::malformed_probability_certificate(
+                    "components",
+                ));
             };
             if offered[state].replace(first_index).is_some() {
-                return Ok(malformed("components"));
+                return Ok(crate::fault::malformed_probability_certificate(
+                    "components",
+                ));
             }
             source[state] = Some(index);
         }
@@ -1895,11 +1904,11 @@ fn check_graph(
         cx.work(1)?;
         if !graph.states.contains_key(&row.state) || values.insert(&row.state, &row.value).is_some()
         {
-            return Ok(malformed("values"));
+            return Ok(crate::fault::malformed_probability_certificate("values"));
         }
     }
     if values.len() != keys.len() {
-        return Ok(malformed("values"));
+        return Ok(crate::fault::malformed_probability_certificate("values"));
     }
     for (state, key) in keys.iter().enumerate() {
         cx.work(1)?;
@@ -2278,7 +2287,7 @@ fn check_mdp(
                 .get(*key)
                 .is_none_or(|per_action| per_action.len() != expected)
             {
-                return Ok(malformed("weight"));
+                return Ok(crate::fault::malformed_probability_certificate("weight"));
             }
             cx.work(1)?;
         }
@@ -2396,12 +2405,16 @@ fn check_mdp(
             Some(mec)
         })();
         let Some(mec) = membership else {
-            return Ok(malformed("components"));
+            return Ok(crate::fault::malformed_probability_certificate(
+                "components",
+            ));
         };
         entry_of[mec] = Some(index);
     }
     if entry_of.iter().any(Option::is_none) {
-        return Ok(malformed("components"));
+        return Ok(crate::fault::malformed_probability_certificate(
+            "components",
+        ));
     }
     let schedules = super::refutation::enabled_schedules(
         system,
@@ -2416,14 +2429,14 @@ fn check_mdp(
     for row in &document.values {
         cx.work(1)?;
         let Some(&state) = positions.get(&row.state) else {
-            return Ok(malformed("values"));
+            return Ok(crate::fault::malformed_probability_certificate("values"));
         };
         if values[state].replace(&row.value).is_some() {
-            return Ok(malformed("values"));
+            return Ok(crate::fault::malformed_probability_certificate("values"));
         }
     }
     if values.iter().any(Option::is_none) {
-        return Ok(malformed("values"));
+        return Ok(crate::fault::malformed_probability_certificate("values"));
     }
     let values = values.into_iter().flatten().collect::<Vec<_>>();
     // Each component, in ascending order of its least state.
@@ -2433,19 +2446,19 @@ fn check_mdp(
         // The policy: one row per state of the component, each an action of
         // the state that stays inside it.
         let Some(rows) = &component.policy else {
-            return Ok(malformed("policy"));
+            return Ok(crate::fault::malformed_probability_certificate("policy"));
         };
         if rows.len() != mecs[mec].len() {
-            return Ok(malformed("policy"));
+            return Ok(crate::fault::malformed_probability_certificate("policy"));
         }
         let mut policy: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
         for row in rows {
             cx.work(1)?;
             let Some(&state) = positions.get(&row.state) else {
-                return Ok(malformed("policy"));
+                return Ok(crate::fault::malformed_probability_certificate("policy"));
             };
             if mec_of[state] != Some(mec) {
-                return Ok(malformed("policy"));
+                return Ok(crate::fault::malformed_probability_certificate("policy"));
             }
             let selected = match (&row.choice, schedules.get(keys[state])) {
                 (
@@ -2457,22 +2470,22 @@ fn check_mdp(
                     Some(row),
                 ) => match row.iter().position(|offered| offered == schedule) {
                     Some(index) => vec![index],
-                    None => return Ok(malformed("policy")),
+                    None => return Ok(crate::fault::malformed_probability_certificate("policy")),
                 },
                 (LongRunPolicyChoice::Randomized(distribution), Some(row)) => {
                     let mut selected = Vec::with_capacity(distribution.len());
                     for (action, _) in distribution {
                         let crate::ProductAction::Identity(schedule) = action else {
-                            return Ok(malformed("policy"));
+                            return Ok(crate::fault::malformed_probability_certificate("policy"));
                         };
                         let Some(index) = row.iter().position(|offered| offered == schedule) else {
-                            return Ok(malformed("policy"));
+                            return Ok(crate::fault::malformed_probability_certificate("policy"));
                         };
                         selected.push(index);
                     }
                     selected
                 }
-                _ => return Ok(malformed("policy")),
+                _ => return Ok(crate::fault::malformed_probability_certificate("policy")),
             };
             let stays = selected.iter().all(|index| {
                 actions[state]
@@ -2484,7 +2497,7 @@ fn check_mdp(
                     .insert(state, selected.into_iter().collect())
                     .is_some()
             {
-                return Ok(malformed("policy"));
+                return Ok(crate::fault::malformed_probability_certificate("policy"));
             }
         }
         let policy_zero_weight_states = if let Some(weights) = action_weights {

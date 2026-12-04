@@ -10,7 +10,6 @@
 //! `PluginReplayContext::request` builds a request for and `replay` decides
 //! as the application claim at the member's occurrence (FR-098-AC-22).
 
-
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
         "fixture",
@@ -660,7 +659,7 @@ fn an_unproved_divisor_refuses_the_public_call_context_before_evaluation() {
     let RunRefusal::Compile(compile) = refused.as_ref() else {
         panic!("the source fails during compilation: {refused:?}");
     };
-    let spine::CompileRefusal::Check { refusals, .. } = compile.as_ref() else {
+    let spine::CompileRefusal::Check { refusals } = compile.as_ref() else {
         panic!("the source fails at S3: {refused:?}");
     };
     assert!(refusals.iter().any(|refusal| {
@@ -866,4 +865,150 @@ fn refusals_are_run_with_requirements_refusals() {
         .expect_err("refuses");
         assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
     }
+}
+
+/// FR-290-AC-12, FR-290-AC-13: a `process-provider` identity is the tuple of
+/// its declared domains (the proof bounds, ascending by key), node,
+/// occurrence role and ordinal. Two identities are equal exactly when the
+/// tuples are equal, a change of the domain tuple alone changes the identity,
+/// no bound gives an empty entry list, and the request carries the identity
+/// of its item's tuple.
+#[trace("TC-774", "FR-290-AC-12", "FR-290-AC-13")]
+#[test]
+fn a_process_provider_identity_carries_its_declared_domain_tuple() {
+    let source = unit("");
+    let result = run_q(&source);
+    let member = &result.requirements().members()[0];
+    let parameter = parameter(&source, "q");
+    let request = |bounds: &[ProofBound]| {
+        result
+            .context()
+            .request(
+                result.context().run_token(),
+                member.request_index(),
+                bounds,
+                &plugin(),
+                assign(parameter.clone(), 0),
+            )
+            .expect("a member is an application item")
+            .obligation_identity
+    };
+    let node = member.occurrence().node();
+    let origin = member.occurrence().origin();
+    let range = |upper: i64| {
+        ProofBound::new(
+            DomainKey::Node {
+                node: parameter.clone(),
+                path: vec![],
+            },
+            Some(DomainKind::Integer),
+            FiniteBound::integer_range(Integer::from(0_i64), Integer::from(upper)).unwrap(),
+        )
+        .unwrap()
+    };
+    let tuple = |bounds: &[ProofBound]| {
+        fsl_package::ObligationIdentity::process_provider(node.clone(), origin, bounds).unwrap()
+    };
+
+    // The request carries the identity of its item's tuple, domains included.
+    let with_bound = request(&[range(9)]);
+    assert_eq!(with_bound, tuple(&[range(9)]));
+    assert_eq!(with_bound.declared_domains(), Some(&[range(9)][..]));
+    assert_eq!(with_bound.node(), node);
+    assert_eq!(
+        with_bound.ordinal(),
+        u32::try_from(origin.ordinal()).unwrap()
+    );
+
+    // Equal tuples give equal identities; only the domain tuple differs here.
+    assert_eq!(request(&[range(9)]), with_bound);
+    assert_ne!(request(&[range(8)]), with_bound);
+    assert_ne!(request(&[]), with_bound);
+
+    // No bound: the entry list is empty and nothing else differs.
+    let unbounded = request(&[]);
+    assert_eq!(unbounded.declared_domains(), Some(&[][..]));
+    assert_eq!(unbounded, tuple(&[]));
+    assert_eq!(unbounded.node(), with_bound.node());
+    assert_eq!(unbounded.ordinal(), with_bound.ordinal());
+    assert_eq!(unbounded.model(), with_bound.model());
+
+    // The tag `process-provider` keeps it distinct from a CG identity of the
+    // same node and ordinal.
+    assert_ne!(
+        unbounded,
+        fsl_package::ObligationIdentity::new(node.clone(), None, with_bound.ordinal())
+    );
+}
+
+/// FR-290-AC-13: the literal tuple. Node `11`, role `declaration`, ordinal 0
+/// and one `integer_range` 0 to 9 bound at node `22` with an empty path; the
+/// identity exposes each member, equals the same tuple and differs when only
+/// the role, the node, the ordinal or the domain tuple differs; with no bound
+/// its entry list is empty; a repeated domain key is refused.
+#[trace("TC-774", "FR-290-AC-13")]
+#[test]
+fn the_process_provider_identity_is_the_ac_13_tuple() {
+    use filament_exact::{Origin, Role};
+    use fsl_package::{ObligationIdentity, ObligationIdentityError};
+
+    let domain = |node: u8, upper: i64| {
+        ProofBound::new(
+            DomainKey::Node {
+                node: fixture_node(node),
+                path: vec![],
+            },
+            Some(DomainKind::Integer),
+            FiniteBound::integer_range(Integer::from(0_i64), Integer::from(upper)).unwrap(),
+        )
+        .unwrap()
+    };
+    let origin = |role: &str, ordinal: u64| Origin::new(Role::new(role), ordinal);
+    let identity = |node: u8, role: &str, ordinal: u64, bounds: &[ProofBound]| {
+        ObligationIdentity::process_provider(fixture_node(node), &origin(role, ordinal), bounds)
+            .unwrap()
+    };
+
+    let tuple = identity(0x11, "declaration", 0, &[domain(0x22, 9)]);
+    assert_eq!(tuple.declared_domains(), Some(&[domain(0x22, 9)][..]));
+    assert_eq!(tuple.node(), &fixture_node(0x11));
+    assert_eq!(
+        tuple.occurrence_role().map(Role::as_str),
+        Some("declaration")
+    );
+    assert_eq!(tuple.ordinal(), 0);
+    assert_eq!(tuple.model(), None);
+
+    // Equal tuples are equal; each member alone changes the identity.
+    assert_eq!(tuple, identity(0x11, "declaration", 0, &[domain(0x22, 9)]));
+    assert_ne!(tuple, identity(0x11, "declaration", 0, &[domain(0x22, 8)]));
+    assert_ne!(tuple, identity(0x11, "declaration", 0, &[domain(0x23, 9)]));
+    assert_ne!(tuple, identity(0x11, "declaration", 0, &[]));
+    assert_ne!(tuple, identity(0x11, "expression", 0, &[domain(0x22, 9)]));
+    assert_ne!(tuple, identity(0x12, "declaration", 0, &[domain(0x22, 9)]));
+    assert_ne!(tuple, identity(0x11, "declaration", 1, &[domain(0x22, 9)]));
+
+    // No bound: an empty entry list and no other difference.
+    let unbounded = identity(0x11, "declaration", 0, &[]);
+    assert_eq!(unbounded.declared_domains(), Some(&[][..]));
+    assert_eq!(unbounded.node(), tuple.node());
+    assert_eq!(unbounded.occurrence_role(), tuple.occurrence_role());
+    assert_eq!(unbounded.ordinal(), tuple.ordinal());
+
+    // Entries are held ascending by key, whatever order they are given in.
+    let both = [domain(0x22, 9), domain(0x23, 9)];
+    assert_eq!(
+        identity(0x11, "declaration", 0, &both),
+        identity(0x11, "declaration", 0, &[both[1].clone(), both[0].clone()])
+    );
+
+    // A repeated domain key is refused, not ordered by input position.
+    assert!(matches!(
+        ObligationIdentity::process_provider(
+            fixture_node(0x11),
+            &origin("declaration", 0),
+            &[domain(0x22, 9), domain(0x22, 8)],
+        ),
+        Err(ObligationIdentityError::DuplicateDomainKey)
+    ));
 }

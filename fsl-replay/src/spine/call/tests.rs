@@ -3580,9 +3580,10 @@ fn a_constant_beyond_a_unit_bound_is_refused_where_a_body_writes_it() {
             assert!(named.contains(expected), "{refused}: {expected}: {named}");
         }
         // The member the bound is on: the slot written, not the function.
-        let CompileRefusal::Check { refusals, region } = &*compile else {
+        let CompileRefusal::Check { refusals } = &*compile else {
             panic!("{refused}: a check refusal: {compile:?}");
         };
+        let region = refusals.first_region();
         assert_eq!(refusals.len(), 1, "{refused}: one refusal: {refusals:?}");
         let fsl_semantics::check::CheckCause::UnitBound {
             member: bounded, ..

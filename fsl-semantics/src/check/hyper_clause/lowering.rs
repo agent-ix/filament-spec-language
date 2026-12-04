@@ -156,6 +156,8 @@ pub(crate) enum Site {
     Body,
     /// The formula node at this arena index.
     Node(usize),
+    /// The written interval of the operator at this formula arena index.
+    Interval(usize),
     /// The atom slot at this index.
     Slot(usize),
     /// The slot at the second index of the universal conjunct at the first.
@@ -188,6 +190,7 @@ pub(crate) fn hyper_site(clause: usize, site: Site) -> String {
         Site::FiniteSlot(slot) => format!("hyper {clause} finite slot {slot}"),
         Site::Body => format!("hyper {clause} body"),
         Site::Node(node) => format!("hyper {clause} node {node}"),
+        Site::Interval(node) => format!("hyper {clause} interval {node}"),
         Site::Slot(slot) => format!("hyper {clause} slot {slot}"),
         Site::UniversalSlot(index, slot) => format!("hyper {clause} match {index} slot {slot}"),
         Site::ExistentialSlot(index, slot) => {

@@ -9,6 +9,8 @@ use crate::analyze_cli_support::{
 };
 
 const POPULATION: &str = "population";
+const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
+const OTHER_RUN_NAME: &str = r#"{"node":"Other","package":"analyze-unit"}"#;
 
 fn run_items(
     ws: &Workspace,
@@ -76,6 +78,64 @@ fn trace(identity: &str, states: &[(u64, u64)]) -> Value {
         "identity": identity,
         "states": states.iter().map(|(inp, res)| json!({"inp": inp, "res": res})).collect::<Vec<_>>(),
     })
+}
+
+fn canonical_state(record_name: &str, inp: &str, res: &str) -> Value {
+    json!({
+        "type": "record",
+        "name": record_name,
+        "fields": [
+            {"name": "inp", "value": {"type": "integer", "value": inp}},
+            {"name": "res", "value": {"type": "integer", "value": res}},
+        ]
+    })
+}
+
+fn canonical_trace(identity: &str, states: Vec<Value>) -> Value {
+    json!({"identity": identity, "states": states})
+}
+
+fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
+    let document = run.document();
+    let item = run.item(0);
+    assert_eq!(
+        item["record"]["cause"]["code"], "invalid_runtime_input",
+        "{document}"
+    );
+    let diagnostics = item["diagnostics"].as_array().expect("item diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "invalid_runtime_input", "{document}");
+    assert_eq!(diagnostic["cause"], "invalid-value", "{document}");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "{document}"
+    );
+    assert_eq!(diagnostic["locus"]["kind"], "document", "{document}");
+    assert_eq!(
+        diagnostic["locus"]["document"]["authority"], "test",
+        "{document}"
+    );
+    assert_eq!(
+        diagnostic["locus"]["document"]["identity"], POPULATION,
+        "{document}"
+    );
+    assert_eq!(diagnostic["locus"]["path"], Value::Null, "{document}");
+    assert_eq!(diagnostic["locus"]["pointer"], pointer, "{document}");
+    assert_eq!(diagnostic["locus"]["object"], Value::Null, "{document}");
+    let member = pointer
+        .rsplit('/')
+        .next()
+        .filter(|member| !member.is_empty())
+        .map(|member| member.replace("~1", "/").replace("~0", "~"));
+    assert_eq!(
+        diagnostic["locus"]["member"],
+        member.map(Value::String).unwrap_or(Value::Null),
+        "{document}"
+    );
+    assert!(item["record"].get("diagnostic").is_none(), "{document}");
 }
 
 const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
@@ -277,4 +337,105 @@ fn missing_aligned_record_is_inconclusive() {
         ),
     );
     assert_eq!(label(&run.item(0)), "inconclusive");
+}
+
+/// FR-898-AC-8 (FSpec FR-739-AC-1): finite populations admit canonical tagged
+/// records of the declared type and reject malformed states and repeated IDs
+/// at their input pointers.
+#[trace(
+    "TC-2535",
+    "FR-898-AC-8",
+    "FSpec-FR-739-AC-1",
+    "FSpec-FR-739-AC-3",
+    "FSpec-FR-520-AC-15"
+)]
+#[test]
+fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() {
+    let ws = Workspace::new("finite-hyper-canonical-record");
+    let canonical = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([
+                canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
+                canonical_trace("b", vec![canonical_state(OBS_RUN_NAME, "0", "1")]),
+            ]),
+        ),
+    );
+    let item = canonical.item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+
+    let ws = Workspace::new("finite-hyper-canonical-duplicate-id");
+    let repeated = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([
+                canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
+                canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
+            ]),
+        ),
+    );
+    assert_invalid_at(&repeated, "/traces/1/identity");
+
+    let ws = Workspace::new("finite-hyper-canonical-extra-field");
+    let mut bad_fields = canonical_state(OBS_RUN_NAME, "0", "0");
+    bad_fields["fields"]
+        .as_array_mut()
+        .expect("canonical fields")
+        .push(json!({"name": "unexpected", "value": {"type": "integer", "value": "0"}}));
+    let invalid = request(
+        &ws,
+        DET,
+        population("closed", json!([canonical_trace("a", vec![bad_fields])])),
+    );
+    assert_invalid_at(&invalid, "/traces/0/states/0/fields");
+
+    let ws = Workspace::new("finite-hyper-canonical-wrong-record-type");
+    let mut wrong_type = canonical_state(OBS_RUN_NAME, "0", "0");
+    wrong_type["name"] = json!(OTHER_RUN_NAME);
+    let invalid = request(
+        &ws,
+        DET,
+        population("closed", json!([canonical_trace("a", vec![wrong_type])])),
+    );
+    assert_invalid_at(&invalid, "/traces/0/states/0/name");
+
+    let ws = Workspace::new("finite-hyper-canonical-wrong-field-type");
+    let mut wrong_field_type = canonical_state(OBS_RUN_NAME, "0", "0");
+    wrong_field_type["fields"][0]["value"] = json!({"type": "boolean", "value": false});
+    let invalid = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([canonical_trace("a", vec![wrong_field_type])]),
+        ),
+    );
+    assert_invalid_at(&invalid, "/traces/0/states/0/fields/0/value");
+
+    let ws = Workspace::new("finite-hyper-canonical-out-of-bounds");
+    let invalid = request(
+        &ws,
+        DET,
+        population(
+            "closed",
+            json!([canonical_trace(
+                "a",
+                vec![canonical_state(OBS_RUN_NAME, "4", "0")]
+            )]),
+        ),
+    );
+    assert_invalid_at(&invalid, "/traces/0/states/0/fields/0/value");
+
+    let ws = Workspace::new("finite-hyper-canonical-empty-trace");
+    let empty = request(
+        &ws,
+        DET,
+        population("closed", json!([canonical_trace("a", vec![])])),
+    );
+    assert_invalid_at(&empty, "/traces/0/states");
 }

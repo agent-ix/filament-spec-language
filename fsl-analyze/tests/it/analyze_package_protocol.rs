@@ -10,6 +10,11 @@ use crate::analyze_cli_support::{
 };
 use crate::litmus::{sb_run, sb_unit};
 
+fn invocation() -> Value {
+    json!({"authority": "test", "identity": "protocol-analysis",
+        "revision_namespace": "test", "revision": "1"})
+}
+
 fn subject() -> Value {
     let binding = json!({"type": "model-binding", "selection": "test/litmus"});
     json!({"protocol": {
@@ -350,14 +355,7 @@ fn workflow_role_parity(ws: &Workspace, path: &std::path::Path, expected: &str) 
 
 /// The complete replicated-role example has an empty run and an unused channel;
 /// its two spawn orders meet at the same state, and finish tears down both actors.
-#[trace(
-    "TC-2958",
-    "FR-940-AC-6",
-    "FR-208-AC-2",
-    "FR-208-AC-3",
-    "FR-850"
-)]
-
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-2", "FR-208-AC-3", "FR-850")]
 #[test]
 fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
     use fsl_eval::simulation::protocol::StepKind;
@@ -1128,16 +1126,7 @@ fn repeat_parity(ws: &Workspace, path: &std::path::Path) -> Value {
 }
 
 /// A received payload remains live across the repeat's entry and back edge.
-#[trace(
-    "TC-2958",
-    "FR-940-AC-6",
-    "FR-206-AC-5",
-    "FR-383-AC-6",
-    "FR-850"
-)]
-
-
-
+#[trace("TC-2958", "FR-940-AC-6", "FR-206-AC-5", "FR-383-AC-6", "FR-850")]
 #[test]
 fn package_repeat_reads_the_earlier_receive_on_entry_and_revisit() {
     for (name, guard, expected) in [
@@ -2155,7 +2144,7 @@ fn channel_request_with_profiles(
         &unit,
         &model,
         &snapshots,
-        json!({"items": [{"claim": "Flow", "kind": "temporal-satisfaction",
+        json!({"invocation": invocation(), "items": [{"claim": "Flow", "kind": "temporal-satisfaction",
         "temporal": {"item_kind": "deadlock-freedom", "subject": {"protocol": {
             "protocol": "Flow",
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
@@ -2178,6 +2167,38 @@ fn channel_send_request(
     let ordering =
         format!("ordering unordered delivery {delivery} capacity {capacity} overflow {overflow}");
     channel_request(ws, finite_channel_model(), &ordering, sends, finish)
+}
+
+#[trace("FR-620-AC-17", "FR-940-AC-6")]
+#[test]
+fn function_target_protocol_replay_requires_caller_invocation_on_both_routes() {
+    let ws = Workspace::new("package-protocol-missing-invocation");
+    let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    request["request"]
+        .as_object_mut()
+        .expect("request members")
+        .remove("invocation");
+    ws.write("analyze.json", request.to_string().as_bytes());
+    let package_path = package_request(&ws, &path).0;
+    for route in [&path, &package_path] {
+        let run = analyze(route);
+        let document = run.document();
+        assert_eq!(run.exit, 20, "{route:?}: {document}");
+        assert_eq!(
+            document["diagnostics"][0]["code"], "invalid-request",
+            "{document}"
+        );
+        assert!(
+            document["diagnostics"][0]["message"]
+                .as_str()
+                .is_some_and(|message| message
+                    .contains("function-target replay requires the caller-selected invocation")),
+            "{document}"
+        );
+        assert_eq!(document["items"], json!([]), "{document}");
+    }
 }
 
 fn channel_send_body(name: &str, binder: &str, body: &str) -> String {
@@ -3611,7 +3632,7 @@ fn parallel_request(ws: &Workspace, run: &str) -> std::path::PathBuf {
         &unit,
         &model,
         &snapshots,
-        json!({"items": [{"claim": "Flow", "kind": "temporal-satisfaction",
+        json!({"invocation": invocation(), "items": [{"claim": "Flow", "kind": "temporal-satisfaction",
         "temporal": {"item_kind": "deadlock-freedom", "subject": {"protocol": {
             "protocol": "Flow",
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
@@ -3809,7 +3830,7 @@ fn terminal_request_over(
         &unit,
         &model,
         &snapshots,
-        json!({"items": [{"claim": "Flow", "kind": "temporal-satisfaction",
+        json!({"invocation": invocation(), "items": [{"claim": "Flow", "kind": "temporal-satisfaction",
         "temporal": {"item_kind": "deadlock-freedom", "subject": {"protocol": {
             "protocol": "Flow",
             "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},

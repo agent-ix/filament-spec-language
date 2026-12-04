@@ -87,6 +87,7 @@ pub(super) fn zone_clause_item<'a>(
             move |cancel| {
                 run(
                     &Run {
+                        index,
                         package,
                         input: &input,
                         binding: &binding,
@@ -108,6 +109,7 @@ pub(super) fn zone_clause_item<'a>(
 /// What one EN-6 run of an authored clause reads.
 #[derive(Clone, Copy)]
 struct Run<'r, 'a> {
+    index: RequestIndex,
     package: &'a CheckedPackage,
     input: &'r ModelCheckInput<'a>,
     binding: &'r SubjectBinding<'a>,
@@ -123,6 +125,7 @@ struct Run<'r, 'a> {
 #[implements("FR-237-AC-15")]
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     let Run {
+        index,
         package,
         input,
         binding,
@@ -226,7 +229,12 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             )
         }),
     };
-    settle_zone_item_with_claim(item, cancel, Some(&fsl_replay::node_occurrence(node)))
+    settle_zone_item_with_claim(
+        index,
+        item,
+        cancel,
+        Some(&fsl_replay::node_occurrence(node)),
+    )
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an
@@ -509,7 +517,7 @@ pub(super) fn zone_derived_item<'a>(
                         package.graph().terminal_keys(),
                     ),
                 };
-                settle_zone_item_with_claim(item, cancel, Some(&claim))
+                settle_zone_item_with_claim(index, item, cancel, Some(&claim))
             },
         )
         .claimed(claimed),

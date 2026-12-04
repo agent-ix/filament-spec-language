@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use filament_exact::{plan_equality, planned_equality, Meter, Outcome, ScalarLimits, Value};
 use filament_exact::{Cancel, IntegerInterval};
 use filament_semantic_value::bound::DomainKey;
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedPhase, SuppliedRun, SuppliedStop,
@@ -40,6 +39,7 @@ use crate::composite::{
     NativeParityObservation, Refinement, VerifiedShadow, VerifiedShadowReport,
     VerifiedShadowResult,
 };
+use crate::fault::fault;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::scalar::{OperandIdentity, OperandRefusal, ScalarAgreement, ScalarClaim, ScalarOutcome};
 use crate::target::ReplayEntry;
@@ -406,10 +406,6 @@ fn stopped(index: usize, failure: SuppliedFailure) -> Result<Admission, ReplayRe
         SuppliedFailure::Unsupported(stop) => Err(ReplayRefusal::UnsupportedHelper(stop)),
         SuppliedFailure::Fault(fault) => Err(ReplayRefusal::Fault(fault)),
     }
-}
-
-fn fault(invariant: &'static str) -> ReplayRefusal {
-    ReplayRefusal::Fault(InternalFault::new("replay", invariant))
 }
 
 /// FSL's exact equality.

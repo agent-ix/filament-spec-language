@@ -66,7 +66,7 @@ that show it, or `pending`.
 
 | Obligation | Satisfied when |
 | --- | --- |
-| Causal order, one per communication and per FSpec FR-052 edge | the source's observation precedes the target's in the recording's causal order, which is each role's local order joined with the message correlations, never a timestamp |
+| Causal order, one per communication and per observable Message/Effect edge in FSpec FR-059-AC-7's recording scope | the source's observation precedes the target's in the recording's causal order, which is each role's local order joined with the message correlations, never a timestamp |
 | Enabledness, one per observation | every causal predecessor of the observed step (ADR-027 CI-1) has an observation in the same protocol instance that precedes it in the recording's causal order; "Enabledness predecessors" below states which steps are predecessors |
 | Channel premise, one per channel | deliveries respect the delivery policy (FR-894's `duplicate-delivery` only where duplication is admitted, loss only where it is admitted), FIFO order per key value, and capacity and overflow |
 | Constraint, one per bound event node | the node's constraint holds over the observed record |
@@ -76,6 +76,12 @@ that show it, or `pending`.
 | Requirement, one per `requires temporal` clause | the clause holds over the recording read as its trace subject (FR-283); a guarded clause none of whose guards is true creates no obligation (FSpec FR-093-AC-6), so it is satisfied when the recording is closed and pending when it is open |
 | Identity claim, one per obligation instance of each temporal clause of the package that holds a step identity read (FSpec FR-828) of this protocol | the clause holds over the recording, each observation a position and each read taking the identities the observation's FSpec FR-051 bindings name, each obligation instance bound to one protocol instance by its FSpec FR-287 key (FR-894 "Step identity reads"); `violated` at the first observation where it fails. Every such clause of the package is assessed, requested or not, as every `requires temporal` clause is: declaring a clause that reads this protocol's identities makes it an obligation of the protocol's recordings, so adding one can turn a recording's `proved` into `refuted` |
 | Closure, one per protocol instance | `finish` is observed and the closure record is `closed` with every required premise (FSpec FR-059-AC-5) |
+
+FSpec FR-059-AC-7 owns the recording edge scope: communication and checked
+Message/Effect-edge obligations remain separate, including equal public
+projections. Sequence, branch and join wiring adds no separate recording
+causal rows or synthetic observations; enabledness and control retain those
+predecessor obligations. FR-990 owns publication order after assessment.
 
 **Causal order and misorder.** The recording's causal order is the
 transitive closure of each role's local order joined with the message

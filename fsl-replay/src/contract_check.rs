@@ -280,9 +280,7 @@ impl ContractClaim {
     }
 }
 
-fn fault(invariant: &'static str) -> InternalFault {
-    InternalFault::new("contract-check", invariant)
-}
+use crate::fault::contract as fault;
 
 /// The FR-353 key of the operation `name` that `declaring` declares.
 fn operation_key(

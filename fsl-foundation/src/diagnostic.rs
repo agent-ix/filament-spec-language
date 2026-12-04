@@ -9,9 +9,11 @@ use alloc::{
 };
 
 mod budget;
+mod fault;
 mod locus;
 mod stage;
 pub use budget::{BudgetDenial, BudgetOwner, DeniedCharge};
+pub use fault::FaultEnvelope;
 pub use locus::{InvalidJsonPointer, JsonPointer, Locus, UnresolvedLocus};
 pub use stage::{
     LimitExceeded, LimitKind, RenderedLimit, RequestKind, StageFailure, StageWork, Staged, Stopped,

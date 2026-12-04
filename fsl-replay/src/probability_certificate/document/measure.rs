@@ -2249,7 +2249,6 @@ fn tight_activation(
 /// activated state its tight actions reach: some scheduler may then meet the
 /// level while activating (FR-1042 "Pairing"). Tight actions are those that
 /// attain the document's own values. Every route rejects `InequalityFails` there.
-#[implements("FR-1042-AC-28")]
 fn tight_zero_activation(
     plan: &Plan<'_>,
     graph: &Graph,
@@ -2757,7 +2756,6 @@ pub(super) fn check(
     }
     Ok(acceptance(&document, value, side, bytes))
 }
-#[implements("FR-1042-AC-28")]
 #[allow(clippy::too_many_arguments)]
 fn check_value_bounds(
     document: &MeasureProbabilityDocument,

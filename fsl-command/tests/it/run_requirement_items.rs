@@ -111,6 +111,38 @@ fn assert_execute_document_valid(document: &Value) {
     }
 }
 
+/// FR-621-AC-37, FR-621-AC-38: every settled requirement item of an `execute`
+/// document carries accounting the strict reader admits and requires.
+#[trace("FR-621-AC-37")]
+#[trace("FR-621-AC-38")]
+#[test]
+fn run_requirement_items_carry_strict_read_accounting() {
+    let directory = tempfile::tempdir().unwrap();
+    let result =
+        command::run(&sq(directory.path(), Some(json!({}))), &Fr290).expect("the run completes");
+    let (_, outcome) = documents(&result);
+    let items = outcome["items"].as_array().expect("requirement items");
+    assert_eq!(items.len(), 3, "{outcome}");
+    for item in items {
+        assert!(item["accounting"].is_object(), "{item}");
+    }
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&outcome).unwrap())
+        .expect("the execute document strict-reads with its accounting");
+    for position in 0..items.len() {
+        assert!(decoded.accounting(position).is_some(), "item {position}");
+    }
+
+    let mut stripped = outcome.clone();
+    stripped["items"][0]
+        .as_object_mut()
+        .expect("an item object")
+        .remove("accounting");
+    assert!(
+        fsl_replay::read_outcome_document(&serde_json::to_vec(&stripped).unwrap()).is_err(),
+        "an execute item without accounting is refused"
+    );
+}
+
 /// FR-960-AC-1, FR-960-AC-2, FR-960-AC-4, FR-963-AC-1, FR-963-AC-3,
 /// FR-963-AC-4: `call.requirements` asks for settlement and names each
 /// item's backend; the three outcome forms report the items.
@@ -342,7 +374,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let mut seen = self.seen.lock().expect("the record lock");
         seen.settle_calls += 1;
         seen.deadline_ms = request.deadline_ms();
@@ -363,7 +395,14 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                 .flatten()
                 .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
         );
-        vec![self.verdict.clone(); request.items().len()]
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), self.verdict.clone())
+                    .expect("the actual routed item index")
+            })
+            .collect()
     }
 }
 

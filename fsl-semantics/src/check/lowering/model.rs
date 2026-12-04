@@ -26,6 +26,7 @@ use super::{
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_path;
+use crate::fault::semantic_key as fault;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,
@@ -2060,6 +2061,7 @@ impl AdmittedModel {
     /// identity, a package type by its identity, an alias as the type it
     /// aliases, a package sequence type as `Sequence<items>`, and a package
     /// map type as `Map<keys, values>`.
+    #[implements("FR-356-AC-11")]
     fn rendered(&self, value_type: &crate::model::domain_package::ValueTypeRef) -> Option<String> {
         use crate::model::domain_package::ValueTypeRef;
         // The key types of the map types met on the way down, outermost
@@ -2110,7 +2112,7 @@ impl AdmittedModel {
             text.push_str(", ");
         }
         text.push_str(&base);
-        text.extend(std::iter::repeat('>').take(maps.len()));
+        text.extend(std::iter::repeat_n('>', maps.len()));
         Some(text)
     }
 
@@ -2867,10 +2869,6 @@ pub struct ModelClause {
     /// source-declared object operation. Retained by checking, never rebuilt
     /// from the function's generated label.
     pub source_declaration: Option<Vec<String>>,
-}
-
-fn fault(location: &Location, fault: KeyFault) -> SemanticCheckRefusal {
-    refuse(location, CheckCause::InternalFault(Box::new(fault)))
 }
 
 /// FR-094's `clause` binding value. No postcondition arm:

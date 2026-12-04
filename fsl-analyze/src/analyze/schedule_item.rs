@@ -96,15 +96,26 @@ pub(super) fn subject_item<'a>(
     max_demand_points: u64,
 ) -> AnalyzeItem<'a> {
     item(request_index, move |cancel| {
+        let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+            request_index,
+            fsl_replay::outcome::accounting::AccountingSettlement::Result,
+        );
+        super::accounting::update(&mut accounting, |record| {
+            record.set_limit("max_demand_points", max_demand_points)
+        });
         let outcome =
             schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
         let value = fsl_replay::settle(&subject, &outcome, cancel);
+        super::accounting::update(&mut accounting, |record| {
+            super::accounting::value_stop(record, &value)
+        });
         let miss = miss_wire(&name, &unit, &subject, &outcome);
         EngineReport::ClosedForm(Box::new(ClosedFormReport {
             value,
             outcome,
             miss,
         }))
+        .with_accounting(accounting)
     })
 }
 

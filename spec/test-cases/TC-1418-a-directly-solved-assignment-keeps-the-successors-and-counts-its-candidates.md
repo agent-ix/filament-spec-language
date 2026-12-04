@@ -13,7 +13,7 @@ relationships:
 Verify that an eligible deterministic assignment generates and counts only
 the candidates its solved value admits, keeps the successor set, candidate
 order, findings and stops of the enumeration, and that every ineligible form
-enumerates. Scope: FR-120-AC-29 to FR-120-AC-33.
+enumerates. Scope: FR-120-AC-29 to FR-120-AC-33 and FR-120-AC-43.
 
 ## Test Procedure
 
@@ -40,6 +40,15 @@ do not depend on it.
    precondition `self.b != 5` is false, and the meter budget `work_units` 0 case,
    each against its `(...) = true` reference form.
 5. The `mc/frame_candidates` axis's smallest-size test over both forms.
+6. FR-120-AC-43: the `fsl-eval` lib test
+   `the_solver_evaluation_is_charged_to_the_shared_evaluation_meter` (the
+   solver's evaluation is charged to the shared evaluation meter, and to a fresh
+   one when none is shared), and the `tests/it` plan test
+   `a_decimal_charge_past_the_field_type_has_no_successor_and_no_finding` over
+   the o2 `Battery` with only `charge` available and the goal `hour` 1: from
+   `soc` 0.50 the plan is `charge`, from 0.90 the search is infeasible with
+   no finding and no stop. The o2 plan of FSpec FR-810-AC-2 is checked by
+   `plan_search_solves_a_decimal_assignment_to_a_field`.
 
 Tag each test `#[trace("TC-1418", "FR-120-AC-n")]`.
 
@@ -58,3 +67,5 @@ Tag each test `#[trace("TC-1418", "FR-120-AC-n")]`.
   `work_units`.
 - Step 5: charges 2 and 101 solved, 10,001 enumerated for each, and equal
   successor sets; no timing is asserted.
+- Step 6: one successor (0.75) from 0.50; no successor and no finding from
+  0.90, the expansion not stopped; the o2 plan of FSpec FR-810-AC-2 is unchanged.

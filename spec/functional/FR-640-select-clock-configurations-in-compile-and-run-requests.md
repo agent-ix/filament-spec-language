@@ -188,6 +188,14 @@ computed over the package compiled with these rows.
   need different kinds cannot be served by one member and refuses.
 - A run request that selects a checked package instead of compiling source SHALL
   NOT carry `clocks`: the package already holds its `temporal_bindings` rows.
+- The same member, read by the same reader, is admitted by the `native-analyze/1`,
+  `native-prove/1` and `native-generate/1` requests (FSpec FR-520 "Document
+  members", FSpec FR-834) when they select a `program`: the compile each item's
+  source route performs reads the selections as a compile request does. Beside
+  a `package` selection those three refuse `invalid-request`, exit 20, naming
+  `clocks`, as a run request does. `native-generate/1` takes its member list
+  from the analyze request's list plus `kani`, so the next analyze member is
+  admitted by generate with no second edit.
 - A request without `clocks` supplies no selection. Its declarations that need
   one refuse as below; a program with none compiles as before.
 - The command SHALL refuse each case below at stage `emit`, code
@@ -276,6 +284,7 @@ computed over the package compiled with these rows.
 | FR-640-AC-15 | A protocol under the timed profile with a `compensate` template and an `await`, emitted with a `timed` selection for each, is admitted by the strict reader and holds no `temporal_bindings` member, as is the same protocol emitted with no selection; event-position selections for them refuse as a profile mismatch; and a `timed` selection with an empty `unit` or another definition, for any one of them, refuses as an invalid temporal clock value naming that field at that declaration. | Test (TC-1660) |
 | FR-640-AC-16 | A package emitted by `emit_dependency_with_temporal_selections_and_cancel` and then again under other clock selections remembers the later emission, which a following `emit_checked` of it returns. | Test (TC-2212) |
 | FR-640-AC-17 | A linked package holds each library of its closure at the emission it linked: after a library is emitted again under other clock selections, the importer's `emit_checked` bytes, its lock `dependency_clock_selections` and the library emission it hands out with them hold the linked configuration; a link that reaches one library through two paths at emissions with different bytes refuses `invalid_package`/`conflicting-definition`. | Test (TC-2212) |
+| FR-640-AC-18 | A `native-generate/1` request over a `program` whose `clocks` member is `{"events":{"kind":"event_position","sequence_authority":"events"}}` is admitted and the admitted source inputs carry that selection; the same request beside `package` refuses `invalid-request`, exit 20, naming `clocks`; a `clocks` entry this requirement refuses (unknown `kind`, empty `sequence_authority`) refuses at its pointer. | Test |
 
 ## Dependencies
 

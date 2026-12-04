@@ -544,6 +544,7 @@ impl<'a> Fold for CopyTerm<'a> {
         })
     }
 
+    #[implements("FR-356-AC-11")]
     fn exit(
         &mut self,
         node: &'a HybridTerm,
@@ -560,13 +561,7 @@ impl<'a> Fold for CopyTerm<'a> {
             HybridTerm::Compare(op, ..) => HybridTerm::Compare(*op, operand(), operand()),
             HybridTerm::Logic(op, ..) => HybridTerm::Logic(*op, operand(), operand()),
             HybridTerm::Conditional(..) => HybridTerm::Conditional(operand(), operand(), operand()),
-            HybridTerm::Call(function, _) => {
-                let mut arguments = Vec::new();
-                while let Some(argument) = next.next() {
-                    arguments.push(argument);
-                }
-                HybridTerm::Call(function.clone(), arguments)
-            }
+            HybridTerm::Call(function, _) => HybridTerm::Call(*function, next.collect()),
             HybridTerm::Variable(_)
             | HybridTerm::ActivationVariable(_)
             | HybridTerm::Capture(_)
@@ -863,7 +858,7 @@ fn interval(interval: &Option<HybridInterval>) -> DebugField<'_, Shown<'_>> {
 
 /// An operator's interval: seconds under `model-time`, positions under
 /// `model-steps`, every bound an exact rational.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq)]
 pub struct HybridInterval {
     /// The lower bound.
     pub lower: Rational,
@@ -873,6 +868,39 @@ pub struct HybridInterval {
     pub upper: Option<Rational>,
     /// Whether the upper end is open.
     pub upper_open: bool,
+    /// Where the interval was written, when it was read from source.
+    pub source: Option<IntervalSource>,
+}
+
+impl PartialEq for HybridInterval {
+    // The source ordinal is provenance, never part of the interval's value.
+    fn eq(&self, other: &Self) -> bool {
+        self.lower == other.lower
+            && self.lower_open == other.lower_open
+            && self.upper == other.upper
+            && self.upper_open == other.upper_open
+    }
+}
+
+impl std::fmt::Debug for HybridInterval {
+    // The source ordinal is provenance and is not part of the interval's
+    // shown form, which formula equality compares.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HybridInterval")
+            .field("lower", &self.lower)
+            .field("lower_open", &self.lower_open)
+            .field("upper", &self.upper)
+            .field("upper_open", &self.upper_open)
+            .finish()
+    }
+}
+
+/// The source-arena ordinal of the operator that wrote an interval (FSpec
+/// FR-322 "Authored temporal interval members"); provenance, not value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IntervalSource {
+    /// The operator's index in the claim's source formula arena.
+    pub ordinal: usize,
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

@@ -1139,11 +1139,16 @@ fn project_index(
 
 /// Whether `identity` names one of the equality operations whose decision
 /// the equality rows carry.
+#[implements("FR-940-AC-70")]
 fn is_equality_identity(identity: &str) -> bool {
     matches!(
         identity,
         "filament.op.string.eq"
             | "filament.op.string.ne"
+            | "filament.op.bytes.eq"
+            | "filament.op.bytes.ne"
+            | "filament.op.json_object.eq"
+            | "filament.op.json_object.ne"
             | "filament.op.uuid.eq"
             | "filament.op.uuid.ne"
             | "filament.op.timestamp.eq"
@@ -1836,6 +1841,14 @@ impl<'wire> BareWalker<'wire> {
                 .and_then(|id| self.index.node(id))
                 .filter(|node| has_form(node, WireTag::Function, WireForm::PureFunction)),
         }
+    }
+
+    /// The name a refusal gives the selected function: its declared name,
+    /// empty for a clause function.
+    pub(crate) fn selected_function_name(&self, function: FunctionSelector<'_>) -> String {
+        self.selected_function(function)
+            .and_then(function_label)
+            .unwrap_or_default()
     }
 
     /// Read the checked result type of a selected pure function without
@@ -2999,6 +3012,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     #[implements("FR-390-AC-17")]
     #[implements("FR-940-AC-30")]
     #[implements("FR-940-AC-29")]
+    #[implements("FR-940-AC-70")]
     fn project_application(
         &mut self,
         id: &CheckedNodeId,
@@ -3386,6 +3400,20 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     },
                     children,
                 ))
+            }
+            Some("filament.op.bytes.length") => {
+                let children = self.project_arguments(id, Some(arguments), context, locals)?;
+                let [operand] = children.as_slice() else {
+                    return Err(fault("reader-bytes-length-has-one-operand").into());
+                };
+                Ok((NodeKind::BytesLength(*operand), children))
+            }
+            Some("filament.op.bytes.concat") => {
+                let children = self.project_arguments(id, Some(arguments), context, locals)?;
+                let [left, right] = children.as_slice() else {
+                    return Err(fault("reader-bytes-concat-has-two-operands").into());
+                };
+                Ok((NodeKind::BytesConcat(*left, *right), children))
             }
             Some("filament.op.collection.size") => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
@@ -4484,6 +4512,18 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             {
                 ValueType::String
             }
+            Err(error)
+                if error.form.as_deref().and_then(split_tag_form)
+                    == Some((WireTag::ScalarType, WireForm::Bytes)) =>
+            {
+                ValueType::Bytes
+            }
+            Err(error)
+                if error.form.as_deref().and_then(split_tag_form)
+                    == Some((WireTag::ScalarType, WireForm::JsonObject)) =>
+            {
+                ValueType::JsonObject
+            }
             Err(error) => bounded_rational_literal_type(error, literal.type_id, self.index)
                 .ok_or_else(unsupported)?,
         };
@@ -4703,6 +4743,19 @@ pub(crate) fn node_value_type(
                 .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Text))
                 .ok_or_else(|| fault("reader-string-type-has-checked-form"))?;
             Ok(ValueType::String)
+        }
+        Some((WireTag::ScalarType, form @ (WireForm::Bytes | WireForm::JsonObject)))
+            if unresolved =>
+        {
+            index
+                .node(scalar_at.ok_or(TypeError::Unsupported)?)
+                .filter(|node| has_form(node, WireTag::ScalarType, form))
+                .ok_or_else(|| fault("reader-native-scalar-type-has-checked-form"))?;
+            Ok(if form == WireForm::Bytes {
+                ValueType::Bytes
+            } else {
+                ValueType::JsonObject
+            })
         }
         Some((WireTag::CompositeType, WireForm::Record)) if unresolved => {
             let declaration = at.ok_or_else(|| fault("reader-record-type-error-has-node"))?;
@@ -5511,25 +5564,16 @@ fn function_label(node: &CheckedSemanticNodeV2) -> Option<String> {
 /// How a pure function is selected from a package's nodes.
 #[derive(Clone, Copy)]
 pub(crate) enum FunctionSelector<'a> {
-    /// By its declared, unqualified name.
+    /// By its declared, unqualified name: the call routes' by-name lookup,
+    /// which matches a single-segment declaration only.
     Name(&'a str),
-    /// By its node's structural key: the only way to select a clause function,
-    /// which has no declared name.
+    /// By its node's structural key: how a request claim's function
+    /// (`AnalysisView::value_function`) and a clause function, which has no
+    /// declared name, are selected.
     Node(&'a NodeKey),
 }
 
-impl FunctionSelector<'_> {
-    /// The name a refusal gives the function: the selecting name, or empty
-    /// for a clause function.
-    pub(crate) fn label(&self) -> &str {
-        match self {
-            Self::Name(name) => name,
-            Self::Node(_) => "",
-        }
-    }
-}
-
-fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
+pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
@@ -5553,6 +5597,7 @@ fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> 
     Some((parameters?, body?))
 }
 
+#[implements("FR-940-AC-70")]
 fn literal_value(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
@@ -5597,6 +5642,10 @@ fn literal_value(
         Literal::Float32Bits(bits) => Value::Float(filament_exact::IeeeValue::binary32(bits)),
         Literal::Float64Bits(bits) => Value::Float(filament_exact::IeeeValue::binary64(bits)),
         Literal::String(value) => Value::String(value.into()),
+        Literal::Bytes(value) => Value::Bytes(value),
+        Literal::JsonObject(value) => {
+            Value::JsonObject(filament_exact::JsonObject::from_json_text(value).ok()?)
+        }
         Literal::Text(value) => {
             let checked_type = index.node(type_id)?;
             if has_form(checked_type, WireTag::ScalarType, WireForm::Text) {
