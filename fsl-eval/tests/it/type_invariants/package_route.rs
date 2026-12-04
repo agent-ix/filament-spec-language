@@ -329,3 +329,63 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
         );
     });
 }
+
+/// FR-940-AC-67: the state-machine and process object types the package model
+/// declares are paid from the model's original normalization allowance and
+/// stop on the request's Cancel; no allowance is granted afresh. The exact
+/// allowance builds the input; one unit short refuses typed at the first
+/// unpaid charge; a tripped Cancel stops the declaration.
+#[trace("FR-940-AC-67")]
+#[test]
+fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_semantics::model::observation::AdmissionFailure;
+    let documents = with_snapshot(&package_fixture(|_| {}), &[]);
+    with_bare(&documents, |bare| {
+        let build = |work: u64, cancel: &Cancel| {
+            PackageModelInput::of_cancellable(
+                bare,
+                &documents.packages,
+                ModelNormalizationLimits::default().with_work_units(work),
+                cancel,
+            )
+            .map(|_| ())
+        };
+        let live = Cancel::new();
+        let ceiling = 1_u64 << 40;
+        assert!(build(ceiling, &live).is_ok());
+        let (mut low, mut high) = (0_u64, ceiling);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if build(middle, &live).is_ok() {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        match build(high - 1, &live) {
+            // The retained owner's own counter denies the declaration charge.
+            Err(PendingPackageForm::Model(
+                AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_),
+            )) => {}
+            // Or the work the owner has left bounds the type admission, which
+            // names its setting, bound and the first unpaid amount.
+            Err(PendingPackageForm::Operations(refusal)) => {
+                let text = format!("{refusal:?}");
+                assert!(text.contains("TypeLimit"), "{text}");
+                assert!(text.contains("EnvironmentWorkUnits"), "{text}");
+            }
+            other => panic!("one unit short is a typed refusal: {other:?}"),
+        }
+
+        let tripped = Cancel::new();
+        tripped.cancel(CancelCause::Requested);
+        assert!(
+            matches!(
+                build(ceiling, &tripped),
+                Err(PendingPackageForm::Operations(_))
+            ),
+            "a tripped Cancel stops the declaration"
+        );
+    });
+}

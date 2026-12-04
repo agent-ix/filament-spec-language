@@ -4262,6 +4262,9 @@ pub(crate) fn dense_model_data_environment(
 /// world holds neither; every other declaration of `existing` is kept as it
 /// is, and a type `existing` already declares must agree with this one.
 ///
+/// Admission runs under the caller's `limits` and `cancel`; this function
+/// grants no allowance of its own.
+///
 /// # Errors
 ///
 /// [`AssemblyRefusal`] naming the member when assembly cannot type a field of
@@ -4273,6 +4276,8 @@ pub(crate) fn state_object_environment(
     span: Span,
     existing: &TypeEnvironment,
     units: &BTreeMap<String, filament_exact::UnitId>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let alias = view.domain_package().model_selection.identity.clone();
     let selected = SelectedModel {
@@ -4346,8 +4351,8 @@ pub(crate) fn state_object_environment(
         composites,
         &objects.into_values().collect::<Vec<_>>(),
         &spans,
-        TypeEnvironmentLimits::default(),
-        &Cancel::new(),
+        limits,
+        cancel,
     )
     .map(|admitted| admitted.types.with_units(existing.units().clone()))
 }

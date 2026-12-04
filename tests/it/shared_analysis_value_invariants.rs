@@ -508,9 +508,10 @@ fn a_subtype_value_at_a_supertype_slot_passes_on_both_routes() {
 }
 
 /// FR-940-AC-66: an object type the package route cannot declare (here one
-/// with a bare `Text` field, which has no checked type) stops the run as a
-/// typed refusal at the model, never as an internal fault, and no invariant
-/// item runs.
+/// with a bare `Text` field, which has no checked type) leaves the package
+/// world without its attributes. The run stops with the typed
+/// `unsupported_construct` refusal naming that declaration, never an internal
+/// fault, and no invariant item runs.
 #[trace("FR-940-AC-66")]
 #[test]
 fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
@@ -527,13 +528,78 @@ fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
             "ix://filament/native/Text",
         ));
     std::fs::write(&model_path, model.to_string()).unwrap();
-    let (exit, document) = run_items(directory.path(), false);
-    assert_eq!(exit, 20, "{document}");
-    let item = &document["items"][0]["result"]["disposition"];
-    assert_eq!(item["category"], "unsupported", "{document}");
-    assert_eq!(item["stage"], "admit", "{document}");
+    let none = std::collections::BTreeMap::new();
+    let refusal = run_program_items_under(directory.path(), &none)
+        .expect_err("an undeclared object type stops the request");
+    assert_eq!(refusal["code"], "unsupported_construct", "{refusal}");
+    assert_eq!(refusal["cause"], "not-yet-implemented", "{refusal}");
+    assert_eq!(refusal["details"]["path"], "/items/selections", "{refusal}");
+    let message = refusal["message"].as_str().unwrap_or_default();
+    assert!(message.contains("UnsupportedModelMember"), "{refusal}");
+    assert!(message.contains("ix://test/orders/Order"), "{refusal}");
+    assert!(refusal.get("items").is_none(), "no item ran: {refusal}");
+}
+
+/// Run the program route's `value_invariants` item with the request-level
+/// `limits` overrides, returning the exit code and the document, or the
+/// refusal envelope the request stops with.
+fn run_program_items_under(
+    directory: &Path,
+    limits: &std::collections::BTreeMap<fsl_foundation::Setting, u64>,
+) -> Result<(i32, Value), Value> {
+    let request_path = directory.join("program-request.json");
+    std::fs::write(
+        &request_path,
+        serde_json::to_vec(&json!({
+            "format":"native-run/1",
+            "request":{"models":models(), "items":items(),
+                "program":{"source":source("unit.native", "Unit")}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let overrides = fsl_command::command::RequestOverrides {
+        limits: Some(limits),
+        ..Default::default()
+    };
+    let result = fsl_command::command::run_with_providers_and_limits_and_overrides(
+        &request_path,
+        fsl_command::command::RunLimits::default(),
+        &overrides,
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .map_err(|error| error.value().expect("a refusal envelope").clone())?;
+    Ok((
+        i32::from(result.exit_code),
+        serde_json::from_str(&result.value.to_string()).unwrap(),
+    ))
+}
+
+/// FR-940-AC-66: a program whose strict read-back the reader refuses (here
+/// under a one-node `i2.nodes` allowance) stops its `value_invariants` item
+/// with the reader's own typed refusal and runs no item, rather than
+/// evaluating over the checked graph instead.
+#[trace("FR-940-AC-66")]
+#[test]
+fn a_refused_program_read_back_stops_the_item_with_the_readers_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    write_inputs(directory.path(), 7);
+    let generous = std::collections::BTreeMap::new();
+    let (exit, _) = run_program_items_under(directory.path(), &generous).expect("the control runs");
     assert_eq!(
-        item["refusal"]["fields"]["reason"], "missing-type-representation",
-        "{document}"
+        exit, 0,
+        "the program reads back under the default allowance"
     );
+    let tight = std::collections::BTreeMap::from([(fsl_foundation::Setting::I2Nodes, 1_u64)]);
+    let refusal = run_program_items_under(directory.path(), &tight)
+        .expect_err("a refused read-back stops the request");
+    assert_ne!(refusal["code"], "runtime_invariant", "{refusal}");
+    assert!(
+        refusal.get("items").is_none() && refusal["stage"] != "output",
+        "no item ran: {refusal}"
+    );
+    assert_eq!(refusal["code"], "resource_exhausted", "{refusal}");
 }

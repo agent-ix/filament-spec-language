@@ -2947,7 +2947,7 @@ pub fn run_bare_value_invariants(
     budget: &mut filament_contract_model::NativeJoinBudget,
     cancel: &Cancel,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
-    let model = fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
+    let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(bare, packages, model_limits, cancel)
         .map_err(|refusal| ValueInvariantsBatchFailure::ModelInput(Box::new(refusal)))?;
     let input = model.input();
     run_value_invariants(

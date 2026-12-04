@@ -76,14 +76,16 @@ impl BareWorld {
     /// admitted model views beside the projected object types (FR-940-AC-66).
     /// Contract IR's selected projection declares object types only, so
     /// without this a snapshot naming a lifecycle or process has no checked
-    /// attributes. The model retains its normalization owners and meters.
-    #[implements("FR-940-AC-66")]
+    /// attributes. The model's retained owners pay for the declarations from
+    /// their original allowance, and `cancel` stops the read.
+    #[implements("FR-940-AC-66", "FR-940-AC-67")]
     pub fn read_state_object_types(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,
         units: &BTreeMap<String, filament_exact::UnitId>,
-    ) -> Result<(), fsl_semantics::check::AssemblyRefusal> {
-        self.types = model.read_state_object_types(units)?.clone();
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), fsl_semantics::model::state::StateObjectTypesFailure> {
+        self.types = model.read_state_object_types(units, cancel)?.clone();
         Ok(())
     }
 

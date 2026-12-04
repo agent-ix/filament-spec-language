@@ -561,13 +561,13 @@ mod source_supply;
 #[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
-pub use source_supply::{SourceSupply, SourceSupplyRefusal};
-#[cfg(feature = "std")]
 pub use package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence,
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
+#[cfg(feature = "std")]
+pub use source_supply::{SourceSupply, SourceSupplyRefusal};
 #[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;

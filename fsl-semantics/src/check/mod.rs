@@ -145,9 +145,9 @@ mod key_order;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 mod layer;
 pub(crate) mod lowering;
-pub use lowering::type_invariant_site;
 pub(crate) use assemble::variant_type_declarations;
 pub(crate) use lowering::record_node_key;
+pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
 mod extension;
 mod hybrid;
@@ -554,10 +554,10 @@ pub use ir::{
     NodeId, Slot,
 };
 
-pub(crate) use assemble::{dense_model_data_environment, state_object_environment};
 pub use assemble::model_operation_table;
 #[cfg(any(test, feature = "test-support"))]
 pub use assemble::model_type_environment;
+pub(crate) use assemble::{dense_model_data_environment, state_object_environment};
 pub use assemble::{
     AdmittedImport, AssemblyCause, AssemblyError, AssemblyLimits, AssemblyRefusal, AssemblyRun,
     ClockReadingDeclaration, ClockSite, ClockSlot, ClockTypePosition, ClockUse,
@@ -4513,7 +4513,8 @@ impl PackageDeclarations {
                 lowering::type_invariant_expression_site(&invariant.invariant.clause),
                 invariant.span,
             );
-            let location = lowering::type_invariant_expression_location(&invariant.invariant.clause);
+            let location =
+                lowering::type_invariant_expression_location(&invariant.invariant.clause);
             let declarations = state_clause::ClauseDeclarations {
                 unit: None,
                 scope: &scope,

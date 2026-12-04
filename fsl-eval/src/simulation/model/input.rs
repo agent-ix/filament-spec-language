@@ -676,6 +676,7 @@ impl ProbabilisticParts {
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
         source_objects: bool,
     ) -> Result<Self, PendingPackageForm> {
         let mut world = if source_objects {
@@ -732,8 +733,15 @@ impl ProbabilisticParts {
             })
             .collect();
         world
-            .read_state_object_types(&mut model, &unit_names)
-            .map_err(PendingPackageForm::Operations)?;
+            .read_state_object_types(&mut model, &unit_names, cancel)
+            .map_err(|failure| match failure {
+                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                    PendingPackageForm::Model(failure)
+                }
+                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                    PendingPackageForm::Operations(refusal)
+                }
+            })?;
         let operations = model
             .operation_table(&unit_names)
             .map_err(PendingPackageForm::Operations)?;
@@ -882,7 +890,31 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, false)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            false,
+        )
+    }
+
+    /// [`Self::of`] under the request's own `cancel`: the state-machine and
+    /// process object types are declared against the model's retained
+    /// allowance and stop when `cancel` trips.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of`].
+    #[implements("FR-940-AC-67")]
+    pub fn of_cancellable(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input(package, packages, normalization, cancel, false, false)
     }
 
     /// Build a probabilistic model-check input over source-object rows and
@@ -897,7 +929,14 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false, true)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            true,
+        )
     }
 
     /// Build the model world for supplied timed observations, without simulating time.
@@ -911,7 +950,14 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, true, false)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            true,
+            false,
+        )
     }
 
     #[ix_trace_rs::string_edge]
@@ -919,6 +965,7 @@ impl<'p> PackageModelInput<'p> {
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
         timed_trace: bool,
         source_objects: bool,
     ) -> Result<Self, PendingPackageForm> {
@@ -942,7 +989,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: mut source_probabilistic,
             unit_names,
-        } = ProbabilisticParts::read(package, packages, normalization, source_objects)?;
+        } = ProbabilisticParts::read(package, packages, normalization, cancel, source_objects)?;
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration
@@ -1061,7 +1108,14 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        Ok(ProbabilisticParts::read(package, packages, normalization, true)?.probabilistic)
+        Ok(ProbabilisticParts::read(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            true,
+        )?
+        .probabilistic)
     }
 
     /// FR-940: the package form of the temporal clause declared at the

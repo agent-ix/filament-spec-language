@@ -485,7 +485,7 @@ fn incomplete(record: AdmissionRecord) -> AdmissionFailure {
     AdmissionFailure::Incomplete(Box::new(record))
 }
 
-fn fault(invariant: &'static str) -> AdmissionFailure {
+pub(crate) fn fault(invariant: &'static str) -> AdmissionFailure {
     AdmissionFailure::Fault(InternalFault::new("observation-admission", invariant))
 }
 
