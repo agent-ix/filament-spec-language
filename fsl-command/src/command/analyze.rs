@@ -2199,11 +2199,10 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
     (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
         && temporal.max_depth.is_none()
         && checked
-            .slots
             .parallels
             .iter()
             .all(|parallel| !matches!(parallel.policy, CheckedJoinPolicy::Predicate { .. }))
-        && checked.slots.relationships.is_empty()
+        && checked.relationships.is_empty()
         && item.probabilistic.is_none()
         && item.hybrid.is_none()
         && item.reductions.is_none()

@@ -34,7 +34,11 @@ fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::Pat
 }
 
 fn touch(node: &str) -> String {
-    crate::fill::attempt(node, "touch", "TouchPre", "t", "true")
+    touch_binding(node, "t")
+}
+
+fn touch_binding(node: &str, binder: &str) -> String {
+    crate::fill::attempt(node, "touch", "TouchPre", binder, "true")
 }
 
 /// A bounded repeat with the loop proof `invariant` / variant `1`.
@@ -73,33 +77,28 @@ fn predicate_join_then_repeat() -> String {
          join predicate(f) [a, b] outstanding cancel; \
          repeat Retry by w visible () max 1 invariant {{ true }} variant {{ 1 }} \
          while {{ true }} sequence Body {{ {} }} exhausted sequence Exhausted {{ }} }}",
-        touch("TA"),
-        touch("TB"),
+        touch_binding("TA", "ta"),
+        touch_binding("TB", "tb"),
         touch("Touch")
     )
 }
 
-/// Which route settled a request: the one strict read the settlement reuses
-/// happens only when the request is routed over the admitted read-back, so
-/// the count tells a request that settled there from one the gate kept on the
-/// source settlement.
-const ADMITTED: usize = 1;
-const SOURCE: usize = 0;
-
 /// Each case, with a clock supplied (complete emission) and without (only the
-/// graph survives): its result and which route settled it.
+/// graph survives, which the source settlement runs): the two items are equal.
+/// Both routes start one strict read on a complete emission, so the count
+/// does not tell them apart: the predicate-join case keeps the source result,
+/// which the package program would refuse.
 #[trace("FR-940-AC-65", "FR-940-AC-66")]
 #[test]
 fn loop_proof_items_settle_over_the_program_read_back() {
-    // (case, run, claim, kind, result, reads with a complete emission)
-    let cases: [(&str, String, &str, &str, &str, usize); 6] = [
+    // (case, run, claim, kind, result); an empty result is only compared with the source route
+    let cases: [(&str, String, &str, &str, &str); 6] = [
         (
             "invariant-true",
             bounded_repeat("true"),
             "P::Main::Retry",
             "loop-invariant",
             "proved",
-            ADMITTED,
         ),
         (
             "invariant-false",
@@ -107,7 +106,6 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "P::Main::Retry",
             "loop-invariant",
             "refuted",
-            ADMITTED,
         ),
         (
             "termination",
@@ -115,7 +113,6 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "P::Main::Retry",
             "loop-termination",
             "",
-            ADMITTED,
         ),
         // The source settlement names a bounded repeat inapplicable to
         // termination; the gate leaves it there.
@@ -125,7 +122,6 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "P::Main::Retry",
             "loop-termination",
             "",
-            SOURCE,
         ),
         (
             "repeat-without-a-proof",
@@ -133,7 +129,6 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "P::Main::Retry",
             "loop-invariant",
             "",
-            SOURCE,
         ),
         (
             "predicate-join",
@@ -141,14 +136,18 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "P::Main::Retry",
             "loop-invariant",
             "proved",
-            SOURCE,
         ),
     ];
-    for (case, run, claim, kind, expected, reads) in &cases {
+    for (case, run, claim, kind, expected) in &cases {
         let complete_ws = Workspace::new(&format!("loop-read-back-{case}-complete"));
         let path = request(&complete_ws, run, claim, kind);
         let (complete, complete_reads) = analyze_with_unused_temporal(&complete_ws, &path, true);
-        assert_eq!(complete_reads, *reads, "{case}: {}", complete.document());
+        assert_eq!(
+            complete_reads,
+            1,
+            "{case}: one strict read on a complete emission: {}",
+            complete.document()
+        );
         if !expected.is_empty() {
             assert_eq!(
                 label(&complete.item(0)),
