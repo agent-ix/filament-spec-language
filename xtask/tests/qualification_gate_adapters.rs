@@ -223,8 +223,13 @@ fn layering_reports_only_the_supplied_entries_and_names_a_malformed_pair() {
     );
     let report = actual(&renamed);
     assert_eq!(report["exit"], 30, "{report}");
-    assert_eq!(report["results"][0]["kind"], "tool_failure");
-    assert_eq!(report["results"][0]["entry"], "entry-000/entry.json");
+    assert_eq!(report["results"][0]["kind"], "case");
+    assert_eq!(report["results"][0]["result"], "tool failure");
+    assert_eq!(
+        report["results"][0]["name"]["child"]["identity"],
+        "example/layer/child"
+    );
+    assert!(report["results"][0].get("entry").is_none());
 }
 
 fn published_corpus() -> Vec<u8> {
@@ -259,8 +264,9 @@ fn the_published_corpus_is_admitted_and_a_copy_without_a_class_is_refused() {
     assert_eq!(admitted, json!({"admitted": true}));
     let refused = actual(&admit(json!(["/vectors/0/class"])));
     assert_eq!(refused["admitted"], false, "{refused}");
-    assert!(
-        refused["reasons"][0].as_str().unwrap().starts_with("/vectors/0/class: "),
+    assert_eq!(
+        refused["refusals"][0],
+        json!({"instance": "/vectors/0", "keyword": "required", "missing": "class"}),
         "{refused}"
     );
     let (outcome, detail) = admit(json!(["/vectors/0/nothing"])).settle();

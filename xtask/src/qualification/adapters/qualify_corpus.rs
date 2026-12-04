@@ -117,7 +117,7 @@ fn admit(document: &Value, mut corpus: Value, schemas: &Schemas) -> Result<Value
         Ok(_) => Ok(json!({"admitted": true})),
         Err(Error::QualificationRefusal(reasons)) => Ok(json!({
             "admitted": false,
-            "reasons": reasons.split("; ").collect::<Vec<_>>(),
+            "refusals": reasons.split("; ").map(refusal).collect::<Vec<_>>(),
         })),
         Err(error) => Err(Failure::decode("", error.to_string())),
     }
@@ -222,4 +222,19 @@ fn scope_report(document: &Value, corpus: &Value) -> Result<Value, Failure> {
         report.push(json!({"name": name, "complete": gaps.is_empty(), "gaps": gaps}));
     }
     Ok(json!({"scopes": report}))
+}
+
+/// One preflight reason as structured members: the refused instance, the
+/// schema keyword and, for a missing required member, its name. The
+/// validator's message text is not part of the value.
+#[implements("FR-350-AC-64")]
+fn refusal(reason: &str) -> Value {
+    let (pointer, schema) = reason.split_once(": fails schema ").unwrap_or((reason, ""));
+    let keyword = schema.rsplit('/').next().unwrap_or_default();
+    if keyword == "required" {
+        if let Some((instance, member)) = pointer.rsplit_once('/') {
+            return json!({"instance": instance, "keyword": "required", "missing": member});
+        }
+    }
+    json!({"instance": pointer, "keyword": keyword})
 }

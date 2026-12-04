@@ -104,9 +104,9 @@ pub(super) fn execute(
         .canonicalize()
         .map_err(|error| Failure::io(&file.path, error.to_string()))?;
     let actual = if gate == "versioning" {
-        versioning_report(&root)?
+        project_versioning(versioning_report(&root)?, entries)
     } else {
-        layering_report(&root)?
+        project_layering(layering_report(&root)?, entries, inputs)
     };
     // The gate's own exit code is the report's; the corpus-level partition is
     // always a typed result so a regression compares as a value.
@@ -173,4 +173,126 @@ fn relabel(text: &str, root: &Path) -> Result<Value, Failure> {
     let staged = format!("{}/", root.display());
     let text = text.replace(&staged, "");
     serde_json::from_str(&text).map_err(|error| Failure::decode("", error.to_string()))
+}
+
+fn identity(source: &Value) -> Value {
+    json!({"authority": source["authority"], "identity": source["identity"]})
+}
+
+/// The request entry a staged label such as `entry-001/pair.json` names.
+fn entry_of<'a>(label: &str, entries: &'a [Value]) -> Option<&'a Value> {
+    let digits = label.split("entry-").nth(1)?.get(..3)?;
+    entries.get(digits.parse::<usize>().ok()?)
+}
+
+/// A selection as the corpus writes it: the function name and positional
+/// tagged input values, without the gate's snapshot key or argument names.
+fn selection(name: &Value) -> Value {
+    let function = &name["selection"]["function"];
+    let arguments: Vec<Value> = function["arguments"]
+        .as_array()
+        .map(|arguments| {
+            arguments
+                .iter()
+                .map(|argument| match &argument["value"] {
+                    Value::String(text) => {
+                        serde_json::from_str(text).unwrap_or_else(|_| argument["value"].clone())
+                    }
+                    value => value.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"function": function["name"], "arguments": arguments})
+}
+
+/// FR-452: each case by its two sources' identities and selection with both
+/// sides' runs and its result; a pair that cannot run is named by the
+/// request's own identities. Staging paths, defect text and the gate's own
+/// limit lists are not part of the value.
+#[implements("FR-350-AC-63")]
+fn project_versioning(report: Value, entries: &[Value]) -> Value {
+    let cases: Vec<Value> = report["cases"]
+        .as_array()
+        .map(|cases| {
+            cases
+                .iter()
+                .map(|case| {
+                    if let Some(entry) = case["pair"].as_str().and_then(|l| entry_of(l, entries)) {
+                        return json!({
+                            "name": {
+                                "prior": identity(&entry["prior"]),
+                                "superseding": identity(&entry["superseding"]),
+                            },
+                            "result": case["result"],
+                        });
+                    }
+                    if case.get("name").is_none() {
+                        return json!({"result": case["result"]});
+                    }
+                    json!({
+                        "name": {
+                            "prior": case["name"]["prior"],
+                            "superseding": case["name"]["superseding"],
+                            "selection": selection(&case["name"]),
+                        },
+                        "prior": case["prior"],
+                        "superseding": case["superseding"],
+                        "result": case["result"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"cases": cases, "verdict": report["verdict"], "exit": report["exit"]})
+}
+
+/// The profile identity a unit's header selects (its first quoted string
+/// after `profile`), read from the listed source bytes.
+fn layer_of(inputs: &Inputs<'_>, path: &Value) -> Value {
+    let Some(path) = path.as_str() else {
+        return Value::Null;
+    };
+    let text = inputs
+        .files
+        .iter()
+        .find(|(file, _)| file.path == path)
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .unwrap_or_default();
+    let after = text.split("profile").nth(1).unwrap_or_default();
+    after
+        .split('"')
+        .nth(1)
+        .map_or(Value::Null, |layer| json!(layer))
+}
+
+/// FR-453: each case by its parent and child identities and layers; a case
+/// that cannot be compared is the same case with result `tool failure`.
+#[implements("FR-350-AC-63")]
+fn project_layering(report: Value, entries: &[Value], inputs: &Inputs<'_>) -> Value {
+    let results: Vec<Value> = report["results"]
+        .as_array()
+        .map(|results| {
+            results
+                .iter()
+                .map(|result| {
+                    if let Some(entry) = result["entry"].as_str().and_then(|l| entry_of(l, entries))
+                    {
+                        return json!({
+                            "kind": "case",
+                            "name": {
+                                "parent": identity(&entry["parent"]),
+                                "child": identity(&entry["child"]),
+                                "parent_layer": layer_of(inputs, &entry["parent"]["path"]),
+                                "child_layer": layer_of(inputs, &entry["child"]["path"]),
+                            },
+                            "result": result["result"],
+                        });
+                    }
+                    result.clone()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"results": results, "verdict": report["verdict"], "exit": report["exit"]})
 }
