@@ -6170,6 +6170,7 @@ fn source_map(
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     budget: &mut UseEmissionBudget,
+    faithfulness: &mut Option<EmitRefusal>,
 ) -> Result<(Vec<CheckedSourceMapEntry>, BTreeSet<CheckedSourceRef>), EmitRefusal> {
     let mut entries = Vec::new();
     let mut sources = BTreeSet::new();
@@ -6197,11 +6198,26 @@ fn source_map(
             let temporal_intervals = match location {
                 RecordedLocation::Expression(location) => {
                     let locus = fsl_semantics::check::SourceUseLocus::SourceMap(entries.len());
-                    candidate
-                        .source_graph
-                        .unwrap_or(graph)
-                        .temporal_interval_source(location, budget)
+                    // Only the interval-capable operator application owns a captured
+                    // pair; other nodes recorded at the same site do not.
+                    let interval_capable = matches!(
+                        candidate.node.body(),
+                        BodyTerm::Application(application)
+                            if matches!(
+                                application.operation.member(),
+                                Some(Member::TemporalInterval { .. } | Member::TimedInterval(_))
+                            )
+                    );
+                    interval_capable
+                        .then(|| {
+                            candidate
+                                .source_graph
+                                .unwrap_or(graph)
+                                .temporal_interval_source(location, budget)
+                        })
+                        .transpose()
                         .map_err(source_use_refusal)?
+                        .flatten()
                         .map(|(operator, interval, source_ordinal)| {
                             budget.metadata_items(1, locus)?;
                             use use_locations::UseProducerBudget;
@@ -6224,15 +6240,18 @@ fn source_map(
                                 .map_err(source_use_refusal)?
                                 .is_eq()
                             {
-                                return Err(EmitRefusal::UseLocationInvariant {
+                                // Reported after the declaration-level refusals (a missing
+                                // clock selection) that do not read caller-placed regions.
+                                faithfulness.get_or_insert(EmitRefusal::UseLocationInvariant {
                                     locus: Some(locus),
                                 });
+                                return Ok::<_, EmitRefusal>(None);
                             }
                             for reference in [region.source(), interval.source()] {
                                 budget.text_copy(reference.authority(), locus)?;
                                 budget.text_copy(reference.identity(), locus)?;
                             }
-                            Ok(vec![
+                            Ok(Some(vec![
                                 filament_contract_model::CheckedTemporalIntervalSource {
                                     operator_region: CheckedSourceRegion {
                                         source: source.clone(),
@@ -6246,9 +6265,10 @@ fn source_map(
                                     },
                                     source_ordinal,
                                 },
-                            ])
+                            ]))
                         })
                         .transpose()?
+                        .flatten()
                 }
                 _ => None,
             };
@@ -9605,7 +9625,9 @@ fn emit_package_nodes(
             )
         })
         .collect();
-    let (mut source_map, mut sources) = source_map(graph, &order, &regions, &mut use_budget)?;
+    let mut source_faithfulness = None;
+    let (mut source_map, mut sources) =
+        source_map(graph, &order, &regions, &mut use_budget, &mut source_faithfulness)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
         order
@@ -10237,6 +10259,9 @@ fn emit_package_nodes(
         keyed: temporal_binding_rows,
         refs: temporal_clause_refs,
     } = temporal_rows?;
+    if let Some(refusal) = source_faithfulness {
+        return Err(refusal);
+    }
     meter.charge(&temporal_bindings)?;
     meter.charge(&temporal_clause_names)?;
     let claim_names = claim_name_rows(

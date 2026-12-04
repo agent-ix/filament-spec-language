@@ -1720,6 +1720,22 @@ impl<'p> BarePackage<'p> {
                             None
                         }
                         Err(error) => {
+                            // The original native owner's denial stays its own typed
+                            // refusal, with its first unpaid charge and locus.
+                            if matches!(
+                                error.error,
+                                filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied { .. }
+                            ) {
+                                if let Some(denied) = work.budget.first_unpaid() {
+                                    return Err(crate::occurrence_source::UseSourceRefusal::Native(
+                                        crate::native_row::NativeRowError::exhausted(
+                                            denied,
+                                            work.budget,
+                                        ),
+                                    )
+                                    .into());
+                                }
+                            }
                             return Err(crate::occurrence_source::UseSourceRefusal::Source(
                                 crate::occurrence_source::OccurrenceSourceRefusal::Use(error.error),
                             )
