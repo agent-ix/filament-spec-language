@@ -424,7 +424,7 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<u8>, InitialStateRefusal> {
         let limits = identity;
         let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
-            let limits = quire_canonical::Limits::new(identity.input_bytes);
+            let limits = filament_canonical::Limits::new(identity.input_bytes);
             let mut placeholders = Vec::new();
             for class in &group.classes {
                 let text = match encode::declaration_text(&class.population, limits) {
@@ -464,7 +464,7 @@ impl ModelSystem<'_> {
                         sorted.push((Vec::new(), key));
                         continue;
                     };
-                    let bytes = match quire_canonical::to_vec(
+                    let bytes = match filament_canonical::to_vec(
                         &encode::initial_object_enc(
                             &self.model,
                             original,

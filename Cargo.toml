@@ -9,7 +9,7 @@ filament-specification = { package = "filament-specification-qualification", git
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
-quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", default-features = false }
+filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
@@ -33,6 +33,11 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "108d55895709c10ab46bb676f5cbef8f9e551cd2" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "9d37f8205874a70794a140e0185f2b186507e7e0" }
+# filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
+# extraction frontend's lowering and the semantic IR; the integration tests lift
+# fixtures through the frontend (`tests/support/lift_document.rs`).
+agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 
 [package]
 name = "filament-spec-language"
@@ -68,7 +73,7 @@ filament-semantic-value = { workspace = true }
 # ADR-013 §2 (ADR-013:113): the FR-051/FR-052 checked-handoff and
 # native-temporal document identities encode through the one RFC 8785
 # implementation.
-quire-canonical = { workspace = true }
+filament-canonical = { workspace = true }
 # ADR-011 §7.3 X-2: layer F, extracted out of this crate.
 fsl-foundation = { path = "fsl-foundation" }
 # ADR-011 §7.3 X-3: layer 1, extracted out of this crate.
@@ -145,6 +150,7 @@ fsl-inspect = { path = "fsl-inspect" }
 # FR-356-AC-7's shared deep-input generator drives the actual S1-to-S4 path
 # from the allowed root integration-test lane.
 fsl-bench = { path = "fsl-bench" }
+agent-ix-extraction-frontend = { workspace = true }
 tempfile = "3.27.0"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
@@ -200,7 +206,7 @@ all = "deny"
 opt-level = 3
 [profile.dev.package.serde_json]
 opt-level = 3
-[profile.dev.package.quire-canonical]
+[profile.dev.package.filament-canonical]
 opt-level = 3
 [profile.dev.package.filament-contract-model]
 opt-level = 3

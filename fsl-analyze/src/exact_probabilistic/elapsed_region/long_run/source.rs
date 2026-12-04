@@ -3461,7 +3461,7 @@ mod tests {
                     format!("\"{}\"", "opaque".repeat(2048)),
                     "[true,null]".to_owned(),
                 ],
-                quire_canonical::Limits::new(1 << 20),
+                filament_canonical::Limits::new(1 << 20),
             )
             .unwrap();
             let identity = fsl_eval::simulation::model::ScheduledIdentity {
@@ -4864,9 +4864,9 @@ mod potential_law_tests {
     }
 
     fn encoded_schedule(schedule: &Schedule) -> Vec<u8> {
-        quire_canonical::to_vec(
+        filament_canonical::to_vec(
             schedule,
-            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+            filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
         )
         .unwrap()
     }

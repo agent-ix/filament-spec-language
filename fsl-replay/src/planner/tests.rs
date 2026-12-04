@@ -70,7 +70,7 @@ fn claim(label: &str) -> OccurrenceKey {
     OccurrenceKey::new(node(label), Origin::new(Role::new("claim"), 0))
 }
 
-fn model_claim_key(stutter: bool, fairness: &[FairnessConstraint]) -> ItemKey {
+pub(super) fn model_claim_key(stutter: bool, fairness: &[FairnessConstraint]) -> ItemKey {
     let mut set: Vec<FairnessKey> = fairness
         .iter()
         .map(|constraint| FairnessKey::of(constraint).expect("a fairness key"))
@@ -111,6 +111,7 @@ pub(super) fn slot(role: SlotRole, key: SlotKey, backing: SlotBacking, start: u6
         operation: None,
         premise_subject: None,
         peer_clause: None,
+        peer_occurrence: None,
         source: Some(region(start)),
     }
 }
@@ -229,13 +230,13 @@ pub(super) fn declaration() -> PlannerDeclaration {
     declaration_with(true, &weak_each())
 }
 
-const MODEL_CLAIM: usize = 0;
-const INITIALIZATION: usize = 1;
-const TRANSITION: usize = 2;
-const FRAME: usize = 3;
-const ENVIRONMENT: usize = 4;
-const NO_DIVERGENCE: usize = 5;
-const FAIRNESS: usize = 6;
+pub(super) const MODEL_CLAIM: usize = 0;
+pub(super) const INITIALIZATION: usize = 1;
+pub(super) const TRANSITION: usize = 2;
+pub(super) const FRAME: usize = 3;
+pub(super) const ENVIRONMENT: usize = 4;
+pub(super) const NO_DIVERGENCE: usize = 5;
+pub(super) const FAIRNESS: usize = 6;
 
 pub(super) fn item_json(key: &ItemKey, index: usize) -> Value {
     let mut item = key.to_wire().expect("an item");
@@ -269,7 +270,7 @@ pub(super) fn entry_of(key: &ItemKey, index: usize, extra: Value) -> Value {
     entry
 }
 
-fn record_json() -> Value {
+pub(super) fn record_json() -> Value {
     json!({
         "name": "E",
         "supplier": "kernel",
@@ -348,11 +349,11 @@ pub(super) fn invalid(pointer: &str) -> (&'static str, &'static str, String) {
     ("invalid_runtime_input", "invalid-value", pointer.to_owned())
 }
 
-fn set_entry(request: &mut Value, slot: usize, entry: Value) {
+pub(super) fn set_entry(request: &mut Value, slot: usize, entry: Value) {
     request["slots"][slot]["result"]["result"] = entry;
 }
 
-fn key_of(declaration: &PlannerDeclaration, slot: usize) -> ItemKey {
+pub(super) fn key_of(declaration: &PlannerDeclaration, slot: usize) -> ItemKey {
     match &declaration.slots[slot].key {
         SlotKey::Item(key) => key.clone(),
         SlotKey::Local(_) => panic!("slot {slot} is not item-backed"),

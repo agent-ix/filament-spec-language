@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
+use filament_canonical::Limits;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
@@ -24,7 +25,6 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
-use quire_canonical::Limits;
 
 use super::encode::{self, declaration_text, Enc};
 use super::walk::stop;
@@ -592,7 +592,7 @@ impl ModelSystem<'_> {
                         Some(object) => {
                             #[cfg(feature = "engine-probe")]
                             self.record_work(super::probe::ModelWorkEvent::SymmetryObjectEncode, 1);
-                            quire_canonical::to_vec(
+                            filament_canonical::to_vec(
                                 &encode::object_enc(
                                     &self.model,
                                     object,
@@ -630,11 +630,11 @@ impl ModelSystem<'_> {
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::Limits;
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Integer, Value};
     use filament_semantic_value::relationship_extent::{RelationshipExtent, RelationshipInstance};
     use ix_trace_rs::trace;
-    use quire_canonical::Limits;
     use serde_json::json;
 
     use crate::simulation::model::{ModelSimState, ModelSystem};
@@ -1050,8 +1050,8 @@ mod tests {
 
         let limits = Limits::new(u64::MAX);
         assert_eq!(
-            quire_canonical::to_vec(&projected.0, limits).expect("projected key encodes"),
-            quire_canonical::to_vec(&expected.0, limits).expect("permuted key encodes"),
+            filament_canonical::to_vec(&projected.0, limits).expect("projected key encodes"),
+            filament_canonical::to_vec(&expected.0, limits).expect("permuted key encodes"),
         );
     }
 }

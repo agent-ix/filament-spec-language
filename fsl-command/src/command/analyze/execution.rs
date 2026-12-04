@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
 use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
@@ -12,7 +13,6 @@ use fsl_foundation::SettingLimits;
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
-use quire_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use serde::Serialize;
 
 use super::RoutedItems;
@@ -25,7 +25,7 @@ pub enum AnalyzeMeaningError {
     Unavailable,
     /// The canonical encoder retained its original refusal.
     #[error(transparent)]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// A canonical projection did not yield UTF-8.
     #[error(transparent)]
     Utf8(#[from] std::string::FromUtf8Error),
@@ -155,7 +155,7 @@ impl<'a> AnalyzeInputs<'a> {
                 lock: package.lock().clone(),
             },
         };
-        Ok(String::from_utf8(quire_canonical::to_vec(
+        Ok(String::from_utf8(filament_canonical::to_vec(
             &identity,
             Limits::new(max_bytes),
         )?)?)
@@ -384,7 +384,10 @@ impl<'a> AnalyzeInputs<'a> {
                 .map(|value| value.to_string())
             },
         };
-        Ok(quire_canonical::to_vec(&meaning, Limits::new(max_bytes))?)
+        Ok(filament_canonical::to_vec(
+            &meaning,
+            Limits::new(max_bytes),
+        )?)
     }
 }
 

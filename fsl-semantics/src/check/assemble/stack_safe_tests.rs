@@ -146,6 +146,9 @@ fn model_value_type_recursive(
                         .map_err(|_| Unmapped::Unsupported)?,
                 ),
                 ScalarValueDomain::Text(text) => ValueType::Text(*text),
+                ScalarValueDomain::UncheckedText { .. } => {
+                    return Err(Unmapped::Untyped(String::new()));
+                }
                 ScalarValueDomain::Decimal(decimal) => ValueType::Decimal(decimal.clone()),
                 ScalarValueDomain::Rational {
                     domain: Some(domain),

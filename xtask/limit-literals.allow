@@ -15,7 +15,7 @@ fsl-command/src/checked_handoff.rs	u64::MAX argument	1	named exception (QSL-3769
 fsl-command/src/command/handoff.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-command/src/command/limits.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-command/src/command/monitor.rs	u64::MAX field	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-command/src/command/package_run.rs	u64::MAX argument	1	named exception (QSL-3769): baseline site at QSL-3573 for the quire_canonical digest of the admitted package
+fsl-command/src/command/package_run.rs	u64::MAX argument	1	named exception (QSL-3769): baseline site at QSL-3573 for the filament_canonical digest of the admitted package
 fsl-command/src/command/tl.rs	unbounded()	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-command/src/replay_request.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-conformance/src/parity.rs	u64::MAX field	10	baseline 10 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above

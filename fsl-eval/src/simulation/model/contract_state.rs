@@ -441,7 +441,7 @@ impl<'a> ModelSystem<'a> {
 
 /// The RFC 8785 bytes of `value`, the order FR-181 gives set elements.
 fn canonical_text(value: &Json) -> Result<Vec<u8>, ContractStateError> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| ContractStateError::Unspelled)
 }
 

@@ -871,7 +871,7 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
         "the stutter returns to the same state"
     );
     let written = |step: &ProductTransition<_>| {
-        quire_canonical::to_vec(step, quire_canonical::Limits::new(1 << 16)).expect("encodes")
+        filament_canonical::to_vec(step, filament_canonical::Limits::new(1 << 16)).expect("encodes")
     };
     let stutter_identity = written(&stutter);
     for inc in incs {

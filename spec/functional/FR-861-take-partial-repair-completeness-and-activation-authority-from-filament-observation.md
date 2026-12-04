@@ -65,7 +65,7 @@ publishes them as validated contracts
 copy leaves one implementation that every consumer shares. The edge it
 needs, `fsl-eval` to `filament-observation`, adds no cycle:
 `filament-observation` depends only on `fsl-foundation`, `filament-exact`,
-`quire-canonical` and serialization crates, each below layer 5 (ADR-011).
+`filament-canonical` and serialization crates, each below layer 5 (ADR-011).
 FSL's crates are pre-release, so the superseded copy is deleted with no
 shim and no re-export.
 

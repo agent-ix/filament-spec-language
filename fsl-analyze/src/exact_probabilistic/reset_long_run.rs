@@ -812,7 +812,7 @@ pub(crate) fn selected_draw(
         data.operation().to_owned(),
         data.receiver().map(str::to_owned),
         arguments,
-        quire_canonical::Limits::new(bound),
+        filament_canonical::Limits::new(bound),
     )
     .map_err(|_| limit(ModelCheckLimit::IdentityInputBytes, bound))
 }

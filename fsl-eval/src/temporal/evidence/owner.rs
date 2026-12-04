@@ -663,7 +663,7 @@ fn node_wire_text(node: &CheckedNodeId) -> Result<String, CallFailure> {
 }
 
 fn canonical_text(value: &Value) -> Result<String, CallFailure> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
         .map(String::from_utf8)
         .map_err(|_| fault("owner-value-has-canonical-json"))?
         .map_err(|_| fault("owner-value-is-utf8"))

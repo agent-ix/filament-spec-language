@@ -63,11 +63,11 @@ fn receipt_failure(
 }
 
 fn receipt_identity(
-    node: quire_canonical::NodeRef<'_>,
+    node: filament_canonical::NodeRef<'_>,
     pointer: &str,
 ) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, RunCause> {
     let malformed = || invalid(pointer, "document identity is malformed");
-    let quire_canonical::Node::Object(members) = node.node() else {
+    let filament_canonical::Node::Object(members) = node.node() else {
         return Err(malformed());
     };
     // DocumentSelection is a closed pair of strings. Extract only that
@@ -78,7 +78,7 @@ fn receipt_identity(
         if !matches!(name, "authority" | "identity") {
             return Err(malformed());
         }
-        let quire_canonical::Node::String(text) = node.node() else {
+        let filament_canonical::Node::String(text) = node.node() else {
             return Err(malformed());
         };
         value.insert(name.to_owned(), serde_json::Value::String(text.to_owned()));
@@ -2102,7 +2102,8 @@ fn selects_only_admitted_families(
         })
 }
 
-/// Whether `item` selects a refinement, a step relation or a universal hyper
+/// Whether `item` selects a refinement, a step relation, a universal hyper or an exact
+/// probabilistic
 /// claim of `graph` that the admitted package route reads as the source does.
 fn relation_refinement_or_hyper_item(
     graph: &fsl_semantics::CheckedGraph,
@@ -2122,7 +2123,8 @@ fn relation_refinement_or_hyper_item(
         || graph
             .hyper_clauses()
             .iter()
-            .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper));
+            .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper))
+        || admitted_exact_probability(graph, claim, item);
     // FSpec FR-368: an `abstract_subject` naming another package is the
     // source settlement's invalid request; the admitted route does not
     // check it yet.
@@ -2138,7 +2140,7 @@ fn relation_refinement_or_hyper_item(
         });
     names_family
         && abstract_agrees
-        && item.probabilistic.is_none()
+        && (item.probabilistic.is_none() || graph.probabilistic_model().claim(claim).is_some())
         && item.hybrid.is_none()
         && item.reductions.is_none()
         && item.correspondence.is_none()
@@ -2211,6 +2213,47 @@ fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) ->
         && item.assessed_root.is_none()
         && item.traces.is_none()
         && item.simulation.is_none()
+}
+
+/// Whether `item` names the probabilistic claim `claim` of `graph` and asks for
+/// exact evidence, the one default both routes share: the source settlement
+/// decides a claim with no stated evidence exactly only when the claim admits
+/// no other evidence, so only such a claim (or an explicit `exact`) reaches the
+/// admitted package route, whose probabilistic item is exact. Statistical
+/// evidence, another kind, a temporal selection and an option with no backend
+/// keep the source settlement.
+#[implements("FR-940-AC-65")]
+fn admitted_exact_probability(
+    graph: &fsl_semantics::check::FslCheckedGraph,
+    claim: &str,
+    item: &ItemSelection,
+) -> bool {
+    let Some(checked) = graph.probabilistic_model().claim(claim) else {
+        return false;
+    };
+    let exact = match item
+        .probabilistic
+        .as_ref()
+        .and_then(|member| member.get("evidence"))
+    {
+        Some(evidence) => evidence.as_str() == Some("exact"),
+        None => checked.exact_only(),
+    };
+    // An option is sent only to the backend the item names (FR-967): the source
+    // settlement refuses an option with no backend, which the package route
+    // would run past.
+    let options_routed = item.backend.is_some()
+        || item
+            .options
+            .as_ref()
+            .is_none_or(std::collections::BTreeMap::is_empty);
+    exact
+        && options_routed
+        && item.temporal.is_none()
+        && item
+            .kind
+            .as_deref()
+            .is_none_or(|kind| kind == "probabilistic-satisfaction")
 }
 
 /// Whether `hyper` is the universal infinite-trace form the admitted package
@@ -3054,7 +3097,7 @@ pub(super) fn read_documents(
             // even when no item selected this provisioned receipt.
             let root = arena.root();
             let format = root.get("format").and_then(|node| match node.node() {
-                quire_canonical::Node::String(value) => Some(value.to_owned()),
+                filament_canonical::Node::String(value) => Some(value.to_owned()),
                 _ => None,
             });
             let identity = root

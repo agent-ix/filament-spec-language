@@ -147,7 +147,7 @@ pub struct EvidenceLedgerReadError {
 #[ix_trace_rs::string_edge]
 pub fn read_evidence_ledger(bytes: &[u8]) -> Result<EvidenceLedgerFile, EvidenceLedgerReadError> {
     // The canonical reader refuses duplicate members before serde sees them.
-    quire_canonical::read(bytes, u64::MAX)
+    filament_canonical::read(bytes, u64::MAX)
         .map_err(|error| crate::fault::malformed_evidence_ledger(error.to_string()))?;
     let ledger: EvidenceLedgerFile = serde_json::from_slice(bytes)
         .map_err(|error| crate::fault::malformed_evidence_ledger(error.to_string()))?;

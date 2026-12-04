@@ -2,8 +2,8 @@
 //! Independent gain–bias checking of the closed DTMC long-run profiles.
 
 use super::*;
+use filament_canonical::{Encode, Error, Sink, Writer};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Sink, Writer};
 use std::cell::RefCell;
 
 mod general;
@@ -236,7 +236,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
     // Account wire strings, parsed rows and decoded key storage before serde growth.
     cx.reserve(bytes.len().saturating_mul(16))?;
     cx.work(bytes.len() as u64)?;
-    let parsed = quire_canonical::read_bounded(bytes, cx.limits.bytes, cx.limits.storage_bytes)
+    let parsed = filament_canonical::read_bounded(bytes, cx.limits.bytes, cx.limits.storage_bytes)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
     admit_members(parsed.root(), cx)?;
     let weighted = matches!(
@@ -245,7 +245,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
             .get("objective")
             .and_then(|o| o.get("profile"))
             .map(|p| p.node()),
-        Some(quire_canonical::Node::String(WEIGHTED_PROFILE))
+        Some(filament_canonical::Node::String(WEIGHTED_PROFILE))
     );
     drop(parsed);
     let (wire, weight) = if weighted {
@@ -399,15 +399,15 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
 
 // Keep structural rejection loci separate from JSON and scalar syntax errors.
 fn admit_members(
-    root: quire_canonical::NodeRef<'_>,
+    root: filament_canonical::NodeRef<'_>,
     cx: &mut Context<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     fn rows(
-        node: Option<quire_canonical::NodeRef<'_>>,
+        node: Option<filament_canonical::NodeRef<'_>>,
         member: &'static str,
         cx: &mut Context<'_>,
     ) -> Result<(), ProbabilityDocumentError> {
-        let Some(quire_canonical::Node::Array(rows)) = node.map(|node| node.node()) else {
+        let Some(filament_canonical::Node::Array(rows)) = node.map(|node| node.node()) else {
             return Err(ProbabilityDocumentError::MalformedMember(member));
         };
         for row in rows {
@@ -422,7 +422,7 @@ fn admit_members(
     let components = root
         .get("components")
         .ok_or(ProbabilityDocumentError::MissingMember("components"))?;
-    let quire_canonical::Node::Array(components) = components.node() else {
+    let filament_canonical::Node::Array(components) = components.node() else {
         return Err(ProbabilityDocumentError::MalformedMember("components"));
     };
     for component in components {
@@ -494,7 +494,7 @@ struct Events<'a> {
     weight: Option<&'a ProbabilityRewardObjective>,
     text: writer::Text<'a>,
     /// Each component's policy choices as canonical documents, in row order.
-    choices: Vec<Vec<quire_canonical::Document>>,
+    choices: Vec<Vec<filament_canonical::Document>>,
 }
 
 /// Every policy choice of `document` as a canonical document, ready to embed.
@@ -503,7 +503,7 @@ fn policy_choices(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-) -> Result<Vec<Vec<quire_canonical::Document>>, ProbabilityDocumentError> {
+) -> Result<Vec<Vec<filament_canonical::Document>>, ProbabilityDocumentError> {
     let mut all = Vec::new();
     for component in &document.components {
         let mut rows = Vec::new();
@@ -518,7 +518,7 @@ fn policy_choices(
             };
             let bytes = choice.to_bytes(limits, cancel)?;
             rows.push(
-                quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
+                filament_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
             );
         }

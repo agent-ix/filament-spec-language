@@ -54,7 +54,7 @@ crate name filament-contract-ir's workspace member publishes under) as
 (`agent-ix/filament-semantic-value`), classifies as no ecosystem repository. These are ADR-011 FB-05's
 shared `no_std` leaf crates: the kernel K (§6.1 "K is a leaf") and the
 semantic-value leaf SV, whose dependencies are K, ADR-013's one RFC 8785
-encoder `quire-canonical`, `serde` and `thiserror`. Neither depends on an FSL
+encoder `filament-canonical`, `serde` and `thiserror`. Neither depends on an FSL
 layer or on an IR, RT or CG crate, so an edge into either closes no cycle. Every other package sourced from the FSL repository classifies as
 FSL. This exemption is local to edge extraction; the shared `graph::classify`
 classifies an FSL-sourced shared leaf as FSL.

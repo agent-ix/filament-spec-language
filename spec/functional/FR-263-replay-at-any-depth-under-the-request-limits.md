@@ -43,7 +43,7 @@ request (ADR-030 D-4.8, D-3).
    the entry (FR-071). An entry naming an accounting counter sets that counter of the
    call's accounting limits (FR-255 Behavior 10).
 3. **Values.** Replay SHALL decode each canonical assignment value into a
-   `filament_exact::Value` from `quire-canonical`'s reader tree (FR-259), over
+   `filament_exact::Value` from `filament-canonical`'s reader tree (FR-259), over
    an explicit heap stack.
 4. **Value identities.** Replay SHALL encode every identity over
    a value through the event API (FR-259).
@@ -76,7 +76,7 @@ request (ADR-030 D-4.8, D-3).
 - [FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md) defines
   the setting names.
 - [FR-258](FR-258-check-and-lower-expressions-at-any-depth.md),
-  [FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+  [FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
   and [FR-262](FR-262-evaluate-values-and-calls-at-any-depth.md) define the
   recompile, identity and value behaviour replay inherits.
 

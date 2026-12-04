@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use filament_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
@@ -39,7 +40,6 @@ use fsl_semantics::check::{
     ReachTarget, StatePredicate, TemporalProfile, Workload,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
 
 use super::model_graph::poll;
 use super::on_each_instancing::{instancing, not_simulated, OnEachInstances};
@@ -962,7 +962,7 @@ impl Document<'_> {
         &self,
         kind: &str,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
         writer.name("node_id")?;
@@ -991,7 +991,7 @@ impl Document<'_> {
         rows: &[ExactProbabilityValue],
         ranking: &[(Key, u64)],
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head("exact", writer)?;
         writer.name("values")?;
@@ -1029,7 +1029,7 @@ impl Encode for Document<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
         self.head("conditional", writer)?;
         if self.parts.is_none() {
@@ -1099,7 +1099,7 @@ fn encode(
         return Err(stop);
     }
     result.map_err(|error| match error {
-        quire_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
+        filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::Bytes,
             bound: limit.bound,
             actual: limit.required,

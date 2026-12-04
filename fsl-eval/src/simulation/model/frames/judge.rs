@@ -14,13 +14,13 @@
 
 use std::cell::RefCell;
 
+use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
 use fsl_semantics::model::state::ModelState;
-use quire_canonical::Limits as CanonicalLimits;
 
 use super::{pre_observations, text_limits, text_of, transition_of, FrameRefused, Run};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
@@ -362,7 +362,7 @@ impl ModelSystem<'_> {
                 .ok_or_else(|| stop(BROKEN))?;
             let transition = transition_of(row, application, &args, self.typing())?;
             let transition_bytes =
-                quire_canonical::to_vec(&transition, text_limits()).map_err(|_| stop(BROKEN))?;
+                filament_canonical::to_vec(&transition, text_limits()).map_err(|_| stop(BROKEN))?;
             let run = Run {
                 walk: &walk,
                 row,
