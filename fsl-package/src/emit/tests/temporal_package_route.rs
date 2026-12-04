@@ -1121,7 +1121,7 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
 /// FSpec FR-322 "Authored temporal interval members" (FR-531-AC-65): a
 /// written `always[0,3]` interval emits one source-map pair at its operator
 /// occurrence and one interval-use row, and strict admission accepts both.
-#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[trace("FR-531-AC-65")]
 #[test]
 fn an_authored_interval_emits_its_pair_and_its_interval_row() {
     let compiled = compile(&unit(

@@ -423,7 +423,10 @@ impl StepPolicy {
                 | (Kind::Eventually, PolicyState::Eventually(false)) => 0,
                 (Kind::Bounded { .. }, PolicyState::Bounded(BoundedState::Accept)) => 0,
                 (Kind::Bounded { .. }, PolicyState::Bounded(BoundedState::Reject)) => 1,
-                (Kind::Bounded { .. }, PolicyState::Bounded(BoundedState::Open { remaining })) => {
+                (
+                    Kind::Bounded { upper, .. },
+                    PolicyState::Bounded(BoundedState::Open { remaining }),
+                ) if remaining <= upper => {
                     u8::try_from(remaining.checked_add(2).ok_or(PolicyStateError::Invalid)?)
                         .map_err(|_| PolicyStateError::Invalid)?
                 }

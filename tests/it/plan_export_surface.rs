@@ -5449,18 +5449,15 @@ fn the_i2_work_bound_governs_the_reader_of_o3() {
     assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
     assert!(value["details"]["actual"].is_string(), "{value}");
     assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
-    // Absent member: the published default (1,000,000) bounds the read, so the
-    // run equals one stating the default. After origin/main's reader-work
-    // reductions O3's package fits the default and both plan; FSpec TC-1955
-    // step 13 still says O3 exceeds it (reported on the PR).
+    // Absent member: the published default (1,000,000, FSpec FR-461) bounds the
+    // read and O3's package fits it, so O3 plans exactly as the run that
+    // states the default.
     let (absent_exit, absent) = fixture(o3, &|unit| unit, json!({"i2": null}));
-    let (stated_exit, stated) = fixture(
-        o3,
-        &|unit| unit,
-        json!({"i2": {"work_units": 1_000_000}}),
-    );
-    assert_eq!(absent_exit, stated_exit, "{absent}");
-    assert_eq!(absent["synthesis"]["status"], stated["synthesis"]["status"]);
+    let (stated_exit, stated) = fixture(o3, &|unit| unit, json!({"i2": {"work_units": 1_000_000}}));
+    assert_eq!(absent_exit, 0, "{absent}");
+    assert_eq!(absent["synthesis"]["status"], "optimal", "{absent}");
+    assert_eq!(stated_exit, 0, "{stated}");
+    assert_eq!(absent, stated);
 }
 
 /// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
@@ -5495,8 +5492,9 @@ fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
 /// FSpec FR-810-AC-2 and FR-120 "Directly solved assignments": an operation
 /// that assigns a decimal field (`self.soc = pre(self.soc) + 0.25`) has its
 /// successor under plan search, so O2 plans `charge, idle, discharge,
-/// discharge` at exactly 0.30 instead of idling through every hour; a charge
-/// past the field's own type (`soc` above 1) has no successor.
+/// discharge` at exactly 0.30 instead of idling through every hour; no plan state
+/// holds `soc` above 1, the field's own type bound, because a charge past it
+/// has no successor.
 #[test]
 #[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
 fn plan_search_solves_a_decimal_assignment_to_a_field() {
@@ -5517,6 +5515,11 @@ fn plan_search_solves_a_decimal_assignment_to_a_field() {
     for state in outcome["plan"]["states"].as_array().unwrap() {
         let soc = &state["populations"][0]["objects"][0]["fields"]["soc"];
         let coefficient: i64 = soc["coefficient"].as_str().unwrap().parse().unwrap();
-        assert!(coefficient >= 25, "soc below 0.25 in {soc}");
+        let scale: u32 = soc["scale"].as_str().unwrap().parse().unwrap();
+        let one = 10_i64.pow(scale);
+        // 0.25 <= soc <= 1: a charge past the type (soc above 1) never
+        // becomes a plan state.
+        assert!(4 * coefficient >= one, "soc below 0.25 in {soc}");
+        assert!(coefficient <= one, "soc above 1 in {soc}");
     }
 }
