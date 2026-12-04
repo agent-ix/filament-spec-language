@@ -224,18 +224,21 @@ pub enum Error {
     #[error("proofs: `cargo kani` for {package} failed ({reason}):\n{tail}")]
     ProofsFailed {
         /// The package whose harnesses were run.
-        package: &'static str,
+        package: String,
         /// Why the run failed: its exit status or its failure count.
         reason: String,
         /// The last lines of its output.
         tail: String,
     },
     /// A crate that holds harnesses ran none, so the gate proved nothing.
-    #[error("proofs: `cargo kani` ran no harness for {package}; a crate listed as holding proofs must run at least one")]
+    #[error("proofs: `cargo kani` ran no harness for {package}; a crate that holds a `#[kani::proof]` harness must run at least one")]
     ProofsNoHarnesses {
         /// The package whose run reported no harness.
-        package: &'static str,
+        package: String,
     },
+    /// The workspace metadata could not be read, or no crate holds a harness.
+    #[error("proofs: {0}")]
+    ProofsMetadata(String),
     /// A filesystem read or write failed.
     #[error("{path}: {source}")]
     Io {
@@ -639,7 +642,8 @@ impl Error {
             Self::MergeGateRecipe(_) => Code::MergeGateRecipe,
             Self::ProofsKaniMissing
             | Self::ProofsFailed { .. }
-            | Self::ProofsNoHarnesses { .. } => Code::Proofs,
+            | Self::ProofsNoHarnesses { .. }
+            | Self::ProofsMetadata(_) => Code::Proofs,
         }
     }
 

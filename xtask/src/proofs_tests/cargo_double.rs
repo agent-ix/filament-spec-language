@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A stand-in for `cargo` that records its arguments and answers `cargo kani`
-//! from files that sit next to it: `<package>.out` is what the run prints,
-//! `<package>.exit` is its exit code, and `absent` makes the `kani`
-//! subcommand not exist.
+//! from files that sit next to it: `metadata.json` is what `cargo metadata`
+//! prints, `<package>.out` is what a `cargo kani` run prints, `<package>.exit`
+//! is its exit code, and `absent` makes the `kani` subcommand not exist.
 #![forbid(unsafe_code)]
 
 use std::io::Write;
@@ -20,6 +20,10 @@ fn main() -> std::io::Result<ExitCode> {
         .append(true)
         .open(directory.join("argv"))?;
     writeln!(log, "{}", arguments.join(" "))?;
+    if arguments.first().map(String::as_str) == Some("metadata") {
+        std::io::stdout().write_all(&std::fs::read(directory.join("metadata.json"))?)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if arguments.first().map(String::as_str) != Some("kani") {
         return Ok(ExitCode::from(101));
     }

@@ -427,9 +427,9 @@ fuzz-format_idempotent:
 	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" format_idempotent -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
 
 
-# Kani proofs of the checker's zone code and the stack-growth wrapper, one
-# `cargo kani` run per crate that holds harnesses. A full run of the 25
-# harnesses takes about 23 minutes of verification, on top of the build.
+# Kani proofs, one `cargo kani` run per workspace crate whose sources hold a
+# `#[kani::proof]` harness; the crates are discovered, so a new harness or crate
+# needs no edit here. A full run takes RUNTIME on top of the build.
 # Outside `ci` and `CI_CHECKS`, like `fuzz-deep-input`: run it by hand or from a
 # scheduled job. It fails when a harness fails, when `cargo kani` is not
 # installed, and when a listed crate runs no harness.
