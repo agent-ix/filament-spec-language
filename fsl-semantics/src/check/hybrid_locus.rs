@@ -496,7 +496,7 @@ mod stack_safe_tests {
             };
             for target in (0..=SIZE).map(key) {
                 let (mut walked, mut recursed) = (vec![9], vec![9]);
-                let found = find_term_in(&operand, &key(0), &target, &mut walked);
+                let found = find_term_in(operand, &key(0), &target, &mut walked);
                 let expected = find_term_recursive(&operand, &key(0), &target, &mut recursed);
                 assert_eq!(
                     (found, &walked),
@@ -539,7 +539,7 @@ mod stack_safe_tests {
                 (position == 0 && at < DEPTH).then(|| keys[at + 1].clone())
             };
             let mut path = Vec::new();
-            assert!(find_term_in(&operand, &keys[0], &keys[DEPTH], &mut path));
+            assert!(find_term_in(operand, &keys[0], &keys[DEPTH], &mut path));
             assert_eq!(path, vec![0; DEPTH]);
         });
     }

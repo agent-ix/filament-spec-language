@@ -2726,10 +2726,20 @@ enum MappedFrame<'a> {
     Map {
         map: &'a MapTypeRecord,
         multiplicity: Multiplicity,
-        key: Option<ValueType>,
+        key_source: MapKeySource,
         bound: Option<CardinalityBound>,
-        awaiting_key: bool,
     },
+}
+
+/// Where a package map's checked key type comes from.
+#[derive(Clone, Copy)]
+enum MapKeySource {
+    /// The native text key maps directly to the kernel's `String` type.
+    NativeText,
+    /// The key child has not been folded yet.
+    ChildPending,
+    /// The key child has been folded into `kids`.
+    ChildReady,
 }
 
 /// A package map type's declared entry-count bound.
@@ -2748,7 +2758,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
     type Out = ValueType;
     type Err = Unmapped;
 
-    #[implements("FR-056-AC-63")]
+    #[implements("FR-056-AC-63", "FR-356-AC-11")]
     fn enter(
         &mut self,
         (value_type, multiplicity): Self::Node,
@@ -2894,9 +2904,8 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                         return Ok(Entered::Open(MappedFrame::Map {
                             map,
                             multiplicity,
-                            key: Some(ValueType::String),
+                            key_source: MapKeySource::NativeText,
                             bound,
-                            awaiting_key: false,
                         }));
                     } else if matches!(
                         native_key,
@@ -2911,9 +2920,8 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     return Ok(Entered::Open(MappedFrame::Map {
                         map,
                         multiplicity,
-                        key: None,
+                        key_source: MapKeySource::ChildPending,
                         bound: None,
-                        awaiting_key: true,
                     }));
                 }
                 // FR-360 item 3: a payload-free variant type is its enum type,
@@ -2943,18 +2951,19 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
         if let MappedFrame::Map {
             map,
             bound,
-            awaiting_key,
+            key_source,
             ..
         } = frame
         {
-            if *awaiting_key {
-                *awaiting_key = false;
+            if matches!(key_source, MapKeySource::ChildPending) {
+                *key_source = MapKeySource::ChildReady;
                 *bound = map_bound(map)?;
             }
         }
         Ok(fsl_foundation::walk::Flow::Continue)
     }
 
+    #[implements("FR-356-AC-11")]
     fn exit(&mut self, frame: Self::Frame, kids: &mut [ValueType]) -> Result<ValueType, Unmapped> {
         // The child values are moved out; `Boolean` is the cheap stand-in.
         let last = kids.len().saturating_sub(1);
@@ -2979,13 +2988,14 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
             }
             MappedFrame::Map {
                 multiplicity,
-                key,
+                key_source,
                 bound,
                 ..
             } => {
-                let key_type = match key {
-                    Some(key) => key,
-                    None => take(0),
+                let key_type = match key_source {
+                    MapKeySource::NativeText => ValueType::String,
+                    MapKeySource::ChildReady => take(0),
+                    MapKeySource::ChildPending => return Err(Unmapped::Broken),
                 };
                 let values = take(last);
                 let map = filament_exact::MapType::new(key_type, values, bound)

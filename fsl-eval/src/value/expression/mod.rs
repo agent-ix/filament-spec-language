@@ -380,8 +380,9 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                     cause.catalog_code(),
                     cause.catalog_fields().unwrap_or_default(),
                 );
-                failure.semantic_incomplete =
-                    Some(crate::semantic_incomplete::snapshot(cause.as_ref()));
+                failure.semantic_incomplete = Some(Box::new(crate::semantic_incomplete::snapshot(
+                    cause.as_ref(),
+                )));
                 Err(failure)
             }
             #[cfg(seam_probe)]
