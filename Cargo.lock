@@ -901,7 +901,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 [[package]]
 name = "filament-checked"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=24ac359e5c6801cb6df00cbbd9f0429e3093b7c0#24ac359e5c6801cb6df00cbbd9f0429e3093b7c0"
+source = "git+https://github.com/agent-ix/filament-eval?rev=cd434277e0897c8145060a0f2da2533c368b02c8#cd434277e0897c8145060a0f2da2533c368b02c8"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -914,7 +914,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=28b83af379af8181717c17386ff118759830c4ac#28b83af379af8181717c17386ff118759830c4ac"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=22f46985cdabb6c012492581effeff970d011815#22f46985cdabb6c012492581effeff970d011815"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -940,7 +940,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=24ac359e5c6801cb6df00cbbd9f0429e3093b7c0#24ac359e5c6801cb6df00cbbd9f0429e3093b7c0"
+source = "git+https://github.com/agent-ix/filament-eval?rev=cd434277e0897c8145060a0f2da2533c368b02c8#cd434277e0897c8145060a0f2da2533c368b02c8"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -1000,7 +1000,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=2ad74523309f1d4b0dc4d174be9953636f5a23c3#2ad74523309f1d4b0dc4d174be9953636f5a23c3"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e#d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e"
 dependencies = [
  "filament-exact",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
@@ -1060,7 +1060,6 @@ dependencies = [
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde_json",
 ]
-
 
 [[package]]
 name = "filament-verification-contracts"
@@ -1645,7 +1644,7 @@ dependencies = [
 [[package]]
 name = "fsv-failing-allocator"
 version = "0.0.0"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=2ad74523309f1d4b0dc4d174be9953636f5a23c3#2ad74523309f1d4b0dc4d174be9953636f5a23c3"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e#d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e"
 
 [[package]]
 name = "futures-core"
