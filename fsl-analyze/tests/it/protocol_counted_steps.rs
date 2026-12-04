@@ -1415,9 +1415,18 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
     // The item reads the effect, by node or because the set is unknown: the
     // ordinals stay and the three states have distinct keys.
     for reads in [read(), all()] {
-        assert_ne!(key(reads.clone(), &pay_states[0]), key(reads.clone(), &pay_states[1]));
-        assert_ne!(key(reads.clone(), &pay_states[1]), key(reads.clone(), &pay_states[2]));
-        assert_ne!(key(reads.clone(), &pay_states[0]), key(reads.clone(), &pay_states[2]));
+        assert_ne!(
+            key(reads.clone(), &pay_states[0]),
+            key(reads.clone(), &pay_states[1])
+        );
+        assert_ne!(
+            key(reads.clone(), &pay_states[1]),
+            key(reads.clone(), &pay_states[2])
+        );
+        assert_ne!(
+            key(reads.clone(), &pay_states[0]),
+            key(reads.clone(), &pay_states[2])
+        );
     }
 
     // Through the production consumer, a read effect is never proved.
