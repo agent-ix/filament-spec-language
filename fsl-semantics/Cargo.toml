@@ -66,7 +66,7 @@ fsl-cst = { path = "../fsl-cst" }
 # normalization takes per declaration (FR-083).
 filament-specification = { workspace = true }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2ad74523309f1d4b0dc4d174be9953636f5a23c3" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e" }
 # `tests/it/{ieee_profiles,quantities}.rs` build expected big-integer values.
 num-bigint = "0.4.8"
 num-traits = "0.2.19"

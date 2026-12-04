@@ -22,6 +22,8 @@
 //! use filament_checked::key::DeclarationKey;
 //! let _ = DeclarationKey { package: String::new(), node: String::new() };
 //! ```
+use ix_trace_rs::implements;
+
 use filament_checked::key::DeclarationKey;
 use filament_exact::{InvalidNodeKey, NodeKey, OriginalDeclarationKey};
 use quire_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
@@ -40,6 +42,8 @@ const LIMITS: Limits = Limits::new(u64::MAX);
 /// original declaration keys. Re-exported at this path so every
 /// `crate::model::key::EffectiveId` import keeps working unchanged.
 pub use filament_exact::EffectiveId;
+
+mod preparation;
 
 /// The structural node identity of the model declaration `key` names under
 /// `form_tag`/`form`: the IR `declaration_id` recipe
@@ -98,52 +102,60 @@ impl<'a> ModelNodeIdentity<'a> {
     ///
     /// # Errors
     /// The original caller refusal or the kernel's typed construction failure.
+    #[implements("FR-226-AC-13")]
     pub fn try_to_node_key_with<E>(
         self,
         work: &mut impl FnMut(u64) -> Result<(), E>,
         reserve: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<NodeKey, filament_exact::NodeKeyConstructionError<E>> {
-        use filament_exact::{NodeKeyConstructionError as Failure, PathSegment};
-        fn text<E>(
-            value: &str,
-            work: &mut impl FnMut(u64) -> Result<(), E>,
-            reserve: &mut impl FnMut(usize) -> Result<(), E>,
-        ) -> Result<String, Failure<E>> {
-            let units = u64::try_from(value.len()).map_err(|_| {
-                Failure::Construction(InvalidNodeKey::Allocation {
-                    requested: usize::MAX,
-                })
-            })?;
-            work(units).map_err(Failure::Policy)?;
-            reserve(value.len()).map_err(Failure::Policy)?;
-            let mut output = String::new();
-            output.try_reserve_exact(value.len()).map_err(|_| {
-                Failure::Construction(InvalidNodeKey::Allocation {
-                    requested: value.len(),
-                })
-            })?;
-            output.push_str(value);
-            Ok(output)
-        }
-        work(1).map_err(Failure::Policy)?;
-        let package = text(self.node.package(), work, reserve)?;
-        let requested = self
-            .node
-            .path()
-            .len()
-            .checked_mul(std::mem::size_of::<PathSegment>())
-            .ok_or(Failure::Construction(InvalidNodeKey::Allocation {
-                requested: usize::MAX,
-            }))?;
-        reserve(requested).map_err(Failure::Policy)?;
-        let mut path = Vec::new();
-        path.try_reserve_exact(self.node.path().len())
-            .map_err(|_| Failure::Construction(InvalidNodeKey::Allocation { requested }))?;
+        self.node_key_using(&mut preparation::Original { work, reserve })
+    }
+
+    /// Construct the SAME original model-node recipe using the actual
+    /// diagnostic input owner. Raw initialized strings/path slots and the
+    /// final native node/path are admitted separately from physical requests.
+    /// The final original kernel call runs once through the controlled native
+    /// node admission edge; no borrowed result is adopted as newly produced.
+    ///
+    /// # Errors
+    /// `native` receives the original owned kernel construction/policy error;
+    /// `overflow` receives unrepresentable local arithmetic. The caller keeps
+    /// its first original typed stop before a generic policy marker.
+    #[implements("FR-226-AC-13")]
+    pub fn try_to_node_key_prepared_with<B, Error>(
+        self,
+        budget: &mut B,
+        native: &mut impl FnMut(
+            filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>,
+        ) -> Error,
+        overflow: &mut impl FnMut() -> Error,
+    ) -> Result<NodeKey, Error>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
+    {
+        self.node_key_using(&mut preparation::Caller {
+            budget,
+            native,
+            overflow,
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
+
+    fn node_key_using<P: preparation::Provision>(
+        self,
+        provision: &mut P,
+    ) -> Result<NodeKey, P::Error> {
+        use filament_exact::PathSegment;
+        provision.work(1)?;
+        let package = provision.text(self.node.package())?;
+        let mut path = provision.path(self.node.path().len())?;
         for segment in self.node.path() {
-            work(1).map_err(Failure::Policy)?;
-            path.push(PathSegment::Text(text(segment, work, reserve)?));
+            provision.work(1)?;
+            let text = provision.text(segment)?;
+            provision.push_path(&mut path, PathSegment::Text(text))?;
         }
-        NodeKey::try_new_with(package, path, 0, reserve)
+        provision.finish(package, path, 0)
     }
 
     pub(crate) fn to_node_key(self) -> Result<NodeKey, InvalidNodeKey> {
@@ -203,8 +215,22 @@ pub(crate) fn source_object_node_key(key: &DeclarationKey, package_name: &str) -
 /// # Errors
 ///
 /// As [`model_node_key`].
+#[implements("FR-226-AC-13")]
 pub fn population_node_key(key: &DeclarationKey) -> Result<NodeKey, InvalidNodeKey> {
-    model_node_key(&key.package, "relation", "population", &key.node)
+    population_node_identity(key)?.to_node_key()
+}
+
+/// Borrow the SAME original population declaration's native identity recipe.
+/// This view grants no population authority: the caller must retain the actual
+/// admitted declaration selection. It constructs no owned data or new node.
+///
+/// # Errors
+/// The original nonempty-package validation error, unchanged.
+#[implements("FR-226-AC-13")]
+pub fn population_node_identity(
+    key: &DeclarationKey,
+) -> Result<ModelNodeIdentity<'_>, InvalidNodeKey> {
+    ModelNodeIdentity::new(&key.package, "relation", "population", &key.node)
 }
 
 /// The structural effective identity of `original` under `owner`.
@@ -416,7 +442,7 @@ pub(crate) fn text_equal_with_work<E>(
         }
     }
 }
-pub(crate) fn declaration_equal_with_work<E>(
+pub fn declaration_equal_with_work<E>(
     left: &DeclarationKey,
     right: &DeclarationKey,
     work: &mut impl FnMut(u64) -> Result<(), E>,

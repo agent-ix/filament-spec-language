@@ -6587,8 +6587,15 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
-#[implements("FR-621-AC-37")]
+#[implements(
+    "FR-191-AC-3",
+    "FR-191-AC-4",
+    "FR-621-AC-24",
+    "FR-621-AC-29",
+    "FR-621-AC-37",
+    "FSpec-FR-520-AC-15",
+    "FSpec-FR-739-AC-3"
+)]
 fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
         accounting,
@@ -6702,6 +6709,13 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
             item.insert(member.to_owned(), value.clone());
         }
     }
+    // FR-520, FR-621: retain a selected snapshot's first-admission diagnostic
+    // on the item, separate from the terminal record's closed diagnostic.
+    let mut item_diagnostics = detail
+        .as_ref()
+        .and_then(|detail| detail.item_admission_diagnostic.as_ref())
+        .map(|diagnostic| vec![serde_json::to_value(diagnostic).expect("diagnostic serializes")])
+        .unwrap_or_default();
     if !disposed {
         if let Some(identity) = detail
             .as_ref()
@@ -6714,15 +6728,12 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
         }
     }
     // FR-290, FR-621 "diagnostics": an unusable provider counterexample
-    // writes exactly one item diagnostic naming its typed reason.
+    // keeps its separate code/cause/reason diagnostic contract.
     if let Some(reason) = detail
         .as_ref()
         .and_then(|detail| detail.unusable_counterexample)
     {
-        item.insert(
-            "diagnostics".to_owned(),
-            Value::Array(vec![reason.item_diagnostic()]),
-        );
+        item_diagnostics.push(reason.item_diagnostic());
     }
     if let Some(stats) = detail.as_ref().and_then(|detail| detail.exploration) {
         item.insert(
@@ -6834,8 +6845,13 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
     if let Some(counterpart) = counterpart {
         item.insert("counterpart".to_owned(), counterpart);
     }
-    if let Some(diagnostics) = diagnostics {
-        item.insert("diagnostics".to_owned(), diagnostics);
+    match diagnostics {
+        Some(Value::Array(written)) => item_diagnostics.extend(written),
+        Some(other) => item_diagnostics.push(other),
+        None => {}
+    }
+    if !item_diagnostics.is_empty() {
+        item.insert("diagnostics".to_owned(), Value::Array(item_diagnostics));
     }
     Ok(Value::Object(item))
 }
@@ -6962,6 +6978,7 @@ mod verdict_locus_tests {
 
 #[cfg(test)]
 mod item_notes_tests {
+    use fsl_foundation::RequestIndex;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -7008,5 +7025,70 @@ mod item_notes_tests {
             "{item}"
         );
         assert!(item["record"].get("notes").is_none(), "{item}");
+    }
+
+    /// The admission diagnostic stays in the item's diagnostics array and
+    /// does not extend the terminal record's closed diagnostic member set.
+    #[trace("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+    #[test]
+    fn declined_snapshot_diagnostic_is_composed_at_item_level() {
+        let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+            Some("invalid-value"),
+            "invalid_runtime_input",
+            None,
+            "admission refused: invalid_runtime_input/invalid-value",
+        );
+        let terminal_diagnostic = json!({
+            "code": "invalid_runtime_input",
+            "cause": "invalid-value",
+            "detail": {"document": "snapshot-1"},
+        });
+        let written = json!({
+            "request_index": 0,
+            "category": "refusal",
+            "result": "declined",
+            "diagnostic": terminal_diagnostic,
+        });
+        let item = super::item_document(
+            written,
+            super::ItemMembers {
+                claim_name: None,
+                request: None,
+                identity: None,
+                target: None,
+                detail: Some(crate::analyze::ItemDetail {
+                    request_index: RequestIndex::new(0),
+                    exploration: None,
+                    checker: None,
+                    replayed_steps: None,
+                    non_zeno: None,
+                    memory_bound: None,
+                    finite_replay: None,
+                    hybrid_certificate: None,
+                    hybrid_disagreement: None,
+                    task_search: None,
+                    task_certificate: None,
+                    unusable_counterexample: None,
+                    item_admission_diagnostic: Some(diagnostic.clone()),
+                }),
+                scoped: false,
+                axes: fsl_replay::OutcomeAxes::of_record(
+                    &fsl_replay::TerminalValue::Declined {
+                        cause: fsl_replay::ProofRefusalCause::InvalidInput,
+                        code: fsl_replay::DeclineCode::Fsl(
+                            fsl_foundation::Code::InvalidRuntimeInput,
+                        ),
+                    },
+                    false,
+                ),
+                producer: None,
+                disposed: false,
+                smt_cross_check_disagreement: None,
+            },
+        );
+
+        assert_eq!(item["diagnostics"], json!([diagnostic]));
+        assert_eq!(item["record"]["diagnostic"], terminal_diagnostic);
+        assert!(item["record"]["diagnostic"].get("locus").is_none());
     }
 }

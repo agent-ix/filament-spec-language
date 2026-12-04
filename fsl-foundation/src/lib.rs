@@ -31,7 +31,7 @@ pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
 pub mod native_allocation;
-mod node_identity;
+pub mod node_identity;
 pub mod node_wire;
 pub mod reduction;
 pub mod request_index;
@@ -54,6 +54,9 @@ pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
+    diagnostic::CatalogCode::new("invalid_model_transition", "noncanonical-text"),
+    diagnostic::CatalogCode::new("invalid_model_transition", "null-receiver"),
+    diagnostic::CatalogCode::new("invalid_model_transition", "noncanonical-identity"),
     diagnostic::CatalogCode::new("resource_exhausted", "allocation-failed"),
     diagnostic::CatalogCode::new("resource_exhausted", "reservation-size-overflow"),
     diagnostic::CatalogCode::new("runtime_invariant", "established-invariant-broken"),

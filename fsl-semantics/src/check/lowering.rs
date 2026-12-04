@@ -126,7 +126,7 @@ pub(crate) use protocol::{
     compensation_origin, declaration_origin, protocol_location, AttemptNodes, CompensationNodes,
     ProtocolInput,
 };
-pub use protocol::{protocol_site, ProtocolSite, RelatedSide};
+pub use protocol::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
 pub(crate) use state::{
     protocol_attempt_operation_location, protocol_attempt_operation_site,
     state_clause_name_location, state_clause_name_site, state_operation_location,
@@ -787,6 +787,26 @@ impl SemanticGraph {
     /// The node keyed `key`.
     pub fn node(&self, key: NodeKey) -> Option<&SemanticNode> {
         self.nodes.get(&key)
+    }
+
+    /// The same native lookup with borrowed input and caller-funded key
+    /// comparisons, including every possible native hash collision.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn node_ref_with_budget(
+        &self,
+        key: &NodeKey,
+        budget: &mut (impl super::footprint::FootprintBudget + ?Sized),
+    ) -> Result<Option<&SemanticNode>, filament_exact::ReservationDenied> {
+        budget.work(1)?;
+        let mut keys = self.nodes.keys();
+        loop {
+            budget.work(1)?;
+            let Some(held) = keys.next() else {
+                break;
+            };
+            budget.admit_node_comparisons(held, key, 1)?;
+        }
+        Ok(self.nodes.get(key))
     }
 
     /// Every node, ascending by key.
@@ -6748,6 +6768,16 @@ impl<'a> Lowering<'a> {
                 Keyed::Application(Operator::Pre, plain("filament.op.state.pre")),
                 Operands::One(operand),
             ),
+            // FR-828 step-identity reads are evaluated by the protocol
+            // checker; the expression lowering carries no term for them.
+            NodeKind::StepRead { .. } => {
+                return Err(refuse(
+                    node.location(),
+                    CheckCause::UnsupportedFeature {
+                        loci: vec![node.location().clone()],
+                    },
+                ));
+            }
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)

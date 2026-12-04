@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Native route applicability and explicit request diagnostic admission.
+
+use ix_trace_rs::implements;
+
+use super::{AnalyzeItem, AnalyzeRefusal, Engines};
+use filament_semantic_value::memory::MemoryModelName;
+use fsl_eval::simulation::model::ModelCheckInput;
+use fsl_eval::simulation::protocol::{MemorySelection, ResolvedMemory};
+use fsl_foundation::budget::DiagnosticGrant;
+
+/// Successful native memory resolution, including protocol defaults.
+#[implements("FSpec-FR-520-AC-11")]
+pub(crate) fn uses_ra(memory: &ResolvedMemory) -> bool {
+    memory
+        .parallels()
+        .iter()
+        .any(|parallel| parallel.model == MemoryModelName::Ra)
+}
+
+/// Resolve the selected source or admitted package definition by its own route.
+#[implements("FSpec-FR-520-AC-11")]
+pub(crate) fn requires_grant(
+    input: &ModelCheckInput<'_>,
+    protocol: &str,
+    selected: &[MemorySelection],
+) -> bool {
+    input
+        .protocol_definition(protocol)
+        .and_then(|definition| ResolvedMemory::resolve_definition(&definition, selected).ok())
+        .is_some_and(|memory| uses_ra(&memory))
+}
+
+/// Refuse a missing grant before any applicable native item dispatches.
+/// Dispositions, unmatched engines and non-diagnostic work owe no diagnostic grant.
+#[implements("FSpec-FR-520-AC-11")]
+pub(super) fn admit_request(
+    engines: &Engines,
+    items: &[AnalyzeItem<'_>],
+    grant: Option<&DiagnosticGrant>,
+) -> Result<(), AnalyzeRefusal> {
+    if grant.is_some() {
+        return Ok(());
+    }
+    match required_grant_at(engines, items) {
+        Some(request_index) => Err(AnalyzeRefusal::DiagnosticGrantRequired { request_index }),
+        None => Ok(()),
+    }
+}
+
+/// The first actually dispatchable item owing an explicit diagnostic policy.
+#[implements("FSpec-FR-520-AC-11")]
+pub(super) fn required_grant_at(
+    engines: &Engines,
+    items: &[AnalyzeItem<'_>],
+) -> Option<fsl_foundation::RequestIndex> {
+    items
+        .iter()
+        .find(|item| item.diagnostic_applicable(engines))
+        .map(|item| item.index)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+mod native_protocol_record;
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use native_protocol_record::{
+    consume_model_prepared_protocol, consume_protocol_preparation, consume_protocol_system,
+    consume_unprepared_protocol,
+};
+
+#[cfg(any(test, feature = "test-support"))]
+pub use native_protocol_record::{
+    try_project_native_protocol_record, try_record_native_protocol_record,
+    NativeCauseProtocolRecord, NativeProtocolRecord, RecordedProtocolRecord,
+};

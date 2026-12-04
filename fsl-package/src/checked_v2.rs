@@ -51,7 +51,9 @@ pub(crate) use clause_root::emitted_identity as emitted_clause_identity;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 #[cfg(test)]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
-pub(crate) use hybrid::{decimal_range_type, float_rounding_type};
+pub(crate) use hybrid::{
+    decimal_range_type, decimal_range_type_using, float_rounding_type, float_rounding_type_using,
+};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 pub(crate) use hyper_root::{
     emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
@@ -543,6 +545,23 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
     WireGraph::with_operand_rows(&ids, &graph.operand_rows)
 }
 
+/// Rebuild the same admitted graph through the caller-funded original codec.
+/// Borrow node ids directly; no clone or intermediate id vector precedes
+/// admission. The caller retains its original first work/storage/cancel stop.
+pub(crate) fn wire_graph_with(
+    package: &CheckedPackageV2,
+    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+) -> Result<WireGraph, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    #[cfg(test)]
+    WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
+    let graph = package.resolved_graph();
+    WireGraph::try_with_operand_rows(
+        graph.nodes.iter().map(|node| &node.node_id),
+        &graph.operand_rows,
+        budget,
+    )
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static STRICT_READ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -575,51 +594,122 @@ pub(crate) fn compound_unit(
     package: &CheckedPackageV2,
     id: &filament_contract_model::CheckedNodeId,
 ) -> Option<filament_exact::UnitId> {
-    use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
+    let graph = wire_graph(package).ok()?;
+    compound_unit_using(package, id, &graph, None)
+        .ok()
+        .flatten()
+}
 
-    let node = package.resolved_graph().nodes.iter().find(|node| {
-        node.node_id == *id
-            && crate::wire_form::has_form(
+/// Borrow this preparation's existing structural graph and original scalar
+/// parts. UnitId::compound only moves the admitted canonical terms; it does
+/// not normalize, sort or validate algebra.
+pub(crate) fn compound_unit_using(
+    package: &CheckedPackageV2,
+    id: &filament_contract_model::CheckedNodeId,
+    graph: &WireGraph,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
+    use crate::reader_protocol_projection::TypeError;
+    use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
+    let work = |units| -> Result<(), TypeError> {
+        match caller {
+            Some(caller) => caller.work(units).map_err(|_| TypeError::Preparation),
+            None => Ok(()),
+        }
+    };
+    let mut found = None;
+    for node in &package.resolved_graph().nodes {
+        work(1)?;
+        let same = match caller {
+            Some(caller) => caller
+                .compare_ids(&node.node_id, id)
+                .map_err(|_| TypeError::Preparation)?
+                .is_eq(),
+            None => node.node_id == *id,
+        };
+        if same {
+            work(node.node_tag.len())?;
+            work(node.semantic_form.len())?;
+            if crate::wire_form::has_form(
                 node,
                 crate::wire_form::WireTag::ScalarType,
                 crate::wire_form::WireForm::CompoundUnit,
-            )
-    })?;
-    let CheckedTerm::Aggregate { members, .. } = &node.body else {
-        return None;
+            ) {
+                found = Some(node);
+                break;
+            }
+        }
+    }
+    let Some(node) = found else {
+        return Ok(None);
     };
-    let graph = wire_graph(package).ok()?;
-    let mut terms = Vec::with_capacity(members.len());
+    let CheckedTerm::Aggregate { members, .. } = &node.body else {
+        return Ok(None);
+    };
+    let mut terms = Vec::new();
     for member in members {
+        work(1)?;
         let CheckedTerm::Aggregate { members, .. } = member else {
-            return None;
+            return Ok(None);
         };
         let mut unit = None;
         let mut exponent = None;
         for member in members {
+            work(1)?;
             let CheckedTerm::Binding { name, value, .. } = member else {
-                return None;
+                return Ok(None);
             };
+            work(name.as_ref().len())?;
             match name.kind() {
                 CheckedBindingNameKind::Other("unit") => {
                     let CheckedTerm::Reference { target } = value.as_ref() else {
-                        return None;
+                        return Ok(None);
                     };
-                    unit = Some(graph.key(target).ok()?);
+                    unit = match caller {
+                        Some(caller) => Some(
+                            caller
+                                .key(graph, target)
+                                .map_err(|_| TypeError::Preparation)?,
+                        ),
+                        None => graph.key(target).ok(),
+                    };
                 }
                 CheckedBindingNameKind::Other("exponent") => {
-                    let literal = value.literal_read()?;
-                    let CheckedLiteralValue::Integer(value) = literal.value else {
-                        return None;
+                    let literal = match caller {
+                        Some(caller) => caller
+                            .literal_read(value)
+                            .map_err(|_| TypeError::Preparation)?,
+                        None => value.literal_read(),
                     };
-                    exponent = Some(value.to_string().parse().ok()?);
+                    let Some(literal) = literal else {
+                        return Ok(None);
+                    };
+                    let CheckedLiteralValue::Integer(value) = literal.value else {
+                        return Ok(None);
+                    };
+                    exponent = Some(value);
                 }
-                _ => return None,
+                _ => return Ok(None),
             }
         }
-        terms.push((unit?, exponent?));
+        let (Some(unit), Some(exponent)) = (unit, exponent) else {
+            return Ok(None);
+        };
+        if let Some(caller) = caller {
+            caller.work(1).map_err(|_| TypeError::Preparation)?;
+            caller
+                .storage(std::mem::size_of::<(
+                    filament_exact::NodeKey,
+                    filament_exact::Integer,
+                )>())
+                .map_err(|_| TypeError::Preparation)?;
+            caller
+                .allocation(terms.try_reserve_exact(1))
+                .map_err(|_| TypeError::Preparation)?;
+        }
+        terms.push((unit, exponent));
     }
-    Some(filament_exact::UnitId::compound(terms))
+    Ok(Some(filament_exact::UnitId::compound(terms)))
 }
 
 /// ADR-013 O-12, C-14: the package source map of an admitted wire's

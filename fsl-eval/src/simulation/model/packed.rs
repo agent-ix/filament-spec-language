@@ -138,7 +138,7 @@ impl PackedLayout {
     pub(crate) fn new(
         populations: &[StatePopulation],
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
-        fields: &BTreeMap<DeclarationKey, Vec<StateField>>,
+        fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
     ) -> Option<Self> {
         let mut packed_populations = Vec::with_capacity(populations.len());

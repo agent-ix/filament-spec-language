@@ -396,6 +396,27 @@ pub(crate) fn request_over(
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 
+/// Explicit zero policy authored by verdict-only release/acquire controls.
+/// Each caller chooses it for its request; no request is implicitly granted.
+pub(crate) fn zero_diagnostic_grant() -> fsl_foundation::budget::DiagnosticGrant {
+    fsl_foundation::budget::DiagnosticGrant {
+        retained_bytes: 0,
+        scalar_limits: filament_exact::ScalarLimits {
+            integer_bits: 0,
+            decimal_digits: 0,
+            scale_expansion: 0,
+            text_input_bytes: 0,
+            text_scalars: 0,
+            normalized_scalars: 0,
+            unit_edges: 0,
+            value_occurrences: 0,
+            work_units: 0,
+            result_units: 0,
+        },
+        max_candidates: 0,
+    }
+}
+
 /// [`request_over`] for the litmus domain (cells `x`, `y` and `core`) and
 /// the unit with `body`.
 pub(crate) fn litmus_request(ws: &Workspace, body: &str, mut extra: Value) -> PathBuf {

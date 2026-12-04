@@ -63,6 +63,9 @@ use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
 pub use fsl_semantics::check::{EdgeKind, Port, ProtocolNodeId};
 
+mod preparation;
+pub(crate) use preparation::ControlSiteFailure;
+
 type Node = CheckedSemanticNodeV2;
 
 /// Why a protocol read produced no view.
@@ -249,6 +252,7 @@ pub struct ProtocolView<'p> {
     terminal: Option<&'p CheckedNodeId>,
     scheduling: Option<Scheduling>,
     activation: Vec<CheckedProtocolActivationRow>,
+    activation_kind: ClauseActivation,
 }
 
 /// One checked control node and its closed, package-read body shape. This is
@@ -332,6 +336,12 @@ pub struct ProtocolFinishView<'p> {
 }
 
 impl<'p> ProtocolView<'p> {
+    /// The clause's activation, including clauses without temporal requirements.
+    #[implements("FR-226-AC-9")]
+    pub fn activation_kind(&self) -> ClauseActivation {
+        self.activation_kind
+    }
+
     /// The `protocol_clause` node.
     pub fn clause(&self) -> &'p CheckedNodeId {
         self.clause
@@ -452,16 +462,40 @@ fn missing(node: &CheckedNodeId, member: &'static str) -> ViewRefusal {
 }
 
 /// The argument `name` of `node`'s application body.
+#[implements("FR-226-AC-13")]
 pub(crate) fn argument<'n>(node: &'n Node, name: &str) -> Option<&'n CheckedTerm> {
     let CheckedTerm::Application { arguments, .. } = &node.body else {
         return None;
     };
-    arguments.iter().find_map(|argument| match argument {
-        CheckedTerm::Binding {
-            name: bound, value, ..
-        } if &**bound == name => Some(&**value),
-        _ => None,
+    binding_member_with(arguments, name, &mut |_| {
+        Ok::<(), core::convert::Infallible>(())
     })
+    .expect("the original borrowed argument query has no admission refusal")
+}
+
+/// Inspect the original flat Group/application binding list with work
+/// admitted before each term inspection and each original name comparison.
+/// This is the same first-match rule used by argument and group_member.
+#[implements("FR-226-AC-13")]
+pub(crate) fn binding_member_with<'n, E>(
+    terms: &'n [CheckedTerm],
+    name: &str,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<Option<&'n CheckedTerm>, E> {
+    for term in terms {
+        before(1)?;
+        if let CheckedTerm::Binding {
+            name: bound, value, ..
+        } = term
+        {
+            before(bound.as_ref().len())?;
+            before(name.len())?;
+            if bound.as_ref() == name {
+                return Ok(Some(value.as_ref()));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn required<'n>(node: &'n Node, name: &'static str) -> Result<&'n CheckedTerm, ViewRefusal> {
@@ -469,16 +503,15 @@ fn required<'n>(node: &'n Node, name: &'static str) -> Result<&'n CheckedTerm, V
 }
 
 /// The member `name` of the Group `term`.
+#[implements("FR-226-AC-13")]
 pub(crate) fn group_member<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t CheckedTerm> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
-    members.iter().find_map(|member| match member {
-        CheckedTerm::Binding {
-            name: bound, value, ..
-        } if &**bound == name => Some(&**value),
-        _ => None,
+    binding_member_with(members, name, &mut |_| {
+        Ok::<(), core::convert::Infallible>(())
     })
+    .expect("the original borrowed Group query has no admission refusal")
 }
 
 pub(crate) fn reference(term: &CheckedTerm) -> Option<&CheckedNodeId> {
@@ -553,20 +586,18 @@ fn optional<'n>(
 }
 
 /// The `(label, body)` records of the sorted-records argument `name`.
+#[implements("FR-226-AC-13")]
 fn records<'n>(
     node: &'n Node,
     name: &'static str,
 ) -> Result<Vec<(&'n str, &'n CheckedNodeId)>, ViewRefusal> {
-    members(node, name, required(node, name)?)?
-        .iter()
-        .map(|record| {
-            let label = group_member(record, "label").and_then(text);
-            let body = group_member(record, "body").and_then(reference);
-            label
-                .zip(body)
-                .ok_or_else(|| malformed(&node.node_id, name))
-        })
-        .collect()
+    match preparation::Admission(None).records(node, name) {
+        Ok(records) => Ok(records),
+        Err(ControlSiteFailure::View(original)) => Err(original),
+        Err(ControlSiteFailure::Admission(_)) => {
+            unreachable!("the ordinary protocol reader has no preparation caller")
+        }
+    }
 }
 
 /// The operator `node`'s body applies.
@@ -576,20 +607,15 @@ fn records<'n>(
 /// [`ViewRefusal::MissingMember`] when the body is no admitted application
 /// naming a profile operator, [`ViewRefusal::MalformedMember`] when it names
 /// an operator the protocol profile does not define.
+#[implements("FR-226-AC-13")]
 pub fn control_operation(node: &CheckedSemanticNodeV2) -> Result<ControlOperation, ViewRefusal> {
-    let CheckedTerm::Application { operation, .. } = &node.body else {
-        return Err(missing(&node.node_id, "operation"));
-    };
-    let read = operation
-        .read()
-        .map_err(|_| missing(&node.node_id, "operation"))?;
-    let Some(CheckedOperationMember::ProfileOperator {
-        operator: Some(operator),
-    }) = read.member
-    else {
-        return Err(missing(&node.node_id, "operator"));
-    };
-    ControlOperation::from_wire(operator).ok_or_else(|| malformed(&node.node_id, "operator"))
+    match preparation::Admission(None).operation(node) {
+        Ok(operation) => Ok(operation),
+        Err(ControlSiteFailure::View(original)) => Err(original),
+        Err(ControlSiteFailure::Admission(_)) => {
+            unreachable!("the ordinary protocol reader has no preparation caller")
+        }
+    }
 }
 
 /// The catalogued operation identity of `node`'s application body: the
@@ -609,33 +635,15 @@ pub fn operation_identity(node: &CheckedSemanticNodeV2) -> Result<&str, ViewRefu
 }
 
 /// The children of the control `node`, in layout order.
+#[implements("FR-226-AC-13")]
 fn children(node: &Node) -> Result<Vec<&CheckedNodeId>, ViewRefusal> {
-    Ok(match control_operation(node)? {
-        ControlOperation::Sequence => references(node, "children")?,
-        ControlOperation::Choice => records(node, "cases")?
-            .into_iter()
-            .map(|(_, body)| body)
-            .collect(),
-        ControlOperation::Parallel => records(node, "branches")?
-            .into_iter()
-            .map(|(_, body)| body)
-            .collect(),
-        ControlOperation::Repeat => {
-            let mut held = vec![single(node, "body")?];
-            if let Some(exhausted) = optional(node, "exhausted")? {
-                held.push(
-                    reference(exhausted).ok_or_else(|| malformed(&node.node_id, "exhausted"))?,
-                );
-            }
-            held
+    match preparation::Admission(None).children(node) {
+        Ok(children) => Ok(children),
+        Err(ControlSiteFailure::View(original)) => Err(original),
+        Err(ControlSiteFailure::Admission(_)) => {
+            unreachable!("the ordinary protocol reader has no preparation caller")
         }
-        ControlOperation::Await => vec![
-            single(node, "event")?,
-            single(node, "then")?,
-            single(node, "timeout")?,
-        ],
-        _ => Vec::new(),
-    })
+    }
 }
 
 /// The view of the protocol clause `protocol`.
@@ -647,6 +655,7 @@ fn children(node: &Node) -> Result<Vec<&CheckedNodeId>, ViewRefusal> {
 /// `protocol_reference` carrier or another member form, and a
 /// [`ViewRefusal`] naming the member when the clause or a node it lists lacks
 /// one.
+#[implements("FR-226-AC-9")]
 pub fn protocol_view<'p>(
     package: &'p CheckedPackageV2,
     protocol: &CheckedNodeId,
@@ -685,6 +694,7 @@ pub fn protocol_view<'p>(
         terminal,
         scheduling,
         activation,
+        activation_kind: clause_activation(clause)?,
     })
 }
 
@@ -870,6 +880,7 @@ fn declaration_ordinals(
 /// or a control outside the named protocol's run tree.
 #[ix_trace_rs::string_edge]
 #[implements("FR-1048-AC-2", "FR-1048-AC-4", "FR-1048-AC-8")]
+#[implements("FR-226-AC-13")]
 pub(crate) fn control_site_path(
     package: &CheckedPackageV2,
     protocol: &str,
@@ -888,65 +899,24 @@ fn control_site_paths(
     protocol: &str,
     locus: &CheckedNodeId,
 ) -> Result<BTreeMap<CheckedNodeId, Vec<String>>, ViewRefusal> {
-    let index = Index::new(package);
-    let mut clauses = index.nodes.values().copied().filter(|node| {
-        has_form(node, WireTag::Protocol, WireForm::ProtocolClause)
-            && node.declaration.as_ref().is_some_and(|declaration| {
-                declaration.qualified_name.len() == 1
-                    && declaration.qualified_name[0].as_ref() == protocol
-            })
-    });
-    let clause = clauses.next().ok_or_else(|| missing(locus, "protocol"))?;
-    if clauses.next().is_some() {
-        return Err(malformed(locus, "protocol"));
-    }
-    let mut pending = vec![(single(clause, "run")?, Vec::new())];
-    let mut seen = BTreeSet::new();
-    let mut paths = BTreeMap::new();
-    while let Some((id, mut path)) = pending.pop() {
-        if !seen.insert(id) {
-            return Err(malformed(&clause.node_id, "run"));
-        }
-        let node = index.target(&clause.node_id, "run", id)?;
-        let declared = node
-            .declaration
-            .as_ref()
-            .ok_or_else(|| missing(id, "declaration.qualified_name"))?;
-        if declared.qualified_name.len() < 3
-            || declared.qualified_name[0].as_ref() != protocol
-            || declared.qualified_name[1].as_ref() != "run"
-        {
-            return Err(malformed(id, "declaration.qualified_name"));
-        }
-        let own = declared
-            .qualified_name
-            .last()
-            .ok_or_else(|| missing(id, "declaration.qualified_name"))?;
-        path.push(own.to_string());
-        paths.insert(id.clone(), path.clone());
-        let operation = control_operation(node)?;
-        match operation {
-            ControlOperation::Parallel | ControlOperation::Choice => {
-                let member = if operation == ControlOperation::Parallel {
-                    "branches"
-                } else {
-                    "cases"
-                };
-                for (label, body) in records(node, member)?.into_iter().rev() {
-                    let mut held = path.clone();
-                    held.push(label.to_owned());
-                    pending.push((body, held));
-                }
-            }
-            _ => pending.extend(
-                children(node)?
-                    .into_iter()
-                    .rev()
-                    .map(|child| (child, path.clone())),
-            ),
+    match preparation::control_site_paths(package, protocol, locus) {
+        Ok(paths) => Ok(paths),
+        Err(ControlSiteFailure::View(original)) => Err(original),
+        Err(ControlSiteFailure::Admission(_)) => {
+            unreachable!("ordinary topology collection has no preparation caller")
         }
     }
-    Ok(paths)
+}
+
+/// The original control ancestry under the actual preparation owner.
+#[implements("FR-226-AC-13")]
+pub(crate) fn control_site_path_with(
+    package: &CheckedPackageV2,
+    protocol: &str,
+    control: &CheckedNodeId,
+    caller: &dyn crate::reader_protocol_projection::ReaderProvision,
+) -> Result<Vec<String>, ControlSiteFailure> {
+    preparation::control_site_path_using(package, protocol, control, Some(caller))
 }
 
 #[ix_trace_rs::string_edge]
@@ -1784,7 +1754,7 @@ pub enum ControlBody<'n> {
         /// The result-free constraint expression.
         constraint: &'n CheckedNodeId,
     },
-    /// An `effect` or domain `event` operation and its enclosing attempt.
+    /// An `effect` operation and its enclosing attempt.
     Effect {
         /// The attempt this operation affects.
         attempt: &'n CheckedNodeId,
@@ -1793,14 +1763,23 @@ pub enum ControlBody<'n> {
         /// The optional constraint expression node.
         constraint: Option<&'n CheckedNodeId>,
     },
-    /// A domain event or commit and its observing role and record binder.
+    /// A domain `event` and its admitted result binder.
     Event {
-        /// The role that observes the event or commit.
-        role: &'n CheckedNodeId,
-        /// The admitted record binder.
+        /// The acting role, when authored.
+        role: Option<&'n CheckedNodeId>,
+        /// The event record binder.
         binder: &'n CheckedNodeId,
-        /// The event or commit constraint.
-        constraint: &'n CheckedNodeId,
+        /// The optional constraint expression node.
+        constraint: Option<&'n CheckedNodeId>,
+    },
+    /// A `commit` and its admitted result binder.
+    Commit {
+        /// The acting role, when authored.
+        role: Option<&'n CheckedNodeId>,
+        /// The commit record binder.
+        binder: &'n CheckedNodeId,
+        /// The optional constraint expression node.
+        constraint: Option<&'n CheckedNodeId>,
     },
     /// A `check` condition slot.
     Check {
@@ -1823,6 +1802,7 @@ pub enum ControlBody<'n> {
 /// [`ViewRefusal`] as [`control_operation`], naming the member a control of
 /// that operation lacks or holds in another shape.
 #[implements("FR-1048-AC-2")]
+#[implements("FR-226-AC-7", "FR-940-AC-6")]
 pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, ViewRefusal> {
     Ok(match control_operation(node)? {
         ControlOperation::Sequence => ControlBody::Sequence {
@@ -1890,10 +1870,15 @@ pub fn control_body(node: &CheckedSemanticNodeV2) -> Result<ControlBody<'_>, Vie
             binder: single(node, "binder")?,
             constraint: Some(single(node, "constraint")?),
         },
-        ControlOperation::Event | ControlOperation::Commit => ControlBody::Event {
-            role: single(node, "role")?,
+        ControlOperation::Event => ControlBody::Event {
+            role: Some(single(node, "role")?),
             binder: single(node, "binder")?,
-            constraint: single(node, "constraint")?,
+            constraint: Some(single(node, "constraint")?),
+        },
+        ControlOperation::Commit => ControlBody::Commit {
+            role: Some(single(node, "role")?),
+            binder: single(node, "binder")?,
+            constraint: Some(single(node, "constraint")?),
         },
         ControlOperation::Check => ControlBody::Check {
             constraint: Some(single(node, "condition")?),

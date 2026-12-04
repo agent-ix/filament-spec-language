@@ -164,6 +164,7 @@ pub(super) fn has_non_atomic_access(
 #[ix_trace_rs::string_edge]
 #[implements("FR-1051-AC-4")]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-621-AC-37")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
@@ -213,6 +214,8 @@ pub(super) fn protocol_clause_item<'a>(
     if let Some(node) = node {
         clause_name(node).ok()?;
     }
+    let diagnostics =
+        super::diagnostics::requires_grant(input, &protocol.protocol, &protocol.memory);
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
     let (binding, form, protocol, claim, input, invocation) = (
@@ -375,11 +378,13 @@ pub(super) fn protocol_clause_item<'a>(
                         engines: limits.engines,
                         replay: Box::new(replay),
                     },
+                    form.reductions.constraint.as_deref(),
                     &form.reductions,
                     cancel,
                 )
             },
         )
+        .with_diagnostic_grant_requirement(diagnostics)
         .claimed(anchored),
     )
 }

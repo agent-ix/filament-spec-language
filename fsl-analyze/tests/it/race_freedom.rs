@@ -8,7 +8,8 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use fsl_analyze::analyze::{
-    analyze_items, derived_protocol_item, AnalyzeRecord, DerivedItemMismatch, Engines, ProtocolItem,
+    analyze_items_with_diagnostics, derived_protocol_item, AnalyzeRecord, DerivedItemMismatch,
+    Engines, ProtocolItem,
 };
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest};
@@ -1953,13 +1954,18 @@ fn written_item(
 }
 
 /// `analyze` over EN-1 alone of `items`.
-fn analyzed(items: Vec<fsl_analyze::analyze::AnalyzeItem<'_>>) -> Vec<AnalyzeRecord> {
-    analyze_items(
+fn analyzed(
+    items: Vec<fsl_analyze::analyze::AnalyzeItem<'_>>,
+    diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
+) -> Vec<AnalyzeRecord> {
+    analyze_items_with_diagnostics(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        diagnostics,
     )
+    .expect("the native request states its applicable diagnostic policy")
 }
 
 /// FR-281-AC-2 over a protocol subject's derived items (FSpec FR-429,
@@ -2004,7 +2010,10 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
             .expect("the derived run")
         })
         .collect();
-        let records = analyzed(items);
+        let records = analyzed(
+            items,
+            Some(crate::analyze_cli_support::zero_diagnostic_grant()),
+        );
         let summary = records
             .iter()
             .map(|record| {
@@ -2097,7 +2106,10 @@ fn a_refuted_protocol_item_without_a_subject_settles_failed() {
         ),
     )
     .expect("the derived run");
-    let mut records = analyzed(vec![item]);
+    let mut records = analyzed(
+        vec![item],
+        Some(crate::analyze_cli_support::zero_diagnostic_grant()),
+    );
     assert!(records[0].protocol_counterexample().is_some());
     records[0].protocol_subject = None;
     let (terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
@@ -2147,9 +2159,10 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
             ModelCheckItem::RaceFreedom,
             ModelCheckItem::RaceFreedom,
         );
-        analyzed(vec![
-            derived_protocol_item(&derived, &obligation, item).expect("the race-freedom run")
-        ])
+        analyzed(
+            vec![derived_protocol_item(&derived, &obligation, item).expect("the race-freedom run")],
+            Some(crate::analyze_cli_support::zero_diagnostic_grant()),
+        )
         .remove(0)
     };
 
@@ -2322,9 +2335,11 @@ fn a_protocol_derived_items_max_store_buffer_reaches_the_run_and_the_check() {
             ModelCheckItem::DeadlockFreedom,
             ModelCheckItem::DeadlockFreedom,
         );
-        analyzed(vec![
-            derived_protocol_item(&derived, &obligation, item).expect("the deadlock-freedom run")
-        ])
+        analyzed(
+            vec![derived_protocol_item(&derived, &obligation, item)
+                .expect("the deadlock-freedom run")],
+            None,
+        )
         .remove(0)
     };
     let stated = |record: &AnalyzeRecord| {

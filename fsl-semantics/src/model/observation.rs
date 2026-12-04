@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::fault::observation_admission as fault;
 use filament_exact::{
-    CollectionKind, EffectiveId, Identifier, ObjectId, ObjectReference, UniverseId, Value,
+    CollectionKind, EffectiveId, Identifier, NodeKey, ObjectId, ObjectReference, UniverseId, Value,
 };
 pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
@@ -662,6 +662,7 @@ pub(super) fn decode_clock_identity(
             | IdentityError::Read(quire_canonical::ReadError::Allocation { requested }) => {
                 allocation_failed_record(requested)
             }
+            IdentityError::Preparation(never) => match never {},
             IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
                 admission_record(Code::InvalidRuntimeInput, "invalid-value")
             }
@@ -786,9 +787,52 @@ pub struct AdmittedValueOrigins {
     pub result: ReferenceOrigins,
 }
 
+impl AdmittedValueOrigins {
+    /// Copy the original sparse map after admitting each actual name/entry
+    /// and the native backing/locus references owned by its immutable views.
+    /// This neither traverses selected paths nor changes unavailable markers.
+    #[implements("FR-226-AC-13")]
+    pub fn try_clone_with_budget(
+        &self,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, super::object_environment::ReferenceOriginProjectionError> {
+        use super::object_environment::ReferenceOriginProjectionError as Error;
+        let mut parameters = BTreeMap::<String, ReferenceOrigins>::new();
+        for (name, origins) in &self.parameters {
+            budget
+                .work(u64::try_from(name.len()).map_err(|_| Error::SizeOverflow)?)
+                .map_err(|_| Error::Denied)?;
+            let bytes = name.len().checked_add(256).ok_or(Error::SizeOverflow)?;
+            budget.reserve(bytes).map_err(|_| Error::Denied)?;
+            let mut copied = String::new();
+            copied
+                .try_reserve_exact(name.len())
+                .map_err(|_| Error::Allocation {
+                    requested: name.len(),
+                })?;
+            copied.push_str(name);
+            let origins = origins.try_clone_with_budget(budget).map_err(|_| Error::Denied)?;
+            // Each existing key is visited at most once by the native tree
+            // search; fund its original byte comparisons before insertion.
+            for key in parameters.keys() {
+                let units = key
+                    .len()
+                    .checked_add(name.len())
+                    .and_then(|n| n.checked_add(1))
+                    .and_then(|n| u64::try_from(n).ok())
+                    .ok_or(Error::SizeOverflow)?;
+                budget.work(units).map_err(|_| Error::Denied)?;
+            }
+            parameters.insert(copied, origins);
+        }
+        let result = self.result.try_clone_with_budget(budget).map_err(|_| Error::Denied)?;
+        Ok(Self { parameters, result })
+    }
+}
+
 /// FR-106 Outputs: one typed observation set admitted for S6a.
 #[derive(Clone, Debug)]
-pub struct AdmittedObservations {
+pub struct AdmittedObservations<O = Observation> {
     /// FR-109 Outputs' admission usage, summed over every document this
     /// call actually read (`current` alone, or `pre` and/or `post`).
     pub usage: AdmissionUsage,
@@ -798,14 +842,14 @@ pub struct AdmittedObservations {
     /// The observation an invariant is evaluated in: a current snapshot, or
     /// for a state machine's invariant selected by `Context` the snapshot of
     /// the selected side, holding the machine's one context.
-    pub current: Option<Observation>,
+    pub current: Option<O>,
     /// The pre observation: an invocation's pre snapshot, or a pre-call
     /// observation's one snapshot.
-    pub pre: Option<Observation>,
+    pub pre: Option<O>,
     /// The post observation: present for an invocation selected for a
     /// postcondition; absent for a current observation and for a pre-call
     /// observation, whether selected by `PreCall` or by `Invocation`.
-    pub post: Option<Observation>,
+    pub post: Option<O>,
     /// The selected self object's reference.
     pub self_object: ObjectReference,
     /// The actual population explicitly selected for this receiver. Context
@@ -3368,10 +3412,12 @@ mod encode;
 mod extents;
 mod frame;
 mod initial;
+mod preparation;
+pub use preparation::ObservationPreparationError;
 mod relationships;
 mod tree;
 mod write;
-pub(crate) use relationships::ModelFacts;
+pub use relationships::ModelFacts;
 
 pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
 use document::{read_document, DocumentKind};
@@ -3380,8 +3426,15 @@ pub use extents::{
     BundleKey, BundlePart, BundleRefusal, Keyed, ObservationOrigin, PopulationEnumerationFailure,
     PopulationManifest, RelationshipExtents, ResolveBundle,
 };
+pub use initial::origins::copy_preparation_text;
+pub(crate) use initial::origins::{
+    field_origin_rows, field_origin_rows_with_budget, install_origins, install_origins_with_budget,
+    origin_shadow_rows_with_budget,
+};
 pub(crate) use initial::{
-    admit_initial_state, admit_initial_state_scoped, observe_state, state_fields, state_reference,
+    admit_initial_state, admit_initial_state_scoped, admit_initial_state_scoped_with_origins,
+    admit_initial_state_with_origins, observe_state, observe_state_with_budget, state_fields,
+    state_reference,
 };
 
 /// A simulator's closed state with the same population catalog and recursive
@@ -3480,12 +3533,33 @@ pub(crate) fn observe_protocol_state(
     Ok(observation)
 }
 
+#[implements("FR-120-AC-29")]
+
 pub(crate) fn observation_facts(
+    owner: &crate::model::state::StateModel,
     views: &[ModelView],
     types: &TypeEnvironment,
 ) -> Result<ModelFacts, AdmissionFailure> {
-    relationships::model_facts(views, types)
+    relationships::model_facts_for_state(owner, views, types)
 }
+
+#[implements("FR-120-AC-29")]
+#[implements("FR-226-AC-13")]
+
+pub(crate) fn observation_facts_with_budget<B>(
+    owner: &crate::model::state::StateModel,
+    views: &[ModelView],
+    types: &TypeEnvironment,
+    budget: &mut B,
+) -> Result<ModelFacts, ObservationPreparationError>
+where
+    B: fsl_foundation::budget::DiagnosticPreparationBudget
+        + crate::source::footprint::FootprintBudget
+        + ?Sized,
+{
+    relationships::model_facts_with_budget(owner, views, types, budget)
+}
+
 pub use write::{
     write_environment_document, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
     EnvironmentPopulation,
@@ -4604,17 +4678,22 @@ pub struct AdmittedInvocation<'t> {
 /// The operation bindings admitted with a frame invocation, ready for its
 /// checked `requires` and `ensures` clauses (FR-702).
 #[derive(Clone, Debug)]
-pub struct OperationContractObservations {
+pub struct OperationContractObservations<O = Observation> {
     /// The invocation's pre-state.
-    pub pre: Observation,
+    pub pre: O,
     /// The invocation's post-state.
-    pub post: Observation,
+    pub post: O,
     /// The receiver bound to `self`.
     pub self_reference: ObjectReference,
+    /// The receiver's original admitted population, when the invocation has
+    /// an explicit population receiver. Never inferred from reference equality.
+    pub self_population: Option<NodeKey>,
     /// The operation parameters in declaration order.
     pub parameters: Vec<(String, Value)>,
     /// The operation result, when it declares one.
     pub result: Option<Value>,
+    /// Original native parameter/result origins retained by value admission.
+    pub value_origins: AdmittedValueOrigins,
 }
 
 impl std::fmt::Debug for AdmittedInvocation<'_> {
@@ -4809,6 +4888,7 @@ impl AdmittedInvocation<'_> {
 /// `context` and `operation` to the selected ones. `self` is required in
 /// the pre snapshot only, since the operation may delete it.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-226-AC-16")]
 pub fn admit_frame_invocation<'a, 't>(
     model_selections: impl Into<ModelSelections<'a>>,
     types: &'t TypeEnvironment,
@@ -4841,6 +4921,14 @@ pub fn admit_frame_invocation<'a, 't>(
         limits,
         model_limits.ancestor_steps,
     )?;
+    let self_population = admitted
+        .documents
+        .invocation()?
+        .call
+        .self_object
+        .as_ref()
+        .and_then(|object| admitted.pre.environment.population_node(&object.population))
+        .cloned();
     let usage = admitted.usage();
     let operation_contract = OperationContractObservations {
         pre: Observation {
@@ -4856,8 +4944,10 @@ pub fn admit_frame_invocation<'a, 't>(
             out_of_range: admitted.post.out_of_range,
         },
         self_reference: admitted.self_reference,
+        self_population,
         parameters: admitted.parameters,
         result: admitted.result,
+        value_origins: admitted.value_origins,
     };
     Ok(AdmittedInvocation {
         usage,
@@ -4903,6 +4993,7 @@ pub(super) fn population_universe(
 
 mod helpers {
     use super::*;
+    use ix_trace_rs::implements;
 
     /// An empty `key` is untrusted input, not an internal invariant (SR-750
     /// FND-004 round 2): FR-106 settles it at admission, `invalid_runtime_
@@ -4919,17 +5010,366 @@ mod helpers {
 
     /// The reference for `type_identity` and `key` when its already-resolved
     /// population universe is `universe`.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(crate) fn object_reference_with_universe(
         type_identity: EffectiveId,
         key: &str,
         universe: UniverseId,
     ) -> Result<ObjectReference, AdmissionFailure> {
-        let object = ObjectId::new(key.to_owned()).map_err(|_| {
+        object_reference_from_owned_key(type_identity, key.to_owned(), universe)
+    }
+
+    /// Copy only the original object key under the caller's actual owner.
+    /// The supplied type and universe are already admitted owned copies and
+    /// move into the same native reference recipe without another copy.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(crate) fn object_reference_with_universe_with_budget(
+        type_identity: EffectiveId,
+        key: &str,
+        universe: UniverseId,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<ObjectReference, ObservationPreparationError> {
+        // The owned UTF-8 copy and native empty-id check are the reached work.
+        let work = u64::try_from(key.len())
+            .ok()
+            .and_then(|bytes| bytes.checked_add(1))
+            .ok_or(ObservationPreparationError::SizeOverflow)?;
+        budget
+            .work(work)
+            .map_err(|_| ObservationPreparationError::Denied)?;
+        budget
+            .reserve(key.len())
+            .map_err(|_| ObservationPreparationError::Denied)?;
+        let mut owned = String::new();
+        if !key.is_empty() {
+            budget
+                .permit_allocation(key.len())
+                .map_err(|_| ObservationPreparationError::Denied)?;
+            owned.try_reserve_exact(key.len()).map_err(|_| {
+                ObservationPreparationError::Allocation {
+                    requested: key.len(),
+                }
+            })?;
+        }
+        owned.push_str(key);
+        object_reference_from_owned_key(type_identity, owned, universe)
+            .map_err(ObservationPreparationError::Native)
+    }
+
+    // Both routes move the owned String into the ORIGINAL ObjectId factory.
+    // Its native validation and allocator contract remain unchanged.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    fn object_reference_from_owned_key(
+        type_identity: EffectiveId,
+        key: String,
+        universe: UniverseId,
+    ) -> Result<ObjectReference, AdmissionFailure> {
+        let object = ObjectId::new(key).map_err(|_| {
             refuse(
                 admission_record(Code::InvalidRuntimeInput, "invalid-value").with("field", "key"),
             )
         })?;
         Ok(ObjectReference::new(universe, type_identity, object))
+    }
+
+    #[cfg(test)]
+    mod reference_key_tests {
+        use super::*;
+        use filament_exact::{
+            Charge, ChargePoint, Integer, IntegerDecimalBudget, NodeKeyConstructionError,
+            OriginalDeclarationKey, PathSegment, Reservation, ReservationDenied, ScalarLimits,
+            UnitId, ValueType,
+        };
+        use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticPreparationBudget};
+        use ix_trace_rs::trace;
+
+        struct Admission<'a> {
+            owner: &'a DiagnosticBudget,
+            first: Option<BudgetStop>,
+            physical: Option<usize>,
+            fail_allocation: bool,
+        }
+
+        impl Admission<'_> {
+            fn admitted(
+                &mut self,
+                result: Result<(), BudgetStop>,
+            ) -> Result<(), ReservationDenied> {
+                if self.first.is_some() {
+                    return Err(ReservationDenied);
+                }
+                result.map_err(|original| {
+                    self.first = Some(original);
+                    ReservationDenied
+                })
+            }
+        }
+
+        impl Reservation for Admission<'_> {
+            fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+                let bytes = u64::try_from(bytes).expect("finite native key fixture");
+                self.admitted(self.owner.retain(bytes))
+            }
+        }
+
+        impl IntegerDecimalBudget for Admission<'_> {
+            fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+                self.admitted(
+                    self.owner
+                        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
+                )
+            }
+        }
+
+        impl DiagnosticPreparationBudget for Admission<'_> {
+            fn construct_type_input(
+                &mut self,
+                _: &mut dyn FnMut(
+                    &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+                ) -> Result<
+                    filament_exact::ValueType,
+                    filament_exact::ReservationDenied,
+                >,
+            ) -> Result<filament_exact::ValueType, filament_exact::ReservationDenied> {
+                unreachable!("this fixture never invokes an original fresh descriptor factory")
+            }
+            fn retain_value_input(&mut self, _: &Value) -> Result<(), ReservationDenied> {
+                unreachable!("only the original key is copied")
+            }
+            fn retain_reference_input(
+                &mut self,
+                _: &ObjectReference,
+            ) -> Result<(), ReservationDenied> {
+                unreachable!("the original reference is constructed, not copied")
+            }
+            fn retain_enum_members_input(
+                &mut self,
+                _: &filament_semantic_value::enumeration::EnumMemberIndex,
+            ) -> Result<(), filament_exact::ReservationDenied> {
+                unreachable!("this exact native component does not copy an equality enum index")
+            }
+
+            fn retain_type_input(&mut self, _: &ValueType) -> Result<(), ReservationDenied> {
+                unreachable!("type identity is moved")
+            }
+            fn retain_node_input(&mut self, _: &NodeKey) -> Result<(), ReservationDenied> {
+                unreachable!("universe is moved")
+            }
+            fn retain_effective_input(&mut self, _: &EffectiveId) -> Result<(), ReservationDenied> {
+                unreachable!("effective identity is moved")
+            }
+            fn retain_unit_input(&mut self, _: &UnitId) -> Result<(), ReservationDenied> {
+                unreachable!("no native unit in an object key")
+            }
+            fn construct_node_input(
+                &mut self,
+                _: &mut dyn FnMut(
+                    &mut dyn FnMut(usize) -> Result<(), ReservationDenied>,
+                )
+                    -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>>,
+            ) -> Result<NodeKey, NodeKeyConstructionError<ReservationDenied>> {
+                unreachable!("the original universe is moved")
+            }
+            fn permit_allocation(&mut self, requested: usize) -> Result<(), ReservationDenied> {
+                self.work(0)?;
+                self.physical = Some(requested);
+                if self.fail_allocation {
+                    fsv_failing_allocator::arm(0);
+                }
+                Ok(())
+            }
+        }
+
+        fn native_inputs() -> (EffectiveId, UniverseId) {
+            (
+                EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
+                UniverseId::new(
+                    NodeKey::new("fixture", vec![PathSegment::Text("Cell".to_owned())], 0).unwrap(),
+                ),
+            )
+        }
+
+        fn key_limits(work_units: u64) -> ScalarLimits {
+            ScalarLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 64,
+                value_occurrences: 64,
+                work_units,
+                result_units: 64,
+            }
+        }
+
+        #[trace("FR-226-AC-9", "FR-226-AC-13")]
+        #[test]
+        fn paid_original_key_matches_ordinary_reference_and_preserves_invalid_id_failure() {
+            for key in ["plain", "kéy🌱", ""] {
+                let (identity, universe) = native_inputs();
+                let original =
+                    object_reference_with_universe(identity.clone(), key, universe.clone());
+                let owner =
+                    DiagnosticBudget::new(64, key_limits(64), &filament_exact::Cancel::new());
+                let mut budget = Admission {
+                    owner: &owner,
+                    first: None,
+                    physical: None,
+                    fail_allocation: false,
+                };
+                let actual = object_reference_with_universe_with_budget(
+                    identity,
+                    key,
+                    universe,
+                    &mut budget,
+                );
+                match original {
+                    Ok(original) => assert_eq!(actual.unwrap(), original),
+                    Err(original) => match actual {
+                        Err(ObservationPreparationError::Native(actual)) => {
+                            assert_eq!(actual, original)
+                        }
+                        actual => panic!("original native invalid-id failure required: {actual:?}"),
+                    },
+                }
+                assert_eq!(budget.first, None);
+                assert_eq!(
+                    owner.usage().retained_bytes,
+                    u64::try_from(key.len()).unwrap()
+                );
+                assert_eq!(
+                    owner.usage().work_units,
+                    u64::try_from(key.len()).unwrap() + 1
+                );
+                assert_eq!(budget.physical, (!key.is_empty()).then_some(key.len()));
+            }
+        }
+
+        #[trace("FR-226-AC-13")]
+        #[test]
+        fn original_key_copy_admits_initialized_utf8_len_and_preserves_first_work_or_cancel_stop() {
+            let key = "kéy🌱";
+            let bytes = u64::try_from(key.len()).unwrap();
+            let request = filament_exact::Cancel::new();
+            let _polls = request.count_charges();
+            for bound in [0, bytes - 1, bytes, bytes + 1] {
+                let (identity, universe) = native_inputs();
+                let owner = DiagnosticBudget::new(bound, key_limits(64), &request);
+                let mut budget = Admission {
+                    owner: &owner,
+                    first: None,
+                    physical: None,
+                    fail_allocation: false,
+                };
+                let actual = object_reference_with_universe_with_budget(
+                    identity,
+                    key,
+                    universe,
+                    &mut budget,
+                );
+                if bound < bytes {
+                    assert!(matches!(actual, Err(ObservationPreparationError::Denied)));
+                    assert_eq!(
+                        budget.first,
+                        Some(BudgetStop::Limit(
+                            fsl_foundation::diagnostic::LimitExceeded::new(
+                                Setting::AnalysisRetainedBytes,
+                                bound,
+                                bytes
+                            )
+                        ))
+                    );
+                    assert_eq!(budget.physical, None);
+                    assert_eq!(owner.usage().retained_bytes, 0);
+                } else {
+                    assert_eq!(actual.unwrap().object().as_str(), key);
+                    assert_eq!(owner.usage().retained_bytes, bytes);
+                }
+                assert_eq!(owner.usage().work_units, bytes + 1);
+            }
+            for cancel in [false, true] {
+                let (identity, universe) = native_inputs();
+                let owner = DiagnosticBudget::new(64, key_limits(bytes), &request);
+                if cancel {
+                    owner.cancel(filament_exact::CancelCause::Requested);
+                }
+                let mut budget = Admission {
+                    owner: &owner,
+                    first: None,
+                    physical: None,
+                    fail_allocation: false,
+                };
+                assert!(matches!(
+                    object_reference_with_universe_with_budget(
+                        identity,
+                        key,
+                        universe,
+                        &mut budget
+                    ),
+                    Err(ObservationPreparationError::Denied)
+                ));
+                if cancel {
+                    assert_eq!(
+                        budget.first,
+                        Some(BudgetStop::Cancelled(
+                            filament_exact::CancelCause::Requested
+                        ))
+                    );
+                } else {
+                    let Some(BudgetStop::Accounting(original)) = &budget.first else {
+                        panic!("original native work denial");
+                    };
+                    assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
+                    assert_eq!(original.limit, bytes);
+                    assert_eq!(original.consumed, 0);
+                    assert_eq!(original.next_charge, Integer::from(bytes + 1));
+                }
+                assert_eq!(owner.usage().retained_bytes, 0);
+                assert_eq!(budget.physical, None);
+            }
+            assert_eq!(request.charges(), 0);
+            assert_eq!(request.tripped(), None);
+        }
+
+        #[cfg(not(feature = "allocation-counter-tests"))]
+        #[trace("FR-226-AC-13")]
+        #[test]
+        fn original_key_string_allocation_failure_retains_exact_request_and_admitted_prefix() {
+            let key = "kéy🌱";
+            let (identity, universe) = native_inputs();
+            let owner = DiagnosticBudget::new(64, key_limits(64), &filament_exact::Cancel::new());
+            let mut budget = Admission {
+                owner: &owner,
+                first: None,
+                physical: None,
+                fail_allocation: true,
+            };
+            // The decorator arms the EXISTING fsv allocator only AFTER actual
+            // owner permission. The original String.try_reserve_exact fails;
+            // it does not replace the native constructor or deny a quota.
+            let actual =
+                object_reference_with_universe_with_budget(identity, key, universe, &mut budget);
+            let measured =
+                fsv_failing_allocator::disarm().expect("real native String allocation failed");
+            assert!(matches!(actual,
+                Err(ObservationPreparationError::Allocation { requested }) if requested == measured
+            ));
+            assert_eq!(measured, key.len());
+            assert_eq!(budget.physical, Some(measured));
+            assert_eq!(budget.first, None);
+            assert_eq!(
+                owner.usage().retained_bytes,
+                u64::try_from(key.len()).unwrap()
+            );
+            assert_eq!(
+                owner.usage().work_units,
+                u64::try_from(key.len()).unwrap() + 1
+            );
+            // Native ObjectId::new/into_boxed_str and its error construction
+            // retain their original allocator contract beyond this boundary.
+        }
     }
 
     pub(crate) fn admission_record(code: Code, cause: &'static str) -> AdmissionRecord {

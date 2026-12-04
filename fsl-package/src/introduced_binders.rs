@@ -9,6 +9,8 @@
 //! slot. This module walks the admitted terms with that scoping, and the slot's
 //! source discovery and the reader's binder choice both use the one walk.
 
+use ix_trace_rs::implements;
+
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -19,27 +21,41 @@ use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm}
 #[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Shadow {
     names: BTreeSet<String>,
-    nodes: BTreeSet<CheckedNodeId>,
+    nodes: NodeSet,
 }
 
-impl Shadow {
-    fn with_name(&self, name: &str) -> Self {
-        let mut next = self.clone();
-        next.names.insert(name.to_owned());
-        next
-    }
+/// The ordinary route keeps its original tree. The paid route stores the
+/// same sorted, unique native IDs without invoking an unfunded raw-ID Ord.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum NodeSet {
+    Existing(BTreeSet<CheckedNodeId>),
+    Caller(Vec<CheckedNodeId>),
+}
 
-    fn with_nodes(&self, nodes: impl IntoIterator<Item = CheckedNodeId>) -> Self {
-        let mut next = self.clone();
-        next.nodes.extend(nodes);
-        next
+impl Default for NodeSet {
+    #[implements("FR-226-AC-13")]
+    fn default() -> Self {
+        Self::Existing(BTreeSet::new())
     }
+}
 
-    fn hides(&self, node: &CheckedSemanticNodeV2) -> bool {
-        self.nodes.contains(&node.node_id)
-            || crate::reader_protocol_projection::parameter_name(&node.body)
-                .is_some_and(|name| self.names.contains(name))
+impl NodeSet {
+    #[implements("FR-226-AC-13")]
+    fn iter(&self) -> impl Iterator<Item = &CheckedNodeId> {
+        let (existing, caller) = match self {
+            Self::Existing(ids) => (Some(ids.iter()), None),
+            Self::Caller(ids) => (None, Some(ids.iter())),
+        };
+        existing
+            .into_iter()
+            .flatten()
+            .chain(caller.into_iter().flatten())
     }
+}
+
+enum Seen {
+    Existing(BTreeSet<(CheckedNodeId, Shadow)>),
+    Caller(Vec<(CheckedNodeId, Shadow)>),
 }
 
 /// The scopes an application opens.
@@ -155,70 +171,417 @@ pub(crate) type OnParameter<'a, 'w> = dyn FnMut(&'w CheckedSemanticNodeV2) + 'a;
 /// The lookup of a node by id.
 pub(crate) type Lookup<'a, 'w> = dyn Fn(&CheckedNodeId) -> Option<&'w CheckedSemanticNodeV2> + 'a;
 
-struct Walk<'a, 'w> {
-    /// The one binder name the walk looks for; a scope that binds any other
-    /// name hides nothing the walk reports, so it opens no scope.
-    watch: Option<&'a str>,
-    lookup: &'a Lookup<'a, 'w>,
-    on_parameter: &'a mut OnParameter<'a, 'w>,
-    seen: BTreeSet<(CheckedNodeId, Shadow)>,
+// This private capability selects the existing ordinary walk or borrows the
+// actual caller. It creates no allowance, work scope, defaults or counter.
+enum BinderProvision<'budget> {
+    Existing,
+    Caller(&'budget mut dyn filament_exact::IntegerDecimalBudget),
 }
 
-/// Walks `start` and every `expression`/`value` node it reaches, reporting
-/// each parameter node that no scope of the walk hides. The walk stops at a
-/// parameter and at any node that is not an expression or a value (a
-/// function, a type), as the dependency closure of FR-390 rule 3 does. With
-/// `watch`, only the parameters of that name are of interest, and the walk
-/// opens only the scopes that bind it.
+impl BinderProvision<'_> {
+    #[implements("FR-226-AC-13")]
+    fn work(
+        &mut self,
+        amount: usize,
+    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        if let Self::Caller(budget) = self {
+            budget
+                .work(u64::try_from(amount).map_err(|_| Error::SizeOverflow)?)
+                .map_err(|_| Error::Denied)?;
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn storage(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        if let Self::Caller(budget) = self {
+            budget
+                .reserve(bytes)
+                .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?;
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn room<T>(
+        &mut self,
+        values: &mut Vec<T>,
+    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        if matches!(self, Self::Existing) {
+            values.reserve(1);
+            return Ok(());
+        }
+        self.work(1)?;
+        self.storage(std::mem::size_of::<T>())?;
+        values.try_reserve_exact(1)?;
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn id(
+        &mut self,
+        id: &CheckedNodeId,
+    ) -> Result<CheckedNodeId, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        match self {
+            Self::Existing => Ok(id.clone()),
+            Self::Caller(budget) => {
+                fsl_semantics::check::wire_id::try_clone_node_id_with(id, *budget)
+            }
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn text(
+        &mut self,
+        text: &str,
+    ) -> Result<String, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        if matches!(self, Self::Existing) {
+            return Ok(text.to_owned());
+        }
+        self.work(text.len())?;
+        self.storage(text.len())?;
+        let mut copy = String::new();
+        copy.try_reserve_exact(text.len())?;
+        copy.push_str(text);
+        Ok(copy)
+    }
+    #[implements("FR-226-AC-13")]
+    fn reference(
+        &mut self,
+        shadow: &Rc<Shadow>,
+    ) -> Result<Rc<Shadow>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        self.storage(8)?;
+        Ok(Rc::clone(shadow))
+    }
+    #[implements("FR-226-AC-13")]
+    fn shadow(
+        &mut self,
+        shadow: Shadow,
+    ) -> Result<Rc<Shadow>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        self.storage(256)?;
+        self.storage(8)?;
+        Ok(Rc::new(shadow))
+    }
+    #[implements("FR-226-AC-13")]
+    fn copy_shadow(
+        &mut self,
+        shadow: &Shadow,
+    ) -> Result<Shadow, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        if matches!(self, Self::Existing) {
+            return Ok(shadow.clone());
+        }
+        let mut result = Shadow {
+            names: BTreeSet::new(),
+            nodes: self.empty_ids(),
+        };
+        for name in &shadow.names {
+            self.work(1)?;
+            let name = self.text(name)?;
+            self.name_comparisons(&name, result.names.len())?;
+            self.storage(256)?;
+            result.names.insert(name);
+        }
+        for node in shadow.nodes.iter() {
+            self.work(1)?;
+            self.insert_id(&mut result.nodes, node)?;
+        }
+        Ok(result)
+    }
+    #[implements("FR-226-AC-13")]
+    fn name_comparisons(
+        &mut self,
+        name: &str,
+        entries: usize,
+    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        if matches!(self, Self::Existing) {
+            return Ok(());
+        }
+        for _ in 0..entries {
+            self.work(name.len())?;
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn empty_ids(&self) -> NodeSet {
+        match self {
+            Self::Existing => NodeSet::default(),
+            Self::Caller(_) => NodeSet::Caller(Vec::new()),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn empty_seen(&self) -> Seen {
+        match self {
+            Self::Existing => Seen::Existing(BTreeSet::new()),
+            Self::Caller(_) => Seen::Caller(Vec::new()),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn compare_ids(
+        &mut self,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+    ) -> WalkResult<std::cmp::Ordering> {
+        match self {
+            Self::Existing => Ok(left.cmp(right)),
+            Self::Caller(budget) => {
+                crate::reader_protocol_projection::compare_node_ids(left, right, *budget)
+            }
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn position(
+        &mut self,
+        ids: &[CheckedNodeId],
+        id: &CheckedNodeId,
+    ) -> WalkResult<Result<usize, usize>> {
+        let (mut low, mut high) = (0, ids.len());
+        while low < high {
+            self.work(1)?;
+            let mid = low + (high - low) / 2;
+            match self.compare_ids(&ids[mid], id)? {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Equal => return Ok(Ok(mid)),
+                std::cmp::Ordering::Greater => high = mid,
+            }
+        }
+        Ok(Err(low))
+    }
+    #[implements("FR-226-AC-13")]
+    fn contains_id(&mut self, ids: &NodeSet, id: &CheckedNodeId) -> WalkResult<bool> {
+        match ids {
+            NodeSet::Existing(ids) => Ok(ids.contains(id)),
+            NodeSet::Caller(ids) => Ok(self.position(ids, id)?.is_ok()),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn insert_owned_id(&mut self, ids: &mut NodeSet, id: CheckedNodeId) -> WalkResult<()> {
+        match ids {
+            NodeSet::Existing(ids) => {
+                ids.insert(id);
+            }
+            NodeSet::Caller(ids) => {
+                if let Err(at) = self.position(ids, &id)? {
+                    self.room(ids)?;
+                    // Actual initialized entries moved by Vec::insert.
+                    self.work(ids.len() - at)?;
+                    ids.insert(at, id);
+                }
+            }
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn insert_id(&mut self, ids: &mut NodeSet, id: &CheckedNodeId) -> WalkResult<()> {
+        self.work(1)?;
+        if self.contains_id(ids, id)? {
+            return Ok(());
+        }
+        let id = self.id(id)?;
+        if matches!(ids, NodeSet::Existing(_)) {
+            self.storage(256)?;
+        }
+        self.insert_owned_id(ids, id)
+    }
+    #[implements("FR-226-AC-13")]
+    fn shadows_equal(&mut self, left: &Shadow, right: &Shadow) -> WalkResult<bool> {
+        self.work(1)?;
+        if left.names.len() != right.names.len() {
+            return Ok(false);
+        }
+        for (left, right) in left.names.iter().zip(&right.names) {
+            self.work(left.len())?;
+            self.work(right.len())?;
+            if left != right {
+                return Ok(false);
+            }
+        }
+        let mut left = left.nodes.iter();
+        let mut right = right.nodes.iter();
+        loop {
+            self.work(1)?;
+            match (left.next(), right.next()) {
+                (None, None) => return Ok(true),
+                (Some(left), Some(right)) if self.compare_ids(left, right)?.is_eq() => {}
+                _ => return Ok(false),
+            }
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn insert_seen(
+        &mut self,
+        seen: &mut Seen,
+        id: CheckedNodeId,
+        shadow: Shadow,
+    ) -> WalkResult<bool> {
+        match seen {
+            Seen::Existing(seen) => Ok(seen.insert((id, shadow))),
+            Seen::Caller(seen) => {
+                for (held_id, held_shadow) in seen.iter() {
+                    self.work(1)?;
+                    if self.compare_ids(held_id, &id)?.is_eq()
+                        && self.shadows_equal(held_shadow, &shadow)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                self.room(seen)?;
+                seen.push((id, shadow));
+                Ok(true)
+            }
+        }
+    }
+}
+type WalkResult<T> = Result<T, fsl_semantics::check::wire_id::WireGraphPreparationError>;
+
+type AdmittedLookup<'a, 'w, 'budget, E> = dyn FnMut(
+        &CheckedNodeId,
+        &mut BinderProvision<'budget>,
+    ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>
+    + 'a;
+type AdmittedParameter<'a, 'w, 'budget, E> =
+    dyn FnMut(&'w CheckedSemanticNodeV2, &mut BinderProvision<'budget>) -> Result<(), E> + 'a;
+
+struct Walk<'a, 'w, 'budget, E> {
+    watch: Option<&'a str>,
+    lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, E>,
+    on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, E>,
+    provision: &'a mut BinderProvision<'budget>,
+    seen: Seen,
+}
+
+/// The existing ordinary scope walk, using the same implementation as the
+/// caller-funded sibling and preserving its existing unmetered contract.
+#[implements("FR-226-AC-13")]
 pub(crate) fn reach_term<'a, 'w>(
     lookup: &'a Lookup<'a, 'w>,
     start: &CheckedTerm,
     watch: Option<&'a str>,
     on_parameter: &'a mut OnParameter<'a, 'w>,
 ) {
+    let mut provision = BinderProvision::Existing;
+    let mut lookup = |id: &CheckedNodeId, _: &mut BinderProvision<'_>| Ok(lookup(id));
+    let mut report = |node, _: &mut BinderProvision<'_>| {
+        on_parameter(node);
+        Ok(())
+    };
+    let result: WalkResult<()> =
+        reach_term_using(&mut lookup, start, watch, &mut report, &mut provision);
+    result.expect("the original unmetered binder walk has no admission refusal");
+}
+
+/// Borrow the actual caller at every lookup/report and before every original
+/// worklist, scope or copied-id allocation. No budget is constructed here.
+/// The caller's callbacks can use the same original native node-rank index.
+///
+/// # Errors
+/// The exact callback error or caller/native storage refusal, without turning
+/// a missing lookup into an unsupported/error policy.
+#[implements("FR-226-AC-13")]
+pub(crate) fn reach_term_with<'w, E>(
+    lookup: &mut impl FnMut(
+        &CheckedNodeId,
+        &mut dyn filament_exact::IntegerDecimalBudget,
+    ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>,
+    start: &CheckedTerm,
+    watch: Option<&str>,
+    on_parameter: &mut impl FnMut(
+        &'w CheckedSemanticNodeV2,
+        &mut dyn filament_exact::IntegerDecimalBudget,
+    ) -> Result<(), E>,
+    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+) -> Result<(), E>
+where
+    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+{
+    let mut provision = BinderProvision::Caller(budget);
+    let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_>| {
+        let BinderProvision::Caller(budget) = provision else {
+            unreachable!("the funded entry always retains its actual caller");
+        };
+        lookup(id, *budget)
+    };
+    let mut report = |node, provision: &mut BinderProvision<'_>| {
+        let BinderProvision::Caller(budget) = provision else {
+            unreachable!("the funded entry always retains its actual caller");
+        };
+        on_parameter(node, *budget)
+    };
+    reach_term_using(&mut lookup, start, watch, &mut report, &mut provision)
+}
+
+#[implements("FR-226-AC-13")]
+fn reach_term_using<'a, 'w, 'budget, E>(
+    lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, E>,
+    start: &CheckedTerm,
+    watch: Option<&'a str>,
+    on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, E>,
+    provision: &'a mut BinderProvision<'budget>,
+) -> Result<(), E>
+where
+    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+{
+    let root = provision.shadow(Shadow {
+        names: BTreeSet::new(),
+        nodes: provision.empty_ids(),
+    })?;
+    let seen = provision.empty_seen();
     let mut walk = Walk {
         watch,
         lookup,
         on_parameter,
-        seen: BTreeSet::new(),
+        provision,
+        seen,
     };
-    // Every node a term references waits here with the scopes it is reached
-    // in; no walk recurses in proportion to the nesting of its input
-    // (ADR-030 D-1), so the stack is one entry per reference, all bounded by
-    // the admitted graph's I2 edge ceiling.
     let mut pending = Vec::new();
-    walk.term(start, &Rc::default(), &mut BTreeSet::new(), &mut pending);
+    let mut covered = walk.provision.empty_ids();
+    walk.term(start, &root, &mut covered, &mut pending)?;
     while let Some((id, shadow)) = pending.pop() {
-        walk.node(&id, &shadow, &mut pending);
+        walk.provision.work(1)?;
+        walk.node(&id, &shadow, &mut pending)?;
     }
+    Ok(())
 }
 
-/// A term still to be read, and the scopes it is read in.
+/// One original borrowed term or case arm, preserving its original order.
 enum Reading<'t> {
-    /// Any term.
     Term(&'t CheckedTerm),
-    /// A `case` arm: `Binding{member, Aggregate[Aggregate[binders], body]}`.
     Arm(&'t CheckedTerm),
 }
 
-impl<'w> Walk<'_, 'w> {
-    /// Read `start` and every term nested in it. `covered` collects every
-    /// node the term references, so a dependency the term does not reference
-    /// can be told from one it does; each referenced node is pushed on
-    /// `pending` under the scopes it is reached in.
+impl<'w, E> Walk<'_, 'w, '_, E>
+where
+    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+{
+    #[implements("FR-226-AC-13")]
+    fn reading<'t>(
+        &mut self,
+        reading: &mut Vec<(Reading<'t>, Rc<Shadow>)>,
+        term: Reading<'t>,
+        shadow: Rc<Shadow>,
+    ) -> Result<(), E> {
+        self.provision.room(reading)?;
+        reading.push((term, shadow));
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
     fn term(
         &mut self,
         start: &CheckedTerm,
         shadow: &Rc<Shadow>,
-        covered: &mut BTreeSet<CheckedNodeId>,
+        covered: &mut NodeSet,
         pending: &mut Vec<(CheckedNodeId, Rc<Shadow>)>,
-    ) {
-        let mut reading = vec![(Reading::Term(start), Rc::clone(shadow))];
+    ) -> Result<(), E> {
+        let mut reading = Vec::new();
+        let root = self.provision.reference(shadow)?;
+        self.reading(&mut reading, Reading::Term(start), root)?;
         while let Some((next, shadow)) = reading.pop() {
+            self.provision.work(1)?;
             match next {
                 Reading::Term(CheckedTerm::Reference { target }) => {
-                    covered.insert(target.clone());
-                    pending.push((target.clone(), shadow));
+                    self.provision.insert_id(covered, target)?;
+                    let id = self.provision.id(target)?;
+                    self.provision.room(pending)?;
+                    pending.push((id, shadow));
                 }
                 Reading::Term(CheckedTerm::Application {
                     operation,
@@ -232,130 +595,162 @@ impl<'w> Walk<'_, 'w> {
                         body,
                     } => {
                         if let Some(binder) = binder {
-                            // The binder link declares a parameter; it does
-                            // not read that parameter in the outer scope.
-                            covered.insert(binder.clone());
+                            self.provision.insert_id(covered, binder)?;
                         }
-                        let inner = self.scoped(&shadow, name);
-                        reading.push((Reading::Term(body), inner));
-                        reading.push((Reading::Term(value), shadow));
+                        let inner = self.scoped(&shadow, name)?;
+                        self.reading(&mut reading, Reading::Term(body), inner)?;
+                        self.reading(&mut reading, Reading::Term(value), shadow)?;
                     }
                     Opening::Query { source, name, body } => {
-                        let inner = self.scoped(&shadow, name);
-                        reading.push((Reading::Term(body), inner));
-                        reading.push((Reading::Term(source), shadow));
+                        let inner = self.scoped(&shadow, name)?;
+                        self.reading(&mut reading, Reading::Term(body), inner)?;
+                        self.reading(&mut reading, Reading::Term(source), shadow)?;
                     }
                     Opening::Seq { bounds, name, body } => {
-                        let inner = self.scoped(&shadow, name);
-                        reading.push((Reading::Term(body), inner));
-                        reading.extend(
-                            bounds
-                                .into_iter()
-                                .rev()
-                                .map(|bound| (Reading::Term(bound), Rc::clone(&shadow))),
-                        );
+                        let inner = self.scoped(&shadow, name)?;
+                        self.reading(&mut reading, Reading::Term(body), inner)?;
+                        for bound in bounds.into_iter().rev() {
+                            let link = self.provision.reference(&shadow)?;
+                            self.reading(&mut reading, Reading::Term(bound), link)?;
+                        }
                     }
                     Opening::Case(arms) => {
                         if let Some((scrutinee, arms)) = arms.split_first() {
-                            reading.extend(
-                                arms.iter()
-                                    .rev()
-                                    .map(|arm| (Reading::Arm(arm), Rc::clone(&shadow))),
-                            );
-                            reading.push((Reading::Term(scrutinee), shadow));
+                            for arm in arms.iter().rev() {
+                                let link = self.provision.reference(&shadow)?;
+                                self.reading(&mut reading, Reading::Arm(arm), link)?;
+                            }
+                            self.reading(&mut reading, Reading::Term(scrutinee), shadow)?;
                         }
                     }
-                    Opening::None => reading.extend(
-                        arguments
-                            .iter()
-                            .rev()
-                            .map(|argument| (Reading::Term(argument), Rc::clone(&shadow))),
-                    ),
+                    Opening::None => {
+                        for argument in arguments.iter().rev() {
+                            let link = self.provision.reference(&shadow)?;
+                            self.reading(&mut reading, Reading::Term(argument), link)?;
+                        }
+                    }
                 },
-                Reading::Term(CheckedTerm::Aggregate { members, .. }) => reading.extend(
-                    members
-                        .iter()
-                        .rev()
-                        .map(|member| (Reading::Term(member), Rc::clone(&shadow))),
-                ),
+                Reading::Term(CheckedTerm::Aggregate { members, .. }) => {
+                    for member in members.iter().rev() {
+                        let link = self.provision.reference(&shadow)?;
+                        self.reading(&mut reading, Reading::Term(member), link)?;
+                    }
+                }
                 Reading::Term(CheckedTerm::Binding { value, .. }) => {
-                    reading.push((Reading::Term(value), shadow));
+                    self.reading(&mut reading, Reading::Term(value), shadow)?
                 }
                 Reading::Term(_) => {}
                 Reading::Arm(arm) => {
                     let CheckedTerm::Binding { value, .. } = arm else {
-                        reading.push((Reading::Term(arm), shadow));
+                        self.reading(&mut reading, Reading::Term(arm), shadow)?;
                         continue;
                     };
                     let CheckedTerm::Aggregate { members, .. } = value.as_ref() else {
-                        reading.push((Reading::Term(value), shadow));
+                        self.reading(&mut reading, Reading::Term(value), shadow)?;
                         continue;
                     };
                     let [CheckedTerm::Aggregate {
                         members: binders, ..
                     }, body] = members.as_slice()
                     else {
-                        reading.push((Reading::Term(value), shadow));
+                        self.reading(&mut reading, Reading::Term(value), shadow)?;
                         continue;
                     };
-                    let mut introduced = Vec::with_capacity(binders.len());
+                    let mut introduced = Vec::new();
                     for binder in binders {
+                        self.provision.work(1)?;
                         if let CheckedTerm::Reference { target } = binder {
-                            covered.insert(target.clone());
-                            introduced.push(target.clone());
+                            self.provision.insert_id(covered, target)?;
+                            let id = self.provision.id(target)?;
+                            self.provision.room(&mut introduced)?;
+                            introduced.push(id);
                         }
                     }
-                    reading.push((Reading::Term(body), Rc::new(shadow.with_nodes(introduced))));
+                    let mut inner = self.provision.copy_shadow(&shadow)?;
+                    for id in introduced {
+                        self.provision.work(1)?;
+                        self.provision.insert_owned_id(&mut inner.nodes, id)?;
+                    }
+                    let inner = self.provision.shadow(inner)?;
+                    self.reading(&mut reading, Reading::Term(body), inner)?;
                 }
             }
         }
+        Ok(())
     }
-
-    /// `shadow` with the scope of a binder named `name` opened.
-    fn scoped(&self, shadow: &Rc<Shadow>, name: &str) -> Rc<Shadow> {
-        // The checker nests IEEE operand binders under one reserved name and
-        // tells them apart by level, so when the walk looks for them no scope
-        // of that name hides another.
+    #[implements("FR-226-AC-13")]
+    fn scoped(&mut self, shadow: &Rc<Shadow>, name: &str) -> Result<Rc<Shadow>, E> {
+        self.provision.work(name.len())?;
+        if let Some(watched) = self.watch {
+            self.provision.work(watched.len())?;
+        }
         if is_ieee_operand(name) && self.watch.is_some_and(is_ieee_operand) {
-            return Rc::clone(shadow);
+            return Ok(self.provision.reference(shadow)?);
         }
         match self.watch {
-            Some(watched) if watched != name => Rc::clone(shadow),
-            _ => Rc::new(shadow.with_name(name)),
+            Some(watched) if watched != name => Ok(self.provision.reference(shadow)?),
+            _ => {
+                let mut inner = self.provision.copy_shadow(shadow)?;
+                let copy = self.provision.text(name)?;
+                self.provision.name_comparisons(name, inner.names.len())?;
+                self.provision.storage(256)?;
+                inner.names.insert(copy);
+                Ok(self.provision.shadow(inner)?)
+            }
         }
     }
-
+    #[implements("FR-226-AC-13")]
     fn node(
         &mut self,
         id: &CheckedNodeId,
         shadow: &Rc<Shadow>,
         pending: &mut Vec<(CheckedNodeId, Rc<Shadow>)>,
-    ) {
-        let Some(node) = (self.lookup)(id) else {
-            return;
+    ) -> Result<(), E> {
+        self.provision.work(1)?;
+        let Some(node) = (self.lookup)(id, self.provision)? else {
+            return Ok(());
         };
         match (&*node.node_tag, &*node.semantic_form) {
             ("value", "parameter") => {
-                if !shadow.hides(node) {
-                    (self.on_parameter)(node);
+                self.provision.work(1)?;
+                let hides_node = self.provision.contains_id(&shadow.nodes, &node.node_id)?;
+                let hides_name = if !hides_node {
+                    if let Some(name) =
+                        crate::reader_protocol_projection::parameter_name(&node.body)
+                    {
+                        self.provision.name_comparisons(name, shadow.names.len())?;
+                        shadow.names.contains(name)
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !hides_node && !hides_name {
+                    (self.on_parameter)(node, self.provision)?;
                 }
             }
             ("expression", _) | ("value", _) => {
-                if !self.seen.insert((id.clone(), (**shadow).clone())) {
-                    return;
+                let id = self.provision.id(id)?;
+                let context = self.provision.copy_shadow(shadow)?;
+                if !self.provision.insert_seen(&mut self.seen, id, context)? {
+                    return Ok(());
                 }
-                let mut covered = BTreeSet::new();
-                self.term(&node.body, shadow, &mut covered, pending);
-                // A dependency the body does not reference is still part of
-                // the closure, under the scopes the node is reached in.
+                let mut covered = self.provision.empty_ids();
+                self.term(&node.body, shadow, &mut covered, pending)?;
                 for dependency in &node.dependencies {
-                    if !covered.contains(dependency) {
-                        pending.push((dependency.clone(), Rc::clone(shadow)));
+                    self.provision.work(1)?;
+                    if !self.provision.contains_id(&covered, dependency)? {
+                        let id = self.provision.id(dependency)?;
+                        let link = self.provision.reference(shadow)?;
+                        self.provision.room(pending)?;
+                        pending.push((id, link));
                     }
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 }
 
@@ -611,5 +1006,259 @@ mod tests {
             2,
             "both operand binders are reached: {found:?}"
         );
+    }
+
+    struct ScopeAdmission<'a> {
+        owner: &'a fsl_foundation::budget::DiagnosticBudget,
+        stopped: Option<fsl_foundation::budget::BudgetStop>,
+    }
+    impl ScopeAdmission<'_> {
+        fn admit(
+            &mut self,
+            result: Result<(), fsl_foundation::budget::BudgetStop>,
+        ) -> Result<(), filament_exact::ReservationDenied> {
+            result.map_err(|stop| {
+                if self.stopped.is_none() {
+                    self.stopped = Some(stop);
+                }
+                filament_exact::ReservationDenied
+            })
+        }
+    }
+    impl filament_exact::Reservation for ScopeAdmission<'_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+            self.admit(
+                self.owner
+                    .retain(u64::try_from(bytes).expect("native fixture request fits")),
+            )
+        }
+    }
+    impl filament_exact::IntegerDecimalBudget for ScopeAdmission<'_> {
+        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+            self.admit(
+                self.owner.charge(
+                    filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                        .work(filament_exact::Integer::from(units)),
+                ),
+            )
+        }
+    }
+
+    #[trace("FR-390-AC-68", "FR-226-AC-13")]
+    #[test]
+    fn funded_original_scope_walk_keeps_native_shadowing_and_exact_storage_bounds() {
+        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        // The real scope walk and its lookup both use the same original
+        // native comparison owner; no unadmitted tree lookup is performed.
+        let nodes: BTreeMap<CheckedNodeId, CheckedSemanticNodeV2> = ordering_nodes("let")
+            .into_iter()
+            .map(|value| {
+                let node: CheckedSemanticNodeV2 =
+                    serde_json::from_value(value).expect("native typed node");
+                (node.node_id.clone(), node)
+            })
+            .collect();
+        let start: CheckedTerm =
+            serde_json::from_value(reference("ordering")).expect("original root");
+        let run = |bytes| {
+            let cancel = filament_exact::Cancel::new();
+            let owner = fsl_foundation::budget::DiagnosticBudget::new(
+                bytes,
+                filament_exact::ScalarLimits {
+                    integer_bits: 64,
+                    decimal_digits: 64,
+                    scale_expansion: 64,
+                    text_input_bytes: 1_000_000,
+                    text_scalars: 1_000_000,
+                    normalized_scalars: 1_000_000,
+                    unit_edges: 1_000_000,
+                    value_occurrences: 1_000_000,
+                    work_units: 1_000_000,
+                    result_units: 1_000_000,
+                },
+                &cancel,
+            );
+            let mut budget = ScopeAdmission {
+                owner: &owner,
+                stopped: None,
+            };
+            let mut found: Vec<&CheckedSemanticNodeV2> = Vec::new();
+            let mut lookup =
+                |id: &CheckedNodeId, budget: &mut dyn filament_exact::IntegerDecimalBudget| {
+                    for node in nodes.values() {
+                        budget.work(1).map_err(|_| Error::Denied)?;
+                        if crate::reader_protocol_projection::compare_node_ids(
+                            &node.node_id,
+                            id,
+                            budget,
+                        )?
+                        .is_eq()
+                        {
+                            return Ok::<_, Error>(Some(node));
+                        }
+                    }
+                    Ok::<_, Error>(None)
+                };
+            let mut report = |node, budget: &mut dyn filament_exact::IntegerDecimalBudget| {
+                budget.work(1).map_err(|_| Error::Denied)?;
+                budget
+                    .reserve(std::mem::size_of::<&CheckedSemanticNodeV2>())
+                    .map_err(|_| Error::Denied)?;
+                found.try_reserve_exact(1)?;
+                found.push(node);
+                Ok::<_, Error>(())
+            };
+            let result = reach_term_with(&mut lookup, &start, None, &mut report, &mut budget);
+            let mut names = found
+                .into_iter()
+                .map(|node| {
+                    crate::reader_protocol_projection::parameter_name(&node.body)
+                        .expect("actual native parameter")
+                })
+                .collect::<Vec<_>>();
+            names.sort();
+            names.dedup();
+            (
+                result,
+                names,
+                budget.stopped,
+                owner.usage(),
+                cancel.tripped(),
+            )
+        };
+        let (result, names, stopped, measured, _) = run(1_000_000);
+        result.expect("same original scope walk");
+        assert_eq!(
+            names,
+            vec!["x", "y"],
+            "both outer captures survive IEEE shadowing"
+        );
+        assert!(stopped.is_none());
+        for bound in [0, measured.retained_bytes - 1] {
+            let (result, _, stopped, used, cancellation) = run(bound);
+            assert!(matches!(result, Err(Error::Denied)));
+            assert!(matches!(
+                stopped,
+                Some(fsl_foundation::budget::BudgetStop::Limit(_))
+            ));
+            assert!(used.retained_bytes <= bound);
+            assert_eq!(cancellation, None);
+        }
+        for bound in [measured.retained_bytes, measured.retained_bytes + 1] {
+            let (result, actual, stopped, used, cancellation) = run(bound);
+            result.expect("exact original walk budget");
+            assert_eq!(actual, names);
+            assert!(stopped.is_none());
+            assert_eq!(used, measured);
+            assert_eq!(cancellation, None);
+        }
+    }
+    #[trace("FR-390-AC-68", "FR-226-AC-13")]
+    #[test]
+    fn nested_native_scope_id_comparison_admits_its_continuations_and_exact_bounds() {
+        use filament_contract_model::CheckedNodePathSegment as Segment;
+        use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+        use fsl_foundation::Setting;
+        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        use std::{cmp::Ordering, sync::Arc};
+
+        // Independent native roots with a distinguishing original leaf,
+        // deeper than the SDK's inline comparison continuation storage.
+        let nested = |leaf: &str| {
+            let mut node = CheckedNodeId {
+                package: Arc::from("p"),
+                path: vec![Segment::Name(Arc::from(leaf))],
+                ordinal: 0,
+            };
+            for _ in 0..96 {
+                node = CheckedNodeId {
+                    package: Arc::from("p"),
+                    path: vec![Segment::Node(Arc::new(node))],
+                    ordinal: 0,
+                };
+            }
+            node
+        };
+        let left = nested("a");
+        let right = nested("b");
+        let run = |retained, work| {
+            let cancel = filament_exact::Cancel::new();
+            let _counting = cancel.count_charges();
+            let owner = DiagnosticBudget::new(
+                retained,
+                filament_exact::ScalarLimits {
+                    integer_bits: 64,
+                    decimal_digits: 64,
+                    scale_expansion: 64,
+                    text_input_bytes: 1_000_000,
+                    text_scalars: 1_000_000,
+                    normalized_scalars: 1_000_000,
+                    unit_edges: 1_000_000,
+                    value_occurrences: 1_000_000,
+                    work_units: work,
+                    result_units: 1_000_000,
+                },
+                &cancel,
+            );
+            let mut budget = ScopeAdmission {
+                owner: &owner,
+                stopped: None,
+            };
+            let result =
+                crate::reader_protocol_projection::compare_node_ids(&left, &right, &mut budget);
+            assert_eq!(
+                cancel.charges(),
+                0,
+                "native preparation uses only the diagnostic owner"
+            );
+            (result, owner.usage(), budget.stopped)
+        };
+        let (result, measured, stopped) = run(1_000_000, 1_000_000);
+        assert_eq!(result.unwrap(), Ordering::Less);
+        assert!(stopped.is_none());
+        assert!(measured.retained_bytes > 0);
+        assert!(measured.work_units > 0);
+        for retained in [
+            0,
+            measured.retained_bytes - 1,
+            measured.retained_bytes,
+            measured.retained_bytes + 1,
+        ] {
+            let (result, used, stopped) = run(retained, 1_000_000);
+            if retained < measured.retained_bytes {
+                assert!(matches!(result, Err(Error::Denied)));
+                let Some(BudgetStop::Limit(original)) = stopped else {
+                    panic!("the original diagnostic retained-byte stop is preserved");
+                };
+                assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
+                assert_eq!(original.configured_bound(), retained);
+                assert!(used.retained_bytes <= retained);
+            } else {
+                assert_eq!(result.unwrap(), Ordering::Less);
+                assert_eq!(used, measured);
+                assert!(stopped.is_none());
+            }
+        }
+        for work in [
+            0,
+            measured.work_units - 1,
+            measured.work_units,
+            measured.work_units + 1,
+        ] {
+            let (result, used, stopped) = run(1_000_000, work);
+            if work < measured.work_units {
+                assert!(matches!(result, Err(Error::Denied)));
+                let Some(BudgetStop::Accounting(original)) = stopped else {
+                    panic!("the original diagnostic native work stop is preserved");
+                };
+                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
+                assert_eq!(original.limit, work);
+                assert!(used.work_units <= work);
+            } else {
+                assert_eq!(result.unwrap(), Ordering::Less);
+                assert_eq!(used, measured);
+                assert!(stopped.is_none());
+            }
+        }
     }
 }

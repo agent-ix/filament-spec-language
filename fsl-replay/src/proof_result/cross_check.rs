@@ -273,6 +273,7 @@ impl TerminalRecord {
     }
 
     #[implements("FR-290-AC-16", "FR-226-AC-6")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
     fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, CrossCheckRefusal> {
         let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
         if tool.is_empty() {
@@ -338,6 +339,8 @@ impl TerminalRecord {
         let mut record = Self::from_value(self.request_index, disagreement);
         record.backend = self.backend;
         record.warnings = self.warnings;
+        record.load_buffering_diagnostics = self.load_buffering_diagnostics;
+        record.verdict_cancellation = self.verdict_cancellation;
         Ok(record)
     }
 

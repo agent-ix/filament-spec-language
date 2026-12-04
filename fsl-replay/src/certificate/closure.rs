@@ -85,9 +85,9 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    activates_on_each, check_protocol_bounds, live_instance_bound, Capacities, MemoryModel,
-    ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
-    ProtocolSystem, Sc, SubjectMemory,
+    check_protocol_bounds, definition_activates_on_each, live_instance_bound, Capacities,
+    MemoryModel, ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget,
+    ProtocolRefusal, ProtocolSystem, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
@@ -500,6 +500,7 @@ pub fn check_protocol_components(
 }
 
 #[implements("FR-338-AC-31", "FR-339-AC-7")]
+#[implements("FR-226-AC-9")]
 fn check_protocol(
     request: &ProtocolCertificateRequest<'_>,
     proof: Proof<'_>,
@@ -519,6 +520,7 @@ fn check_protocol(
                 protocol: request.subject.protocol.clone(),
             })
         })?;
+    let on_each = definition_activates_on_each(&definition);
     let source = match definition {
         ProtocolDefinition::Source(protocol) => Some(protocol),
         ProtocolDefinition::Package(_) => None,
@@ -537,11 +539,9 @@ fn check_protocol(
     }
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
-    let instance = source
-        .is_some_and(activates_on_each)
-        .then_some(InstanceBound {
-            value: live_instances,
-        });
+    let instance = on_each.then_some(InstanceBound {
+        value: live_instances,
+    });
     match SubjectMemory::of(
         &subject.memory,
         request.max_store_buffer,

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently granted diagnostic accounting (FR-226).
 //!
-//! This native interface has no wire encoding or implicit grant. One owner
-//! spans the caller's whole diagnostic request; clones share its allowance.
+//! One explicit owner spans the caller's whole diagnostic request; clones
+//! share its allowance. Sibling codecs use the admitted provider encoding.
 
 use super::{Budget, BudgetStop};
+use crate::diagnostic::LoadBufferingWarning;
 use crate::setting::{Setting, SettingLimits};
 use alloc::sync::{Arc, Weak};
 use alloc::vec;
@@ -13,10 +14,23 @@ use filament_exact::{Cancel, CancelCause, Charge, Meter, ScalarLimits};
 use ix_trace_rs::implements;
 
 mod grant;
+mod preparation;
 mod stop;
 mod usage;
+mod wire;
+mod wire_context;
+mod wire_kernel;
+mod wire_stream;
 pub use grant::{DiagnosticGrant, RequestDiagnostics};
-pub use stop::{DiagnosticContextUnavailable, DiagnosticStop};
+pub use preparation::{
+    admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
+    admit_value_funding_request, admit_value_funding_request_using, DiagnosticPreparationBudget,
+};
+pub use stop::{diagnostic_configured_limit, DiagnosticContextUnavailable, DiagnosticStop};
+pub use wire::{
+    DiagnosticCause, DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
+};
+pub use wire_context::{DiagnosticItemContext, DiagnosticReadContext};
 
 /// The admitted usage of one diagnostic owner, separate from verdict usage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,26 +41,26 @@ pub struct DiagnosticUsage {
     pub retained_bytes: u64,
 }
 
-/// Native warning completion, independent of the semantic verdict (FR-226).
+/// Native load-buffering completion, independent of the semantic verdict (FR-226).
 ///
 /// Producers retain only validated warnings admitted by their diagnostic grant.
 /// The cause remains typed: native stops are not converted to Boolean failure
-/// or text. This carrier defines no wire spelling; shared provider encoding is
-/// a separate interface obligation.
+/// or text. The sibling codec preserves this same carrier through the shared
+/// provider encoding, independently of semantic verdict settlement.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[must_use = "retain diagnostic completion and its cause with the warnings"]
-pub enum DiagnosticWarningStream<Warning, Cause> {
+pub enum DiagnosticWarningStream<Transition, Cause> {
     /// The producer exhausted the complete required diagnostic frontier.
     Complete {
         /// Every validated warning; empty is a completed no-shape result.
-        warnings: Vec<Warning>,
+        warnings: Vec<LoadBufferingWarning<Transition>>,
         /// The actual admitted usage of the diagnostic owner.
         usage: DiagnosticUsage,
     },
     /// The producer stopped before completing the required frontier.
     Incomplete {
         /// The validated prefix, possibly empty, with unchanged identities.
-        warnings: Vec<Warning>,
+        warnings: Vec<LoadBufferingWarning<Transition>>,
         /// The original typed reason under diagnostic stop ownership.
         cause: Cause,
         /// The actual admitted usage; denied charges are not consumption.
@@ -145,6 +159,17 @@ impl SettingLimits for RetainedGrant {
 }
 
 impl DiagnosticBudget {
+    /// Whether both handles belong to the same original diagnostic owner.
+    ///
+    /// Every new owner creates this cancellation link once. Clones share that
+    /// link and all accounting; equal grants or equal current usage alone do
+    /// not establish ownership.
+    #[must_use]
+    #[implements("FR-226-AC-13")]
+    pub fn shares_owner_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancel, &other.cancel)
+    }
+
     /// Grant exactly these retained bytes and kernel limits to diagnostics.
     ///
     /// `request_cancel` forwards its cause at every diagnostic charge without
@@ -184,15 +209,43 @@ impl DiagnosticBudget {
         }
     }
 
+    /// Run one native invocation on this owner's work scope.
+    ///
+    /// Its cancellation token is private to the invocation. A denied charge
+    /// in another invocation cannot relabel this invocation's earlier scalar
+    /// denial. Polls forward only through the diagnostic owner; they never
+    /// poll the caller's verdict token. The callback completes evaluation and
+    /// stop classification before returning; it does not retain meter clones.
+    #[implements("FR-226-AC-13")]
+    pub fn with_invocation_meter<T>(&self, evaluate: impl FnOnce(&mut Meter) -> T) -> T {
+        let owner = self.cancel.clone();
+        let invocation = Arc::new_cyclic(|weak: &Weak<Cancel>| {
+            let weak = weak.clone();
+            Cancel::observing(move || {
+                if let (true, Some(cause), Some(invocation)) =
+                    (owner.poll(), owner.tripped(), weak.upgrade())
+                {
+                    invocation.cancel(cause);
+                }
+            })
+        });
+        let mut meter = self.budget.meter().with_cancel((*invocation).clone());
+        let output = evaluate(&mut meter);
+        drop(invocation);
+        output
+    }
+
     /// Charge diagnostic traversal work using the kernel's actual charge type.
     #[implements("FR-226-AC-13")]
     pub fn charge(&self, charge: Charge) -> Result<(), BudgetStop> {
-        let result = self.meter().charge(charge);
-        match (result, self.cancel.tripped()) {
-            (Err(_), Some(cause)) => Err(BudgetStop::Cancelled(cause)),
-            (Err(incomplete), None) => Err(BudgetStop::Accounting(incomplete)),
-            (Ok(()), _) => Ok(()),
-        }
+        self.with_invocation_meter(|meter| {
+            let result = meter.charge(charge);
+            match (result, meter.cancel().and_then(Cancel::tripped)) {
+                (Err(_), Some(cause)) => Err(BudgetStop::Cancelled(cause)),
+                (Err(incomplete), None) => Err(BudgetStop::Accounting(incomplete)),
+                (Ok(()), _) => Ok(()),
+            }
+        })
     }
 
     /// Cancel this diagnostic owner without cancelling the verdict/request.
@@ -255,6 +308,29 @@ mod tests {
 
     fn work() -> Charge {
         Charge::new(ChargePoint::CollectionVisit).work(Integer::one())
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-78")]
+    #[test]
+    fn diagnostic_invocations_share_work_without_polling_the_verdict() {
+        let request = Cancel::new();
+        let _counting = request.count_charges();
+        let owner = DiagnosticBudget::new(0, super::super::tests::accounting(2), &request);
+        for invocation in [owner.clone(), owner.clone()] {
+            invocation
+                .with_invocation_meter(|meter| meter.charge(work()))
+                .expect("the two invocations share exactly two work units");
+        }
+        assert!(matches!(
+            owner.charge(work()),
+            Err(BudgetStop::Accounting(ref denied))
+                if denied.limit_kind == LimitKind::WorkUnits
+                    && denied.limit == 2 && denied.consumed == 2
+        ));
+        assert_eq!(owner.usage().work_units, 2);
+        assert_eq!(owner.usage().retained_bytes, 0);
+        assert_eq!(request.tripped(), None);
+        assert_eq!(request.charges(), 0);
     }
 
     #[trace("FR-226-AC-13")]

@@ -65,6 +65,36 @@ impl IntegerDecimalBudget for AdmittedBudget<'_> {
     }
 }
 impl ModelKeyBudget for AdmittedBudget<'_> {
+    #[implements("FR-226-AC-13")]
+    fn preserve_key_failure(&mut self, original: ModelKeyError) -> ModelKeyError {
+        match self {
+            Self::Existing(budget) => budget.preserve_key_failure(original),
+            Self::Run(budget) => budget.preserve_key_failure(original),
+            Self::Emitted(budget) => budget.preserve_key_failure(original),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn permit_key_allocation(&mut self, requested: usize) -> Result<(), ReservationDenied> {
+        match self {
+            Self::Existing(budget) => budget.permit_key_allocation(requested),
+            Self::Run(budget) => budget.permit_key_allocation(requested),
+            Self::Emitted(budget) => budget.permit_key_allocation(requested),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn initialize_key_storage(
+        &mut self,
+        initialized_bytes: usize,
+    ) -> Result<(), ReservationDenied> {
+        match self {
+            Self::Existing(budget) => budget.initialize_key_storage(initialized_bytes),
+            Self::Run(budget) => budget.initialize_key_storage(initialized_bytes),
+            Self::Emitted(budget) => budget.initialize_key_storage(initialized_bytes),
+        }
+    }
+
     #[implements("FR-120-AC-42")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         match self {
@@ -111,11 +141,16 @@ impl<'a> Scope<'a> {
         self.poll()
     }
 
+    #[implements("FR-226-AC-13")]
     fn reserve<T>(&self, values: &mut Vec<T>, extra: usize) -> Result<(), ModelKeyError> {
         let needed = values
             .len()
             .checked_add(extra)
             .ok_or(ModelKeyError::SizeOverflow)?;
+        let initialized = extra
+            .checked_mul(size_of::<T>())
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        self.initialize(initialized)?;
         if needed > values.capacity() {
             let target = values
                 .capacity()
@@ -132,6 +167,7 @@ impl<'a> Scope<'a> {
         Ok(())
     }
 
+    #[implements("FR-226-AC-13")]
     fn admit(&self, bytes: usize) -> Result<(), ModelKeyError> {
         let Some(admission) = &self.admission else {
             return Ok(());
@@ -140,7 +176,7 @@ impl<'a> Scope<'a> {
         admission
             .budget
             .borrow_mut()
-            .reserve(bytes)
+            .permit_key_allocation(bytes)
             .map_err(|_| ModelKeyError::Denied)?;
         self.poll()
     }
@@ -153,6 +189,24 @@ impl<'a> Scope<'a> {
             .budget
             .borrow_mut()
             .integer(value)
+            .map_err(|_| ModelKeyError::Denied)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn initialize(&self, bytes: usize) -> Result<(), ModelKeyError> {
+        if bytes == 0 {
+            return Ok(());
+        }
+        // The default ordinary hook is deliberately free of extra polls.
+        // A real diagnostic owner checks its own grant/cancellation here and
+        // retains the first original cause before returning this marker.
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
+        admission
+            .budget
+            .borrow_mut()
+            .initialize_key_storage(bytes)
             .map_err(|_| ModelKeyError::Denied)
     }
 
@@ -171,6 +225,7 @@ impl<'a> Scope<'a> {
     }
 
     #[implements("FR-120-AC-42")]
+    #[implements("FR-226-AC-13")]
     fn append(&self, output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), ModelKeyError> {
         self.append_using(output, bytes, OutputPurpose::Temporary)
     }
@@ -205,17 +260,19 @@ impl<'a> Scope<'a> {
     }
 
     #[implements("FR-120-AC-42")]
+    #[implements("FR-226-AC-13")]
     fn canonical(
         &self,
         encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        self.canonical_using(OutputPurpose::Temporary, encode)
+        self.canonical_using(OutputPurpose::Temporary, false, encode)
     }
 
-    #[implements("FR-120-AC-42")]
+    #[implements("FR-120-AC-42", "FR-226-AC-13")]
     fn canonical_using(
         &self,
         purpose: OutputPurpose,
+        ordered: bool,
         encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         let mut output = Output {
@@ -224,30 +281,47 @@ impl<'a> Scope<'a> {
             purpose,
         };
         let mut reservation = Provision(self);
-        let mut writer = Writer::with_reservation(
-            &mut output,
-            Limits::new(self.identity.input_bytes),
-            &mut reservation,
-        );
+        let mut writer = if ordered {
+            Writer::in_order_with_reservation(
+                &mut output,
+                Limits::new(self.identity.input_bytes),
+                &mut reservation,
+            )
+        } else {
+            Writer::with_reservation(
+                &mut output,
+                Limits::new(self.identity.input_bytes),
+                &mut reservation,
+            )
+        };
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
-        // Admission denial/cancellation and actual physical failure are
-        // retained. Semantic refusals, including a latched Unsupported,
-        // keep the original post-action cancellation precedence.
         let native_allocation =
             self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+        let result = result.map_err(|error| {
+            let original = match error {
+                Error::Limit(_) | Error::Allocation { .. } => {
+                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
+                }
+                Error::ReservationDenied { .. } => ModelKeyError::Denied,
+                _ => ModelKeyError::Unsupported("canonical value"),
+            };
+            self.preserve_key_failure(original)
+        });
+        if ordered {
+            // The diagnostic envelope keeps its original first failed operation.
+            if let Some(error) = self.refused.borrow_mut().take() {
+                return Err(error);
+            }
+        }
+        // Admission and physical failures retain precedence over later polling.
+        // Ordinary semantic refusals retain their post-action cancellation order.
         if !self.has_admission_or_allocation_refusal() && !native_allocation {
             self.poll()?;
         }
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error);
         }
-        result.map_err(|error| match error {
-            Error::Limit(_) | Error::Allocation { .. } => {
-                ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
-            }
-            Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            _ => ModelKeyError::Unsupported("canonical value"),
-        })?;
+        result?;
         Ok(output.bytes)
     }
 
@@ -357,6 +431,7 @@ impl<'a> Scope<'a> {
         }
     }
 
+    #[implements("FR-226-AC-13")]
     fn node_equal(&self, left: &NodeKey, right: &NodeKey) -> Result<bool, ModelKeyError> {
         use filament_exact::{NodeKeyView, PathSegmentView};
         let head = |left: NodeKeyView<'_>, right: NodeKeyView<'_>| -> Result<bool, ModelKeyError> {
@@ -416,8 +491,17 @@ impl<'a> Scope<'a> {
         )
     }
 
-    #[implements("FR-120-AC-42")]
+    #[implements("FR-226-AC-13")]
+    fn preserve_key_failure(&self, error: ModelKeyError) -> ModelKeyError {
+        match &self.admission {
+            Some(admission) => admission.budget.borrow_mut().preserve_key_failure(error),
+            None => error,
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
     fn refuse(&self, error: ModelKeyError) -> Error {
+        let error = self.preserve_key_failure(error);
         self.refused.borrow_mut().get_or_insert(error);
         Error::ReservationDenied { requested: 0 }
     }
@@ -470,11 +554,23 @@ enum Emit {
     EndArray,
 }
 
+#[implements("FR-226-AC-13")]
 fn write_arena<S: Sink + ?Sized>(
     scope: &Scope<'_>,
     nodes: &[ArenaNode],
     root: usize,
     writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    write_arena_using(scope, nodes, root, writer, false)
+}
+
+#[implements("FR-226-AC-13")]
+fn write_arena_using<S: Sink + ?Sized>(
+    scope: &Scope<'_>,
+    nodes: &[ArenaNode],
+    root: usize,
+    writer: &mut Writer<'_, S>,
+    ordered: bool,
 ) -> Result<(), Error> {
     let mut pending = Vec::new();
     scope
@@ -485,7 +581,17 @@ fn write_arena<S: Sink + ?Sized>(
         scope.work(1).map_err(|error| scope.refuse(error))?;
         let Some(event) = pending.pop() else { break };
         match event {
-            Emit::Name(name) => writer.name(name)?,
+            Emit::Name(name) => {
+                if ordered {
+                    scope
+                        .work(
+                            u64::try_from(name.len())
+                                .map_err(|_| scope.refuse(ModelKeyError::SizeOverflow))?,
+                        )
+                        .map_err(|error| scope.refuse(error))?;
+                }
+                writer.name(name)?;
+            }
             Emit::EndArray => writer.end_array()?,
             Emit::EndObject(work) => {
                 scope.work(work).map_err(|error| scope.refuse(error))?;
@@ -522,33 +628,104 @@ fn write_arena<S: Sink + ?Sized>(
                         scope
                             .reserve(&mut pending, extra)
                             .map_err(|error| scope.refuse(error))?;
-                        // These closed schema records have at most eight ASCII
-                        // names. The pinned Rust writer's small-slice insertion
-                        // sort plus duplicate scan performs fewer than n*n name
-                        // comparisons; each visits both names and their closing quotes.
-                        let mut longest = 0;
-                        for member in members {
-                            scope.work(1).map_err(|error| scope.refuse(error))?;
-                            longest = longest.max(member.name.unwrap_or_default().len());
-                        }
-                        let work = members
-                            .len()
-                            .checked_mul(members.len())
-                            .and_then(|count| {
-                                longest
-                                    .checked_add(1)
-                                    .and_then(|width| count.checked_mul(width))
-                            })
-                            .and_then(|count| count.checked_mul(2))
-                            .and_then(|count| u64::try_from(count).ok())
-                            .ok_or_else(|| scope.refuse(ModelKeyError::SizeOverflow))?;
-                        pending.push(Emit::EndObject(work));
-                        for member in members.iter().rev() {
-                            scope.work(1).map_err(|error| scope.refuse(error))?;
-                            pending.push(Emit::Node(member.node));
-                            pending.push(Emit::Name(member.name.ok_or_else(|| {
-                                scope.refuse(ModelKeyError::Unsupported("object member"))
-                            })?));
+                        if ordered {
+                            let mut ordered_members: Vec<&ArenaMember> = Vec::new();
+                            scope
+                                .reserve(&mut ordered_members, members.len())
+                                .map_err(|error| scope.refuse(error))?;
+                            for member in members {
+                                scope.work(1).map_err(|error| scope.refuse(error))?;
+                                ordered_members.push(member);
+                            }
+                            // Only original static projection member names are
+                            // ordered here. UTF-16 iteration is allocation free.
+                            // Every comparison and move is admitted first.
+                            for at in 1..ordered_members.len() {
+                                let mut next = at;
+                                while next > 0 {
+                                    let left = ordered_members[next - 1].name.ok_or_else(|| {
+                                        scope.refuse(ModelKeyError::Unsupported("object member"))
+                                    })?;
+                                    let right = ordered_members[next].name.ok_or_else(|| {
+                                        scope.refuse(ModelKeyError::Unsupported("object member"))
+                                    })?;
+                                    let comparison = left
+                                        .len()
+                                        .checked_add(right.len())
+                                        .and_then(|n| n.checked_add(2))
+                                        .ok_or_else(|| scope.refuse(ModelKeyError::SizeOverflow))?;
+                                    scope
+                                        .work(u64::try_from(comparison).map_err(|_| {
+                                            scope.refuse(ModelKeyError::SizeOverflow)
+                                        })?)
+                                        .map_err(|error| scope.refuse(error))?;
+                                    if !left.encode_utf16().cmp(right.encode_utf16()).is_gt() {
+                                        break;
+                                    }
+                                    scope.work(1).map_err(|error| scope.refuse(error))?;
+                                    ordered_members.swap(next - 1, next);
+                                    next -= 1;
+                                }
+                            }
+                            // The native in-order writer compares adjacent
+                            // names once more. Admit those exact actual pairs
+                            // before any of this object's member events run.
+                            for pair in ordered_members.windows(2) {
+                                let left = pair[0].name.ok_or_else(|| {
+                                    scope.refuse(ModelKeyError::Unsupported("object member"))
+                                })?;
+                                let right = pair[1].name.ok_or_else(|| {
+                                    scope.refuse(ModelKeyError::Unsupported("object member"))
+                                })?;
+                                let comparison = left
+                                    .len()
+                                    .checked_add(right.len())
+                                    .and_then(|n| n.checked_add(2))
+                                    .ok_or_else(|| scope.refuse(ModelKeyError::SizeOverflow))?;
+                                scope
+                                    .work(
+                                        u64::try_from(comparison).map_err(|_| {
+                                            scope.refuse(ModelKeyError::SizeOverflow)
+                                        })?,
+                                    )
+                                    .map_err(|error| scope.refuse(error))?;
+                            }
+                            pending.push(Emit::EndObject(0));
+                            for member in ordered_members.into_iter().rev() {
+                                pending.push(Emit::Node(member.node));
+                                pending.push(Emit::Name(member.name.ok_or_else(|| {
+                                    scope.refuse(ModelKeyError::Unsupported("object member"))
+                                })?));
+                            }
+                        } else {
+                            // These closed schema records have at most eight ASCII
+                            // names. The pinned Rust writer's small-slice insertion
+                            // sort plus duplicate scan performs fewer than n*n name
+                            // comparisons; each visits both names and their closing quotes.
+                            let mut longest = 0;
+                            for member in members {
+                                scope.work(1).map_err(|error| scope.refuse(error))?;
+                                longest = longest.max(member.name.unwrap_or_default().len());
+                            }
+                            let work = members
+                                .len()
+                                .checked_mul(members.len())
+                                .and_then(|count| {
+                                    longest
+                                        .checked_add(1)
+                                        .and_then(|width| count.checked_mul(width))
+                                })
+                                .and_then(|count| count.checked_mul(2))
+                                .and_then(|count| u64::try_from(count).ok())
+                                .ok_or_else(|| scope.refuse(ModelKeyError::SizeOverflow))?;
+                            pending.push(Emit::EndObject(work));
+                            for member in members.iter().rev() {
+                                scope.work(1).map_err(|error| scope.refuse(error))?;
+                                pending.push(Emit::Node(member.node));
+                                pending.push(Emit::Name(member.name.ok_or_else(|| {
+                                    scope.refuse(ModelKeyError::Unsupported("object member"))
+                                })?));
+                            }
                         }
                     }
                     ArenaNode::Array(members) => {
@@ -622,16 +799,18 @@ impl<'s, 'a> Bounded<'s, 'a> {
         let root = self
             .root
             .ok_or(ModelKeyError::Unsupported("identity root"))?;
-        self.scope.canonical_using(purpose, |writer| {
+        self.scope.canonical_using(purpose, false, |writer| {
             write_arena(self.scope, &self.nodes, root, writer)
         })
     }
+    #[implements("FR-226-AC-13")]
     fn store(&mut self, node: ArenaNode) -> Result<(), ModelKeyError> {
         self.scope.reserve(&mut self.nodes, 1)?;
         let identity = self.nodes.len();
         self.nodes.push(node);
         self.push(identity)
     }
+    #[implements("FR-226-AC-13")]
     fn push(&mut self, node: usize) -> Result<(), ModelKeyError> {
         let order_bytes = match self.stack.last().map(|frame| frame.order) {
             Some(ArrayOrder::CanonicalBytes) => Some(self.encode_node(node)?),
@@ -682,6 +861,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
         }
         Ok(())
     }
+    #[implements("FR-226-AC-13")]
     fn begin(&mut self, object: bool, order: ArrayOrder) -> Result<(), ModelKeyError> {
         self.separator()?;
         self.charge(2)?;
@@ -856,6 +1036,7 @@ impl StructuralSink for Bounded<'_, '_> {
         self.charge(length)?;
         self.scope.work(source.len() as u64)?;
         let mut text = String::new();
+        self.scope.initialize(source.len())?;
         if !source.is_empty() {
             self.scope.admit(source.len())?;
             text.try_reserve_exact(source.len())
@@ -911,6 +1092,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
     fn end_object(&mut self) -> Result<(), Self::Error> {
         self.end()
     }
+    #[implements("FR-226-AC-13")]
     fn push_path<'a>(
         &mut self,
         stack: &mut Vec<filament_exact::NodePathIter<'a>>,
@@ -947,6 +1129,7 @@ impl ValueSink for Bounded<'_, '_> {
         }
         result
     }
+    #[implements("FR-226-AC-13")]
     fn pending<T>(&mut self, stack: &mut Vec<T>, task: T) -> Result<(), Self::Error> {
         self.scope.work(1)?;
         self.scope.reserve(stack, 1)?;
@@ -1107,11 +1290,11 @@ impl ValueSink for Bounded<'_, '_> {
     }
     fn cached_fields<'t>(
         &mut self,
-        fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
+        fields: &'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         key: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
         if self.scope.admission.is_none() {
-            return Ok(fields.get(key).map(Vec::as_slice));
+            return Ok(fields.get(key).map(|fields| fields.as_slice()));
         }
         for (candidate, fields) in fields {
             self.scope.work(1)?;
@@ -1246,6 +1429,64 @@ pub(crate) fn ordinary_clock_place_bytes(
     })
 }
 
+/// Private native-record composition around the original funded Value arena.
+/// The envelope admits its own fields/name comparisons before calling this
+/// core; its payload always uses the same original projection and traversal.
+pub(crate) trait ValueEnvelope {
+    fn encode<S: Sink + ?Sized, V: Encode + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        value: &V,
+    ) -> Result<(), Error>;
+}
+
+struct ArenaValue<'arena, 'scope, 'budget> {
+    scope: &'scope Scope<'budget>,
+    nodes: &'arena [ArenaNode],
+    root: usize,
+}
+
+impl Encode for ArenaValue<'_, '_, '_> {
+    #[implements("FR-226-AC-13")]
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        write_arena_using(self.scope, self.nodes, self.root, writer, true)
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(crate) fn value_bytes_with_envelope(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+    envelope: &impl ValueEnvelope,
+) -> Result<Vec<u8>, ModelKeyError> {
+    value_bytes_using(
+        value,
+        typing,
+        identity,
+        budget,
+        cancel,
+        false,
+        |scope, sink| {
+            let root = sink
+                .root
+                .ok_or(ModelKeyError::Unsupported("identity root"))?;
+            scope.canonical_using(OutputPurpose::Temporary, true, |writer| {
+                envelope.encode(
+                    writer,
+                    &ArenaValue {
+                        scope: &scope,
+                        nodes: &sink.nodes,
+                        root,
+                    },
+                )
+            })
+        },
+    )
+}
+
 #[implements("FR-120-AC-16")]
 pub(crate) fn value_bytes(
     value: &Value,
@@ -1254,11 +1495,123 @@ pub(crate) fn value_bytes(
     budget: &mut dyn super::RunValueBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
+    value_bytes_normalized(value, typing, identity, budget, cancel, false)
+}
+
+/// The same native projection with its caller's original normalization mode.
+/// Sort keys use the flag already selected by the retained projection recipe.
+pub(super) fn value_bytes_normalized(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+    normalize_decimal: bool,
+) -> Result<Vec<u8>, ModelKeyError> {
+    value_bytes_using(
+        value,
+        typing,
+        identity,
+        budget,
+        cancel,
+        normalize_decimal,
+        |_, sink| sink.finish_bytes(),
+    )
+}
+
+fn value_bytes_using(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+    normalize_decimal: bool,
+    finish: impl FnOnce(&Scope<'_>, &Bounded<'_, '_>) -> Result<Vec<u8>, ModelKeyError>,
+) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, AdmittedBudget::Run(budget), cancel);
     let mut sink = Bounded::new(&scope);
-    projection::project_value(&mut sink, value, typing, None, false)?;
+    projection::project_value(&mut sink, value, typing, None, normalize_decimal)?;
     scope.poll()?;
-    sink.finish_bytes()
+    finish(&scope, &sink)
+}
+
+pub(super) fn unit_text(
+    unit: &filament_exact::UnitId,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+) -> Result<String, ModelKeyError> {
+    projected_text(identity, budget, cancel, |sink| {
+        projection::project_unit(sink, unit)
+    })
+}
+
+pub(super) fn declaration_text(
+    declaration: super::DeclarationRecord<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+) -> Result<String, ModelKeyError> {
+    projected_text(identity, budget, cancel, |sink| {
+        projection::project_declaration(sink, declaration)
+    })
+}
+
+/// The original reference projection, retaining its funded canonical bytes
+/// as UTF-8 without constructing a second identity representation.
+#[implements("FR-226-AC-13")]
+pub(in crate::simulation) fn reference_text(
+    value: &filament_exact::ObjectReference,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+) -> Result<String, ModelKeyError> {
+    projected_text(identity, budget, cancel, |sink| {
+        projection::project_reference(sink, value)
+    })
+}
+
+/// The original typed native value projection for one argument's identity.
+#[implements("FR-226-AC-13")]
+pub(in crate::simulation) fn value_text(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+) -> Result<String, ModelKeyError> {
+    projected_text(identity, budget, cancel, |sink| {
+        projection::project_value(sink, value, typing, None, false)
+    })
+}
+
+/// Fund the original transition writer's caller-owned output and writer
+/// storage. The native transition implementation retains its own validation
+/// and embedding contract; this does not replace that original codec.
+#[implements("FR-226-AC-13")]
+pub(in crate::simulation) fn transition_bytes(
+    transition: &filament_semantic_value::model_transition::ModelTransition,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    scope.canonical(|writer| transition.encode_into(writer))
+}
+
+#[implements("FR-226-AC-13")]
+fn projected_text(
+    identity: IdentityLimits,
+    budget: &mut dyn super::RunValueBudget,
+    cancel: &Cancel,
+    project: impl FnOnce(&mut Bounded<'_, '_>) -> Result<(), ModelKeyError>,
+) -> Result<String, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Run(budget), cancel);
+    let mut sink = Bounded::new(&scope);
+    project(&mut sink)?;
+    scope.poll()?;
+    let bytes = sink.finish_bytes()?;
+    String::from_utf8(bytes).map_err(|_| ModelKeyError::Unsupported("canonical identity UTF-8"))
 }
 
 #[implements("FR-120-AC-4")]
@@ -1599,6 +1952,9 @@ pub(super) fn value_for_test(value: &Value, typing: Typing<'_>) -> Result<Vec<u8
     projection::project_value(&mut sink, value, typing, None, false)?;
     sink.finish_bytes()
 }
+
+#[cfg(test)]
+mod storage_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2725,7 +3081,7 @@ mod tests {
             &cancel,
         );
         assert_eq!(
-            scope.canonical_using(OutputPurpose::Final, |writer| writer.bool(true)),
+            scope.canonical_using(OutputPurpose::Final, false, |writer| writer.bool(true)),
             Err(ModelKeyError::Denied),
             "original callback refusal precedes its later cancellation"
         );

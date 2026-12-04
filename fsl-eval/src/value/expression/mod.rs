@@ -24,14 +24,27 @@ pub(crate) use bare::evaluate_state_clause_with_types;
 pub(crate) use bare::{
     evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
 };
+pub(crate) use evaluate::reader_source::package_node_reads_diagnostic;
+pub(crate) use evaluate::reader_source::package_operation_footprint_diagnostic;
+pub(crate) use evaluate::reader_source::package_operation_footprint_diagnostic_selecting;
 mod causes;
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
+pub(crate) use clause_set::{
+    evaluate_with_meter_factory as evaluate_clause_set_using, ClauseHost,
+    Verdict as ClauseSetVerdict,
+};
+
 mod closure;
 pub mod collection_write;
+mod diagnostic;
+pub use diagnostic::PreparedDiagnosticPoints;
+pub(crate) use diagnostic::PreparedDiagnosticSelection;
 mod evaluate;
 mod family;
+#[cfg(test)]
+mod native_frame_tests;
 pub mod post_targets;
 mod protocol_slot;
 mod s6a;
@@ -41,9 +54,17 @@ pub use slot_admission::object_environment_refusal;
 use slot_supply::SourceView;
 mod value_invariants;
 
+pub(crate) use bare::evaluate_generated_package_protocol_frame_diagnostic;
 pub(crate) use bare::evaluate_generated_package_protocol_proof;
 pub(crate) use bare::evaluate_generated_package_protocol_slot;
+pub(crate) use bare::evaluate_generated_package_protocol_slot_diagnostic;
+pub(crate) use bare::evaluate_owned_package_protocol_frame_diagnostic;
+pub(crate) use bare::evaluate_owned_package_protocol_frame_with_points_diagnostic;
+pub(crate) use bare::evaluate_prepared_package_state_clause_frame_diagnostic;
+pub(crate) use bare::evaluate_prepared_package_state_clause_frame_with_points_diagnostic;
 pub use bare::evaluate_selected_protocol_slot as bare_evaluate_selected_protocol_slot;
+pub(crate) use bare::native_frame_key_work;
+pub(crate) use bare::native_frame_keys_equal;
 pub(crate) use bare::post_targets as bare_post_targets;
 pub use bare::{
     evaluate_bare_expression, evaluate_bare_refinement_row,
@@ -88,6 +109,7 @@ pub use consequent::{
     ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservation,
     ConsequentObservationLimits, ConsequentObservationRefusal, ConsequentState, ObservedConsequent,
 };
+pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{convert_text_value, refusal_record};
 pub use family::{InvalidQualifiedName, QualifiedName};
 pub use protocol_slot::{
@@ -782,16 +804,28 @@ fn evaluate_checked_state_predicate(
 /// FR-702: evaluate one checked model operation contract against its
 /// admitted invocation. `requires` reads the pre-state; `ensures` reads the
 /// post-state and may bind the operation result.
-pub fn evaluate_operation_contract(
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn evaluate_operation_contract<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
     package: &CheckedPackage,
     clause: &filament_checked::model::operation_clause::CheckedOperationClause,
-    observations: &fsl_semantics::model::observation::OperationContractObservations,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     use filament_semantic_value::location::OperationClauseKind;
 
     let mut bindings = Vec::with_capacity(clause.parameters().len());
+    let mut reference_origins = Vec::with_capacity(clause.parameters().len());
     bindings.push(Value::Reference(observations.self_reference.clone()));
+    reference_origins.push(match &observations.self_population {
+        Some(population) => ReferenceOrigins::from_occurrences(vec![ProtocolReferenceOccurrence {
+            path: Vec::new(),
+            population: population.clone(),
+        }])
+        .with_locus(fsl_semantics::model::object_environment::ReferenceOriginLocus::Receiver),
+        None => ReferenceOrigins::default(),
+    });
     if clause.has_result() {
         let Some(result) = &observations.result else {
             return Err(InternalFault::new(
@@ -800,13 +834,19 @@ pub fn evaluate_operation_contract(
             ));
         };
         bindings.push(result.clone());
+        reference_origins.push(observations.value_origins.result.clone());
     }
-    bindings.extend(
-        observations
-            .parameters
-            .iter()
-            .map(|(_, value)| value.clone()),
-    );
+    for (name, value) in &observations.parameters {
+        bindings.push(value.clone());
+        reference_origins.push(
+            observations
+                .value_origins
+                .parameters
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
     if bindings.len() != clause.parameters().len() {
         return Err(InternalFault::new(
             "FR-702",
@@ -814,13 +854,7 @@ pub fn evaluate_operation_contract(
         ));
     }
 
-    let (current, pre) = match clause.kind() {
-        OperationClauseKind::Requires => (&observations.pre.environment, None),
-        OperationClauseKind::Ensures => (
-            &observations.post.environment,
-            Some(&observations.pre.environment),
-        ),
-    };
+    let (current, pre) = operation_contract_context(clause.kind(), observations);
     // A requires clause's current observation is already the invocation's
     // pre-state. Its checked reads are marked Pre by the clause checker, but
     // there is no separate `pre(...)` read in that context (checking rejects
@@ -853,7 +887,419 @@ pub fn evaluate_operation_contract(
         meter,
         package.graph().evaluator_dispatch_tables(),
     )
+    .with_reference_origins(reference_origins)
     .run(clause.body().root(), clause.slots(), bindings)
+}
+
+/// Borrow the original pre/post authority for either stored or borrowed
+/// invocation observations. This never reconstructs or clones fixed O.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn operation_contract_context<
+    'observation,
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    kind: filament_semantic_value::location::OperationClauseKind,
+    observations: &'observation fsl_semantics::model::observation::OperationContractObservations<O>,
+) -> (
+    &'observation ObjectEnvironment,
+    Option<&'observation ObjectEnvironment>,
+) {
+    use filament_semantic_value::location::OperationClauseKind;
+    match kind {
+        OperationClauseKind::Requires => (&observations.pre.borrow().environment, None),
+        OperationClauseKind::Ensures => (
+            &observations.post.borrow().environment,
+            Some(&observations.pre.borrow().environment),
+        ),
+    }
+}
+
+/// Run the original checked state body over its already funded native roots
+/// and borrowed original observation/read table. The actual clause owner has
+/// already resolved its identity; the same authored population bounds still
+/// refuse before entering its native Machine.
+pub(crate) fn evaluate_state_clause_frame_diagnostic<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &fsl_semantics::source::CheckedStateClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    evaluate_state_clause_frame_diagnostic_using(
+        package,
+        clause,
+        observations,
+        frame,
+        invocation,
+        owner,
+        None,
+    )
+}
+
+/// The same original native runner, requiring its authenticated prepared points.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_state_clause_frame_with_points_diagnostic<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &fsl_semantics::source::CheckedStateClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: (
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ),
+) -> Result<
+    fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+    fsl_foundation::diagnostic::DiagnosticFrameError,
+> {
+    let (points, copy_budget) = points;
+    points.clear_invocation();
+    use fsl_foundation::diagnostic::DiagnosticFrameError;
+    if !points.authenticates_source_clause(package.graph(), owner)? {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "diagnostic-points",
+            "source-points-belong-to-the-original-entry-graph",
+        )));
+    }
+    points.covers_source_node(package.graph(), clause.body(), owner)?;
+    points.before_invocation(owner)?;
+    let result = evaluate_state_clause_frame_diagnostic_using(
+        package,
+        clause,
+        observations,
+        frame,
+        invocation,
+        owner,
+        Some((points, copy_budget)),
+    )
+    .map_err(DiagnosticFrameError::Fault);
+    if matches!(
+        &result,
+        Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
+    ) {
+        points.clear_invocation();
+    }
+    result
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn evaluate_state_clause_frame_diagnostic_using<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &fsl_semantics::source::CheckedStateClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: Option<(
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    )>,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    let (points, copies) = match points {
+        Some((points, budget)) => (Some(points), Some(diagnostic::CopyAdmission::new(budget))),
+        None => (None, None),
+    };
+
+    let (meter, session, identity) = invocation;
+    use fsl_semantics::model::clause_observation::Observation;
+    for bound in clause.population_bounds() {
+        for instant in [&observations.current, &observations.pre, &observations.post]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(refusal) =
+                evaluate::authored_bound_refusal(&instant.borrow().environment, bound)?
+            {
+                return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                    cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
+                    location: None,
+                    locus: None,
+                });
+            }
+        }
+    }
+    let current = match clause.observation() {
+        Observation::Current => observations.current.as_ref(),
+        Observation::Pre => observations.pre.as_ref(),
+        Observation::Post => observations.post.as_ref(),
+    }
+    .ok_or_else(|| {
+        InternalFault::new("S6a", "clause-observations-missing-the-clause-observation")
+    })?;
+    let pre = observations
+        .pre
+        .as_ref()
+        .map(|original| &original.borrow().environment);
+    let slots = clause.slots().max(clause.parameters().len());
+    if frame.frame.len() != slots || frame.reference_origins.len() != slots {
+        return Err(InternalFault::new(
+            "S6a",
+            "native-state-frame-has-its-checked-local-slots",
+        ));
+    }
+    let body = clause.body();
+    let fsl_foundation::diagnostic::ProtocolFrame {
+        frame,
+        reference_origins,
+        unavailable,
+        binder_slots,
+    } = frame;
+    if let Err(original) = owner.retain(24) {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: original.into(),
+            location: None,
+            locus: None,
+        });
+    }
+    let stopped = std::cell::RefCell::new(None);
+    let mut allocation = diagnostic::Allocation {
+        owner,
+        stopped: &stopped,
+    };
+    let denied = || diagnostic::allocation_stop(&stopped);
+    let work = |units| diagnostic::work(owner, units);
+    let storage = |bytes| diagnostic::storage(owner, bytes);
+    let caller_capture = meter.take_charge_accounting().is_some();
+    let machine = Machine::with_pre(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        &current.borrow().environment,
+        pre,
+        Some(clause.read_observations()),
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .with_session_limits(session)
+    .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
+    .with_reference_origins(reference_origins);
+    let machine = match points {
+        Some(points) => machine.with_diagnostic_points(points),
+        None => machine,
+    };
+    let machine = match copies.as_ref() {
+        Some(copies) => machine.with_diagnostic_copies(copies),
+        None => machine,
+    };
+    let result = machine.run_protocol_frame_diagnostic(
+        body.evaluator_node(),
+        frame,
+        unavailable,
+        binder_slots,
+    );
+    if !caller_capture {
+        meter.disable_charge_accounting();
+    }
+    result
+}
+
+/// Run a native imported operation clause with already funded roots, the
+/// original borrowed observations, and its original checked read table. No
+/// evaluator-view copy or alternate read authority is constructed; requires
+/// clauses deliberately have no separate pre(...) read map as on the ordinary
+/// path. The caller retains the cache and funds every frame/metadata product.
+/// No result, origin backing, observation or read table is cloned here.
+pub(crate) fn evaluate_operation_contract_frame_diagnostic<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &fsl_semantics::source::CheckedOperationClause,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    evaluate_operation_contract_frame_diagnostic_using(
+        package,
+        clause,
+        observations,
+        frame,
+        invocation,
+        owner,
+        None,
+    )
+}
+
+/// The same original native runner, requiring its authenticated prepared points.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_operation_contract_frame_with_points_diagnostic<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &fsl_semantics::source::CheckedOperationClause,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: (
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ),
+) -> Result<
+    fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+    fsl_foundation::diagnostic::DiagnosticFrameError,
+> {
+    let (points, copy_budget) = points;
+    points.clear_invocation();
+    use fsl_foundation::diagnostic::DiagnosticFrameError;
+    use fsl_semantics::source::StatePredicate;
+    if !points.authenticates_source_clause(package.graph(), owner)? {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "diagnostic-points",
+            "source-points-belong-to-the-original-entry-graph",
+        )));
+    }
+    points.covers_source_node(
+        package.graph(),
+        clause
+            .body()
+            .ok_or(DiagnosticFrameError::Fault(InternalFault::new(
+                "FR-103",
+                "checked-operation-clause-retains-body",
+            )))?,
+        owner,
+    )?;
+    points.before_invocation(owner)?;
+    let result = evaluate_operation_contract_frame_diagnostic_using(
+        package,
+        clause,
+        observations,
+        frame,
+        invocation,
+        owner,
+        Some((points, copy_budget)),
+    )
+    .map_err(DiagnosticFrameError::Fault);
+    if matches!(
+        &result,
+        Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
+    ) {
+        points.clear_invocation();
+    }
+    result
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn evaluate_operation_contract_frame_diagnostic_using<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    package: &CheckedPackage,
+    clause: &fsl_semantics::source::CheckedOperationClause,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: Option<(
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    )>,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    let (points, copies) = match points {
+        Some((points, budget)) => (Some(points), Some(diagnostic::CopyAdmission::new(budget))),
+        None => (None, None),
+    };
+
+    let (meter, session, identity) = invocation;
+    use filament_semantic_value::location::OperationClauseKind;
+    use fsl_semantics::source::StatePredicate;
+    let Some(body) = clause.body() else {
+        return Err(InternalFault::new(
+            "FR-103",
+            "checked-operation-clause-retains-body",
+        ));
+    };
+    let slots = clause.slots().max(clause.parameters().len());
+    if frame.frame.len() != slots || frame.reference_origins.len() != slots {
+        return Err(InternalFault::new(
+            "FR-702",
+            "native-operation-frame-retains-checked-slots-and-observation-table",
+        ));
+    }
+    let (current, pre) = operation_contract_context(clause.kind(), observations);
+    let reads = (clause.kind() == OperationClauseKind::Ensures).then(|| clause.read_observations());
+    let fsl_foundation::diagnostic::ProtocolFrame {
+        frame,
+        reference_origins,
+        unavailable,
+        binder_slots,
+    } = frame;
+    if let Err(original) = owner.retain(24) {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: original.into(),
+            location: None,
+            locus: None,
+        });
+    }
+    let stopped = std::cell::RefCell::new(None);
+    let mut allocation = diagnostic::Allocation {
+        owner,
+        stopped: &stopped,
+    };
+    let denied = || diagnostic::allocation_stop(&stopped);
+    let work = |units| diagnostic::work(owner, units);
+    let storage = |bytes| diagnostic::storage(owner, bytes);
+    let caller_capture = meter.take_charge_accounting().is_some();
+    let machine = Machine::with_pre(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        current,
+        pre,
+        reads,
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .with_session_limits(session)
+    .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
+    .with_reference_origins(reference_origins);
+    let machine = match points {
+        Some(points) => machine.with_diagnostic_points(points),
+        None => machine,
+    };
+    let machine = match copies.as_ref() {
+        Some(copies) => machine.with_diagnostic_copies(copies),
+        None => machine,
+    };
+    let result = machine.run_protocol_frame_diagnostic(
+        body.evaluator_node(),
+        frame,
+        unavailable,
+        binder_slots,
+    );
+    if !caller_capture {
+        meter.disable_charge_accounting();
+    }
+    result
 }
 
 /// [`evaluate_state_predicate`] for an `on each` activation's `when` guard,
@@ -1486,6 +1932,281 @@ pub fn evaluate_protocol_slot(
     .run_frame(body.root().evaluator_node(), frame)
 }
 
+/// Evaluate the checked protocol frame before any result adapter drops its
+/// value origins, original stop or occurrence, retaining binder charges.
+/// The caller supplies the actual meter and explicit evaluation-session policy.
+#[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+pub(crate) fn evaluate_protocol_slot_native_frame(
+    package: &CheckedPackage,
+    body: &fsl_semantics::CheckedBody,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
+    current: &ObjectEnvironment,
+    meter: &mut Meter,
+    session: SessionLimits,
+) -> Result<
+    (
+        Result<evaluate::DiagnosticRun, evaluate::UnavailableRead>,
+        BinderCharges,
+    ),
+    InternalFault,
+> {
+    let fsl_foundation::diagnostic::ProtocolFrame {
+        mut frame,
+        reference_origins,
+        unavailable,
+        binder_slots,
+    } = frame;
+    frame.resize(body.frame_slots(frame.len()), None);
+    let reads = std::collections::BTreeMap::new();
+    let caller_capture = meter.take_charge_accounting().is_some();
+    meter.enable_charge_accounting();
+    let result = Machine::with_pre(
+        package.graph().evaluator_scope(),
+        package.graph(),
+        current,
+        None,
+        Some(&reads),
+        meter,
+        package.graph().evaluator_dispatch_tables(),
+    )
+    .with_session_limits(session)
+    .with_reference_origins(reference_origins)
+    .run_protocol_frame_preserving::<true>(
+        body.root().evaluator_node(),
+        frame,
+        unavailable,
+        binder_slots,
+    );
+    if !caller_capture {
+        meter.disable_charge_accounting();
+    }
+    result
+}
+
+/// Evaluate the same checked protocol body while retaining its native data.
+///
+/// Caller roots carry their original explicit reference origins. Unavailable
+/// roots remain lazy reads; no value, population or missing-frame guard is
+/// inferred. The request owner supplies work; the caller funds later retention.
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+pub(crate) fn evaluate_protocol_slot_diagnostic(
+    package: &CheckedPackage,
+    body: &fsl_semantics::CheckedBody,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
+    current: &ObjectEnvironment,
+    session: SessionLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<
+    fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
+    InternalFault,
+> {
+    evaluate_protocol_slot_diagnostic_using(
+        package,
+        (body, None),
+        frame,
+        current,
+        (session, identity),
+        owner,
+        None,
+    )
+}
+
+/// The same original native runner, requiring its authenticated prepared points.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_protocol_slot_with_points_diagnostic(
+    package: &CheckedPackage,
+    body: &fsl_semantics::CheckedBody,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
+    current: &ObjectEnvironment,
+    invocation: (
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: (
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ),
+) -> Result<
+    fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
+    fsl_foundation::diagnostic::DiagnosticFrameError,
+> {
+    let (points, copy_budget) = points;
+    points.clear_invocation();
+    use fsl_foundation::diagnostic::DiagnosticFrameError;
+    if !points.authenticates_source(package.graph()) {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "diagnostic-points",
+            "source-points-belong-to-the-original-entry-graph",
+        )));
+    }
+    points.covers_source_body(package.graph(), body, owner)?;
+    points.before_invocation(owner)?;
+    let result = evaluate_protocol_slot_diagnostic_using(
+        package,
+        (body, None),
+        frame,
+        current,
+        invocation,
+        owner,
+        Some((points, copy_budget)),
+    )
+    .map_err(DiagnosticFrameError::Fault);
+    if matches!(
+        &result,
+        Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
+    ) {
+        points.clear_invocation();
+    }
+    result
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn evaluate_protocol_slot_diagnostic_using(
+    package: &CheckedPackage,
+    body: (
+        &fsl_semantics::CheckedBody,
+        Option<&filament_checked::model::function::FormedUnits>,
+    ),
+    frame: fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
+    current: &ObjectEnvironment,
+    invocation: (
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: Option<(
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    )>,
+) -> Result<
+    fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
+    InternalFault,
+> {
+    let (body, formed_units) = body;
+    let (points, copies) = match points {
+        Some((points, budget)) => (Some(points), Some(diagnostic::CopyAdmission::new(budget))),
+        None => (None, None),
+    };
+
+    let (session, identity) = invocation;
+    let fsl_foundation::diagnostic::ProtocolFrame {
+        mut frame,
+        reference_origins,
+        unavailable,
+        binder_slots,
+    } = frame;
+    let slots = body.frame_slots(frame.len());
+    let extra = slots.saturating_sub(frame.len());
+    let Some(bytes) = extra
+        .checked_mul(std::mem::size_of::<Option<Value>>())
+        .and_then(|bytes| u64::try_from(bytes).ok())
+    else {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::SizeOverflow,
+            location: None,
+            locus: None,
+        });
+    };
+    let Some(bytes) = bytes.checked_add(24) else {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::SizeOverflow,
+            location: None,
+            locus: None,
+        });
+    };
+    if let Err(original) = owner.retain(bytes) {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: original.into(),
+            location: None,
+            locus: None,
+        });
+    }
+    if frame.try_reserve_exact(extra).is_err() {
+        let Some(requested) = slots.checked_mul(std::mem::size_of::<Option<Value>>()) else {
+            return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                cause: fsl_foundation::budget::DiagnosticStop::SizeOverflow,
+                location: None,
+                locus: None,
+            });
+        };
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::Allocation { requested },
+            location: None,
+            locus: None,
+        });
+    }
+    frame.resize(slots, None);
+    let stopped = std::cell::RefCell::new(None);
+    let mut allocation = diagnostic::Allocation {
+        owner,
+        stopped: &stopped,
+    };
+    let denied = || diagnostic::allocation_stop(&stopped);
+    let work = |units| diagnostic::work(owner, units);
+    let storage = |bytes| diagnostic::storage(owner, bytes);
+    let reads = std::collections::BTreeMap::new();
+    owner.with_invocation_meter(|meter| {
+        let caller_capture = meter.take_charge_accounting().is_some();
+        let machine = Machine::with_pre(
+            package.graph().evaluator_scope(),
+            package.graph(),
+            current,
+            None,
+            Some(&reads),
+            meter,
+            package.graph().evaluator_dispatch_tables(),
+        )
+        .with_session_limits(session)
+        .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
+        .with_reference_origins(reference_origins);
+        let machine = match points {
+            Some(points) => machine.with_diagnostic_points(points),
+            None => machine,
+        };
+        let machine = match copies.as_ref() {
+            Some(copies) => machine.with_diagnostic_copies(copies),
+            None => machine,
+        };
+        let seeded = match formed_units {
+            Some(formed) => match copies.as_ref() {
+                Some(copies) => machine.with_funded_formed_units(formed, copies),
+                None => {
+                    drop(machine);
+                    Err(fsl_foundation::budget::DiagnosticStop::Fault(
+                        InternalFault::new("S6a", "diagnostic-formed-seed-has-original-copy-owner"),
+                    ))
+                }
+            },
+            None => Ok(machine),
+        };
+        let result = match seeded {
+            Ok(machine) => machine.run_protocol_frame_diagnostic(
+                body.root().evaluator_node(),
+                frame,
+                unavailable,
+                binder_slots,
+            ),
+            Err(cause) => {
+                // Seeding is preparation before the native body starts. Its
+                // original stop has no detected VM point; no later lookup,
+                // location clone or meter charge may replace it.
+                let _ = meter.take_charge_accounting();
+                Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                    cause,
+                    location: None,
+                    locus: None,
+                })
+            }
+        };
+        if !caller_capture {
+            meter.disable_charge_accounting();
+        }
+        result
+    })
+}
+
 /// FSpec FR-800: evaluate one checked `satisfies` or objective body of a
 /// plan synthesis over `package`. `scope` is the unit's scope with the plan
 /// value's records and operation enum declared
@@ -1559,6 +2280,131 @@ pub fn evaluate_join_predicate(
     )
     .with_formed_units(state.formed_units())
     .run(state.body(), state.slots(), arguments)
+}
+
+/// The original pure join function with mandatory prepared native points.
+/// Arguments are already-produced Booleans and move into the actual frame;
+/// lookup failure, foreign authority and native stops remain distinct.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
+    package: &CheckedPackage,
+    function: &NodeKey,
+    arguments: Vec<Value>,
+    invocation: (
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: (
+        &diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ),
+) -> Result<
+    fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
+    fsl_foundation::diagnostic::DiagnosticFrameError,
+> {
+    use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
+    let (points, copy_budget) = points;
+    points.clear_invocation();
+    if !points.authenticates_source(package.graph()) {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "diagnostic-points",
+            "join-points-belong-to-the-original-entry-graph",
+        )));
+    }
+    let body = package
+        .graph()
+        .diagnostic_join_function_with_work(
+            function,
+            &mut |units| {
+                owner
+                    .charge(
+                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                            .work(filament_exact::Integer::from(units)),
+                    )
+                    .map_err(DiagnosticFrameError::Budget)
+            },
+            &mut |left, right| bare::admit_native_frame_key_comparison(left, right, owner),
+        )?
+        .ok_or_else(|| {
+            DiagnosticFrameError::Fault(InternalFault::new(
+                "S6a",
+                "join-predicate-function-resolves",
+            ))
+        })?;
+    points.covers_source_node(package.graph(), body, owner)?;
+    points.before_invocation(owner)?;
+    let state = package
+        .graph()
+        .evaluator_functions()
+        .function_by_identity(function)
+        .ok_or_else(|| {
+            DiagnosticFrameError::Fault(InternalFault::new(
+                "S6a",
+                "join-predicate-function-resolves",
+            ))
+        })?;
+    let count = state.slots().max(arguments.len());
+    let bytes = count
+        .checked_mul(
+            std::mem::size_of::<Option<Value>>()
+                + std::mem::size_of::<evaluate::ReferenceOrigins>(),
+        )
+        .and_then(|n| n.checked_add(2 * std::mem::size_of::<Vec<()>>()))
+        .ok_or(DiagnosticFrameError::SizeOverflow)?;
+    owner
+        .charge(
+            filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge).work(
+                filament_exact::Integer::from(
+                    u64::try_from(
+                        count
+                            .checked_mul(2)
+                            .ok_or(DiagnosticFrameError::SizeOverflow)?,
+                    )
+                    .map_err(|_| DiagnosticFrameError::SizeOverflow)?,
+                ),
+            ),
+        )
+        .map_err(DiagnosticFrameError::Budget)?;
+    owner
+        .retain(u64::try_from(bytes).map_err(|_| DiagnosticFrameError::SizeOverflow)?)
+        .map_err(DiagnosticFrameError::Budget)?;
+    let mut frame = Vec::new();
+    let mut origins = Vec::new();
+    frame
+        .try_reserve_exact(count)
+        .map_err(|_| DiagnosticFrameError::Allocation {
+            requested: count * std::mem::size_of::<Option<Value>>(),
+        })?;
+    origins
+        .try_reserve_exact(count)
+        .map_err(|_| DiagnosticFrameError::Allocation {
+            requested: count * std::mem::size_of::<evaluate::ReferenceOrigins>(),
+        })?;
+    frame.extend(arguments.into_iter().map(Some));
+    frame.resize(count, None);
+    origins.resize_with(count, evaluate::ReferenceOrigins::default);
+    let frame = ProtocolFrame {
+        frame,
+        reference_origins: origins,
+        unavailable: std::collections::BTreeMap::new(),
+        binder_slots: std::collections::BTreeMap::new(),
+    };
+    let objects = ObjectEnvironment::default();
+    let result = evaluate_protocol_slot_diagnostic_using(
+        package,
+        (body.body(), Some(state.formed_units())),
+        frame,
+        &objects,
+        invocation,
+        owner,
+        Some((points, copy_budget)),
+    )
+    .map_err(DiagnosticFrameError::Fault);
+    if matches!(&result, Ok(DiagnosticEvaluation::Completed { .. })) {
+        points.clear_invocation();
+    }
+    result
 }
 
 /// The F-layer diagnostic code of an [`InputRefusal`], as the catalog enum.
@@ -3691,7 +4537,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         let (result, charges) = run?;
         match result {
             Ok(evaluation) => Ok(ProtocolSlotEvaluation::Evaluated(evaluation, charges)),
-            Err((binder, cause, location)) => Ok(ProtocolSlotEvaluation::Unavailable {
+            Err((binder, cause, location, _)) => Ok(ProtocolSlotEvaluation::Unavailable {
                 binder,
                 cause,
                 location,

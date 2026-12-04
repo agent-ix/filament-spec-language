@@ -11,6 +11,8 @@
 //! only where FR-096 says no producer can know one.
 
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, string::String, string::ToString};
+use ix_trace_rs::implements;
+
 use filament_exact::CancelCause;
 
 use super::{Code, Locus};
@@ -194,6 +196,21 @@ impl CatalogCoded for LimitExceeded {
             ("actual", self.actual.to_string()),
             ("setting", self.setting.name().to_owned()),
         ]))
+    }
+
+    /// Borrow the original typed counters; native formatting owns its grants.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure> {
+        output.text("kind", self.kind().catalog_cause())?;
+        output.field("bound", &mut |out| {
+            out.unsigned(u128::from(self.configured_bound))
+        })?;
+        output.field("actual", &mut |out| out.unsigned(self.actual))?;
+        output.text("setting", self.setting.name())?;
+        Ok(Some(()))
     }
 }
 
@@ -604,3 +621,6 @@ impl<C: CatalogCoded, P> StageFailure<C, P> {
         }
     }
 }
+
+#[cfg(test)]
+mod native_projection_tests;

@@ -197,6 +197,58 @@ applies only under `ra`.
   step SHALL give the item an empty candidate set, and the item is written
   like any other with an empty set (FR-075).
 
+
+## Diagnostic Rational literal preparation
+
+When checked-package preparation constructs a native Rational literal, FSL
+SHALL use the actual diagnostic invocation meter, original cancellation handle
+and request-wide diagnostic allowance. It SHALL retain the original native
+`Rational::new_reserved` result and its typed failures; it SHALL NOT replace the
+native normalization algorithm, reconstruct the value through an encoding,
+create an allowance or substitute an ordinary unmetered path.
+
+The consumer SHALL inspect the actual native parts under that same allowance,
+admit their maximum magnitude bit length at `rational-arithmetic.operands`,
+and prepay the following finite conservative normalization work before calling
+the constructor. Let `bn` and `bd` be the original parts' magnitude bit lengths,
+where zero has length one. For nonzero numerator and denominator, define:
+
+- `D = ceil(max(bn, bd) / 64) + 1`, including one padding digit;
+- `G = (bn + bd + 2) * (24 * D + 16)`;
+- `Q = (D + 1) * (2 * D + 16) + 12 * D + 16`;
+- `N = G + 2 * Q + 8 * D + 8`.
+
+For a zero numerator or denominator, the constructor's constant branch has
+`N = 1`. The consumer SHALL charge `N` once at
+`rational-arithmetic.normalize` on the original diagnostic work scope, before
+normalization. Arithmetic that cannot represent this prepayment in the
+consumer's work-charge word SHALL return the original size-overflow stop
+before invoking the constructor; this is no replacement work limit.
+
+This is a conservative native digit/control-step allowance, not measured
+allocator bytes. `G` covers binary-gcd limb scans, comparisons, subtraction,
+shifts, initialization and finalization. Each nonterminal subtraction/shift
+reduces the sum of the positive operand bit lengths, so there are at most
+`bn + bd` such steps; the two extra terms cover initialization and finalization.
+A padded digit bounds every scan. The per-step bound covers the original
+trim/compare and subtract/trailing-zero/shift passes. `Q` bounds one original
+short or Knuth-D exact division: at most `D + 1` quotient digits, each with
+bounded estimate correction and at most one multiply/subtract and add-back
+pass over `D` divisor digits, plus normalization/copy/finalization passes.
+The two quotients and the optional one-digit sign multiplication give the
+remaining terms. The implementation's source proof SHALL maintain those
+bounds against the consumed native algorithm.
+
+The consumer SHALL check the same original cancellation handle before and
+after the synchronous native construction. A denied prepayment SHALL stop
+before normalization, retaining the exact original work denial. Cancellation
+SHALL retain its original source. A native failure already returned by the
+constructor SHALL not be replaced by a later cancellation observation.
+Physical reservations SHALL remain separate from this work prepayment and
+from logical retained lengths. The allocation-only native constructor contract
+is [Exact FR-416](ix://agent-ix/filament-exact/FR-416).
+
+
 ## Acceptance Criteria
 
 The shape and context cases require `Complete` with sufficient separately
@@ -223,6 +275,8 @@ current implementation has passed them.
 | FR-226-AC-14 | One inherited Boolean `a` enables `Lx; Sy` in branch t only when true and the X/Y writers in branch s only when false: neither compatible context has cross-branch sharing, so no warning appears. With independent shared backing, `Lx {a}; Sy {not a}` forms no pair. An acquire enabled in only one compatible alternative clears only that alternative's pending loads. Both routes reject incompatible per-node/global unions. | Test |
 | FR-226-AC-15 | `Complete` and `Incomplete` streams traverse model-record conversion, terminal conversion and outcome JSON with the exact completion discriminator, structured cause and native warning identities. The shared reader refuses a missing discriminator, an incomplete stream without its required cause, an unknown member or a malformed status/cause; existing warning endpoint refusals and cross-check warnings remain preserved. Stream transport changes no verdict evidence, usage or identity. | Test |
 | FR-226-AC-16 | Exhaustive native false constraints complete with an empty application relation; an unvisited dependency or unavailable required producer frame is explicitly incomplete with its diagnostic availability cause. Native refusal/undefined controls retain their typed reasons in the diagnostic stream, without Boolean coercion, a new unsupported-protocol policy or an item-level internal-fault substitution. Under sufficient diagnostic allowance, all supported positive context controls complete; always-incomplete output does not pass them. | Test |
+| FR-226-AC-17 | Real checked-package Rational literal preparation preserves the native reduced parts for inline-minimum, sign, coprime and multi-digit cases. Under one original diagnostic owner, a work bound one below the independently established prepayment denies before normalization; exact and one-above bounds admit the same native result. Original pre-call and post-call cancellation sources and native reservation/allocation failures remain distinct, with no verdict or identity change. | Test |
+| FR-226-AC-18 | The consumer's finite normalization bound covers the consumed native binary-gcd, both exact-division paths and optional sign multiplication, including allocation-free paths and the quotient estimate-correction/add-back bounds. Its source proof distinguishes digit/control work, actual reservation requests and logical retained lengths; no input-size or physical-byte count is treated as normalization work without that proof. | Analysis |
 
 ## Dependencies
 

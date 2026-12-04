@@ -1,0 +1,1166 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Caller-funded siblings of the original structural graph constructors.
+
+use ix_trace_rs::implements;
+
+use super::*;
+use filament_exact::{IntegerDecimalBudget, NodePathIter};
+use fsl_foundation::budget::DiagnosticPreparationBudget;
+
+use std::cmp::Ordering;
+
+use filament_contract_model::{
+    with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget,
+    CheckedTraversalCharge, NativeJoinLocus, NativeJoinLocusSource,
+};
+
+use fsl_foundation::node_identity::{project_node_key, NodeIdentitySink};
+
+/// Borrows the same diagnostic construction adapter; it owns no counters.
+/// IR publishes its initialized owned LENGTH separately from native logical
+/// units and allocator reservation capacity. This caller's retention policy
+/// consumes only that owned LENGTH. An allocator reservation checks the same
+/// caller's existing first-stop/cancellation state without relabelling capacity
+/// as retained data. The SDK performs and reports its actual fallible reserve.
+struct TraversalAdmission<'a, B: IntegerDecimalBudget + ?Sized> {
+    budget: &'a mut B,
+}
+
+impl<B: IntegerDecimalBudget + ?Sized> CheckedTraversalBudget for TraversalAdmission<'_, B> {
+    type Error = WireGraphPreparationError;
+
+    #[implements("FR-226-AC-13")]
+    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
+        match event {
+            CheckedTraversalCharge::Work { units, .. } => self
+                .budget
+                .work(u64::try_from(units).map_err(|_| Self::Error::SizeOverflow)?)
+                .map_err(|_| Self::Error::Denied),
+            CheckedTraversalCharge::Storage { footprint, .. } => self
+                .budget
+                .reserve(
+                    usize::try_from(footprint.owned_bytes)
+                        .map_err(|_| Self::Error::SizeOverflow)?,
+                )
+                .map_err(|_| Self::Error::Denied),
+            CheckedTraversalCharge::AllocationReservation { .. } => {
+                self.budget.work(0).map_err(|_| Self::Error::Denied)
+            }
+        }
+    }
+}
+
+/// Compare exactly these original IDs through the SDK's native continuation
+/// machine. The two borrowed inputs are known before entering the rank factory;
+/// only their Ordering escapes. No rank is exposed or used as a node identity.
+/// This also admits nested native comparison scratch before its actual growth.
+///
+/// # Errors
+/// The caller's unchanged first admission marker, unrepresentable work/storage
+/// length, or the original native continuation allocation request and failure.
+#[implements("FR-226-AC-13")]
+pub fn compare_node_ids_with<B: IntegerDecimalBudget + ?Sized>(
+    left: &CheckedNodeId,
+    right: &CheckedNodeId,
+    budget: &mut B,
+) -> Result<Ordering, WireGraphPreparationError> {
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "reader_preparation",
+    };
+    let ids = [left, right];
+    let mut admission = TraversalAdmission { budget };
+    with_checked_node_order(&ids, &mut admission, locus, |index, budget| {
+        let left = index
+            .rank_at(0, budget, locus)?
+            .expect("the first of two original inputs has a native rank");
+        let right = index
+            .rank_at(1, budget, locus)?
+            .expect("the second of two original inputs has a native rank");
+        Ok(left.cmp(&right))
+    })
+    .map_err(|error| match error {
+        CheckedNodeComparisonError::Budget(original) => original,
+        CheckedNodeComparisonError::Allocation { requested, source } => {
+            WireGraphPreparationError::NativeAllocation { requested, source }
+        }
+    })
+}
+
+/// Visit original borrowed reference targets through the SDK's same charged
+/// selected/reference machine, including specialized and nominal bodies.
+/// The visitor receives the same caller; no intermediate reference Vec, ID
+/// clone, replacement traversal or allowance is constructed by this wrapper.
+///
+/// # Errors
+/// The unchanged callback/admission error or original native allocation
+/// carrier, including the native owner's declared overflow representation.
+#[implements("FR-226-AC-13")]
+pub fn visit_node_references_with<'term, B: IntegerDecimalBudget + ?Sized>(
+    term: &'term filament_contract_model::CheckedTerm,
+    budget: &mut B,
+    visitor: &mut impl FnMut(&'term CheckedNodeId, &mut B) -> Result<(), WireGraphPreparationError>,
+) -> Result<(), WireGraphPreparationError> {
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "reader_preparation",
+    };
+    let mut admission = TraversalAdmission { budget };
+    term.visit_reference_targets_with_budget(&mut admission, locus, |id, admission| {
+        visitor(id, &mut *admission.budget)
+    })
+    .map_err(|original| match original {
+        filament_contract_model::CheckedReferenceTraversalError::Budget(original) => original,
+        filament_contract_model::CheckedReferenceTraversalError::Allocation { requested } => {
+            WireGraphPreparationError::References(
+                filament_contract_model::CheckedReferenceTraversalError::Allocation { requested },
+            )
+        }
+    })
+}
+
+/// Original graph-conversion and storage failures under an explicit caller.
+/// `Denied` leaves the first original charge/cancellation with that caller's
+/// IntegerDecimalBudget adapter. No allowance or cancellation token is minted.
+#[derive(Debug, thiserror::Error)]
+pub enum WireGraphPreparationError {
+    /// The caller denied storage/work before the operation.
+    #[error("wire graph preparation admission denied")]
+    Denied,
+    /// The paid native Vec/String/HashMap reservation failed. Preserve the
+    /// original TryReserveError; HashMap exposes no portable bucket byte size.
+    #[error(transparent)]
+    Allocation(#[from] TryReserveError),
+    /// An original native traversal reported its whole continuation request.
+    /// Unlike a local HashMap reservation, the native owner exposes this size.
+    #[error("native preparation allocation of {requested} bytes failed")]
+    NativeAllocation {
+        /// Original native request, not a logical retained-byte conversion.
+        requested: usize,
+        /// Original native allocator failure.
+        source: TryReserveError,
+    },
+    /// The original charged reference walk's native allocation failure.
+    /// Budget failures are returned directly, so this native carrier's caller
+    /// type is uninhabited and needs no box/allocation on a stopped path.
+    #[error(transparent)]
+    References(filament_contract_model::CheckedReferenceTraversalError<core::convert::Infallible>),
+    /// Original body-cursor semantic or physical allocation failure. Caller
+    /// budget errors are returned directly and never wrapped with a new cause.
+    #[error(transparent)]
+    Body(filament_contract_model::CheckedBodyLocationCursorError<core::convert::Infallible>),
+    /// Original IR literal-owner allocation failure, without erasing its
+    /// integer/buffer distinction or request data. Caller errors return direct.
+    #[error(transparent)]
+    Literal(filament_contract_model::CheckedLiteralReadError<core::convert::Infallible>),
+    /// The original native identity-copy allocation/layout refusal. Its
+    /// policy marker is returned directly after preserving the caller stop.
+    #[error("native identity copy failed: {0:?}")]
+    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
+    /// The original native integer/unit copy allocation refusal.
+    #[error(transparent)]
+    Integer(filament_exact::IntegerReserveError),
+    /// Original native Text payload validation or storage failure.
+    #[error(transparent)]
+    TextPayload(filament_exact::TextPayloadError),
+    /// Original native Text normalization buffer failure.
+    #[error(transparent)]
+    TextStorage(filament_exact::TextReservationError),
+    /// Original funded field-owner semantic/allocation failure. Its caller
+    /// marker is returned directly, retaining the original first stop.
+    #[error(transparent)]
+    Fields(filament_contract_model::CheckedModelFieldReadError<core::convert::Infallible>),
+    /// A requested logical storage/work size cannot be represented.
+    #[error("wire graph preparation size overflow")]
+    SizeOverflow,
+    /// The unchanged original structural graph refusal.
+    #[error(transparent)]
+    Wire(#[from] WireIdError),
+}
+
+pub(super) trait GraphProvision: KeyProvision {
+    fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error>;
+    fn root(&mut self) -> Result<(), Self::Error>;
+    fn position(&mut self, position: usize) -> Result<u64, Self::Error>;
+    fn reference(&mut self, key: &NodeKey) -> Result<NodeKey, Self::Error>;
+    fn add_index(
+        &mut self,
+        index: &mut HashMap<NodeKey, u64>,
+        key: &NodeKey,
+        position: u64,
+    ) -> Result<(), Self::Error>;
+}
+
+impl GraphProvision for UnmeteredKey {
+    fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error> {
+        Ok(Arc::clone(id))
+    }
+    #[implements("FR-226-AC-13")]
+    fn root(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn position(&mut self, position: usize) -> Result<u64, Self::Error> {
+        Ok(position as u64)
+    }
+    #[implements("FR-226-AC-13")]
+    fn reference(&mut self, key: &NodeKey) -> Result<NodeKey, Self::Error> {
+        Ok(key.clone())
+    }
+    #[implements("FR-226-AC-13")]
+    fn add_index(
+        &mut self,
+        index: &mut HashMap<NodeKey, u64>,
+        key: &NodeKey,
+        position: u64,
+    ) -> Result<(), Self::Error> {
+        index.insert(key.clone(), position);
+        Ok(())
+    }
+}
+
+/// The shared original post-order constructor, cycle checks and native
+/// held-ID validation. Local wrapper storage uses the selected provision.
+#[implements("FR-226-AC-13")]
+fn build<'a, P: GraphProvision>(
+    ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+    provision: &mut P,
+) -> Result<WireGraph, P::Error> {
+    provision.root()?;
+    let mut borrowed = Vec::new();
+    for id in ids {
+        provision.work()?;
+        provision.room(&mut borrowed)?;
+        borrowed.push(id);
+    }
+    let ids = borrowed;
+    let len = ids.len();
+    let position = |index: u64| {
+        usize::try_from(index)
+            .ok()
+            .filter(|at| *at < len)
+            .ok_or(WireIdError::IndexOutOfRange { index, len })
+    };
+    let pending_id = Arc::new(CheckedNodeId {
+        package: "".into(),
+        path: Vec::new(),
+        ordinal: 0,
+    });
+    let mut resolved = Vec::new();
+    let mut cache = StructuralKeys::default();
+    let mut keys: Vec<Option<NodeKey>> = Vec::new();
+    let mut open = Vec::new();
+    for _ in 0..len {
+        provision.work()?;
+        provision.room(&mut keys)?;
+        keys.push(None);
+        let pending = provision.id_reference(&pending_id)?;
+        provision.room(&mut resolved)?;
+        resolved.push(pending);
+        provision.room(&mut open)?;
+        open.push(false);
+    }
+    for root in 0..len {
+        provision.work()?;
+        if keys[root].is_some() {
+            continue;
+        }
+        open[root] = true;
+        let operands = indices(ids[root], provision)?;
+        let mut stack = Vec::new();
+        provision.room(&mut stack)?;
+        stack.push((root, operands, 0_usize));
+        while let Some((node, operands, next)) = stack.last_mut() {
+            provision.work()?;
+            let node = *node;
+            if let Some(&operand) = operands.get(*next) {
+                *next += 1;
+                let at = position(operand)?;
+                if keys[at].is_some() {
+                    continue;
+                }
+                if open[at] {
+                    return Err(WireIdError::Cycle { node: at }.into());
+                }
+                open[at] = true;
+                let operands = indices(ids[at], provision)?;
+                provision.room(&mut stack)?;
+                stack.push((at, operands, 0));
+                continue;
+            }
+            let held = resolve_held_id(ids[node], HeldIn::Document { keys: &resolved })
+                .map_err(|refusal| held_error(ids[node], refusal, len, None))?;
+            let key = cache.key_with(&held, provision)?;
+            resolved[node] = Arc::new(held);
+            keys[node] = Some(key);
+            open[node] = false;
+            stack.pop();
+        }
+    }
+    let mut finished = Vec::new();
+    let mut index = HashMap::new();
+    for key in keys.into_iter().flatten() {
+        provision.work()?;
+        let position = provision.position(finished.len())?;
+        provision.add_index(&mut index, &key, position)?;
+        provision.room(&mut finished)?;
+        finished.push(key);
+    }
+    Ok(WireGraph {
+        keys: finished,
+        resolved,
+        index,
+        slots: SlotIndex::default(),
+        rows: Vec::new(),
+    })
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn new_unmetered<'a>(
+    ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+) -> Result<WireGraph, WireIdError> {
+    build(ids, &mut UnmeteredKey)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn index_segments_unmetered(id: &CheckedNodeId) -> Vec<u64> {
+    indices(id, &mut UnmeteredKey)
+        .expect("unmetered index enumeration makes no fallible conversion")
+}
+
+#[implements("FR-226-AC-13")]
+fn indices<P: KeyWork>(id: &CheckedNodeId, provision: &mut P) -> Result<Vec<u64>, P::Error> {
+    let mut found = Vec::new();
+    let mut pending = Vec::new();
+    provision.room(&mut pending)?;
+    pending.push(id.path.iter());
+    while let Some(segments) = pending.last_mut() {
+        provision.work()?;
+        match segments.next() {
+            Some(CheckedNodePathSegment::Index(index)) => {
+                provision.room(&mut found)?;
+                found.push(*index);
+            }
+            Some(CheckedNodePathSegment::Node(nested)) => {
+                provision.room(&mut pending)?;
+                pending.push(nested.path.iter());
+            }
+            Some(
+                CheckedNodePathSegment::Name(_)
+                | CheckedNodePathSegment::Operand(_)
+                | CheckedNodePathSegment::Dependency { .. },
+            ) => {}
+            None => {
+                pending.pop();
+            }
+        }
+    }
+    Ok(found)
+}
+
+struct CallerKey<'a, B: ?Sized> {
+    budget: &'a mut B,
+}
+
+impl<B: IntegerDecimalBudget + ?Sized> CallerKey<'_, B> {
+    #[implements("FR-226-AC-13")]
+    fn storage(&mut self, bytes: usize) -> Result<(), WireGraphPreparationError> {
+        self.budget
+            .reserve(bytes)
+            .map_err(|_| WireGraphPreparationError::Denied)
+    }
+    #[implements("FR-226-AC-13")]
+    fn work_amount(&mut self, amount: usize) -> Result<(), WireGraphPreparationError> {
+        let amount = u64::try_from(amount).map_err(|_| WireGraphPreparationError::SizeOverflow)?;
+        self.budget
+            .work(amount)
+            .map_err(|_| WireGraphPreparationError::Denied)
+    }
+    #[implements("FR-226-AC-13")]
+    fn copy_id(&mut self, id: &CheckedNodeId) -> Result<CheckedNodeId, WireGraphPreparationError> {
+        let package = self.shared_text(&id.package)?;
+        let mut path = Vec::new();
+        for segment in &id.path {
+            self.work()?;
+            self.room(&mut path)?;
+            path.push(match segment {
+                CheckedNodePathSegment::Name(text) => {
+                    CheckedNodePathSegment::Name(self.shared_text(text)?)
+                }
+                CheckedNodePathSegment::Node(node) => {
+                    self.storage(8)?;
+                    CheckedNodePathSegment::Node(Arc::clone(node))
+                }
+                CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
+                CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
+                CheckedNodePathSegment::Dependency { package, node } => {
+                    CheckedNodePathSegment::Dependency {
+                        package: self.shared_text(package)?,
+                        node: *node,
+                    }
+                }
+            });
+        }
+        Ok(CheckedNodeId {
+            package,
+            path,
+            ordinal: id.ordinal,
+        })
+    }
+    #[implements("FR-226-AC-13")]
+    fn copy_row(
+        &mut self,
+        row: &[CheckedOperandEntry],
+    ) -> Result<Vec<CheckedOperandEntry>, WireGraphPreparationError> {
+        let mut result = Vec::new();
+        for entry in row {
+            self.work()?;
+            self.room(&mut result)?;
+            result.push(match entry {
+                CheckedOperandEntry::Node(index) => CheckedOperandEntry::Node(*index),
+                CheckedOperandEntry::Dependency(CheckedDependencyOperand { package, node }) => {
+                    CheckedOperandEntry::Dependency(CheckedDependencyOperand {
+                        package: self.shared_text(package)?,
+                        node: *node,
+                    })
+                }
+            });
+        }
+        Ok(result)
+    }
+    // Native NodeKey's Hash reads its cached structural hash. Any Eq/Ord
+    // collision prefix is bounded by the candidate's token recipe; prepay all
+    // entries as potential collisions before the native map operation.
+    #[implements("FR-226-AC-13")]
+    fn comparisons(
+        &mut self,
+        key: &NodeKey,
+        entries: usize,
+    ) -> Result<(), WireGraphPreparationError> {
+        if entries == 0 {
+            return Ok(());
+        }
+        let (one, _) = self.comparison_profile(key)?;
+        self.work_amount(
+            one.checked_mul(entries)
+                .ok_or(WireGraphPreparationError::SizeOverflow)?,
+        )
+    }
+    #[implements("FR-226-AC-13")]
+    fn comparison_profile(
+        &mut self,
+        key: &NodeKey,
+    ) -> Result<(usize, usize), WireGraphPreparationError> {
+        let mut sink = KeyComparison {
+            provision: self,
+            structure: 0,
+            text: 0,
+            depth: 0,
+        };
+        project_node_key(key, &mut sink)?;
+        let amount = sink
+            .structure
+            .checked_add(sink.text)
+            .and_then(|total| sink.structure.checked_mul(total))
+            .ok_or(WireGraphPreparationError::SizeOverflow)?;
+        Ok((amount, sink.depth))
+    }
+}
+
+impl<B: IntegerDecimalBudget + ?Sized> KeyWork for CallerKey<'_, B> {
+    type Error = WireGraphPreparationError;
+    #[implements("FR-226-AC-13")]
+    fn work(&mut self) -> Result<(), Self::Error> {
+        self.work_amount(1)
+    }
+    #[implements("FR-226-AC-13")]
+    fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
+        self.work()?;
+        self.storage(std::mem::size_of::<T>())?;
+        list.try_reserve_exact(1)?;
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn text(&mut self, value: &str) -> Result<String, Self::Error> {
+        self.work_amount(value.len())?;
+        self.storage(value.len())?;
+        let mut text = String::new();
+        text.try_reserve_exact(value.len())?;
+        text.push_str(value);
+        Ok(text)
+    }
+    #[implements("FR-226-AC-13")]
+    fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
+        self.work()?;
+        self.storage(8)?;
+        Ok(Arc::clone(value))
+    }
+    #[implements("FR-226-AC-13")]
+    fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error> {
+        self.work()?;
+        self.storage(256)?;
+        cache.by_operand.try_reserve(1)?;
+        Ok(())
+    }
+}
+
+impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> {
+    #[implements("FR-226-AC-13")]
+    fn key(
+        &mut self,
+        package: String,
+        path: Vec<PathSegment>,
+        ordinal: u64,
+    ) -> Result<NodeKey, Self::Error> {
+        self.work_amount(package.len())?;
+        for segment in &path {
+            self.work()?;
+            if let PathSegment::Text(text) = segment {
+                self.work_amount(text.len())?;
+            }
+        }
+        // The recipe's raw path Vec and Exact's final direct-path Vec are
+        // distinct owned arrays. Package/text/child handles move into Exact:
+        // their earlier text()/reference() charges are transferred, not paid
+        // twice. The graph entry256 is distinct from this native node256.
+        self.storage(256)?;
+        self.storage(8)?;
+        self.storage(
+            path.len()
+                .checked_mul(std::mem::size_of::<PathSegment>())
+                .ok_or(Self::Error::SizeOverflow)?,
+        )?;
+        let mut inputs = Some((package, path));
+        self.budget
+            .construct_node_input(&mut |permit| {
+                let (package, path) = inputs
+                    .take()
+                    .expect("the controlled original node constructor runs once");
+                NodeKey::try_new_with(package, path, ordinal, &mut |requested| permit(requested))
+            })
+            .map_err(|error| match error {
+                filament_exact::NodeKeyConstructionError::Policy(_) => Self::Error::Denied,
+                filament_exact::NodeKeyConstructionError::Construction(error) => {
+                    Self::Error::Wire(WireIdError::Key(error))
+                }
+            })
+    }
+}
+
+impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B> {
+    fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error> {
+        self.work()?;
+        self.storage(8)?;
+        Ok(Arc::clone(id))
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn root(&mut self) -> Result<(), Self::Error> {
+        self.storage(256)
+    }
+    #[implements("FR-226-AC-13")]
+    fn position(&mut self, position: usize) -> Result<u64, Self::Error> {
+        u64::try_from(position).map_err(|_| Self::Error::SizeOverflow)
+    }
+    #[implements("FR-226-AC-13")]
+    fn reference(&mut self, key: &NodeKey) -> Result<NodeKey, Self::Error> {
+        self.work()?;
+        self.storage(8)?;
+        Ok(key.clone())
+    }
+    #[implements("FR-226-AC-13")]
+    fn add_index(
+        &mut self,
+        index: &mut HashMap<NodeKey, u64>,
+        key: &NodeKey,
+        position: u64,
+    ) -> Result<(), Self::Error> {
+        self.comparisons(key, index.len())?;
+        let copy = self.reference(key)?;
+        self.storage(256)?;
+        index.try_reserve(1)?;
+        index.insert(copy, position);
+        Ok(())
+    }
+}
+
+struct KeyComparison<'a, 'b, B: ?Sized> {
+    provision: &'a mut CallerKey<'b, B>,
+    structure: usize,
+    text: usize,
+    depth: usize,
+}
+impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyComparison<'_, '_, B> {
+    type Error = WireGraphPreparationError;
+    #[implements("FR-226-AC-13")]
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        self.provision.work()?;
+        self.structure = self
+            .structure
+            .checked_add(2)
+            .ok_or(Self::Error::SizeOverflow)?;
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn begin_object(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn name(&mut self, _: &'static str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn ordinal(&mut self, _: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn text(&mut self, value: &str) -> Result<(), Self::Error> {
+        self.text = self
+            .text
+            .checked_add(value.len())
+            .ok_or(Self::Error::SizeOverflow)?;
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn begin_array(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn end_array(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn end_object(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn push_path<'a>(
+        &mut self,
+        stack: &mut Vec<NodePathIter<'a>>,
+        path: NodePathIter<'a>,
+    ) -> Result<(), Self::Error> {
+        self.depth = self.depth.max(
+            stack
+                .len()
+                .checked_add(1)
+                .ok_or(Self::Error::SizeOverflow)?,
+        );
+        self.provision.room(stack)?;
+        stack.push(path);
+        Ok(())
+    }
+}
+
+impl WireGraph {
+    /// Rebuild the original document graph with caller admission for local
+    /// wrapper operations and structural-key construction.
+    /// Graph/root entries use the FR-255 logical fixed-entry estimate (256),
+    /// references eight bytes, vector entries their element size and text its
+    /// UTF-8 length. Exact's constructor admits its own real fixed metadata and
+    /// transferred path storage before growth; moved text is never billed twice.
+    ///
+    /// # Errors
+    /// The unchanged structural refusal, native allocation or caller denial.
+    #[implements("FR-226-AC-13")]
+    pub fn try_new_with<'a>(
+        ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, WireGraphPreparationError> {
+        build(ids, &mut CallerKey { budget })
+    }
+}
+
+impl WireGraph {
+    /// The original row-resolving constructor, borrowing admitted ids rather
+    /// than first making an unadmitted `Vec<CheckedNodeId>`. Only new copies,
+    /// native key references, map entries and working lists are charged.
+    ///
+    /// # Errors
+    /// The original row-count/slot/cycle/key refusal, caller denial, allocator
+    /// refusal or unrepresentable reservation. A denial's cause stays with the
+    /// same caller adapter, never a fresh NativeJoinBudget.
+    #[implements("FR-226-AC-13")]
+    pub fn try_with_operand_rows<'a>(
+        ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+        rows: &[Vec<CheckedOperandEntry>],
+        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, WireGraphPreparationError> {
+        let mut provision = CallerKey { budget };
+        let mut borrowed = Vec::new();
+        for id in ids {
+            provision.work()?;
+            provision.room(&mut borrowed)?;
+            borrowed.push(id);
+        }
+        if borrowed.len() != rows.len() {
+            return Err(WireIdError::OperandRowCount {
+                nodes: borrowed.len(),
+                rows: rows.len(),
+            }
+            .into());
+        }
+        let mut resolved = Vec::new();
+        for (id, row) in borrowed.iter().zip(rows) {
+            provision.work()?;
+            let mut copy = provision.copy_id(id)?;
+            resolve_slots_using(&mut copy, row, &mut provision)?;
+            provision.room(&mut resolved)?;
+            resolved.push(copy);
+        }
+        let mut graph = build(resolved.iter(), &mut provision)?;
+        for row in rows {
+            let row = provision.copy_row(row)?;
+            provision.room(&mut graph.rows)?;
+            graph.rows.push(row);
+        }
+        graph.slots = SlotIndex::Caller(Vec::new());
+        for (position, id) in borrowed.into_iter().enumerate() {
+            let mut holds_slot = false;
+            for segment in &id.path {
+                provision.work()?;
+                if matches!(segment, CheckedNodePathSegment::Operand(_)) {
+                    holds_slot = true;
+                    break;
+                }
+            }
+            if holds_slot {
+                let SlotIndex::Caller(slots) = &mut graph.slots else {
+                    unreachable!("this constructor selected the caller-funded slot index");
+                };
+                let mut found = None;
+                for (at, (candidate, _)) in slots.iter().enumerate() {
+                    provision.work()?;
+                    if compare_node_ids_with(candidate, id, provision.budget)?.is_eq() {
+                        found = Some(at);
+                        break;
+                    }
+                }
+                if let Some(at) = found {
+                    slots[at].1 = None;
+                } else {
+                    let copy = provision.copy_id(id)?;
+                    provision.storage(256)?;
+                    provision.room(slots)?;
+                    slots.push((copy, Some(position)));
+                }
+            }
+        }
+        Ok(graph)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{
+        Cancel, CancelCause, Charge, ChargePoint, Integer, Reservation, ReservationDenied,
+        ScalarLimits,
+    };
+    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+    use ix_trace_rs::trace;
+
+    struct Admission<'a> {
+        owner: &'a DiagnosticBudget,
+        stopped: Option<BudgetStop>,
+    }
+    impl Admission<'_> {
+        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
+            result.map_err(|stop| {
+                if self.stopped.is_none() {
+                    self.stopped = Some(stop);
+                }
+                ReservationDenied
+            })
+        }
+    }
+    impl Reservation for Admission<'_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            self.admit(
+                self.owner
+                    .retain(u64::try_from(bytes).expect("fixture request fits u64")),
+            )
+        }
+    }
+    impl IntegerDecimalBudget for Admission<'_> {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            self.admit(
+                self.owner
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
+            )
+        }
+    }
+    fn limits(work_units: u64) -> ScalarLimits {
+        ScalarLimits {
+            integer_bits: 64,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 1_000_000,
+            text_scalars: 1_000_000,
+            normalized_scalars: 1_000_000,
+            unit_edges: 1_000_000,
+            value_occurrences: 1_000_000,
+            work_units,
+            result_units: 1_000_000,
+        }
+    }
+    fn id(name: &str, tail: Vec<CheckedNodePathSegment>) -> CheckedNodeId {
+        let mut path = vec![CheckedNodePathSegment::Name(Arc::from(name))];
+        path.extend(tail);
+        CheckedNodeId {
+            package: Arc::from("paid-native-graph"),
+            path,
+            ordinal: 0,
+        }
+    }
+
+    #[trace("FR-226-AC-13", "FR-226-AC-16")]
+    #[test]
+    fn paid_original_graph_keeps_forward_operand_keys_and_last_index() {
+        let ids = [
+            id("root", vec![CheckedNodePathSegment::Operand(0)]),
+            id("leaf", Vec::new()),
+            id("leaf", Vec::new()),
+        ];
+        let rows = [vec![CheckedOperandEntry::Node(1)], Vec::new(), Vec::new()];
+        let ordinary = WireGraph::with_operand_rows(&ids, &rows).expect("original native graph");
+        let cancel = Cancel::new();
+        let owner = DiagnosticBudget::new(1_000_000, limits(10_000_000), &cancel);
+        let mut budget = Admission {
+            owner: &owner,
+            stopped: None,
+        };
+        let paid = WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
+            .expect("paid same original constructor");
+        let leaf = NodeKey::new(
+            "paid-native-graph",
+            vec![PathSegment::Text("leaf".to_owned())],
+            0,
+        )
+        .expect("native expected identity");
+        let root = NodeKey::new(
+            "paid-native-graph",
+            vec![
+                PathSegment::Text("root".to_owned()),
+                PathSegment::Node(leaf.clone()),
+            ],
+            0,
+        )
+        .expect("native expected operand identity");
+        assert_eq!(paid.keys(), &[root, leaf.clone(), leaf.clone()]);
+        assert_eq!(paid.keys(), ordinary.keys());
+        assert_eq!(
+            paid.index_of(&leaf),
+            Some(2),
+            "original duplicate-key index remains last graph position"
+        );
+        assert_eq!(
+            paid.key(&ids[0]).expect("original slot-form lookup"),
+            paid.keys()[0]
+        );
+        assert!(budget.stopped.is_none());
+        assert!(owner.usage().retained_bytes > 0);
+        assert_eq!(cancel.tripped(), None);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_original_graph_has_exact_storage_work_and_original_cancel_stops() {
+        let ids = [
+            id("root", vec![CheckedNodePathSegment::Index(1)]),
+            id("leaf", Vec::new()),
+        ];
+        let run = |bytes, work| {
+            let cancel = Cancel::new();
+            let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let result = WireGraph::try_new_with(ids.iter(), &mut budget);
+            (result, budget.stopped, owner.usage(), cancel.tripped())
+        };
+        let (result, stopped, measured, _) = run(1_000_000, 10_000_000);
+        assert!(result.is_ok());
+        assert!(stopped.is_none());
+        for bound in [0, measured.retained_bytes - 1] {
+            let (result, stopped, used, cancel) = run(bound, 10_000_000);
+            assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
+            assert!(matches!(stopped, Some(BudgetStop::Limit(_))));
+            assert!(used.retained_bytes <= bound);
+            assert_eq!(cancel, None);
+        }
+        for bound in [measured.retained_bytes, measured.retained_bytes + 1] {
+            let (result, stopped, used, _) = run(bound, measured.work_units);
+            assert!(result.is_ok());
+            assert!(stopped.is_none());
+            assert_eq!(used, measured);
+        }
+        let (result, stopped, used, _) = run(1_000_000, measured.work_units - 1);
+        assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
+        assert!(matches!(stopped, Some(BudgetStop::Accounting(_))));
+        assert!(used.work_units < measured.work_units);
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        let owner = DiagnosticBudget::new(1_000_000, limits(10_000_000), &cancel);
+        let mut budget = Admission {
+            owner: &owner,
+            stopped: None,
+        };
+        assert!(matches!(
+            WireGraph::try_new_with(ids.iter(), &mut budget),
+            Err(WireGraphPreparationError::Denied)
+        ));
+        assert!(matches!(
+            budget.stopped,
+            Some(BudgetStop::Cancelled(CancelCause::Deadline))
+        ));
+        assert_eq!(owner.usage().retained_bytes, 0);
+        assert_eq!(owner.usage().work_units, 0);
+    }
+
+    #[trace("FR-226-AC-16")]
+    #[test]
+    fn paid_original_graph_preserves_cycle_slot_and_deep_ambiguity_refusals() {
+        let cyclic = [id("cycle", vec![CheckedNodePathSegment::Index(0)])];
+        let cancel = Cancel::new();
+        let owner = DiagnosticBudget::new(10_000_000, limits(100_000_000), &cancel);
+        let mut budget = Admission {
+            owner: &owner,
+            stopped: None,
+        };
+        assert!(matches!(
+            WireGraph::try_new_with(cyclic.iter(), &mut budget),
+            Err(WireGraphPreparationError::Wire(WireIdError::Cycle {
+                node: 0
+            }))
+        ));
+        let nested = || {
+            let mut current = id("nested", Vec::new());
+            for _ in 0..128 {
+                current = id(
+                    "nested",
+                    vec![CheckedNodePathSegment::Node(Arc::new(current))],
+                );
+            }
+            current
+        };
+        let ids = [
+            id(
+                "slot",
+                vec![
+                    CheckedNodePathSegment::Node(Arc::new(nested())),
+                    CheckedNodePathSegment::Operand(0),
+                ],
+            ),
+            id(
+                "slot",
+                vec![
+                    CheckedNodePathSegment::Node(Arc::new(nested())),
+                    CheckedNodePathSegment::Operand(0),
+                ],
+            ),
+            id("leaf", Vec::new()),
+        ];
+        let rows = [
+            vec![CheckedOperandEntry::Node(2)],
+            vec![CheckedOperandEntry::Node(2)],
+            Vec::new(),
+        ];
+        let graph = WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
+            .expect("distinct deep operands remain original native keys");
+        assert_eq!(graph.keys()[0], graph.keys()[1]);
+        assert!(
+            matches!(
+                graph.try_key_with(&ids[0], &mut budget),
+                Err(WireGraphPreparationError::Wire(WireIdError::OperandSlot {
+                    slot: 0
+                }))
+            ),
+            "raw slot-form ambiguity is preserved, not replaced by resolved-key equality"
+        );
+        let invalid_rows = [vec![CheckedOperandEntry::Node(2)], Vec::new(), Vec::new()];
+        assert!(matches!(
+            WireGraph::try_with_operand_rows(ids.iter(), &invalid_rows, &mut budget),
+            Err(WireGraphPreparationError::Wire(WireIdError::OperandSlot {
+                slot: 0
+            }))
+        ));
+        assert!(
+            budget.stopped.is_none(),
+            "structural refusals are not fabricated budget denials"
+        );
+    }
+    #[trace("FR-226-AC-13", "FR-226-AC-16")]
+    #[test]
+    fn native_deep_slot_disambiguation_keeps_the_original_refusal_at_exact_bounds() {
+        let nested = || {
+            let mut current = id("nested", Vec::new());
+            for _ in 0..96 {
+                current = id(
+                    "nested",
+                    vec![CheckedNodePathSegment::Node(Arc::new(current))],
+                );
+            }
+            current
+        };
+        let ids = [
+            id(
+                "slot",
+                vec![
+                    CheckedNodePathSegment::Node(Arc::new(nested())),
+                    CheckedNodePathSegment::Operand(0),
+                ],
+            ),
+            id(
+                "slot",
+                vec![
+                    CheckedNodePathSegment::Node(Arc::new(nested())),
+                    CheckedNodePathSegment::Operand(0),
+                ],
+            ),
+            id("leaf", Vec::new()),
+        ];
+        let rows = [
+            vec![CheckedOperandEntry::Node(2)],
+            vec![CheckedOperandEntry::Node(2)],
+            Vec::new(),
+        ];
+        let run = |retained, work| {
+            let cancel = Cancel::new();
+            let _counting = cancel.count_charges();
+            let owner = DiagnosticBudget::new(retained, limits(work), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let result = (|| {
+                let graph = WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)?;
+                match graph.try_key_with(&ids[0], &mut budget) {
+                    Err(WireGraphPreparationError::Wire(WireIdError::OperandSlot { slot: 0 })) => {
+                        Ok(())
+                    }
+                    Err(original) => Err(original),
+                    Ok(_) => panic!("equal raw slot forms from different holders remain ambiguous"),
+                }
+            })();
+            assert_eq!(cancel.charges(), 0);
+            (result, owner.usage(), budget.stopped)
+        };
+        let (result, measured, stopped) = run(10_000_000, 100_000_000);
+        result.expect("the original typed ambiguity was preserved after paid inspection");
+        assert!(stopped.is_none());
+        assert!(measured.retained_bytes > 0);
+        assert!(measured.work_units > 0);
+        for retained in [
+            0,
+            measured.retained_bytes - 1,
+            measured.retained_bytes,
+            measured.retained_bytes + 1,
+        ] {
+            let (result, used, stopped) = run(retained, 100_000_000);
+            if retained < measured.retained_bytes {
+                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
+                let Some(BudgetStop::Limit(original)) = stopped else {
+                    panic!("original retention stop");
+                };
+                assert_eq!(
+                    original.setting(),
+                    fsl_foundation::Setting::AnalysisRetainedBytes
+                );
+                assert_eq!(original.configured_bound(), retained);
+                assert!(used.retained_bytes <= retained);
+            } else {
+                result.expect("exact retained prefix reaches the same native ambiguity");
+                assert!(stopped.is_none());
+                assert_eq!(used, measured);
+            }
+        }
+        for work in [
+            0,
+            measured.work_units - 1,
+            measured.work_units,
+            measured.work_units + 1,
+        ] {
+            let (result, used, stopped) = run(10_000_000, work);
+            if work < measured.work_units {
+                assert!(matches!(result, Err(WireGraphPreparationError::Denied)));
+                let Some(BudgetStop::Accounting(original)) = stopped else {
+                    panic!("original work stop");
+                };
+                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
+                assert_eq!(original.limit, work);
+                assert!(used.work_units <= work);
+            } else {
+                result.expect("exact work prefix reaches the same native ambiguity");
+                assert!(stopped.is_none());
+                assert_eq!(used, measured);
+            }
+        }
+    }
+}
+
+/// Copy one original checked-ID link under this caller. Arc-held package,
+/// names and nested IDs remain original shared payloads; only the new path
+/// buffer and each new strong reference are admitted. No recursive ID clone
+/// or structural normalization is performed.
+///
+/// # Errors
+/// The original caller denial, vector reservation refusal or size overflow.
+#[implements("FR-226-AC-13")]
+pub fn try_clone_node_id_with(
+    id: &CheckedNodeId,
+    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+) -> Result<CheckedNodeId, WireGraphPreparationError> {
+    CallerKey { budget }.copy_id(id)
+}
+
+impl WireGraph {
+    /// The original document-held key lookup and native held-ID validation,
+    /// with local structural-key copies admitted by this same caller.
+    ///
+    /// # Errors
+    /// The original graph/slot/key refusal or caller/native allocation stop.
+    #[implements("FR-226-AC-13")]
+    pub fn try_key_with(
+        &self,
+        id: &CheckedNodeId,
+        budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<NodeKey, WireGraphPreparationError> {
+        let mut provision = CallerKey { budget };
+        provision.work()?;
+        for (candidate, position) in self.slots.iter() {
+            provision.work()?;
+            if compare_node_ids_with(candidate, id, provision.budget)?.is_eq() {
+                if let Some(position) = position {
+                    return provision.reference(&self.keys[*position]);
+                }
+                // Preserve the original ambiguous-slot fallback and refusal.
+                break;
+            }
+        }
+        let held = resolve_held_id(
+            id,
+            HeldIn::Document {
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
+        self.key_of_held_using(id, &held, None, &mut provision)
+    }
+}
+
+/// Admit the original allocation-free native NodeKey comparison recipe for
+/// every possible entry of an actual map operation. Identity inspection uses
+/// the shared projection and admits its own traversal stack before growth.
+/// This never admits CheckedNodeId's different, private Ord spill path.
+///
+/// # Errors
+/// The caller's original admission refusal or actual traversal reservation.
+#[implements("FR-226-AC-13")]
+pub fn admit_node_key_comparisons_with(
+    key: &NodeKey,
+    entries: usize,
+    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+) -> Result<(), WireGraphPreparationError> {
+    CallerKey { budget }.comparisons(key, entries)
+}

@@ -12,8 +12,8 @@
 //! Every walk keeps its own explicit order (tree order, or its reverse), so a
 //! control tree of any depth is read without recursion.
 
-use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
@@ -25,6 +25,7 @@ use fsl_semantics::source::{
     CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
     ControlStep, EdgeKind, Port, ProtocolNodeId,
 };
+use ix_trace_rs::implements;
 
 use super::{Capacities, ProtocolRefusal, Unsupported};
 use crate::simulation::model::ModelSystem;
@@ -285,9 +286,14 @@ pub(super) struct Replicated<'a> {
 pub(super) struct Activation<'a> {
     /// The trigger record's type.
     pub(super) record_type: ValueType,
-    /// The guard over `[trigger, over]`; `None` for the guard that is
-    /// always true.
-    pub(super) guard: Option<Expression<'a>>,
+    /// The authored guard; `None` when no guard was written.
+    pub(super) guard: Option<ActivationGuard<'a>>,
+}
+
+/// The route's own activation predicate and binder authority.
+pub(super) enum ActivationGuard<'a> {
+    Source(&'a CheckedBody),
+    Package(crate::value::ProtocolSlot),
 }
 
 /// Where a thread rests (ADR-027 PS-3), by node identity.
@@ -365,6 +371,10 @@ pub(super) struct Program<'a> {
     pub(super) slots: Vec<Option<ProtocolNodeId>>,
     /// Package binder node ids aligned to `slots`, `None` on the source route.
     pub(super) package_binders: Vec<Option<fsl_package::CheckedNodeId>>,
+    /// Original exact binder keys produced during the package constructor's
+    /// existing reader derivation. Source has no package key column. The
+    /// constructor moves this actual product; diagnostics never remints it.
+    pub(super) package_binder_keys: Vec<Option<NodeKey>>,
     /// Each binder slot's readers.
     pub(super) readers: Vec<BTreeSet<ProtocolNodeId>>,
     /// The binder slot of each node that has one.
@@ -881,6 +891,7 @@ impl<'a> Program<'a> {
     /// The structure of `protocol`, or the refusal of a construct this
     /// system does not step.
     #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
+    #[implements("FR-226-AC-9")]
     pub(super) fn new(
         model: &ModelSystem<'_>,
         protocol: &'a CheckedProtocol,
@@ -943,7 +954,7 @@ impl<'a> Program<'a> {
                 record_type, guard, ..
             } => Some(Activation {
                 record_type: (**record_type).clone(),
-                guard: guard.as_ref().map(Expression::Source),
+                guard: guard.as_ref().map(ActivationGuard::Source),
             }),
         };
         // The activation binder has no node: its value is the trigger record
@@ -1309,6 +1320,7 @@ impl<'a> Program<'a> {
             finish,
             slots,
             package_binders,
+            package_binder_keys: Vec::new(),
             readers,
             binder_of,
             binder_types: protocol
@@ -1384,6 +1396,7 @@ impl<'a> Program<'a> {
         "FR-208-AC-6",
         "FR-940-AC-6"
     )]
+    #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-940-AC-6")]
     pub(super) fn new_package(
         model: &ModelSystem<'_>,
         package: &super::PackageProtocolProgram<'a>,
@@ -1563,15 +1576,12 @@ impl<'a> Program<'a> {
             let slot = slots.len();
             slots.push(None);
             package_binders.push(Some(activation.binder.clone()));
-            binder_types.push(activation.record_type.clone());
+            binder_types.push(activation.value_type.clone());
             slot
         });
         let activation = package.activation.as_ref().map(|activation| Activation {
-            record_type: activation.record_type.clone(),
-            guard: activation.guard.as_ref().map(|slot| Expression::Package {
-                slot: slot.clone(),
-                binders: vec![activation.binder.clone(), package.over.clone()],
-            }),
+            record_type: activation.value_type.clone(),
+            guard: activation.guard.clone().map(ActivationGuard::Package),
         });
         let mut capture_slots = Vec::new();
         let captures = package
@@ -1589,6 +1599,8 @@ impl<'a> Program<'a> {
             })
             .collect();
         let mut binder_of = BTreeMap::new();
+        let mut events = BTreeMap::new();
+        let mut effects = BTreeMap::new();
         for control in package.controls.values().filter(|control| {
             matches!(
                 control.operation,
@@ -1638,6 +1650,33 @@ impl<'a> Program<'a> {
                         binds,
                     },
                 );
+            }
+            if matches!(
+                control.operation,
+                fsl_package::protocol_view::ControlOperation::Effect
+                    | fsl_package::protocol_view::ControlOperation::Event
+                    | fsl_package::protocol_view::ControlOperation::Commit
+            ) {
+                events.insert(
+                    control.id,
+                    Record {
+                        constraint: None,
+                        slot: binds.ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-event-has-a-binder")
+                        })?,
+                        record_type: control.binder_type.clone().ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-event-has-a-record-type")
+                        })?,
+                    },
+                );
+                if control.operation == fsl_package::protocol_view::ControlOperation::Effect {
+                    effects.insert(
+                        control.id,
+                        control.from.ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-effect-has-an-attempt")
+                        })?,
+                    );
+                }
             }
         }
 
@@ -1879,6 +1918,7 @@ impl<'a> Program<'a> {
                 }
             }
         }
+        let trigger_read = activation_slot.is_some_and(|slot| !readers[slot].is_empty());
         let mut program = Self {
             root: package.root,
             controls,
@@ -1943,6 +1983,7 @@ impl<'a> Program<'a> {
             finish,
             slots,
             package_binders,
+            package_binder_keys: binder_keys,
             readers,
             binder_of,
             binder_types,
@@ -2010,7 +2051,7 @@ impl<'a> Program<'a> {
             acting: BTreeMap::new(),
             activation,
             activation_slot,
-            trigger_read: false,
+            trigger_read,
             captures,
             capture_slots,
         };
@@ -2044,8 +2085,17 @@ impl<'a> Program<'a> {
         }
         program.spans = program.spans()?;
         program.loop_of = program.enclosing_loops()?;
-        program.reader_positions = program
-            .readers
+        // Enabledness consumes the actual attempt result even when the
+        // effect's authored predicate does not read it.
+        let mut keepers = program.readers.clone();
+        for (effect, attempt) in &program.effects {
+            if let Some(slot) = program.binder_of.get(attempt) {
+                if let Some(readers) = keepers.get_mut(*slot) {
+                    readers.insert(*effect);
+                }
+            }
+        }
+        program.reader_positions = keepers
             .iter()
             .map(|readers| ReaderPositions {
                 controls: readers
@@ -2063,6 +2113,63 @@ impl<'a> Program<'a> {
         self.controls
             .get(&node)
             .ok_or_else(|| ProtocolRefusal::fault("a-node-is-a-control"))
+    }
+
+    /// The structural continuation after an exited control, using the same
+    /// parent and child identities on either native route. Repeat state cleanup
+    /// belongs to the caller before requesting this continuation.
+    #[implements("FR-206-AC-1", "FR-206-AC-5")]
+    pub(super) fn continue_after(
+        &self,
+        node: ProtocolNodeId,
+    ) -> Result<ControlFlow<Rest, Cursor>, ProtocolRefusal> {
+        let Some(parent) = self.parent(node)? else {
+            return Ok(ControlFlow::Break(Rest::Finish));
+        };
+        let holder = self.control(parent)?;
+        let cursor = match holder.step {
+            ControlStep::Sequence => {
+                let position = holder
+                    .children
+                    .iter()
+                    .position(|child| *child == node)
+                    .ok_or_else(|| ProtocolRefusal::fault("a-child-of-its-parent"))?;
+                match holder.children.get(position.saturating_add(1)) {
+                    Some(next) => Cursor::Enter(*next),
+                    None => Cursor::Exit(parent),
+                }
+            }
+            ControlStep::Branch => return Ok(ControlFlow::Break(Rest::End)),
+            ControlStep::Case | ControlStep::Choice => Cursor::Exit(parent),
+            ControlStep::Repeat => {
+                if self.repeat(parent)?.body == node {
+                    Cursor::Guard(parent)
+                } else {
+                    Cursor::Exit(parent)
+                }
+            }
+            ControlStep::Await => {
+                let awaited = self.awaited(parent)?;
+                if awaited.event == node {
+                    Cursor::Enter(awaited.then)
+                } else {
+                    Cursor::Exit(parent)
+                }
+            }
+            ControlStep::Parallel
+            | ControlStep::Attempt
+            | ControlStep::Check
+            | ControlStep::Send
+            | ControlStep::Receive
+            | ControlStep::Event
+            | ControlStep::Fence
+            | ControlStep::Finish
+            | ControlStep::CompensateTemplate
+            | ControlStep::Unstepped(_) => {
+                return Err(ProtocolRefusal::fault("a-parent-holds-controls"));
+            }
+        };
+        Ok(ControlFlow::Continue(cursor))
     }
 
     /// The static declaration path of `node`, the `finish` node's included.
@@ -2101,6 +2208,25 @@ impl<'a> Program<'a> {
     /// Whether some `effect` names the attempt `attempt` (ST-2).
     pub(super) fn effected(&self, attempt: ProtocolNodeId) -> bool {
         self.effects.values().any(|of| *of == attempt)
+    }
+
+    /// Borrow every original slot descriptor, including over/activation and
+    /// captures that have no event-node binder. No native descriptor is copied.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn try_for_each_binder_type_with_work<'s, E>(
+        &'s self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(&'s ValueType) -> Result<(), E>,
+    ) -> Result<(), E> {
+        work(1)?;
+        let mut types = self.binder_types.iter();
+        loop {
+            work(1)?;
+            let Some(value_type) = types.next() else {
+                return Ok(());
+            };
+            visit(value_type)?;
+        }
     }
 
     /// The declared type of `node`'s binder, when it has one.
@@ -2242,28 +2368,56 @@ impl<'a> Program<'a> {
     /// rest point inside that scope, every control of that `repeat`'s body.
     /// A `check` that is false is never passed, and a compensation thread
     /// and the end of a body reach no control.
+    #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn reaches_any(&self, rest: Rest, targets: &[ProtocolNodeId]) -> bool {
+        match self.reaches_any_with_work(rest, targets, &mut |_| {
+            Ok::<(), core::convert::Infallible>(())
+        }) {
+            Ok(reachable) => reachable,
+            Err(never) => match never {},
+        }
+    }
+
+    /// The SAME original scope/back-edge query, admitting primitive native
+    /// node-index comparisons before each original map lookup and traversal.
+    /// No control/state/counter or target identity is rewritten.
+    #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+    pub(super) fn reaches_any_with_work<E>(
+        &self,
+        rest: Rest,
+        targets: &[ProtocolNodeId],
+        work: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        work(1)?;
+        let lookup = self.spans.len().saturating_add(1);
         let (at, start) = match rest {
             Rest::Finish | Rest::End | Rest::Check(_) | Rest::Compensate(_) | Rest::Retry(_) => {
-                return false;
+                return Ok(false);
             }
             Rest::Node(node) | Rest::Fork(node) | Rest::Await(node) => {
+                work(lookup)?;
                 match self.spans.get(&node) {
                     Some(span) => (node, span.first),
-                    None => return false,
+                    None => return Ok(false),
                 }
             }
-            Rest::Join(node) => match self.spans.get(&node) {
-                Some(span) => (node, span.last.saturating_add(1)),
-                None => return false,
-            },
+            Rest::Join(node) => {
+                work(lookup)?;
+                match self.spans.get(&node) {
+                    Some(span) => (node, span.last.saturating_add(1)),
+                    None => return Ok(false),
+                }
+            }
         };
+        work(lookup)?;
         let Some(here) = self.spans.get(&at) else {
-            return false;
+            return Ok(false);
         };
         let mut start = start;
+        work(self.loop_of.len().saturating_add(1))?;
         let mut enclosing = self.loop_of.get(&at).copied();
         while let Some(repeat) = enclosing {
+            work(lookup)?;
             let Some(span) = self.spans.get(&repeat) else {
                 break;
             };
@@ -2271,13 +2425,20 @@ impl<'a> Program<'a> {
                 break;
             }
             start = start.min(span.first);
+            work(self.loop_of.len().saturating_add(1))?;
             enclosing = self.loop_of.get(&repeat).copied();
         }
-        targets.iter().any(|target| {
-            self.spans
+        for target in targets {
+            work(lookup)?;
+            if self
+                .spans
                 .get(target)
                 .is_some_and(|span| (start..=here.scope_last).contains(&span.first))
-        })
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Where settling from `from` can go, whatever the guards and `check`s

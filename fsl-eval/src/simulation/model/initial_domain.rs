@@ -3,9 +3,14 @@
 
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
+mod assignment;
+mod preparation;
+mod product;
+pub(super) mod ranged;
+
 use crate::simulation::choice::{choose_integer, ChoicePoint};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, NonZeroInteger, Value, ValueType};
+use filament_exact::{Integer, NonZeroInteger, Value};
 use fsl_semantics::model::state::{ModelState, StateObject, StatePopulation};
 use ix_trace_rs::implements;
 
@@ -69,63 +74,16 @@ struct Field {
 fn prepared(
     system: &ModelSystem<'_>,
 ) -> Result<Option<(ModelSimState, Vec<Field>)>, crate::simulation::ExpansionStop> {
-    let mut fields = Vec::new();
-    let Some(base) = system.initial_base.first() else {
-        return Ok(None);
-    };
-    let references: Vec<_> = base
-        .state()
-        .populations
-        .values()
-        .flat_map(|objects| {
-            objects.iter().filter_map(|(key, object)| {
-                system
-                    .model
-                    .object_reference(&object.type_identity, key)
-                    .ok()
-            })
-        })
-        .collect();
-    for (population, objects) in &base.state().populations {
-        for (object, row) in objects.iter() {
-            for field in system.fields.get(&row.type_identity).into_iter().flatten() {
-                let ty = if field.optional {
-                    ValueType::option(field.value_type.clone())
-                } else {
-                    field.value_type.clone()
-                };
-                let Some(values) = system.value_domain(&ty, &references)? else {
-                    return Ok(None);
-                };
-                fields.push(Field {
-                    population: population.clone(),
-                    object: object.to_string(),
-                    field: field.key.clone(),
-                    optional: field.optional,
-                    values,
-                });
-            }
-        }
-    }
-    Ok(Some((base.clone(), fields)))
+    preparation::ordinary(system)
 }
 
 #[implements("FR-120-AC-37", "FR-752-AC-12")]
+#[implements("FR-226-AC-9")]
 fn assign(state: &mut ModelSimState, field: &Field, value: Value) -> Option<()> {
-    let row = state
-        .state_mut()
-        .object_mut(&field.population, &field.object)?;
-    if field.optional {
-        let Value::Option(value) = value else {
-            return None;
-        };
-        if let Some(value) = value.payload() {
-            row.fields.insert(field.field.clone(), value.clone());
-        }
-    } else {
-        row.fields.insert(field.field.clone(), value);
+    match assignment::assign(state, field, value, &assignment::Plain) {
+        Ok(assigned) => assigned,
+        Err(never) => match never {},
     }
-    Some(())
 }
 
 /// A product recipe borrows the skeletal objects until its canonical key is
@@ -169,11 +127,26 @@ impl Recipe {
 
     #[implements("FR-120-AC-37", "FR-126-AC-26")]
     pub(super) fn materialize(self) -> Option<ModelSimState> {
-        let mut state = (*self.base).clone();
-        for (field, value) in self.fields.iter().zip(self.values) {
-            assign(&mut state, field, value)?;
+        match self.materialize_using(&assignment::Plain) {
+            Ok(state) => state,
+            Err(never) => match never {},
         }
-        Some(state)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn materialize_using<A: assignment::Access>(
+        self,
+        access: &A,
+    ) -> Result<Option<ModelSimState>, A::Error> {
+        let mut state = access.copy(&self.base)?;
+        access.visit()?;
+        for (field, value) in self.fields.iter().zip(self.values) {
+            access.visit()?;
+            if assignment::assign(&mut state, field, value, access)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(state))
     }
 }
 
@@ -192,11 +165,7 @@ pub(super) fn recipes(
     let base = Rc::new(base);
     let fields = Rc::new(fields);
     Box::new(std::iter::from_fn(move || {
-        let values = fields
-            .iter()
-            .zip(assignments.next_digits()?)
-            .map(|(field, index)| field.values.nth(index))
-            .collect::<Option<_>>()?;
+        let values = product::ordinary(&fields, assignments.next_digits()?)?;
         Some(Ok(Recipe {
             base: Rc::clone(&base),
             fields: Rc::clone(&fields),
@@ -216,6 +185,14 @@ pub(super) fn states(
                 .ok_or_else(|| super::walk::stop(super::BROKEN))
         })
     }))
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn first_with_constructor(
+    system: &ModelSystem<'_>,
+    construct: &super::walk::DiagnosticValueConstructor<'_>,
+) -> Result<Option<ModelSimState>, crate::simulation::expansion::ExpansionStop> {
+    product::first(system, construct)
 }
 
 /// Draw one product index without retaining its other states. Integer choice

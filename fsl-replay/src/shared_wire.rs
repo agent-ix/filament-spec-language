@@ -11,6 +11,8 @@
 
 mod bound;
 mod dbm;
+mod diagnostic;
+mod diagnostic_measure;
 pub mod graph_evidence;
 mod rational;
 mod state;
@@ -21,6 +23,15 @@ use serde_json::{Map, Value};
 
 pub use bound::{BoundForm, ProbabilisticBound};
 pub use dbm::DbmBound;
+pub(crate) use diagnostic::validate_diagnostic_context;
+pub use diagnostic::{
+    DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+    DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
+    RecordedDiagnosticStream,
+};
+pub(crate) use diagnostic_measure::{
+    measure_node as measure_diagnostic_node, Admission as DiagnosticNodeAdmission,
+};
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub(crate) use transition::{

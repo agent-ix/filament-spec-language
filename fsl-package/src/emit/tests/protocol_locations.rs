@@ -740,6 +740,83 @@ fn reader_pairs_each_visit_with_its_slots_own_row() {
     );
 }
 
+/// Repeated structural applications retain the actual row's occurrence, both
+/// within one slot and across slots, without choosing an ordinal from the node.
+#[trace("FR-226-AC-16", "FR-390-AC-52", "FR-390-AC-53")]
+#[test]
+fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_slots() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+
+    let (package, _) = checked_and_emitted(tc1070::SOURCE);
+    let locations = [
+        site(&refunds("retry 0"), &[0, 0, 0, 0]),
+        site(&refunds("retry 0"), &[0, 0, 1, 1, 0]),
+        site(&refunds("trigger-guard 0"), &[1]),
+        site(&refunds("retry 0"), &[0, 1]),
+    ];
+    let expected = locations
+        .iter()
+        .map(|at| {
+            let mut occurrences = package
+                .graph()
+                .occurrences()
+                .filter(|(_, origin, location)| {
+                    origin.role().as_str() == "expression" && *location == at
+                });
+            let (node, origin, _) = occurrences
+                .next()
+                .expect("the authored expression is recorded");
+            assert!(occurrences.next().is_none(), "one expression at {at:?}");
+            OccurrenceKey::new(node.clone(), origin.clone())
+        })
+        .collect::<Vec<_>>();
+    for pair in expected.as_chunks::<2>().0 {
+        assert_eq!(pair[0].node(), pair[1].node(), "the native node is shared");
+        assert_ne!(
+            pair[0].origin(),
+            pair[1].origin(),
+            "the actual visits differ"
+        );
+    }
+    reader_view_over(
+        tc1070::SOURCE,
+        |_| {},
+        |slots| {
+            let slots = slots.expect("the emitted package has reader-backed slots");
+            for (location, expected) in locations.iter().zip(&expected) {
+                let Origin::TypeDeclaration { name } = &location.origin else {
+                    panic!("fixture slots have their admitted declaration origin");
+                };
+                let Some(crate::ReaderSlot::Projected(projection)) = slots.slot_named(name) else {
+                    panic!("the native slot is projected: {name}");
+                };
+                let mut pending = vec![projection.root()];
+                let mut actual = None;
+                while let Some(position) = pending.pop() {
+                    if projection.location(position) == Some(location) {
+                        assert!(actual.is_none(), "one visit at {location:?}");
+                        actual = Some(
+                            projection
+                                .occurrence(position)
+                                .expect("the admitted row supplies its exact occurrence")
+                                .clone(),
+                        );
+                    }
+                    pending.extend(
+                        projection
+                            .children(position)
+                            .expect("a projected node")
+                            .iter()
+                            .rev()
+                            .copied(),
+                    );
+                }
+                assert_eq!(actual.as_ref(), Some(expected), "{location:?}");
+            }
+        },
+    );
+}
+
 /// FR-390-AC-33/54: with the `Location`s of the two retry-origin
 /// `earlier.tally` rows swapped, and separately of the guard- and
 /// retry-origin `target >= 0` rows, each handle reads the swapped row.

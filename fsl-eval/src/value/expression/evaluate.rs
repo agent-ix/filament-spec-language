@@ -101,6 +101,15 @@ use fsl_semantics::value::model_query::{evaluate_all_instances, evaluate_lookup,
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
+/// The original independent protocol-expression invocation policy. Ordinary
+/// source and prepared-reader calls already use this native Session default;
+/// factoring it makes that SAME policy available to the explicit diagnostic
+/// caller. It is not a scalar-derived limit or an accounting allowance.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn native_protocol_session_policy() -> SessionLimits {
+    SessionLimits::default()
+}
+
 /// Find an admitted object without invoking recursive ordering of its
 /// structural universe identity on the evaluator's bounded stack.
 #[implements("FR-106-AC-12")]
@@ -210,11 +219,15 @@ enum Halt {
     /// FR-390: the selected caller supplied a known source as unavailable,
     /// and evaluation reached that local read.
     Unavailable {
+        slot: Slot,
         binder: filament_exact::NodeKey,
         cause: filament_semantic_value::catalog::CatalogCode,
     },
     /// A family-owned evaluation-time refusal or undefined result.
     Family(FamilyResult),
+    /// Original diagnostic-only construction denial, never an ordinary
+    /// scalar cap, native refusal or synthesized family outcome.
+    Diagnostic(fsl_foundation::budget::DiagnosticStop),
     /// An S6a invariant break: never converted to an `Outcome`.
     Fault(InternalFault),
 }
@@ -433,21 +446,61 @@ fn unavailable_clock_origin(origins: &ReferenceOrigins) -> Halt {
     })))
 }
 
+impl From<fsl_foundation::budget::DiagnosticStop> for Halt {
+    fn from(original: fsl_foundation::budget::DiagnosticStop) -> Self {
+        Self::Diagnostic(original)
+    }
+}
+
+fn diagnostic_reserve_one<T>(
+    values: &mut Vec<T>,
+) -> Result<(), fsl_foundation::budget::DiagnosticStop> {
+    diagnostic_reserve_additional(values, 1)
+}
+
+fn diagnostic_reserve_additional<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), fsl_foundation::budget::DiagnosticStop> {
+    let requested = values
+        .len()
+        .checked_add(additional)
+        .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
+        .ok_or(fsl_foundation::budget::DiagnosticStop::SizeOverflow)?;
+    values
+        .try_reserve_exact(additional)
+        .map_err(|_| fsl_foundation::budget::DiagnosticStop::Allocation { requested })
+}
+
+fn diagnostic_filled<T: Clone>(
+    count: usize,
+    value: T,
+) -> Result<Vec<T>, fsl_foundation::budget::DiagnosticStop> {
+    let mut values = Vec::new();
+    diagnostic_reserve_additional(&mut values, count)?;
+    values.resize(count, value);
+    Ok(values)
+}
+
 #[implements("FR-262-AC-14")]
 fn integer_copy_using(
     integer: &Integer,
     funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
-) -> Result<Integer, Halt> {
+) -> Result<Result<Integer, filament_exact::IntegerCopyError>, Halt> {
     let (allocation, denied) = funding;
     let bytes = integer.copy_footprint().bytes;
     if bytes != 0 {
         allocation.reserve(bytes).map_err(|_| denied())?;
     }
-    integer.try_clone().map_err(|failure| match failure {
-        filament_exact::IntegerCopyError::Allocation { requested } => {
-            Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
-        }
-    })
+    Ok(integer.try_clone())
+}
+
+fn native_allocation_halt(requested: usize) -> Halt {
+    Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
+}
+
+fn diagnostic_allocation_halt(requested: usize) -> Halt {
+    Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::Allocation { requested })
 }
 
 fn clock_identity_halt(
@@ -465,6 +518,7 @@ fn clock_identity_halt(
         IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => {
             Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
         }
+        IdentityError::Preparation(never) => match never {},
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
             invariant("checked-clock-place-identity-is-canonical")
         }
@@ -692,6 +746,12 @@ fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
 /// The same immutable sparse authority retained by model admission.
 pub(super) use fsl_semantics::model::object_environment::ReferenceOrigins;
 
+pub(crate) type DiagnosticRun = (
+    Evaluation,
+    ReferenceOrigins,
+    Option<filament_semantic_value::provenance::OccurrenceKey>,
+);
+
 /// The arguments a call popped, with whether each forwards the absent-key
 /// parameter and the binder each derives from.
 struct PoppedArguments {
@@ -725,6 +785,7 @@ pub(crate) type UnavailableRead = (
     filament_exact::NodeKey,
     filament_semantic_value::catalog::CatalogCode,
     Option<Location>,
+    Slot,
 );
 
 /// Where a node is evaluated in a float ordering composition (FR-397
@@ -973,11 +1034,16 @@ enum EvaluationFamily {
     Protocol,
 }
 
-/// The ordinary native construction capability; borrowing one does not
-/// introduce a quota, accounting counter, debit or cancellation observer.
-enum NativeFunding<'call> {
+/// One explicitly selected native construction owner. The borrowed ordinary
+/// form permits the same no-quota policy through a real allocator decorator;
+/// diagnostic construction always carries its actual first-stop callback.
+enum NativeFunding<'meter> {
     OrdinaryNoQuota(fsl_foundation::native_allocation::NoQuotaReservation),
-    BorrowedOrdinary(&'call mut dyn filament_exact::Reservation),
+    BorrowedOrdinary(&'meter mut dyn filament_exact::Reservation),
+    Diagnostic {
+        allocation: &'meter mut dyn filament_exact::Reservation,
+        denied: &'meter dyn Fn() -> fsl_foundation::budget::DiagnosticStop,
+    },
 }
 
 pub(crate) struct Machine<'a, 'm, N> {
@@ -993,6 +1059,20 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// from `objects` (the clause's own observation: `current` for an
     /// invariant, `post` for a postcondition). `None` for the `Value`
     /// family, which has no state-clause observations at all.
+    /// Ready native points belong to the authenticated original setup. Ordinary
+    /// evaluators have no table and keep their existing point behavior.
+    diagnostic_points: Option<&'a super::diagnostic::PreparedDiagnosticPoints<'a>>,
+    diagnostic_copies: Option<&'m dyn super::diagnostic::NativeCopies>,
+    diagnostic_locus: std::cell::RefCell<Option<Option<filament_semantic_value::provenance::OccurrenceKey>>>,
+    diagnostic_report_override: Option<(N, World<'a>)>,
+    diagnostic_imported_world: Option<World<'a>>,
+    diagnostic_native_stop:
+        Option<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>>,
+    diagnostic_work: Option<&'m dyn Fn(u64) -> Result<(), fsl_foundation::budget::DiagnosticStop>>,
+    diagnostic_storage:
+        Option<&'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>>,
+    diagnostic_identity: Option<filament_semantic_value::identity_limits::IdentityLimits>,
+    prepared_pre_reads: Option<&'a fsl_package::ReaderProtocolProjection>,
     pre_objects: Option<&'a ObjectEnvironment>,
     /// FR-107: every model read's own observation, by its checked
     /// location (`CheckedStateClause::reads`), consulted only at an
@@ -1078,7 +1158,9 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// FR-520-AC-11: the binder each stack value and frame slot derives from.
     owners: Option<Owners>,
     tasks: Vec<Task<'a, N>>,
-    losses: Vec<LocatedLoss>,
+    // Ordinary evaluation publishes this log; the private diagnostic entry
+    // requests only its value/stop and never constructs an unused loss copy.
+    losses: Option<Vec<LocatedLoss>>,
     /// The anchor `allInstances`/`lookup` currently read; `pre(..)` toggles
     /// it for its operand and `Task::RestoreAnchor` restores it after.
     anchor: Anchor,
@@ -1217,6 +1299,48 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
+    /// Seed the same original scope through the native borrowed-row copier.
+    /// A stopped seed never returns a machine that can run a partial scope.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn with_funded_formed_units(
+        mut self,
+        formed: &FormedUnits,
+        copies: &super::diagnostic::CopyAdmission<'_>,
+    ) -> Result<Self, fsl_foundation::budget::DiagnosticStop> {
+        let original =
+            std::mem::replace(&mut self.units, UnitScope::new(self.world.types().units()));
+        self.units = original
+            .seed_with_funding(formed.units(), &mut |request| {
+                copies.funding_request(request)
+            })
+            .map_err(super::diagnostic::funding_stop)?;
+        Ok(self)
+    }
+
+    /// Register the actual owned result through the original scope owner.
+    /// Native construction already owns the unit; this funds only the real
+    /// id copy, lookup and insertion performed by UnitScope itself.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn form_unit(
+        &mut self,
+        unit: filament_semantic_value::quantity::IdentifiedUnit,
+    ) -> Result<(), Halt> {
+        match self.diagnostic_copies {
+            Some(copies) => self
+                .units
+                .form_with_funding(unit, &mut |request| copies.funding_request(request))
+                .map(|_| ())
+                .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original))),
+            None if self.diagnostic_work.is_some() => Err(invariant(
+                "diagnostic-unit-formation-has-original-copy-owner",
+            )),
+            None => {
+                self.units.form(unit);
+                Ok(())
+            }
+        }
+    }
+
     /// Apply the configured live-occurrence bound to calls held in this
     /// machine's frame stack.
     pub(crate) fn with_session_limits(mut self, limits: SessionLimits) -> Self {
@@ -1343,6 +1467,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 .graph()
                 .map(|graph| graph.clock_declaration_table().clone()),
             pre_objects,
+            diagnostic_points: None,
+            diagnostic_copies: None,
+            diagnostic_locus: std::cell::RefCell::new(None),
+            diagnostic_report_override: None,
+            diagnostic_imported_world: None,
+            diagnostic_native_stop: None,
+            diagnostic_work: None,
+            diagnostic_storage: None,
+            diagnostic_identity: None,
+            prepared_pre_reads: None,
             reads,
             enclosing_row: None,
             family,
@@ -1362,7 +1496,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             frames: Vec::new(),
             frame_reference_origins: Vec::new(),
             frame_live_occurrences: Vec::new(),
-            live_occurrences_limit: SessionLimits::default().live_occurrences,
+            live_occurrences_limit: native_protocol_session_policy().live_occurrences,
             live_occurrences: 0,
             peak_live_occurrences: 0,
             live_context: None,
@@ -1373,7 +1507,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             binder_routing: None,
             owners: None,
             tasks: Vec::new(),
-            losses: Vec::new(),
+            losses: Some(Vec::new()),
             anchor: Anchor::Post,
             units: UnitScope::new(world.types().units()),
             enum_members,
@@ -1398,30 +1532,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Self {
         self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
         self
-    }
-
-    #[implements("FR-262-AC-14")]
-    fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
-        let mut funding = self
-            .native_funding
-            .take()
-            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
-        let result = match &mut funding {
-            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
-                integer,
-                (allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
-            ),
-            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
-                integer,
-                (*allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
-            ),
-        };
-        self.native_funding = Some(funding);
-        result
     }
 
     /// Project an observed integer through the selected native allocator.
@@ -1495,6 +1605,272 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
+    /// Bind the actual setup's pre-admitted point products. The owning raw
+    /// entry authenticates the table and refills it before constructing frames.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn with_diagnostic_points(
+        mut self,
+        points: &'a super::diagnostic::PreparedDiagnosticPoints<'a>,
+    ) -> Self {
+        self.diagnostic_points = Some(points);
+        self
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn with_diagnostic_copies(
+        mut self,
+        copies: &'m dyn super::diagnostic::NativeCopies,
+    ) -> Self {
+        self.diagnostic_copies = Some(copies);
+        self
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn point(
+        &self,
+        world: World<'a>,
+        node: N,
+        location: Option<&Location>,
+    ) -> Result<(Option<Location>, Option<filament_semantic_value::provenance::OccurrenceKey>), InternalFault> {
+        let Some(points) = self.diagnostic_points else {
+            return Ok((location.cloned(), None));
+        };
+        let Some(location) = location else {
+            return Ok((None, None));
+        };
+        let selected = match node.reader_point() {
+            Some((projection, index)) => points.take_package(projection, index, location),
+            None => world
+                .graph()
+                .and_then(|graph| points.take_source(graph, location)),
+        };
+        let (location, locus) = selected.ok_or_else(|| {
+            InternalFault::new(
+                "diagnostic-points",
+                "an-admitted-native-stop-has-its-prepared-point",
+            )
+        })?;
+        Ok((Some(location), locus))
+    }
+
+    /// Preserve the original explicitly located sum stop without constructing
+    /// an owned location or a boxed wrapper after the detecting native failure.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn sum_seed_stop(&mut self, body: N) -> Halt {
+        let stop = Stop::Undefined(Undefined::SumOutOfDomain);
+        if self.diagnostic_points.is_some() {
+            self.diagnostic_report_override = Some((body, self.world));
+            Halt::Stop(stop)
+        } else {
+            Halt::Located(Box::new(LocatedStop {
+                stop,
+                location: body.location().cloned(),
+            }))
+        }
+    }
+
+    pub(crate) fn with_diagnostic_allocation(
+        mut self,
+        allocation: &'m mut dyn filament_exact::Reservation,
+        denied: &'m dyn Fn() -> fsl_foundation::budget::DiagnosticStop,
+        work: &'m dyn Fn(u64) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+        storage: &'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        self.diagnostic_work = Some(work);
+        self.diagnostic_storage = Some(storage);
+        self.diagnostic_identity = Some(identity);
+        self.native_funding = Some(NativeFunding::Diagnostic { allocation, denied });
+        self
+    }
+
+    /// Select the ordinary no-quota capability before running the original
+    /// frame/task loop. This creates no accounting owner or diagnostic mode.
+    pub(super) fn with_ordinary_allocation(
+        mut self,
+        allocation: &'m mut dyn filament_exact::Reservation,
+    ) -> Self {
+        self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
+        self.diagnostic_work = None;
+        self.diagnostic_storage = None;
+        self.diagnostic_identity = None;
+        self
+    }
+
+    pub(crate) fn with_prepared_pre_reads(
+        mut self,
+        projection: &'a fsl_package::ReaderProtocolProjection,
+    ) -> Result<Self, InternalFault> {
+        if projection.prepared_pre_read_locations().is_none() {
+            return Err(InternalFault::new(
+                "FR-226",
+                "a-native-clause-borrows-its-paid-read-index",
+            ));
+        }
+        self.prepared_pre_reads = Some(projection);
+        Ok(self)
+    }
+
+    fn read_is_pre(&self, node: N) -> Result<bool, Halt> {
+        use fsl_semantics::model::clause_observation::Observation;
+        let Some(location) = node.location() else {
+            return Ok(false);
+        };
+        if let Some(projection) = self.prepared_pre_reads {
+            let reads = projection
+                .prepared_pre_read_locations()
+                .ok_or_else(|| invariant("a-native-clause-borrows-its-paid-read-index"))?;
+            for known in reads {
+                if self.same_read_location(known, location)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let Some(reads) = self.reads else {
+            return Ok(false);
+        };
+        if self.diagnostic_work.is_none() {
+            return Ok(reads.get(location) == Some(&Observation::Pre));
+        }
+        for (known, observation) in reads {
+            if self.same_read_location(known, location)? {
+                return Ok(*observation == Observation::Pre);
+            }
+        }
+        Ok(false)
+    }
+
+    fn same_read_location(&self, left: &Location, right: &Location) -> Result<bool, Halt> {
+        let work = self
+            .diagnostic_work
+            .ok_or_else(|| invariant("a-paid-read-comparison-has-its-original-work-owner"))?;
+        let units =
+            super::diagnostic::location_comparison_work(left, right).map_err(Halt::Diagnostic)?;
+        work(units).map_err(Halt::Diagnostic)?;
+        Ok(left == right)
+    }
+
+    /// Run the same native scalar owner with this Machine's selected funding.
+    /// The ordinary route retains its original policy; the diagnostic route
+    /// forwards original events and moves the first native failure unchanged.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn native_scalar<T>(
+        &mut self,
+        ordinary: impl FnOnce(&mut Meter) -> T,
+        funded: impl FnOnce(
+            &mut Meter,
+            &mut dyn FnMut(
+                filament_exact::ValueFundingRequest,
+            ) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+        ) -> Result<
+            T,
+            filament_exact::ValueFundingError<fsl_foundation::budget::DiagnosticStop>,
+        >,
+    ) -> Result<T, Halt> {
+        match self.native_funding.as_mut() {
+            Some(NativeFunding::Diagnostic { allocation, denied }) => {
+                funded(self.meter, &mut |request| {
+                    super::diagnostic::reservation_request(&mut **allocation, *denied, request)
+                })
+                .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original)))
+            }
+            Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
+                Ok(ordinary(self.meter))
+            }
+            None => Err(invariant("a-native-scalar-has-its-selected-funding-owner")),
+        }
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn boolean(&mut self, connective: BooleanConnective) -> Result<bool, Halt> {
+        let outcome = self.native_scalar(
+            |meter| evaluate_boolean(connective, meter),
+            |meter, before| {
+                filament_exact::evaluate_boolean_with_funding(connective, meter, &mut |request| {
+                    before(request)
+                })
+            },
+        )?;
+        outcome_into_stop(outcome).map_err(Into::into)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn retained_boolean(&mut self, value: bool) -> Result<bool, Halt> {
+        self.native_scalar(
+            |meter| retain_boolean(value, meter),
+            |meter, before| {
+                filament_exact::retain_boolean_with_funding(value, meter, &mut |request| {
+                    before(request)
+                })
+            },
+        )?
+        .map_err(Into::into)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn ordered_numbers(
+        &mut self,
+        operator: OrderingOperator,
+        operands: OrderedOperands<'_>,
+    ) -> Result<bool, Halt> {
+        let outcome = self.native_scalar(
+            |meter| order_numbers(operator, operands, meter),
+            |meter, before| {
+                filament_exact::order_numbers_with_funding(
+                    operator,
+                    operands,
+                    meter,
+                    &mut |request| before(request),
+                )
+            },
+        )?;
+        outcome_into_stop(outcome).map_err(Into::into)
+    }
+
+    #[implements("FR-262-AC-14")]
+    fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
+        let mut funding = self
+            .native_funding
+            .take()
+            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
+        let result = (|| match &mut funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
+                integer,
+                (allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            )?
+            .map_err(|original| match original {
+                filament_exact::IntegerCopyError::Allocation { requested } => {
+                    native_allocation_halt(requested)
+                }
+            }),
+            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
+                integer,
+                (*allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            )?
+            .map_err(|original| match original {
+                filament_exact::IntegerCopyError::Allocation { requested } => {
+                    native_allocation_halt(requested)
+                }
+            }),
+            NativeFunding::Diagnostic { allocation, denied } => {
+                integer_copy_using(integer, (*allocation, &|| Halt::Diagnostic(denied())))?.map_err(
+                    |original| match original {
+                        filament_exact::IntegerCopyError::Allocation { requested } => {
+                            diagnostic_allocation_halt(requested)
+                        }
+                    },
+                )
+            }
+        })();
+        self.native_funding = Some(funding);
+        result
+    }
+
     #[implements("FR-230-AC-71")]
     #[implements("FR-1040-AC-13")]
     fn clock_place_reference(
@@ -1516,9 +1892,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 origins,
                 place,
                 selectors,
-                (allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
+                (
+                    allocation,
+                    &|| invariant("ordinary-no-quota-reservation-never-denies"),
+                    &native_allocation_halt,
+                ),
             ),
             NativeFunding::BorrowedOrdinary(allocation) => self.clock_place_reference_using(
                 node,
@@ -1526,9 +1904,23 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 origins,
                 place,
                 selectors,
-                (*allocation, &|| {
-                    invariant("ordinary-no-quota-reservation-never-denies")
-                }),
+                (
+                    *allocation,
+                    &|| invariant("ordinary-no-quota-reservation-never-denies"),
+                    &native_allocation_halt,
+                ),
+            ),
+            NativeFunding::Diagnostic { allocation, denied } => self.clock_place_reference_using(
+                node,
+                owner,
+                origins,
+                place,
+                selectors,
+                (
+                    *allocation,
+                    &|| Halt::Diagnostic(denied()),
+                    &diagnostic_allocation_halt,
+                ),
             ),
         };
         self.native_funding = Some(funding);
@@ -1543,9 +1935,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         origins: &ReferenceOrigins,
         place: &NodeKey,
         selectors: Vec<Value>,
-        funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
+        funding: (
+            &mut dyn filament_exact::Reservation,
+            &dyn Fn() -> Halt,
+            &dyn Fn(usize) -> Halt,
+        ),
     ) -> Result<ClockPlaceReference, Halt> {
-        let (allocation, denied) = funding;
+        let (allocation, denied, allocation_failed) = funding;
         use fsl_semantics::model::clock_reference::identity::{
             Decimal, PathEntry, PlaceIdentity, SlotIndex,
         };
@@ -1574,6 +1970,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             Some(scope) => scope.clone(),
             None => match source.catalog_scope(provenance.declaration()) {
                 Some(scope) => scope.clone(),
+                // The receiver's explicit origin and this environment's
+                // admitted population provenance already authenticated the
+                // declaration above. Resolve its original scope by the same
+                // owner rule as snapshot Clock-reference admission.
                 None => source
                     .scope(provenance.declaration())
                     .map_err(Halt::Fault)?,
@@ -1622,9 +2022,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         let text = identity
             .encode(quire_canonical::Limits::new(
-                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+                match self.diagnostic_identity {
+                    Some(original) => original.input_bytes,
+                    None => {
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                            .input_bytes
+                    }
+                },
             ))
-            .map_err(clock_identity_halt)?;
+            .map_err(|original| match original {
+                fsl_semantics::model::clock_reference::identity::IdentityError::Canonical(
+                    quire_canonical::Error::Allocation { requested },
+                ) => allocation_failed(requested),
+                original => clock_identity_halt(original),
+            })?;
         use filament_exact::{ClockPlaceReferenceError, ClockPlaceReferenceReserveError};
         ClockPlaceReference::new(owner.universe().clone(), &text, allocation).map_err(|failure| {
             match failure {
@@ -1633,7 +2044,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 ClockPlaceReferenceError::Reservation(
                     ClockPlaceReferenceReserveError::Allocation { requested },
-                ) => Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested)))),
+                ) => allocation_failed(requested),
                 ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
                     denied()
                 }
@@ -1861,20 +2272,33 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// slot `i`, `None` for a slot the body may bind but is not given
     /// (ADR-027 ST-1: a protocol slot reads only the binders bound at it).
     pub(crate) fn run_frame(
-        mut self,
+        self,
         root: N,
         frame: Vec<Option<Value>>,
     ) -> Result<Evaluation, InternalFault> {
+        self.run_frame_preserving::<false>(root, frame)
+            .map(|(evaluation, _, _)| evaluation)
+    }
+
+    pub(crate) fn run_frame_preserving<const PRESERVE: bool>(
+        mut self,
+        root: N,
+        frame: Vec<Option<Value>>,
+    ) -> Result<DiagnosticRun, InternalFault> {
         let provenance = vec![false; frame.len()];
-        self.push_frame(frame, provenance);
-        self.drive(root)
+        self.push_frame(frame, provenance, None)
+            .map_err(|original| match original {
+                Halt::Fault(original) => original,
+                _ => InternalFault::new("S6a", "ordinary-root-frame-has-no-diagnostic-allocation"),
+            })?;
+        self.drive_preserving::<PRESERVE>(root)
     }
 
     /// FR-390's protocol-slot frame with unavailable caller sources. An
     /// unavailable source stops only when the checked expression reads its
     /// local slot, preserving all charges made before that read.
     pub(crate) fn run_protocol_frame(
-        mut self,
+        self,
         root: N,
         frame: Vec<Option<Value>>,
         unavailable: std::collections::BTreeMap<
@@ -1886,34 +2310,147 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         >,
         binder_slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
     ) -> Result<(Result<Evaluation, UnavailableRead>, BinderCharges), InternalFault> {
+        self.run_protocol_frame_preserving::<false>(root, frame, unavailable, binder_slots)
+            .map(|(result, charges)| (result.map(|(evaluation, _, _)| evaluation), charges))
+    }
+
+    /// Preserve native result origins and occurrence data beside charge routing.
+    #[implements("FR-226-AC-16", "FR-390-AC-64")]
+    pub(crate) fn run_protocol_frame_preserving<const PRESERVE: bool>(
+        mut self,
+        root: N,
+        frame: Vec<Option<Value>>,
+        unavailable: std::collections::BTreeMap<
+            Slot,
+            (
+                filament_exact::NodeKey,
+                filament_semantic_value::catalog::CatalogCode,
+            ),
+        >,
+        binder_slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
+    ) -> Result<(Result<DiagnosticRun, UnavailableRead>, BinderCharges), InternalFault> {
+        let result =
+            self.protocol_frame_parts::<PRESERVE>(root, frame, unavailable, Some(binder_slots))?;
+        Ok((result, self.finish_protocol_routing()?))
+    }
+
+    /// Same original frame/task loop, direct original diagnostic finalizer.
+    /// Native point data is captured by drive_preserving at the detecting node.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn run_protocol_frame_diagnostic(
+        mut self,
+        root: N,
+        frame: Vec<Option<Value>>,
+        unavailable: std::collections::BTreeMap<
+            Slot,
+            (
+                filament_exact::NodeKey,
+                filament_semantic_value::catalog::CatalogCode,
+            ),
+        >,
+        _binder_slots: std::collections::BTreeMap<Slot, filament_exact::NodeKey>,
+    ) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault>
+    {
+        self.losses = None;
+        let run = self.protocol_frame_parts::<true>(root, frame, unavailable, None);
+        // Consume the actual cause FIRST, before interpreting its private
+        // unwind sentinel. No scalar/native fault can replace this record.
+        let evaluation = match self.diagnostic_native_stop.take() {
+            Some(original) => original,
+            None => super::diagnostic::evaluation(run?, self.meter),
+        };
+        // This private entry returns only the requested native evaluation.
+        // Keep the existing call-owned interval drain boundary without making
+        // the unused binder log, owner annotations or key copies.
+        let _ = self.meter.take_charge_accounting();
+        Ok(evaluation)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn protocol_frame_parts<const PRESERVE: bool>(
+        &mut self,
+        root: N,
+        frame: Vec<Option<Value>>,
+        unavailable: std::collections::BTreeMap<
+            Slot,
+            (
+                filament_exact::NodeKey,
+                filament_semantic_value::catalog::CatalogCode,
+            ),
+        >,
+        binder_slots: Option<std::collections::BTreeMap<Slot, filament_exact::NodeKey>>,
+    ) -> Result<Result<DiagnosticRun, UnavailableRead>, InternalFault> {
         self.unavailable_slots = unavailable;
-        self.binder_routing = Some(BinderRouting {
-            slots: binder_slots,
+        self.binder_routing = binder_slots.map(|slots| BinderRouting {
+            slots,
             routing: ChargeRouting::new(),
         });
-        let provenance = vec![false; frame.len()];
-        let mut source_owners = vec![Owner::None; frame.len()];
-        if let Some(binders) = self.binder_routing.as_ref() {
+        let track_owners = self.binder_routing.is_some();
+        if let Some(storage) = self.diagnostic_storage {
+            let result = frame
+                .len()
+                .checked_mul(
+                    std::mem::size_of::<bool>()
+                        + if track_owners {
+                            std::mem::size_of::<Owner>()
+                        } else {
+                            0
+                        },
+                )
+                .ok_or(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
+                .and_then(storage);
+            if let Err(original) = result {
+                return Err(self.diagnostic_root_stop(root, original)?);
+            }
+        }
+        let provenance = if self.diagnostic_storage.is_some() {
+            match diagnostic_filled(frame.len(), false) {
+                Ok(provenance) => provenance,
+                Err(original) => return Err(self.diagnostic_root_stop(root, original)?),
+            }
+        } else {
+            vec![false; frame.len()]
+        };
+        let mut source_owners = if track_owners {
+            Some(if self.diagnostic_storage.is_some() {
+                match diagnostic_filled(frame.len(), Owner::None) {
+                    Ok(owners) => owners,
+                    Err(original) => return Err(self.diagnostic_root_stop(root, original)?),
+                }
+            } else {
+                vec![Owner::None; frame.len()]
+            })
+        } else {
+            None
+        };
+        if let (Some(binders), Some(source_owners)) =
+            (self.binder_routing.as_ref(), source_owners.as_mut())
+        {
             for slot in binders.slots.keys() {
                 if let Some(owner) = source_owners.get_mut(*slot) {
                     *owner = Owner::Binder(*slot);
                 }
             }
         }
-        self.owners = Some(Owners::default());
-        self.push_frame(frame, provenance);
-        if let Some(owners) = self.owners.as_mut() {
-            owners
-                .set_frame(source_owners)
-                .ok_or_else(|| InternalFault::new("FR-520", "protocol-root-frame-owners"))?;
+        self.owners = track_owners.then(Owners::default);
+        if let Err(original) = self.push_frame(frame, provenance, source_owners) {
+            return Err(match original {
+                Halt::Diagnostic(cause) => self.diagnostic_root_stop(root, cause)?,
+                Halt::Fault(original) => original,
+                _ => InternalFault::new("FR-520", "protocol-root-frame-owner-storage"),
+            });
         }
-        let result = match self.drive(root) {
+        let result = match self.drive_preserving::<PRESERVE>(root) {
             Ok(evaluation) => Ok(evaluation),
             Err(fault) => match self.unavailable_read.take() {
                 Some(read) => Err(read),
                 None => return Err(fault),
             },
         };
+        Ok(result)
+    }
+
+    fn finish_protocol_routing(&mut self) -> Result<BinderCharges, InternalFault> {
         let mut routing = self
             .binder_routing
             .take()
@@ -1922,7 +2459,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         routing.attribute(self.meter, None).ok_or_else(|| {
             InternalFault::new("FR-520", "protocol-slot-meter-captures-charge-intervals")
         })?;
-        Ok((result, routing.finish()))
+        Ok(routing.finish())
     }
 
     /// FR-265: [`Self::run`] over a state clause's body, returning the
@@ -1979,17 +2516,75 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         )
     }
 
-    fn push_frame(&mut self, frame: Vec<Option<Value>>, provenance: Vec<bool>) {
-        // Protocol and clause frames are not pure-function call frames.
-        if let Some(tracked) = self.owners.as_mut() {
-            tracked.push_frame(Vec::new(), frame.len());
+    fn admit_frame_storage(
+        &mut self,
+        slots: usize,
+        provenance: usize,
+        origins: usize,
+        owners: usize,
+    ) -> Result<(), Halt> {
+        if let Some(storage) = self.diagnostic_storage {
+            let fixed = std::mem::size_of::<Vec<Option<Value>>>()
+                + std::mem::size_of::<Vec<ReferenceOrigins>>()
+                + std::mem::size_of::<Vec<bool>>()
+                + std::mem::size_of::<u64>();
+            let bytes = slots
+                .saturating_sub(provenance)
+                .checked_mul(std::mem::size_of::<bool>())
+                .and_then(|n| {
+                    slots
+                        .saturating_sub(origins)
+                        .checked_mul(std::mem::size_of::<ReferenceOrigins>())
+                        .and_then(|extra| n.checked_add(extra))
+                })
+                .and_then(|n| n.checked_add(fixed))
+                .and_then(|n| {
+                    if self.owners.is_some() {
+                        slots
+                            .saturating_sub(owners)
+                            .checked_mul(std::mem::size_of::<Owner>())
+                            .and_then(|extra| n.checked_add(extra))
+                            .and_then(|n| n.checked_add(std::mem::size_of::<Vec<Owner>>()))
+                    } else {
+                        Some(n)
+                    }
+                })
+                .ok_or_else(|| {
+                    Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
+                })?;
+            storage(bytes).map_err(Halt::Diagnostic)?;
+            diagnostic_reserve_one(&mut self.frames)?;
+            diagnostic_reserve_one(&mut self.frame_reference_origins)?;
+            diagnostic_reserve_one(&mut self.frame_guard_provenance)?;
+            diagnostic_reserve_one(&mut self.frame_live_occurrences)?;
         }
+        Ok(())
+    }
+
+    fn push_frame(
+        &mut self,
+        frame: Vec<Option<Value>>,
+        provenance: Vec<bool>,
+        source_owners: Option<Vec<Owner>>,
+    ) -> Result<(), Halt> {
         let mut origins = std::mem::take(&mut self.root_reference_origins);
+        let owners = source_owners.unwrap_or_default();
+        self.admit_frame_storage(frame.len(), provenance.len(), origins.len(), owners.len())?;
+        // The real root owners enter the original tracking stack directly;
+        // there is no temporary all-None frame immediately replaced by them.
+        if let Some(tracked) = self.owners.as_mut() {
+            tracked.push_frame(owners, frame.len());
+        }
+        if self.diagnostic_storage.is_some() {
+            let extra = frame.len().saturating_sub(origins.len());
+            diagnostic_reserve_additional(&mut origins, extra)?;
+        }
         origins.resize_with(frame.len(), ReferenceOrigins::default);
         self.frame_reference_origins.push(origins);
         self.frames.push(frame);
         self.frame_guard_provenance.push(provenance);
         self.frame_live_occurrences.push(0);
+        Ok(())
     }
 
     /// Push a frame whose first slots derive from `owners`, one per argument.
@@ -2026,6 +2621,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             (occurrences, total.unwrap_or(u64::MAX))
         };
+        self.admit_frame_storage(
+            frame.len(),
+            provenance.len(),
+            reference_origins.len(),
+            owners.len(),
+        )?;
+        if self.diagnostic_storage.is_some() {
+            let extra_provenance = frame.len().saturating_sub(provenance.len());
+            let extra_origins = frame.len().saturating_sub(reference_origins.len());
+            diagnostic_reserve_additional(&mut provenance, extra_provenance)?;
+            diagnostic_reserve_additional(&mut reference_origins, extra_origins)?;
+        }
         provenance.resize(frame.len(), false);
         reference_origins.resize_with(frame.len(), ReferenceOrigins::default);
         if let Some(tracked) = self.owners.as_mut() {
@@ -2065,8 +2672,22 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Evaluate `root` on the current frame to its outcome: the task loop
     /// [`Self::run`] and FR-268's separation check share.
+    #[implements("FR-107-AC-1")]
     fn drive(&mut self, root: N) -> Result<Evaluation, InternalFault> {
-        self.tasks.push(Task::Eval(root));
+        self.drive_preserving::<false>(root)
+            .map(|(evaluation, _, _)| evaluation)
+    }
+
+    /// One evaluator loop for ordinary and provenance-preserving calls.
+    #[implements("FR-107-AC-1", "FR-226-AC-16")]
+    #[implements("FR-226-AC-13")]
+    fn drive_preserving<const PRESERVE: bool>(
+        &mut self,
+        root: N,
+    ) -> Result<DiagnosticRun, InternalFault> {
+        if let Err(original) = self.push_task(Task::Eval(root)) {
+            return Err(self.diagnostic_root_stop(root, original)?);
+        }
         while let Some(task) = self.tasks.pop() {
             // The task's node, borrowed from the checked tree, not
             // its `Location`: a location is cloned only when a halt reports
@@ -2125,14 +2746,75 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         trail.stop_in_call();
                     }
                 }
-                let located = self.imported.first().copied().unwrap_or(located);
-                // A reader node reports only the location its admitted wire
-                // carries, never one of the source package (FR-390-AC-64).
-                let reported_location = located.location();
-                return match halt {
+                let (located, reporting_world) = match self.imported.first().copied() {
+                    Some(call) => (
+                        call,
+                        if self.diagnostic_points.is_some() {
+                            self.diagnostic_imported_world.ok_or_else(|| {
+                                InternalFault::new(
+                                    "diagnostic-points",
+                                    "an-imported-stop-keeps-its-original-caller-world",
+                                )
+                            })?
+                        } else {
+                            self.world
+                        },
+                    ),
+                    None => self
+                        .diagnostic_report_override
+                        .take()
+                        .unwrap_or((located, self.world)),
+                };
+                // Imported halts name the original outer call in its caller's
+                // graph. A reader uses its exact original projection/index.
+                let reported_location = match &halt {
+                    Halt::Located(at) if self.imported.is_empty() => at.location.as_ref(),
+                    _ => located.location(),
+                };
+                let ordinary_fault = self.diagnostic_points.is_none()
+                    && match &halt {
+                        Halt::Fault(_) => true,
+                        Halt::Stop(Stop::Refused(Refusal::CheckedInvariant { .. })) => true,
+                        Halt::Located(at) => {
+                            matches!(&at.stop, Stop::Refused(Refusal::CheckedInvariant { .. }))
+                        }
+                        Halt::Diagnostic(_)
+                        | Halt::Unavailable { .. }
+                        | Halt::Family(_)
+                        | Halt::Stop(_) => false,
+                    };
+                let (reported_location, locus) = if ordinary_fault {
+                    (None, None)
+                } else {
+                    self.point(reporting_world, located, reported_location)?
+                };
+                if self.diagnostic_points.is_some() {
+                    *self.diagnostic_locus.borrow_mut() = Some(locus);
+                }
+                let evaluation = match halt {
+                    Halt::Diagnostic(cause) => {
+                        self.diagnostic_native_stop =
+                            Some(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                                cause,
+                                location: reported_location,
+                                locus: if self.diagnostic_points.is_some() {
+                                    self.diagnostic_locus.borrow_mut().take().flatten()
+                                } else {
+                                    located.occurrence_ref().cloned()
+                                },
+                            });
+                        Err(InternalFault::new(
+                            "S6a",
+                            "diagnostic-native-allocation-unwind",
+                        ))
+                    }
                     Halt::Fault(fault) => Err(fault),
-                    Halt::Unavailable { binder, cause } => {
-                        self.unavailable_read = Some((binder, cause, reported_location.cloned()));
+                    Halt::Unavailable {
+                        slot,
+                        binder,
+                        cause,
+                    } => {
+                        self.unavailable_read = Some((binder, cause, reported_location, slot));
                         Err(InternalFault::new(
                             "S6a",
                             "protocol-slot-unavailable-source-read",
@@ -2142,21 +2824,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     // like a `Stop`, at the task that produced it.
                     Halt::Family(result) => Ok(Evaluation {
                         outcome: FamilyOutcome::FamilyEvaluated(result),
-                        location: reported_location.cloned(),
+                        location: reported_location,
                         losses: Vec::new(),
                         frame_depth: self.frame_depth(),
                         peak_live_occurrences: 0,
                     }),
-                    Halt::Stop(stop) => self.stopped(stop, reported_location),
-                    // An imported call site still locates at that call.
-                    Halt::Located(at) => self.stopped(
-                        at.stop,
-                        match self.imported.first() {
-                            Some(call) => call.location(),
-                            None => at.location.as_ref(),
-                        },
-                    ),
-                };
+                    Halt::Stop(stop) => self.stopped_owned(stop, reported_location),
+                    Halt::Located(at) => self.stopped_owned(at.stop, reported_location),
+                }?;
+                return Ok(self.preserved::<PRESERVE>(
+                    evaluation,
+                    ReferenceOrigins::default(),
+                    located,
+                ));
             } else if applied {
                 if let Some(observed) = self.observed_applications.as_deref_mut() {
                     if let Some(value) = self.values.last() {
@@ -2167,8 +2847,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
             }
         }
-        let value = match self.pop() {
+        let (value, _, origins) = match self.pop_owned_with_origins() {
             Ok(value) => value,
+            Err(Halt::Diagnostic(cause)) => {
+                return Err(self.diagnostic_root_stop(root, cause)?);
+            }
             Err(Halt::Fault(fault)) => return Err(fault),
             Err(Halt::Unavailable { .. }) => {
                 return Err(InternalFault::new(
@@ -2177,17 +2860,38 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 ));
             }
             Err(Halt::Family(result)) => {
-                return Ok(Evaluation {
+                let (location, locus) = self.point(self.world, root, root.location())?;
+                if self.diagnostic_points.is_some() {
+                    *self.diagnostic_locus.borrow_mut() = Some(locus);
+                }
+                let evaluation = Evaluation {
                     outcome: FamilyOutcome::FamilyEvaluated(result),
-                    location: root.location().cloned(),
+                    location,
                     losses: Vec::new(),
                     frame_depth: self.frame_depth(),
                     peak_live_occurrences: 0,
-                });
+                };
+                return Ok(self.preserved::<PRESERVE>(
+                    evaluation,
+                    ReferenceOrigins::default(),
+                    root,
+                ));
             }
-            Err(Halt::Stop(stop)) => return self.stopped(stop, root.location()),
+            Err(Halt::Stop(stop)) => {
+                let evaluation = self.stopped_at_node(stop, root, root.location())?;
+                return Ok(self.preserved::<PRESERVE>(
+                    evaluation,
+                    ReferenceOrigins::default(),
+                    root,
+                ));
+            }
             Err(Halt::Located(at)) => {
-                return self.stopped(at.stop, at.location.as_ref());
+                let evaluation = self.stopped_at_node(at.stop, root, at.location.as_ref())?;
+                return Ok(self.preserved::<PRESERVE>(
+                    evaluation,
+                    ReferenceOrigins::default(),
+                    root,
+                ));
             }
         };
         if !self.values.is_empty()
@@ -2196,13 +2900,45 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         {
             return Err(InternalFault::new("S6a", "evaluation-result-stack-invalid"));
         }
-        Ok(Evaluation {
+        let evaluation = Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             location: None,
-            losses: std::mem::take(&mut self.losses),
+            losses: self.losses.take().unwrap_or_default(),
             frame_depth: 0,
             peak_live_occurrences: 0,
-        })
+        };
+        Ok(self.preserved::<PRESERVE>(evaluation, origins, root))
+    }
+
+    #[implements("FR-226-AC-16")]
+    #[implements("FR-226-AC-13")]
+    fn preserved<const PRESERVE: bool>(
+        &self,
+        evaluation: Evaluation,
+        origins: ReferenceOrigins,
+        node: N,
+    ) -> DiagnosticRun {
+        if !PRESERVE {
+            return (evaluation, ReferenceOrigins::default(), None);
+        }
+        if self.diagnostic_points.is_some() {
+            return (
+                evaluation,
+                origins,
+                self.diagnostic_locus.borrow_mut().take().flatten(),
+            );
+        }
+        let locus = evaluation.location.as_ref().and_then(|location| {
+            self.world
+                .graph()
+                .and_then(|graph| occurrence_at(graph, location, None))
+                .or_else(|| {
+                    (node.location() == Some(location))
+                        .then(|| node.occurrence())
+                        .flatten()
+                })
+        });
+        (evaluation, origins, locus)
     }
 
     /// FR-268 (ADR-031 SW-13): the separation check's steps 2 to 4 over
@@ -2291,6 +3027,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// collection with no stored location (computed by a call), the
     /// collection the expression at `node` builds inside the claim
     /// (FSpec FR-207).
+    #[implements("FR-107-AC-23")]
     fn provenance_of(&self, collection: &ValueArc<CollectionValue>, node: N) -> Option<Provenance> {
         let trail = self.trail.as_ref()?;
         if let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(collection)))
@@ -2317,6 +3054,47 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let mut evaluation = Self::stopped_at_depth(stop, location, self.frame_depth())?;
         evaluation.peak_live_occurrences = self.live_peak();
         Ok(evaluation)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn stopped_at_node(
+        &self,
+        stop: Stop,
+        node: N,
+        location: Option<&Location>,
+    ) -> Result<Evaluation, InternalFault> {
+        if self.diagnostic_points.is_none()
+            && matches!(&stop, Stop::Refused(Refusal::CheckedInvariant { .. }))
+        {
+            return self.stopped(stop, location);
+        }
+        let (location, locus) = self.point(self.world, node, location)?;
+        if self.diagnostic_points.is_some() {
+            *self.diagnostic_locus.borrow_mut() = Some(locus);
+        }
+        self.stopped_owned(stop, location)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn stopped_owned(
+        &self,
+        stop: Stop,
+        location: Option<Location>,
+    ) -> Result<Evaluation, InternalFault> {
+        if let Stop::Refused(Refusal::CheckedInvariant { cause }) = stop {
+            return Err(InternalFault::from_kernel(
+                "S6a",
+                "checked-program-invariant",
+                cause,
+            ));
+        }
+        Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
+            location,
+            losses: Vec::new(),
+            frame_depth: self.frame_depth(),
+            peak_live_occurrences: self.live_peak(),
+        })
     }
 
     fn stopped_at_depth(
@@ -2413,8 +3191,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         ))))
     }
 
-    fn push_value(&mut self, value: Value, provenance: bool) {
-        self.push_value_with_origins(value, provenance, ReferenceOrigins::default());
+    fn push_value(&mut self, value: Value, provenance: bool) -> Result<(), Halt> {
+        self.push_value_with_origins(value, provenance, ReferenceOrigins::default())
     }
 
     fn push_value_with_origins(
@@ -2422,13 +3200,33 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         value: Value,
         provenance: bool,
         origins: ReferenceOrigins,
-    ) {
+    ) -> Result<(), Halt> {
+        if let Some(storage) = self.diagnostic_storage {
+            let mut bytes = std::mem::size_of::<Value>()
+                .checked_add(std::mem::size_of::<bool>())
+                .and_then(|n| n.checked_add(std::mem::size_of::<ReferenceOrigins>()))
+                .ok_or_else(|| {
+                    Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
+                })?;
+            if self.owners.is_some() {
+                bytes = bytes
+                    .checked_add(std::mem::size_of::<Owner>())
+                    .ok_or_else(|| {
+                        Halt::Diagnostic(fsl_foundation::budget::DiagnosticStop::SizeOverflow)
+                    })?;
+            }
+            storage(bytes).map_err(Halt::Diagnostic)?;
+            diagnostic_reserve_one(&mut self.values)?;
+            diagnostic_reserve_one(&mut self.value_guard_provenance)?;
+            diagnostic_reserve_one(&mut self.value_reference_origins)?;
+        }
         self.values.push(value);
         self.value_guard_provenance.push(provenance);
         self.value_reference_origins.push(origins);
         if let Some(owners) = self.owners.as_mut() {
             owners.push_value();
         }
+        Ok(())
     }
 
     /// Pop the owners of the top `count` values; none when owners are untracked.
@@ -2525,6 +3323,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    #[implements("FR-090-AC-15")]
     fn pop_collection(&mut self) -> Result<ValueArc<CollectionValue>, Halt> {
         match self.pop()? {
             Value::Collection(collection) => Ok(collection),
@@ -2568,7 +3367,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         };
         let result = outcome_into_stop(outcome)?;
         if result.flags() != IeeeFlags::EMPTY {
-            self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+            self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
         }
         Ok(Value::Float(result.value()))
     }
@@ -2576,14 +3375,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Record `loss` at `node`. A loss is always located: a reader node
     /// whose admitted wire carries no location cannot report one, and its
     /// evaluation faults rather than drop or invent the location (FR-390).
-    fn record(&mut self, node: N, loss: ValueLoss) -> Result<(), Halt> {
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn record(&mut self, node: N, make_loss: impl FnOnce() -> ValueLoss) -> Result<(), Halt> {
+        // The ordinary copy is made before the same site validation as before.
+        let loss = self.losses.as_ref().map(|_| make_loss());
         let location = node
             .location()
             .ok_or_else(|| invariant("value-loss-site-is-located"))?;
-        self.losses.push(LocatedLoss {
-            location: location.clone(),
-            loss,
-        });
+        if let (Some(losses), Some(loss)) = (&mut self.losses, loss) {
+            losses.push(LocatedLoss {
+                location: location.clone(),
+                loss,
+            });
+        }
         Ok(())
     }
 
@@ -2604,23 +3408,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             let stepped = collections::sum_exact(value_type, total, summand, self.meter)
                 .ok_or_else(|| invariant("sum-family-invalid"))?;
             let (value, loss) = stepped.map_err(|halt| match halt {
-                collections::Halt::SumSeedOutOfDomain => Halt::Located(Box::new(LocatedStop {
-                    stop: Stop::Undefined(Undefined::SumOutOfDomain),
-                    location: body.location().cloned(),
-                })),
+                collections::Halt::SumSeedOutOfDomain => self.sum_seed_stop(body),
                 other => lift(other),
             })?;
             if let Some(loss) = loss {
-                self.record(node, ValueLoss::Decimal(loss))?;
+                self.record(node, || ValueLoss::Decimal(loss))?;
             }
             return Ok(value);
         }
         let Some(total) = total else {
             if !sum_admits(value_type, &summand) {
-                return Err(Halt::Located(Box::new(LocatedStop {
-                    stop: Stop::Undefined(Undefined::SumOutOfDomain),
-                    location: body.location().cloned(),
-                })));
+                return Err(self.sum_seed_stop(body));
             }
             return Ok(summand);
         };
@@ -2638,7 +3436,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
-                    self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+                    self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
                 }
                 Ok(Value::Float(result.value()))
             }
@@ -2652,7 +3450,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     evaluate_quantity_unit(QuantityOperation::Add(left, right), self.meter)
                         .map_err(|_| invariant("quantity-operation-rejected"))?;
                 let quantity = outcome_into_stop(outcome)?;
-                self.units.form(unit);
+                self.form_unit(unit)?;
                 Ok(Value::Quantity(quantity))
             }
             (
@@ -2679,7 +3477,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Result<Value, Halt> {
         let result = outcome_into_stop(evaluate_decimal(operation, target, self.meter))?;
         if let Some(loss) = result.loss() {
-            self.record(node, ValueLoss::Decimal(loss.clone()))?;
+            self.record(node, || ValueLoss::Decimal(loss.clone()))?;
         }
         Ok(Value::Decimal(result.value().clone()))
     }
@@ -2764,7 +3562,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         for (slot, value) in arm.binders.iter().zip(scrutinee.payload()) {
             self.bind(*slot, value.clone())?;
         }
-        self.tasks.push(Task::Eval(node.at(arm.body)));
+        self.push_task(Task::Eval(node.at(arm.body)))?;
         Ok(())
     }
 
@@ -2908,6 +3706,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
@@ -2938,13 +3737,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.decide(node, condition);
                 if condition {
                     if self.observation_task() {
-                        self.tasks.push(Task::ObserveSkipped(node.at(*otherwise)));
+                        self.push_task(Task::ObserveSkipped(node.at(*otherwise)))?;
                     }
                 } else {
                     self.observe_skipped(node.at(*then));
                 }
                 let taken = if condition { then } else { otherwise };
-                self.tasks.push(Task::Eval(node.at(*taken)));
+                self.push_task(Task::Eval(node.at(*taken)))?;
                 Ok(())
             }
             Task::Short(node, position) => {
@@ -2968,22 +3767,23 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 match skipped {
                     Some(result) => {
                         self.observe_skipped(node.at(*right));
-                        let result = retain_boolean(result, self.meter)?;
-                        self.push_value(Value::Boolean(result), false);
+                        let result = self.retained_boolean(result)?;
+                        self.push_value(Value::Boolean(result), false)?;
                     }
                     None => {
-                        self.tasks.push(Task::Retain(node, left_owner));
+                        self.push_task(Task::Retain(node, left_owner))?;
                         let right_position =
                             position.map(|position| position.right(node.at(*right)));
-                        self.push_operand(node.at(*right), right_position);
+                        self.push_operand(node.at(*right), right_position)?;
                     }
                 }
                 Ok(())
             }
             Task::Retain(_, left_owner) => {
                 self.absorb_owner(left_owner);
-                let result = retain_boolean(self.pop_boolean()?, self.meter)?;
-                self.push_value(Value::Boolean(result), false);
+                let value = self.pop_boolean()?;
+                let result = self.retained_boolean(value)?;
+                self.push_value(Value::Boolean(result), false)?;
                 Ok(())
             }
             Task::ObserveApplication(node) => {
@@ -3067,11 +3867,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     next_charge,
                     true,
                 )?;
-                self.tasks.push(Task::ObserveApplication(node));
-                self.tasks.push(Task::Return);
+                self.push_task(Task::ObserveApplication(node))?;
+                self.push_task(Task::Return)?;
                 let site = self.observation_site(node);
                 self.observe_body(site, callable.body, None);
-                self.tasks.push(Task::Eval(callable.body));
+                self.push_task(Task::Eval(callable.body))?;
                 Ok(())
             }
             Task::Iterate(iteration) => self.iterate(iteration),
@@ -3083,6 +3883,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             Task::RestorePackage(previous) => {
                 self.enter(*previous);
                 self.imported.pop();
+                if self.imported.is_empty() {
+                    self.diagnostic_imported_world = None;
+                }
                 Ok(())
             }
         }
@@ -3119,6 +3922,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             })
     }
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn eval_local(&mut self, slot: Slot) -> Result<(), Halt> {
         self.route_binder_read(slot);
         let owner = self
@@ -3126,34 +3930,94 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .as_ref()
             .map_or(Owner::None, |owners| owners.slot(slot));
         self.absorb_owner(owner);
-        if let Some((binder, cause)) = self.unavailable_slots.get(&slot) {
-            return Err(Halt::Unavailable {
-                binder: binder.clone(),
-                cause: *cause,
-            });
+        // Supplied unavailability belongs ONLY to the original caller
+        // frame. Function locals reuse slot numbers in their own frames.
+        if self.frames.len() == 1 {
+            if let Some((binder, cause)) = self.unavailable_slots.get(&slot) {
+                return Err(Halt::Unavailable {
+                    slot,
+                    binder: match self.diagnostic_copies {
+                        Some(copies) => copies.node(binder).map_err(Halt::Diagnostic)?,
+                        None => binder.clone(),
+                    },
+                    cause: *cause,
+                });
+            }
         }
-        let value = self
+        let copies = self.diagnostic_copies;
+        let original = self
             .slot(slot)?
-            .clone()
+            .as_ref()
             .ok_or_else(|| invariant("evaluation-local-value-unbound"))?;
+        let value = match copies {
+            Some(copies) => copies.value(original).map_err(Halt::Diagnostic)?,
+            None => original.clone(),
+        };
         let provenance = self.slot_has_guard_provenance(slot)?;
-        let origins = self
+        let original = self
             .frame_reference_origins
             .last()
             .and_then(|frame| frame.get(slot))
-            .ok_or_else(|| invariant("evaluation-local-reference-origin-unbound"))?
-            .clone();
-        self.push_value_with_origins(value, provenance, origins);
+            .ok_or_else(|| invariant("evaluation-local-reference-origin-unbound"))?;
+        let origins = match copies {
+            Some(copies) => copies.origins(original).map_err(Halt::Diagnostic)?,
+            None => original.clone(),
+        };
+        self.push_value_with_origins(value, provenance, origins)?;
+        Ok(())
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn diagnostic_root_stop(
+        &mut self,
+        root: N,
+        cause: fsl_foundation::budget::DiagnosticStop,
+    ) -> Result<InternalFault, InternalFault> {
+        let (location, prepared_locus) = self.point(self.world, root, root.location())?;
+        let locus = if self.diagnostic_points.is_some() {
+            prepared_locus
+        } else {
+            root.occurrence_ref().cloned()
+        };
+        self.diagnostic_native_stop =
+            Some(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                cause,
+                location,
+                locus,
+            });
+        Ok(InternalFault::new(
+            "S6a",
+            "diagnostic-native-allocation-unwind",
+        ))
+    }
+
+    fn push_task(
+        &mut self,
+        task: Task<'a, N>,
+    ) -> Result<(), fsl_foundation::budget::DiagnosticStop> {
+        if let Some(storage) = self.diagnostic_storage {
+            let work = self.diagnostic_work.ok_or_else(|| {
+                fsl_foundation::budget::DiagnosticStop::Fault(InternalFault::new(
+                    "S6a",
+                    "a-diagnostic-task-has-its-original-work-owner",
+                ))
+            })?;
+            work(1)?;
+            storage(std::mem::size_of::<Task<'a, N>>())?;
+            diagnostic_reserve_one(&mut self.tasks)?;
+        }
+        self.tasks.push(task);
         Ok(())
     }
 
     /// Queue `node`, evaluated at `position` of an ordering composition when
     /// it has one.
-    fn push_operand(&mut self, node: N, position: Option<Position>) {
-        self.tasks.push(match position {
+    fn push_operand(&mut self, node: N, position: Option<Position>) -> Result<(), Halt> {
+        self.push_task(match position {
             Some(position) => Task::EvalAt(node, position),
             None => Task::Eval(node),
-        });
+        })?;
+        Ok(())
     }
 
     /// FR-397 "Ordering parts": evaluate `node`, reached along an ordering
@@ -3164,19 +4028,19 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Position::Ordering | Position::Parts | Position::Tail,
                 NodeKind::Connective(_, _, left, _),
             ) => {
-                self.tasks.push(Task::Short(node, Some(position)));
-                self.push_operand(node.at(*left), position.left());
+                self.push_task(Task::Short(node, Some(position)))?;
+                self.push_operand(node.at(*left), position.left())?;
                 Ok(())
             }
             (Position::NotPart, NodeKind::Not(operand)) => {
-                self.tasks.push(Task::Apply(node));
-                self.push_operand(node.at(*operand), Some(Position::Part));
+                self.push_task(Task::Apply(node))?;
+                self.push_operand(node.at(*operand), Some(Position::Part))?;
                 Ok(())
             }
             (Position::Part, NodeKind::IeeeNumericEquality(left, right)) => {
-                self.tasks.push(Task::ApplyPart(node));
-                self.tasks.push(Task::Eval(node.at(*right)));
-                self.tasks.push(Task::Eval(node.at(*left)));
+                self.push_task(Task::ApplyPart(node))?;
+                self.push_task(Task::Eval(node.at(*right)))?;
+                self.push_task(Task::Eval(node.at(*left)))?;
                 Ok(())
             }
             _ => Err(invariant("ordering-composition-position-mismatch")),
@@ -3241,7 +4105,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks
                     .push(Task::ApplyDivisionInDomain(division, domain.clone()));
                 for child in division.children().into_iter().rev() {
-                    self.tasks.push(Task::Eval(child));
+                    self.push_task(Task::Eval(child))?;
                 }
                 return Ok(());
             }
@@ -3276,7 +4140,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .ok_or_else(|| invariant("reference-literal-subject-binding-exists"))?;
                 match binding {
                     ReferenceBinding::Fixed(reference) => {
-                        self.push_value(Value::Reference(reference.clone()), false);
+                        self.push_value(Value::Reference(reference.clone()), false)?;
                     }
                     ReferenceBinding::CreatedObject {
                         object_type,
@@ -3307,7 +4171,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                                 },
                             ))));
                         };
-                        self.push_value(Value::Reference(reference.clone()), false);
+                        self.push_value(Value::Reference(reference.clone()), false)?;
                     }
                 }
                 return Ok(());
@@ -3317,27 +4181,27 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     Value::Integer(integer) => Value::Integer(self.native_integer_copy(integer)?),
                     other => other.clone(),
                 };
-                self.push_value(value, false);
+                self.push_value(value, false)?;
                 return Ok(());
             }
             NodeKind::Local(slot) => return self.eval_local(*slot),
             NodeKind::Let {
                 slot, value, body, ..
             } => {
-                self.tasks.push(Task::Eval(node.at(*body)));
-                self.tasks.push(Task::Bind(*slot));
-                self.tasks.push(Task::Eval(node.at(*value)));
+                self.push_task(Task::Eval(node.at(*body)))?;
+                self.push_task(Task::Bind(*slot))?;
+                self.push_task(Task::Eval(node.at(*value)))?;
                 return Ok(());
             }
             NodeKind::If { condition, .. } => {
-                self.tasks.push(Task::Branch(node));
-                self.tasks.push(Task::Eval(node.at(*condition)));
+                self.push_task(Task::Branch(node))?;
+                self.push_task(Task::Eval(node.at(*condition)))?;
                 return Ok(());
             }
             NodeKind::Connective(_, _, left, _) => {
                 let position = ordering_composition(node).then_some(Position::Ordering);
-                self.tasks.push(Task::Short(node, position));
-                self.push_operand(node.at(*left), position.and_then(Position::left));
+                self.push_task(Task::Short(node, position))?;
+                self.push_operand(node.at(*left), position.and_then(Position::left))?;
                 return Ok(());
             }
             NodeKind::Equality(_, _, left, right)
@@ -3356,10 +4220,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return Ok(());
             }
             NodeKind::Collection { elements, .. } => {
-                self.tasks.push(Task::Apply(node));
+                self.push_task(Task::Apply(node))?;
                 for element in elements.iter().rev() {
-                    self.tasks.push(Task::Eval(node.at(*element)));
-                    self.tasks.push(Task::ChargeElement(node));
+                    self.push_task(Task::Eval(node.at(*element)))?;
+                    self.push_task(Task::ChargeElement(node))?;
                 }
                 return Ok(());
             }
@@ -3373,39 +4237,39 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return Ok(());
             }
             NodeKind::Query { source, .. } => {
-                self.tasks.push(Task::Apply(node));
-                self.tasks.push(Task::Eval(node.at(*source)));
+                self.push_task(Task::Apply(node))?;
+                self.push_task(Task::Eval(node.at(*source)))?;
                 return Ok(());
             }
             // FR-139: only the bounds are children to evaluate now; the
             // body is reached once per integer through `Task::IterateSeq`.
             NodeKind::Seq { low, high, .. } => {
-                self.tasks.push(Task::Apply(node));
-                self.tasks.push(Task::Eval(node.at(*high)));
-                self.tasks.push(Task::Eval(node.at(*low)));
+                self.push_task(Task::Apply(node))?;
+                self.push_task(Task::Eval(node.at(*high)))?;
+                self.push_task(Task::Eval(node.at(*low)))?;
                 return Ok(());
             }
             // FR-322: only the scrutinee is a child to evaluate now; the arm
             // bodies are reached through `Task::Select`.
             NodeKind::Case { scrutinee, .. } => {
-                self.tasks.push(Task::Select(node));
-                self.tasks.push(Task::Eval(node.at(*scrutinee)));
+                self.push_task(Task::Select(node))?;
+                self.push_task(Task::Eval(node.at(*scrutinee)))?;
                 return Ok(());
             }
             NodeKind::Fold {
                 source, identity, ..
             } => {
-                self.tasks.push(Task::Apply(node));
+                self.push_task(Task::Apply(node))?;
                 if let Some(identity) = identity {
-                    self.tasks.push(Task::Eval(node.at(*identity)));
+                    self.push_task(Task::Eval(node.at(*identity)))?;
                 }
-                self.tasks.push(Task::Eval(node.at(*source)));
+                self.push_task(Task::Eval(node.at(*source)))?;
                 return Ok(());
             }
             // FR-391: a named population is read from the snapshot by its
             // parent, never evaluated as an operand.
             NodeKind::AllInstances { population } if is_named(node.at(*population)) => {
-                self.tasks.push(Task::Apply(node));
+                self.push_task(Task::Apply(node))?;
                 return Ok(());
             }
             NodeKind::Lookup {
@@ -3413,8 +4277,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 reference,
                 ..
             } if is_named(node.at(*population)) => {
-                self.tasks.push(Task::Apply(node));
-                self.tasks.push(Task::Eval(node.at(*reference)));
+                self.push_task(Task::Apply(node))?;
+                self.push_task(Task::Eval(node.at(*reference)))?;
                 return Ok(());
             }
             NodeKind::Pre(operand) => {
@@ -3422,16 +4286,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 // `allInstances`/`lookup` under `operand`, then restore.
                 // Identity-typed, so no `Task::Apply` follows: `operand`'s
                 // own value is `pre(operand)`'s value.
-                self.tasks.push(Task::RestoreAnchor(self.anchor));
+                self.push_task(Task::RestoreAnchor(self.anchor))?;
                 self.anchor = Anchor::Pre;
-                self.tasks.push(Task::Eval(node.at(*operand)));
+                self.push_task(Task::Eval(node.at(*operand)))?;
                 return Ok(());
             }
             _ => {}
         }
-        self.tasks.push(Task::Apply(node));
+        self.push_task(Task::Apply(node))?;
         for child in node.children().into_iter().rev() {
-            self.tasks.push(Task::Eval(child));
+            self.push_task(Task::Eval(child))?;
         }
         Ok(())
     }
@@ -3447,6 +4311,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-063-AC-7", "FSpec-FR-322-AC-659")]
     #[implements("FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-093-AC-59", "FR-226-AC-16")]
     fn apply_as(
         &mut self,
         node: N,
@@ -3571,7 +4437,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )
                 .map_err(Halt::from)?;
                 if let Some(loss) = loss {
-                    self.record(node, loss)?;
+                    self.record(node, || loss)?;
                 }
                 value
             }
@@ -3751,7 +4617,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             .map_err(|_| invariant("ieee-operation-rejected"))?,
                     )?;
                     if result.flags() != IeeeFlags::EMPTY {
-                        self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+                        self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
                     }
                     Value::Float(result.value())
                 }
@@ -3865,7 +4731,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
-                    self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+                    self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
                 }
                 Value::Float(result.value())
             }
@@ -3881,7 +4747,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
-                    self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+                    self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
                 }
                 Value::Float(result.value())
             }
@@ -3903,7 +4769,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     .map_err(|_| invariant("ieee-operation-rejected"))?,
                 )?;
                 if result.flags() != IeeeFlags::EMPTY {
-                    self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+                    self.record(node, || ValueLoss::IeeeFlags(result.flags()))?;
                 }
                 Value::Float(result.value())
             }
@@ -3944,7 +4810,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let quantity = outcome_into_stop(outcome)?;
                 // A later operation reads this result's unit by its id; the
                 // scope keeps one entry per distinct unit.
-                self.units.form(unit);
+                self.form_unit(unit)?;
                 Value::Quantity(quantity)
             }
             NodeKind::QuantityScale { .. } | NodeKind::QuantityScaleDiv { .. } => {
@@ -4022,7 +4888,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     evaluate_quantity_unit(QuantityOperation::Negate(unit_operand), self.meter)
                         .map_err(|_| invariant("quantity-operation-rejected"))?;
                 let quantity = outcome_into_stop(outcome)?;
-                self.units.form(unit);
+                self.form_unit(unit)?;
                 Value::Quantity(quantity)
             }
             NodeKind::QuantityPower(_, _) => {
@@ -4039,7 +4905,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )
                 .map_err(|_| invariant("quantity-operation-rejected"))?;
                 let quantity = outcome_into_stop(outcome)?;
-                self.units.form(unit);
+                self.form_unit(unit)?;
                 Value::Quantity(quantity)
             }
             NodeKind::DropFirst(_) => {
@@ -4061,11 +4927,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )
                 .map_err(|_| invariant("collection-removal-rejected"))?;
                 let value = match outcome {
-                    filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
-                        outcome_into_stop(outcome)?
+                    filament_eval::collection::RemovalOutcome::Kernel(original) => {
+                        outcome_into_stop(original)?
                     }
-                    filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
-                        return Err(Halt::Family(FamilyResult::Incomplete(Box::new(cause))));
+                    filament_eval::collection::RemovalOutcome::Incomplete(original) => {
+                        // This semantic incomplete owner retains its exact unavailable
+                        // sequence index. The enclosing native task supplies its own
+                        // source location/locus; no kernel accounting is fabricated.
+                        return Err(Halt::Family(FamilyResult::Incomplete(Box::new(original))));
                     }
                 };
                 self.note_built(node, &value);
@@ -4150,10 +5019,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             NodeKind::Not(_) => {
                 let operand = self.pop_boolean()?;
-                Value::Boolean(outcome_into_stop(evaluate_boolean(
-                    BooleanConnective::Not(operand),
-                    self.meter,
-                ))?)
+                Value::Boolean(self.boolean(BooleanConnective::Not(operand))?)
             }
             NodeKind::Field {
                 operand,
@@ -4205,10 +5071,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     charge_model_read(self.meter, ChargePoint::ModelNavigate)?;
                 }
                 let read_reference = reference.clone();
-                let reference = if self.reads.is_some_and(|reads| {
-                    node.location().and_then(|location| reads.get(location))
-                        == Some(&fsl_semantics::model::clause_observation::Observation::Pre)
-                }) {
+                let reference = if self.read_is_pre(node)? {
                     self.trail
                         .as_ref()
                         .and_then(|trail| {
@@ -4400,13 +5263,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 // Reset to `Post` for the callee, then restore the caller's
                 // anchor once its own `Task::Eval`/`Task::Return` complete
                 // (mirrors `NodeKind::Pre`'s own save/restore pair).
-                self.tasks.push(Task::ObserveApplication(node));
-                self.tasks.push(Task::RestoreAnchor(self.anchor));
+                self.push_task(Task::ObserveApplication(node))?;
+                self.push_task(Task::RestoreAnchor(self.anchor))?;
                 self.anchor = Anchor::Post;
-                self.tasks.push(Task::Return);
+                self.push_task(Task::Return)?;
                 let site = self.observation_site(node);
                 self.observe_body(site, callable.body, None);
-                self.tasks.push(Task::Eval(callable.body));
+                self.push_task(Task::Eval(callable.body))?;
                 return Ok(());
             }
             // ADR-015 D-5: the callee is a function of an imported library,
@@ -4461,14 +5324,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     units: UnitScope::new(library.evaluator_scope().types().units()),
                     enum_members: library.evaluator_scope().enum_member_index(),
                 });
+                if self.diagnostic_points.is_some() && self.imported.is_empty() {
+                    self.diagnostic_imported_world = Some(previous.world);
+                }
                 self.imported.push(node);
-                self.tasks.push(Task::ObserveApplication(node));
-                self.tasks.push(Task::RestorePackage(Box::new(previous)));
-                self.tasks.push(Task::RestoreAnchor(self.anchor));
+                self.push_task(Task::ObserveApplication(node))?;
+                self.push_task(Task::RestorePackage(Box::new(previous)))?;
+                self.push_task(Task::RestoreAnchor(self.anchor))?;
                 self.anchor = Anchor::Post;
-                self.tasks.push(Task::Return);
+                self.push_task(Task::Return)?;
                 self.observe_body(observed_site, callable.body, None);
-                self.tasks.push(Task::Eval(callable.body));
+                self.push_task(Task::Eval(callable.body))?;
                 return Ok(());
             }
             NodeKind::Tuple {
@@ -4572,13 +5438,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         ConvertedValue::Exact(exact) => exact.clone(),
                         ConvertedValue::Decimal(result) => {
                             if let Some(loss) = result.loss() {
-                                self.record(node, ValueLoss::Decimal(loss.clone()))?;
+                                self.record(node, || ValueLoss::Decimal(loss.clone()))?;
                             }
                             result.value().normalized().to_rational()
                         }
                         ConvertedValue::Integer { value, loss } => {
                             if let Some(loss) = loss {
-                                self.record(node, ValueLoss::Decimal(loss.clone()))?;
+                                self.record(node, || ValueLoss::Decimal(loss.clone()))?;
                             }
                             Rational::from_integer(value.value().clone())
                         }
@@ -4678,7 +5544,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
                 let exact = outcome_into_stop(ieee_to_exact(value, domain, self.meter))?;
                 if let Some(loss) = exact.loss() {
-                    self.record(node, ValueLoss::IeeeExact(loss))?;
+                    self.record(node, || ValueLoss::IeeeExact(loss))?;
                 }
                 Value::Rational(exact.value().clone())
             }
@@ -4917,7 +5783,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             next_charge,
                             true,
                         )?;
-                        self.tasks.push(Task::DispatchGuard(Box::new(DispatchGuard {
+                        self.push_task(Task::DispatchGuard(Box::new(DispatchGuard {
                             body_function: candidate.body(),
                             arguments: full_arguments,
                             failure: PreconditionFailure::new(
@@ -4928,10 +5794,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             node,
                             owners: full_owners,
                             reference_origins: full_origins,
-                        })));
+                        })))?;
                         let site = self.observation_site(node);
                         self.observe_body(site, callable.body, None);
-                        self.tasks.push(Task::Eval(callable.body));
+                        self.push_task(Task::Eval(callable.body))?;
                         return Ok(());
                     }
                     None => {
@@ -4952,17 +5818,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             next_charge,
                             true,
                         )?;
-                        self.tasks.push(Task::ObserveApplication(node));
-                        self.tasks.push(Task::Return);
+                        self.push_task(Task::ObserveApplication(node))?;
+                        self.push_task(Task::Return)?;
                         let site = self.observation_site(node);
                         self.observe_body(site, callable.body, None);
-                        self.tasks.push(Task::Eval(callable.body));
+                        self.push_task(Task::Eval(callable.body))?;
                         return Ok(());
                     }
                 }
             }
         };
-        self.push_value_with_origins(value, false, result_origins);
+        self.push_value_with_origins(value, false, result_origins)?;
         Ok(())
     }
 
@@ -5016,21 +5882,17 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         if let (Some(_), Anchor::Pre, Some(pre)) = (self.reads, self.anchor, self.pre_objects) {
             return Ok(pre);
         }
-        match self.reads {
-            Some(reads)
-                if node.location().and_then(|location| reads.get(location))
-                    == Some(&fsl_semantics::model::clause_observation::Observation::Pre) =>
-            {
-                self.pre_objects.ok_or_else(|| {
-                    Halt::Family(FamilyResult::Refused(Box::new(
-                        ProtocolClauseSnapshot::WrongAnchor {
-                            required: "pre",
-                            supplied: "post",
-                        },
-                    )))
-                })
-            }
-            _ => Ok(self.objects),
+        if self.read_is_pre(node)? {
+            self.pre_objects.ok_or_else(|| {
+                Halt::Family(FamilyResult::Refused(Box::new(
+                    ProtocolClauseSnapshot::WrongAnchor {
+                        required: "pre",
+                        supplied: "post",
+                    },
+                )))
+            })
+        } else {
+            Ok(self.objects)
         }
     }
 
@@ -5337,7 +6199,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 .state
                 .finish(node.value_type(), self.meter)
                 .map_err(lift)?;
-            self.push_value(value, false);
+            self.push_value(value, false)?;
             return Ok(());
         };
         *self.slot(*slot)? = Some(Value::Integer(bound));
@@ -5345,7 +6207,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.set_slot_owner(*slot, iteration.source_owner)?;
         // `results` contains exactly the earlier body results after step().
         let index = u64::try_from(iteration.state.results.len());
-        self.tasks.push(Task::IterateSeq(iteration));
+        self.push_task(Task::IterateSeq(iteration))?;
         let site = self.observation_site(node);
         match index {
             Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
@@ -5355,7 +6217,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
             }
         }
-        self.tasks.push(Task::Eval(node.at(*body)));
+        self.push_task(Task::Eval(node.at(*body)))?;
         Ok(())
     }
 
@@ -5815,7 +6677,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             _ => return Err(invariant("ordered-operand-kind-invalid")),
         };
-        outcome_into_stop(order_numbers(operator, operands, self.meter)).map_err(Into::into)
+        self.ordered_numbers(operator, operands)
     }
 
     /// What the shared iteration needs of the query or fold at `node`.
@@ -5948,7 +6810,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     self.iterations = self.iterations.saturating_sub(1);
                     self.note_stop(&iteration)?;
                     let value = retain_scalar(Value::Boolean(found), self.meter)?;
-                    self.push_value(value, false);
+                    self.push_value(value, false)?;
                     return Ok(());
                 }
             }
@@ -6014,7 +6876,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             _ => return Err(invariant("iteration-node-invalid")),
         };
-        self.tasks.push(Task::Iterate(iteration));
+        self.push_task(Task::Iterate(iteration))?;
         let site = self.observation_site(node);
         match u64::try_from(position) {
             Ok(index) => self.observe_body(site, node.at(*body), Some(index)),
@@ -6024,7 +6886,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 }
             }
         }
-        self.tasks.push(Task::Eval(node.at(*body)));
+        self.push_task(Task::Eval(node.at(*body)))?;
         Ok(())
     }
 
@@ -6382,6 +7244,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// FR-107 "Read paths": the quantifier element at `position` of
     /// `domain`, bound to `slot`, is located where FR-265 locates it.
+    #[implements("FR-107-AC-23")]
     fn note_element(
         &mut self,
         source: N,
@@ -6433,6 +7296,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// at that location's field of the same name (FSpec FR-207's field
     /// selection). A tuple position has no field spelling and is not
     /// located.
+    #[implements("FR-107-AC-23")]
     fn note_field(&mut self, composite: &ValueArc<CompositeValue>, index: usize, value: &Value) {
         if !locatable(value) || !self.on_claim_level() {
             return;
@@ -6463,6 +7327,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-265: the payload of a present optional value with a stored
     /// location is stored at that location's option-value selection
     /// (FSpec FR-207).
+    #[implements("FR-107-AC-23")]
     fn note_unwrapped(&mut self, option: &ValueArc<OptionValue>, payload: &Value) {
         if !locatable(payload) || !self.on_claim_level() {
             return;
@@ -6482,6 +7347,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-265: a conversion of a collection with a recorded location keeps
     /// each element's stored position: `produced` lists the elements the
     /// conversion kept, in source order, and `value` is what it formed.
+    #[implements("FR-107-AC-23")]
     fn note_converted(
         &mut self,
         source: &ValueArc<CollectionValue>,
@@ -6527,6 +7393,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// on the claim's own level whose `results` came from `source_value`'s
     /// elements at `sources` formed `value`; each element of `value` is
     /// bound from the stored or built collection `source_value` is.
+    #[implements("FR-107-AC-23")]
     fn note_computed(
         &mut self,
         source_value: &ValueArc<CollectionValue>,
@@ -6604,6 +7471,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(())
     }
 
+    #[implements("FR-107-AC-23")]
     fn finish(&mut self, iteration: Iteration<N>) -> Result<(), Halt> {
         self.iterations = self.iterations.saturating_sub(1);
         let node = iteration.node;
@@ -6639,7 +7507,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 &finished.value,
             );
         }
-        self.push_value(finished.value, false);
+        self.push_value(finished.value, false)?;
         Ok(())
     }
 }
@@ -8287,3 +9155,7 @@ mod clock_reference_tests {
         assert_eq!(machine.meter.admitted_charges(), before);
     }
 }
+
+#[cfg(test)]
+#[path = "evaluate/diagnostic_log_tests.rs"]
+mod diagnostic_log_tests;
