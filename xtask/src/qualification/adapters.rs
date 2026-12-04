@@ -122,6 +122,15 @@ impl Failure {
         }
     }
 
+    fn driver(message: impl Into<String>) -> Self {
+        Self {
+            code: "tool-failure",
+            cause: Some("driver"),
+            pointer: String::new(),
+            message: message.into(),
+        }
+    }
+
     pub(super) fn panic(payload: Box<dyn std::any::Any + Send>) -> Self {
         let message = payload
             .downcast_ref::<String>()
@@ -538,7 +547,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     })
 }
 
-#[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27")]
+#[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27", "FR-350-AC-43")]
 pub(super) fn execute(
     vector: &Vector,
     root: &Path,
@@ -624,11 +633,57 @@ pub(super) fn execute(
                 Err(refusal) => diagnostic(&refusal),
             }
         }
+        (
+            ConsumerType::Tool,
+            verb @ (Operation::Prove
+            | Operation::Generate
+            | Operation::Monitor
+            | Operation::Inspect),
+        ) => driver_verb(root, verb.as_str()),
         _ => Err(Failure::decode(
             "/subject",
             "subject has no FSL public operation",
         )),
     }
+}
+
+/// The `fsl` driver executable: `FSL_DRIVER` when set, else `fsl` on `PATH`.
+const DRIVER_ENV: &str = "FSL_DRIVER";
+
+/// Run the driver's `<verb> --format json` invocation and report its typed
+/// refusal in the corpus's expected-refusal shape.
+#[implements("FR-350-AC-43")]
+fn driver_verb(root: &Path, verb: &str) -> Result<Execution, Failure> {
+    let program = std::env::var_os(DRIVER_ENV).unwrap_or_else(|| "fsl".into());
+    let argv = ["fsl", verb, "--format", "json"];
+    let output = std::process::Command::new(&program)
+        .args(&argv[1..])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| Failure::driver(format!("cannot run the fsl driver: {error}")))?;
+    let document: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+        Failure::driver(format!("driver stdout is not an outcome document: {error}"))
+    })?;
+    let first = document["diagnostics"]
+        .as_array()
+        .and_then(|diagnostics| diagnostics.first())
+        .ok_or_else(|| Failure::driver("driver outcome document holds no diagnostic"))?;
+    let exit_code = output
+        .status
+        .code()
+        .ok_or_else(|| Failure::driver("driver ended without an exit code"))?;
+    Ok(Execution {
+        actual: Deep::new(json!({
+            "code": first["code"],
+            "cause": first["cause"],
+            "detail": first["details"],
+            "exit_code": exit_code,
+            "locus": {"kind": "invocation", "argv": argv},
+        })),
+        bytes: None,
+        partition: Partition::Result,
+    })
 }
 
 fn diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Result<Execution, Failure> {

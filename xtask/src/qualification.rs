@@ -98,6 +98,14 @@ pub enum Operation {
     Replay,
     /// Format a source unit.
     Format,
+    /// Prove through the `fsl` driver.
+    Prove,
+    /// Generate through the `fsl` driver.
+    Generate,
+    /// Monitor through the `fsl` driver.
+    Monitor,
+    /// Inspect through the `fsl` driver.
+    Inspect,
     /// An operation outside the runner's recognized dispatch set.
     Other(String),
 }
@@ -112,6 +120,10 @@ impl Operation {
             Self::Analyze => "analyze",
             Self::Replay => "replay",
             Self::Format => "format",
+            Self::Prove => "prove",
+            Self::Generate => "generate",
+            Self::Monitor => "monitor",
+            Self::Inspect => "inspect",
             Self::Other(operation) => operation,
         }
     }
@@ -130,6 +142,10 @@ impl<'de> Deserialize<'de> for Operation {
             "analyze" => Self::Analyze,
             "replay" => Self::Replay,
             "format" => Self::Format,
+            "prove" => Self::Prove,
+            "generate" => Self::Generate,
+            "monitor" => Self::Monitor,
+            "inspect" => Self::Inspect,
             operation => Self::Other(operation.to_owned()),
         })
     }
@@ -1044,7 +1060,7 @@ fn fsl_consumer(value: ConsumerType) -> bool {
         ConsumerType::Language | ConsumerType::Runtime | ConsumerType::Tool
     )
 }
-#[implements("FR-350-AC-27")]
+#[implements("FR-350-AC-27", "FR-350-AC-43")]
 fn is_fsl_subject(subject: &Subject) -> bool {
     matches!(
         (subject.consumer_type, &subject.operation),
@@ -1053,7 +1069,14 @@ fn is_fsl_subject(subject: &Subject) -> bool {
                 ConsumerType::Runtime,
                 Operation::Run | Operation::Replay | Operation::Analyze
             )
-            | (ConsumerType::Tool, Operation::Format)
+            | (
+                ConsumerType::Tool,
+                Operation::Format
+                    | Operation::Prove
+                    | Operation::Generate
+                    | Operation::Monitor
+                    | Operation::Inspect
+            )
     )
 }
 
