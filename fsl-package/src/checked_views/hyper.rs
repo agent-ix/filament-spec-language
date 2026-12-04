@@ -248,7 +248,7 @@ impl BarePackage<'_> {
     /// # Errors
     /// A missing occurrence or inconsistent slot is `MalformedNode`; a
     /// source-checked feature this form does not read is `Pending`.
-    #[implements("FR-173-AC-3")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16")]
     #[ix_trace_rs::string_edge]
     pub fn hyper_clause_form(
         &self,
