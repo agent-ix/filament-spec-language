@@ -2027,7 +2027,12 @@ impl PlanRules for SourcePlan<'_> {
                 Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
             }
             Err(Halt::Stop(ValueStop::Undefined(_)) | Halt::SumSeedOutOfDomain) => Ok(None),
-            Err(Halt::Stop(ValueStop::Refused(_)) | Halt::Fault(_) | Halt::OnlyNotOne { .. }) => {
+            Err(
+                Halt::Stop(ValueStop::Refused(_))
+                | Halt::Fault(_)
+                | Halt::OnlyNotOne { .. }
+                | Halt::Unavailable(_),
+            ) => {
                 self.fault.get_or_insert_with(|| {
                     "a checked objective addition refused its evaluation contract".to_owned()
                 });
