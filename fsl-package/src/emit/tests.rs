@@ -2195,7 +2195,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
         TemporalClockProfileMismatch,
         ProtocolResultInvariant,
         ProtocolResultsRequired,
-        NativeLiteralNotEmitted(&'static str),
         RequirementNotEmitted(&'static str, &'static str),
     }
     fn classify(result: Result<Emission, EmitRefusal>) -> Seen {
@@ -2258,9 +2257,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             }
             Err(EmitRefusal::ProtocolResultInvariant) => Seen::ProtocolResultInvariant,
             Err(EmitRefusal::ProtocolResultsRequired) => Seen::ProtocolResultsRequired,
-            Err(EmitRefusal::NativeLiteralNotEmitted { construct }) => {
-                Seen::NativeLiteralNotEmitted(construct)
-            }
             Err(EmitRefusal::RequirementNotEmitted { kind, shape }) => {
                 Seen::RequirementNotEmitted(kind, shape)
             }
@@ -5159,7 +5155,7 @@ fn a_package_remembers_its_emission_and_link_with_reuses_it() {
 
 /// QSL-1448: an unselected dimension package is refused rather than minted
 /// as a Local id (FR-322-AC-299).
-#[ix_trace_rs::trace("QSL-1448", "FR-322-AC-299")]
+#[ix_trace_rs::trace("QSL-1448", "FSpec-FR-322-AC-299")]
 #[test]
 fn dimension_equivalence_refuses_a_foreign_package_operand_and_keeps_local_ones() {
     use filament_exact::{Integer, Rational};

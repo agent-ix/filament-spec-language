@@ -201,7 +201,7 @@ fn node(
 ) -> Result<fsl_replay::NodeKey, RequestDefect> {
     graph
         .key_of_value(value)
-        .map_err(|message| RequestDefect::new(pointer, message))
+        .map_err(|message| RequestDefect::new(pointer, message.to_string()))
 }
 
 fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefect> {
@@ -285,7 +285,7 @@ fn decode<E: From<RequestDefect>>(
 ) -> Result<ReplayRequestWire, E> {
     let package = &value["package"];
     let graph = fsl_replay::WireGraph::of_package_value(package)
-        .map_err(|message| RequestDefect::new("/package", message))?;
+        .map_err(|message| RequestDefect::new("/package", message.to_string()))?;
     let target = &value["replay_target"];
     let members = &target["members"];
     let mut target_wire = RequestTargetWire {

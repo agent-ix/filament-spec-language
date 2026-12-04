@@ -476,12 +476,10 @@ fn package_retx_elapsed_quantile_matches_source_route() {
     );
 }
 
-/// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
-/// current typed-incomplete boundary: the required region MDP is not built,
-/// so both routes settle `incomplete` with FSpec FR-331's
-/// `route-unavailable{reason: region-mdp}` (FSpec FR-331-AC-74). QSL-3496
-/// adds region fairness support that will replace this current-parity
-/// expectation with the exact verdict.
+/// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity. It meets
+/// FR-198's premises (one reset root, a quiescent goal), so both routes settle
+/// `proved` at the minimum 10/9 ms, as the same claim without the fairness set
+/// does.
 #[trace("FR-940-AC-39", "TC-633")]
 #[test]
 fn package_retx_fair_mean_time_matches_source_route() {
@@ -491,8 +489,8 @@ fn package_retx_fair_mean_time_matches_source_route() {
         "every scheduler fair strong M::Call::send",
         "MeanLow",
         "expected elapsed until holds(c.late) >= 1 ms",
-        "incomplete",
-        22,
+        "proved",
+        0,
     );
 }
 

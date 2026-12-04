@@ -1008,10 +1008,10 @@ fn call_value(
         "reference" => {
             let universe = graph
                 .key_of_value(&value["universe"])
-                .map_err(|message| Failure::decode(&pointer, message))?;
+                .map_err(|message| Failure::decode(&pointer, message.to_string()))?;
             let object_type = graph
                 .key_of_value(&value["type"])
-                .map_err(|message| Failure::decode(&pointer, message))?;
+                .map_err(|message| Failure::decode(&pointer, message.to_string()))?;
             let identity = text(&value["object_identity"], &pointer)?;
             for reference in objects.references() {
                 if reference.universe().root_type() != &universe

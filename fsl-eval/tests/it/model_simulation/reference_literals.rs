@@ -77,7 +77,7 @@ fn first_holds_atom(clause: &filament_checked::model::hyper::CheckedHyperClause)
 
 /// FR-1000-AC-8 (TC-2957): a fixed ReferenceLiteral is admitted and evaluates
 /// as the same reference in each hyper component.
-#[trace("TC-2957", "FR-1000-AC-8")]
+#[trace("TC-2957", "FR-1000-AC-8", "FR-487-AC-13", "FR-940-AC-70")]
 #[test]
 fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
     // Both component predicates are false (4 and 5 exceed the threshold),
@@ -126,7 +126,7 @@ fn a_fixed_reference_literal_is_constant_in_hyper_evaluation() {
 /// FR-1000-AC-9 (TC-2957): a CreatedObject ReferenceLiteral reads its key in
 /// the innermost indexed component, including when the atom reads another
 /// component too.
-#[trace("TC-2957", "FR-1000-AC-9")]
+#[trace("TC-2957", "FR-1000-AC-9", "FR-487-AC-13", "FR-940-AC-70")]
 #[test]
 fn a_created_reference_literal_uses_its_indexed_hyper_component() {
     let spawn = super::operation("spawn", &[], None, super::frame(&[], true, false));

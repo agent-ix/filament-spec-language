@@ -461,7 +461,7 @@ fn format_refuses_a_recovering_or_diagnosed_parse_without_output() {
 
 #[trace("TC-470", "FR-096-AC-12")]
 #[test]
-fn only_runtime_invariant_exits_as_tool_failure() {
+fn only_runtime_invariant_and_output_failure_exit_as_tool_failure() {
     assert_eq!(Code::RuntimeInvariant.category().exit_code(), 30);
     assert_eq!(Code::OutputFailure.category().exit_code(), 30);
     for &code in Code::all() {

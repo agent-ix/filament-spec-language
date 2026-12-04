@@ -52,6 +52,7 @@ use crate::check::Edge;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::fault::temporal_clause as fault;
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
     NativeJoinLocusSource,
@@ -1351,10 +1352,6 @@ fn refusal(cause: TemporalCause) -> SemanticCheckRefusal {
         location: Location::root(Origin::Expression),
         cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
     }
-}
-
-fn fault(invariant: &'static str) -> StageFailure<SemanticCheckRefusal> {
-    StageFailure::Fault(InternalFault::new(STAGE, invariant))
 }
 
 /// Whether `operator` is a temporal operator, which an interval may

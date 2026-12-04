@@ -5,7 +5,7 @@
 //! settlement of its outcomes.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
@@ -726,6 +726,109 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
     assert_eq!(
         roles["u"],
         json!({"type": "model-binding", "selection": "test/second"})
+    );
+
+    let mut conflicting = case.subject("Fill");
+    conflicting.roles = vec![fsl_eval::model_subject::RoleBinding {
+        role: "w".to_owned(),
+        model: "test/second".to_owned(),
+    }];
+    let model = ModelSystem::new(conflicting.model.simulation.clone()).expect("the model admits");
+    let refusal = match ProtocolSystem::new(model, &conflicting, Sc) {
+        Ok(_) => panic!("a conflicting binding cannot override alias M"),
+        Err(refusal) => refusal,
+    };
+    assert_eq!(
+        refusal,
+        ProtocolRefusal::RoleMapping {
+            role: "w".to_owned()
+        }
+    );
+    assert_eq!(refusal.cause(), "wrong-role-mapping");
+}
+
+/// FR-205-AC-9: aliases that select the same model use the same typed
+/// selection identity for their whole-model roles.
+#[trace("TC-650", "FR-205-AC-9", "FSpec-FR-425-AC-13")]
+#[test]
+fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
+    let body = format!(
+        "model N = \"test/fill\";\n{}protocol Fill using pp over (k: M::Cell) on origin {{\n\
+         role w on M; role u on N; role v on M::Cell;\n\
+         run sequence Main {{ \
+         attempt A by w on M::Cell::touch contracts [TouchPre] as (a: Boolean) {{ true }}; \
+         attempt B by u on N::Cell::touch contracts [TouchPre] as (b: Boolean) {{ true }}; \
+         }}\nfinish Done as (d: Boolean) {{ d }};\n}}",
+        contracts("self.v = 0"),
+    );
+    let first = document();
+    let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
+    let mut documents = Documents::new();
+    documents.packages = fsl_semantics::model::intake::package_input([first.as_slice()])
+        .expect("the model admits once and both aliases select it");
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let case = Case {
+        body,
+        documents,
+        initial,
+        checked,
+        capacities: Vec::new(),
+    };
+    let mut protocol_subject = case.subject("Fill");
+    protocol_subject.roles = vec![fsl_eval::model_subject::RoleBinding {
+        role: "v".to_owned(),
+        model: "test/fill".to_owned(),
+    }];
+    let system = sc_system(&protocol_subject);
+    let expected = json!({"type": "model-binding", "selection": "test/fill"});
+    let mut queue = VecDeque::from(system.try_initial().expect("the same-model aliases admit"));
+    let mut seen = BTreeSet::new();
+    let mut reached = 0;
+    let mut active_role_states = 0;
+    let mut terminal_role_states = 0;
+    while let Some(state) = queue.pop_front() {
+        let (bytes, _) = system.state_key(&state).expect("the key encodes");
+        if !seen.insert(bytes.clone()) {
+            continue;
+        }
+        reached += 1;
+        let key = json_of(&bytes);
+        let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
+            .as_array()
+            .expect("the role entries")
+            .iter()
+            .map(|entry| {
+                (
+                    entry["key"]["role"].as_str().expect("role name"),
+                    entry["value"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(roles.get("w"), Some(&expected), "role w in state {key}");
+        assert_eq!(roles.get("u"), Some(&expected), "role u in state {key}");
+        if let Some(type_role) = roles.get("v") {
+            active_role_states += 1;
+            assert_eq!(type_role, &expected, "caller-bound role v in state {key}");
+        } else {
+            terminal_role_states += 1;
+        }
+        queue.extend(
+            system
+                .successors(&state)
+                .expect("the protocol expands")
+                .successors
+                .into_iter()
+                .map(|(_, next)| next),
+        );
+    }
+    assert!(reached >= 3, "both role-owned attempts were reached");
+    assert!(
+        active_role_states > 0,
+        "the caller-bound role was encoded live"
+    );
+    assert!(
+        terminal_role_states > 0,
+        "terminal states retain whole-model aliases without a caller-bound role"
     );
 }
 

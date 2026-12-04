@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::fault::clock_declaration as fault;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
@@ -845,10 +846,6 @@ fn declaration_uri(owner: &SourceOwner, name: &[filament_exact::Identifier]) -> 
             .collect::<Vec<_>>()
             .join("/")
     )
-}
-
-fn fault(invariant: &'static str) -> InternalFault {
-    InternalFault::new("clock-declaration-normalization", invariant)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]

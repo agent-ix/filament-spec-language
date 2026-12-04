@@ -79,7 +79,7 @@ pub mod occurrence_source;
 #[cfg(feature = "std")]
 pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
-pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure};
+pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure, ValueFunction};
 #[cfg(feature = "std")]
 pub use model_input_form::UnreadModelForm;
 #[cfg(feature = "std")]

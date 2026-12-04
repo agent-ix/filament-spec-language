@@ -65,6 +65,12 @@ pub(crate) enum HybridSite {
     Claim(usize),
     /// The `over` parameter of the claim at this index.
     Over(usize),
+    /// The operator written at this source-arena ordinal of the claim at
+    /// this index: its whole application.
+    Operator(usize, usize),
+    /// The interval written at this source-arena ordinal of the claim at this
+    /// index: its whole bracketed form.
+    Interval(usize, usize),
 }
 
 struct CapturedFormulaNode {
@@ -86,6 +92,8 @@ pub(crate) fn hybrid_site(site: HybridSite) -> String {
         }
         HybridSite::Claim(claim) => format!("hybrid claim {claim}"),
         HybridSite::Over(claim) => format!("hybrid claim {claim} over"),
+        HybridSite::Operator(claim, node) => format!("hybrid claim {claim} operator {node}"),
+        HybridSite::Interval(claim, node) => format!("hybrid claim {claim} interval {node}"),
     }
 }
 
@@ -390,8 +398,13 @@ impl Lowering<'_> {
             fairness.push(self.hybrid_fairness(constraint, input, boolean.clone(), &at)?);
         }
 
-        let (formula, formula_capture) =
-            self.hybrid_formula(&claim.formula, &scope, claim, boolean.clone(), &at)?;
+        let (formula, formula_capture) = self.hybrid_formula(
+            &claim.formula,
+            &scope,
+            (input.index, claim),
+            boolean.clone(),
+            &at,
+        )?;
 
         let law = OperationLaw {
             role: LawRole::TemporalProfile,
@@ -505,7 +518,7 @@ impl Lowering<'_> {
         &mut self,
         root: &HybridFormula,
         scope: &TermScope<'_>,
-        claim: &CheckedHybridClaim,
+        (claim_index, claim): (usize, &CheckedHybridClaim),
         boolean: NodeKey,
         location: &Location,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
@@ -534,6 +547,7 @@ impl Lowering<'_> {
                             },
                             boolean.clone(),
                             location,
+                            None,
                         )?);
                     }
                     HybridFormula::Holds(term) => {
@@ -548,6 +562,7 @@ impl Lowering<'_> {
                             },
                             boolean.clone(),
                             location,
+                            None,
                         )?);
                     }
                     HybridFormula::Not(operand)
@@ -609,6 +624,17 @@ impl Lowering<'_> {
                         }
                         None => None,
                     };
+                    // FSpec FR-322 "Authored temporal interval members": a
+                    // written interval is located at its own operator and
+                    // interval sites.
+                    let authored = interval
+                        .and_then(|interval| interval.as_ref())
+                        .and_then(|interval| interval.source)
+                        .map(|source| source.ordinal);
+                    let operator_at = authored
+                        .map(|node| hybrid_location(HybridSite::Operator(claim_index, node)));
+                    let interval_at = authored
+                        .map(|node| hybrid_location(HybridSite::Interval(claim_index, node)));
                     done.push(self.captured_formula_node(
                         CapturedFormulaNode {
                             identity,
@@ -618,7 +644,8 @@ impl Lowering<'_> {
                             parts: Vec::new(),
                         },
                         boolean.clone(),
-                        location,
+                        operator_at.as_ref().unwrap_or(location),
+                        authored.zip(interval_at),
                     )?);
                 }
             }
@@ -635,6 +662,7 @@ impl Lowering<'_> {
         captured: CapturedFormulaNode,
         boolean: NodeKey,
         location: &Location,
+        interval: Option<(usize, Location)>,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let key = self.insert(
             location,
@@ -656,6 +684,18 @@ impl Lowering<'_> {
             self.selected_record(key.clone().into(), OccurrenceRole::Expression, location)?;
         let edge =
             self.captured_edge(Some(selected), captured.children, captured.parts, location)?;
+        if let Some((source_ordinal, site)) = interval {
+            let source_ordinal = u64::try_from(source_ordinal)
+                .map_err(|_| stage_fault(location, "interval-ordinal-fits"))?;
+            self.charge(1, location)?;
+            self.use_captures.edges[edge].interval = Some(super::use_capture::IntervalCapture {
+                location: site.clone(),
+                source_ordinal,
+            });
+            self.use_captures
+                .operator_intervals
+                .insert(location.clone(), (site, source_ordinal));
+        }
         Ok((key, edge))
     }
 

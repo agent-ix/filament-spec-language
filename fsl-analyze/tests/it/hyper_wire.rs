@@ -97,7 +97,7 @@ fn analyze_hyper_single_existential_holds_and_refutes() {
             &unit,
             &model,
             &snapshots,
-            json!({"items": [{"claim": "Possible", "temporal": {"witness_samples": 0}}]}),
+            json!({"invocation": crate::analyze_cli_support::function_invocation(), "items": [{"claim": "Possible", "temporal": {"witness_samples": 0}}]}),
         ));
         assert_eq!(run.exit, exit, "{}", run.document());
         assert_eq!(label(&run.item(0)), expected);

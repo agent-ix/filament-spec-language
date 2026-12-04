@@ -315,7 +315,10 @@ unsupported cause `DelayDistribution{operation}`.
 
 - EN-5 SHALL scale every constant to an integer by the least common
   denominator of the model's and the claim's constants, and give each clock
-  integer values capped at its largest compared constant plus one.
+  integer values capped at its largest compared constant plus one. On the
+  region route the claim's constants are the time constants the claim
+  compares with a clock (FR-922); an expected-time threshold is not one, so
+  it adds no denominator to the region unit.
 - A delay move SHALL add one unit to every clock below its cap; it SHALL be
   admissible when the state is not urgent and every applicable time
   invariant holds after it. A discrete move SHALL be ADR-026 TS-2's step with
@@ -327,10 +330,14 @@ unsupported cause `DelayDistribution{operation}`.
   admissible UnitDelay and enabled scheduled identities in running mode.
   A TS-5 quiescent running state additionally admits EnterIdleDelay on the
   digital route: a positive unit delay committing irreversibly to
-  idle-delayed. On a region product it admits EnterIdleTail instead (FR-196
-  "Idle tail of a timed window monitor" and "Idle tail of a plain deadline
-  monitor"), in addition to every other move, and builds no idle-ready or
-  idle-delayed state. In idle-ready
+  idle-delayed. On a region product it admits EnterIdleTail instead for a
+  window or plain deadline monitor (FR-196 "Idle tail of a timed window
+  monitor" and "Idle tail of a plain deadline monitor"), in addition to every
+  other move, and builds no tail state at all for an idempotent monitor (FR-196
+  "Idle tails of the idempotent region monitors"). A region product builds no
+  idle-ready or idle-delayed state, except the General free-source product,
+  whose idle states are its tail (FR-196 "General free-source idle
+  transitions", FR-196-AC-30). In idle-ready
   or idle-delayed, IdleDelay applies the actual delay guards/invariants,
   advances one unit and yields idle-delayed. IdleObserve is enabled only in
   idle-delayed, advances no clock/time, emits the current clock-valued
@@ -758,6 +765,7 @@ position. FR-924 supplies independent elapsed and actual-observation progress.
 | FR-204-AC-51 | At phase0, each 1 ms action a stays true and each b enters a 1 ms false excursion c before returning; strong fairness requires b. The upper fair initial envelope is 1, approached by finite positive-progress fair covers, without requiring a finite fair controller to attain 1. Its General certificate is accepted, and altered fairness or numerical rows reject. | Test |
 | FR-204-AC-59 | On FSpec FR-725-AC-23's Given Send under the original workload, the phase-1 delay-weighted mean over `[0,5 ms]` is 3/5: its `<= 0.5` claim is refuted and its `<= 0.6` claim is proved, with independently accepted exact duration evidence. The concrete multi-grid reading and sampled estimate are also 3/5. The scale-2, quiescent-suffix, endpoint, lock and zero-weight cases of FSpec FR-725-AC-24 preserve their stated readings; no item is `Unsupported(TimedFormShape)` merely because its admitted weight is Delay. | Test |
 | FR-204-AC-60 | The original unbounded mixed Overtake claim of FSpec FR-421-AC-10 retains maximum 1. While its region construction is unfinished, it returns exactly `Incomplete(RouteUnavailableRegionMdp)` with `RegionCause::MixedDelays`, never a generic unsupported result from an untimed candidate builder or an integer-grid proof. Original instancing and source admission precede this refusal; cancellation and actual setting-limited source/route work retain their original typed causes. The bounded mixed route remains independently decided. | Test |
+| FR-204-AC-61 | Over the strict `Retx` (`send` guarded `x > 1 ms`), the region product of a plain deadline claim, a window claim, an expected elapsed time, an elapsed quantile and a labelled formula builds no state whose tail is `idle-ready` or `idle-delayed`, and an elapsed event claim over the same subject settles `not_yet`. | Test |
 
 ## Worked example: given delays racing under weights
 

@@ -37,8 +37,10 @@ use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily, ScheduleClaim};
 use ix_trace_rs::implements;
 
+use super::accounting;
 use super::timed_item::{certificate_limits, with_stated, zone_limits};
 use super::{AnalyzeItem, EngineReport, Refusal};
+use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 /// What the symbolic pass and the checker made of a closed task-product search.
 #[derive(Debug)]
 pub struct TaskProof {
@@ -96,7 +98,7 @@ pub struct TaskProductReport {
 
 /// Build EN-6's task-product item when `claim` names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
-#[implements("FR-940-AC-61")]
+#[implements("FR-940-AC-61", "FR-286-AC-31")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -138,164 +140,208 @@ pub(super) fn item<'a>(
         Mode::Bounded,
         crate::zone_check::manifest::BACKEND_ID,
         move |cancel| {
-            let simulation = super::request::simulation(&analysis.model, binding, &limits);
-            let certificate_simulation = simulation.clone();
-            let system = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
-                Ok(system) => system,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-            let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
-                &system, &model, &package,
-            ) {
-                Ok(timed) => timed,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-            let product =
-                match fsl_eval::simulation::model::TaskProductSystem::new(timed, &claim_name) {
-                    Ok(product) => product,
+            let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+            let report = (|| {
+                let simulation = super::request::simulation(&analysis.model, binding, &limits);
+                let certificate_simulation = simulation.clone();
+                let system = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
+                    Ok(system) => system,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-            // The concrete search first: `max_task_product_work` bounds it and
-            // only it refutes, so a refutable set never waits on the symbolic
-            // pass's far larger quotient. The pass runs only for a search that
-            // neither refuted nor was cancelled, and an accepted proof settles
-            // the item `proved` over whatever bounded stop the search ended on.
-            let mut outcome = match crate::zone_check::check_task_product_with_cancel(
-                &product,
-                crate::zone_check::TaskProductSearchLimits {
-                    max_work: max_work.map_or(DEFAULT_MAX_WORK, std::num::NonZeroU64::get),
-                },
-                cancel,
-            ) {
-                Ok(outcome) => outcome,
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-            let proof = match &outcome {
-                crate::zone_check::TaskProductSearchOutcome::Refuted(_)
-                | crate::zone_check::TaskProductSearchOutcome::Stopped {
-                    cause: crate::zone_check::TaskProductSearchStop::Cancelled(_),
-                    ..
-                } => TaskProof {
-                    verdict: ProofVerdict::Uncertified,
-                    certificate: None,
-                    native_certificate: None,
-                },
-                crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
-                    &product,
-                    certificate_simulation,
-                    &model,
-                    checked_claim,
-                    &claim,
-                    bounds,
-                    cancel,
-                ),
-            };
-            if matches!(
-                proof.verdict,
-                ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)
-            ) {
-                // The proof decides, so no bounded-search frontier is reported.
-                outcome = crate::zone_check::TaskProductSearchOutcome::Stopped {
-                    cause: crate::zone_check::TaskProductSearchStop::RegionClosureRequired,
-                    frontier: Vec::new(),
-                    expanded: 0,
-                    transitions: 0,
+                let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
+                    &system, &model, &package,
+                ) {
+                    Ok(timed) => timed,
+                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-            }
-            if let crate::zone_check::TaskProductSearchOutcome::Stopped {
-                cause: crate::zone_check::TaskProductSearchStop::Cancelled(source),
-                ..
-            } = &outcome
-            {
-                return EngineReport::Refused(Refusal::Incomplete(
-                    fsl_replay::IncompleteCause::Cancelled { source: *source },
-                ));
-            }
-            let reproduced = match &outcome {
-                crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                    task_counterexample(&product, &refutation.trace, &claim)
+                let product =
+                    match fsl_eval::simulation::model::TaskProductSystem::new(timed, &claim_name) {
+                        Ok(product) => product,
+                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    };
+                // The concrete search first: `max_task_product_work` bounds it and
+                // only it refutes, so a refutable set never waits on the symbolic
+                // pass's far larger quotient. The pass runs only for a search that
+                // neither refuted nor was cancelled, and an accepted proof settles
+                // the item `proved` over whatever bounded stop the search ended on.
+                let search_limits = crate::zone_check::TaskProductSearchLimits {
+                    max_work: max_work.map_or(DEFAULT_MAX_WORK, std::num::NonZeroU64::get),
+                };
+                accounting::update(&mut accounting, |record| {
+                    record.set_limit(
+                        fsl_replay::ModelCheckLimit::TaskProductWork.as_str(),
+                        search_limits.max_work,
+                    )
+                });
+                let mut outcome = match crate::zone_check::check_task_product_with_cancel(
+                    &product,
+                    search_limits,
+                    cancel,
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                };
+                if let crate::zone_check::TaskProductSearchOutcome::Stopped {
+                    cause: crate::zone_check::TaskProductSearchStop::WorkLimit(value),
+                    ..
+                } = &outcome
+                {
+                    accounting::update(&mut accounting, |record| {
+                        let limit = fsl_replay::ModelCheckLimit::TaskProductWork;
+                        record.set_limit(limit.as_str(), *value)?;
+                        record.mark_reached(limit.as_str())
+                    });
                 }
-                crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
-            };
-            let task_search = match &outcome {
-                crate::zone_check::TaskProductSearchOutcome::Stopped {
-                    cause: crate::zone_check::TaskProductSearchStop::WorkLimit(work),
-                    frontier,
-                    ..
-                } if !frontier.is_empty() => task_search_evidence(&product, frontier, Some(*work)),
-                // Unresolved dynamics carries no claimed limit (FSpec FR-331).
-                crate::zone_check::TaskProductSearchOutcome::Stopped {
-                    cause:
-                        crate::zone_check::TaskProductSearchStop::UnresolvedChoice
-                        | crate::zone_check::TaskProductSearchStop::QueueOverflow,
-                    frontier,
-                    ..
-                } if !frontier.is_empty() => task_search_evidence(&product, frontier, None),
-                _ => None,
-            };
-            let counterexample = reproduced
-                .as_ref()
-                .map(|(_, counterexample)| counterexample.clone());
-            let temporal_counterexample = reproduced.map(|(temporal, _)| Box::new(temporal));
-            let mut backend_counterexample = None;
-            let mut backend_task_search = None;
-            let mut backend_certificate = None;
-            let output = super::reference_output::with_system_context(&system, cancel, |scope| {
-                backend_counterexample = counterexample
-                    .as_ref()
-                    .map(|wire| {
-                        scope.retain_output(
-                            &serde_json::json!({
-                                "request_index": index.get(),
-                                "backend": crate::zone_check::manifest::BACKEND_ID,
-                                "counterexample": wire,
-                            }),
-                            fsl_replay::ReferenceOutputKind::TaskCounterexample,
+                let proof = match &outcome {
+                    crate::zone_check::TaskProductSearchOutcome::Refuted(_)
+                    | crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: crate::zone_check::TaskProductSearchStop::Cancelled(_),
+                        ..
+                    } => TaskProof {
+                        verdict: ProofVerdict::Uncertified,
+                        certificate: None,
+                        native_certificate: None,
+                    },
+                    crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
+                        &product,
+                        certificate_simulation,
+                        TaskProofClaim {
+                            model: &model,
+                            checked_claim,
+                            claim: &claim,
+                        },
+                        bounds,
+                        cancel,
+                        &mut accounting,
+                    ),
+                };
+                if let ProofVerdict::Stopped(cause)
+                | ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Stopped(cause)) =
+                    &proof.verdict
+                {
+                    accounting::update(&mut accounting, |record| {
+                        accounting::value_stop(
+                            record,
+                            &fsl_replay::TerminalValue::Incomplete(cause.clone()),
                         )
-                    })
-                    .transpose()?;
-                backend_task_search = task_search
-                    .as_ref()
-                    .map(|wire| {
-                        scope.retain_output(wire, fsl_replay::ReferenceOutputKind::TaskSearch)
-                    })
-                    .transpose()?;
+                    });
+                }
                 if matches!(
                     proof.verdict,
                     ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)
                 ) {
-                    if let Some(certificate) = &proof.native_certificate {
-                        let identity = fsl_replay::certificate_identity_wire(&claim, &model)
-                            .map_err(|_| {
-                                fsl_replay::ReferenceOutputError::ZoneWire(
-                                    fsl_replay::ZoneCertificateWireError::Unspelled,
+                    // The proof decides, so no bounded-search frontier is reported.
+                    outcome = crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: crate::zone_check::TaskProductSearchStop::RegionClosureRequired,
+                        frontier: Vec::new(),
+                        expanded: 0,
+                        transitions: 0,
+                    };
+                }
+                if let crate::zone_check::TaskProductSearchOutcome::Stopped {
+                    cause: crate::zone_check::TaskProductSearchStop::Cancelled(source),
+                    ..
+                } = &outcome
+                {
+                    return EngineReport::Refused(Refusal::Incomplete(
+                        fsl_replay::IncompleteCause::Cancelled { source: *source },
+                    ));
+                }
+                let reproduced = match &outcome {
+                    crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
+                        task_counterexample(&product, &refutation.trace, &claim)
+                    }
+                    crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
+                };
+                let task_search = match &outcome {
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: crate::zone_check::TaskProductSearchStop::WorkLimit(work),
+                        frontier,
+                        ..
+                    } if !frontier.is_empty() => {
+                        task_search_evidence(&product, frontier, Some(*work))
+                    }
+                    // Unresolved dynamics carries no claimed limit (FSpec FR-331).
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause:
+                            crate::zone_check::TaskProductSearchStop::UnresolvedChoice
+                            | crate::zone_check::TaskProductSearchStop::QueueOverflow,
+                        frontier,
+                        ..
+                    } if !frontier.is_empty() => task_search_evidence(&product, frontier, None),
+                    _ => None,
+                };
+                let counterexample = reproduced
+                    .as_ref()
+                    .map(|(_, counterexample)| counterexample.clone());
+                let temporal_counterexample = reproduced.map(|(temporal, _)| Box::new(temporal));
+                let mut backend_counterexample = None;
+                let mut backend_task_search = None;
+                let mut backend_certificate = None;
+                let output =
+                    super::reference_output::with_system_context(&system, cancel, |scope| {
+                        backend_counterexample = counterexample
+                            .as_ref()
+                            .map(|wire| {
+                                scope.retain_output(
+                                    &serde_json::json!({
+                                        "request_index": index.get(),
+                                        "backend": crate::zone_check::manifest::BACKEND_ID,
+                                        "counterexample": wire,
+                                    }),
+                                    fsl_replay::ReferenceOutputKind::TaskCounterexample,
                                 )
-                            })?;
-                        backend_certificate = Some(scope.retain_zone_certificate(
-                            certificate,
-                            identity,
-                            Some(product.source()),
-                        )?);
+                            })
+                            .transpose()?;
+                        backend_task_search = task_search
+                            .as_ref()
+                            .map(|wire| {
+                                scope.retain_output(
+                                    wire,
+                                    fsl_replay::ReferenceOutputKind::TaskSearch,
+                                )
+                            })
+                            .transpose()?;
+                        if matches!(
+                            proof.verdict,
+                            ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)
+                        ) {
+                            if let Some(certificate) = &proof.native_certificate {
+                                let identity = fsl_replay::certificate_identity_wire(
+                                    &claim, &model,
+                                )
+                                .map_err(|_| {
+                                    fsl_replay::ReferenceOutputError::ZoneWire(
+                                        fsl_replay::ZoneCertificateWireError::Unspelled,
+                                    )
+                                })?;
+                                backend_certificate = Some(scope.retain_zone_certificate(
+                                    certificate,
+                                    identity,
+                                    Some(product.source()),
+                                )?);
+                            }
+                        }
+                        Ok::<_, fsl_replay::ReferenceOutputError>(())
+                    });
+                match output {
+                    Ok(Some(Ok(()))) | Ok(None) => {}
+                    Ok(Some(Err(cause))) | Err(cause) => {
+                        return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
                     }
                 }
-                Ok::<_, fsl_replay::ReferenceOutputError>(())
-            });
-            match output {
-                Ok(Some(Ok(()))) | Ok(None) => {}
-                Ok(Some(Err(cause))) | Err(cause) => {
-                    return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
-                }
-            }
-            EngineReport::TaskProduct(Box::new(TaskProductReport {
-                outcome,
-                counterexample,
-                task_search,
-                backend_counterexample,
-                backend_task_search,
-                backend_certificate,
-                temporal_counterexample,
-                proof: Some(proof),
-            }))
+                EngineReport::TaskProduct(Box::new(TaskProductReport {
+                    outcome,
+                    counterexample,
+                    task_search,
+                    backend_counterexample,
+                    backend_task_search,
+                    backend_certificate,
+                    temporal_counterexample,
+                    proof: Some(proof),
+                }))
+            })();
+            report.with_accounting(accounting)
         },
     ))
 }
@@ -633,6 +679,12 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
     }
 }
 
+struct TaskProofClaim<'a> {
+    model: &'a str,
+    checked_claim: &'a fsl_semantics::check::CheckedScheduleClaim,
+    claim: &'a OccurrenceKey,
+}
+
 /// Source closure or the symbolic task pass, then FR-418's checker.
 ///
 /// The engine closes its source graph without a reachable release, or explores
@@ -640,29 +692,41 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
 /// certificate is then spelled as FR-418 JSON, read back,
 /// and the checker runs on what it read, so `proved` rests on the bytes
 /// emitted and never on the producer's in-memory value.
-#[implements("FR-1051-AC-4")]
+#[implements("FR-1051-AC-4", "FR-286-AC-31")]
 fn prove<'a>(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-    model: &str,
-    checked_claim: &fsl_semantics::check::CheckedScheduleClaim,
-    claim: &OccurrenceKey,
+    selected: TaskProofClaim<'_>,
     bounds: super::EngineBounds,
     cancel: &filament_exact::Cancel,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> TaskProof {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
+    let TaskProofClaim {
+        model,
+        checked_claim,
+        claim,
+    } = selected;
     let fault = || TaskProof {
         verdict: ProofVerdict::Fault,
         certificate: None,
         native_certificate: None,
     };
     let limits = certificate_limits(&bounds);
+    let zone_limits = zone_limits(&bounds);
+    accounting::update(accounting, |record| {
+        accounting::zone_limits(record, zone_limits)?;
+        record.set_limit(
+            fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
+            product.source().max_clocks().get(),
+        )
+    });
     let budget = Budget::from_settings(&bounds, simulation.meter, cancel);
     let automaton = fsl_eval::simulation::model::TaskAutomaton::new(product);
     let source = match crate::zone_check::no_release_task_product_certificate(
         product,
         claim.clone(),
-        zone_limits(&bounds),
+        zone_limits,
         cancel,
     ) {
         Ok(certificate) => certificate,
@@ -679,6 +743,16 @@ fn prove<'a>(
     let built = if let Some(certificate) = source {
         certificate
     } else {
+        accounting::update(accounting, |record| {
+            record.set_limit(
+                fsl_replay::ModelCheckLimit::ZoneMaxCheckWork.as_str(),
+                budget.bound(Setting::ZoneCheckMaxCheckWork),
+            )?;
+            record.set_limit(
+                fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.as_str(),
+                budget.bound(Setting::AnalysisRetainedBytes),
+            )
+        });
         let graph = match crate::zone_check::explore_task_symbolic(&automaton, &budget) {
             Ok(graph) => graph,
             Err(SymbolicStop::Uncertified | SymbolicStop::Missed) => {
@@ -734,6 +808,9 @@ fn prove<'a>(
     let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
         return fault();
     };
+    accounting::update(accounting, |record| {
+        accounting::zone_checker(record, limits)
+    });
     let verdict = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             subject,

@@ -54,11 +54,11 @@ pub(super) fn undefined_evaluation(
 }
 
 /// What a model-arm run reports besides its disposition.
-pub(super) struct ModelRun {
-    pub(super) disposition: ClauseDisposition,
-    pub(super) usage: ClauseRunUsage,
-    pub(super) decisive: Option<crate::TemporalDecisive>,
-    pub(super) counterexample: Option<crate::ModelClauseCounterexample>,
+pub(crate) struct ModelRun {
+    pub(crate) disposition: ClauseDisposition,
+    pub(crate) usage: ClauseRunUsage,
+    pub(crate) decisive: Option<crate::TemporalDecisive>,
+    pub(crate) counterexample: Option<crate::ModelClauseCounterexample>,
 }
 
 /// The snapshot members the universes are read from.
@@ -173,7 +173,7 @@ pub(super) fn run_model(
         max_candidates,
     } = trace
     else {
-        return fault("model-run-has-a-model-trace");
+        return crate::fault::model_trace("model-run-has-a-model-trace");
     };
     let mut admitted = AdmissionUsage::default();
     let stopped = |disposition, admitted: AdmissionUsage| ModelRun {
@@ -232,7 +232,7 @@ pub(super) fn run_model(
         }
     }
     let Some(universes) = universes(run.provisions.snapshots, universe_documents) else {
-        return fault("admitted-universe-snapshot-reads");
+        return crate::fault::model_trace("admitted-universe-snapshot-reads");
     };
     let request = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(run.package),
@@ -278,7 +278,7 @@ pub(super) fn run_model(
         Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(failure)) => {
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
-        Err(_) => return fault("model-clause-has-letters"),
+        Err(_) => return crate::fault::model_trace("model-clause-has-letters"),
     };
     let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
     let evaluator_clause = clause.evaluator_view();
@@ -428,7 +428,7 @@ pub(super) fn run_behaviours(
     }
     let Some(mut universes) = universes(run.provisions.snapshots, std::slice::from_ref(initial))
     else {
-        return fault("admitted-universe-snapshot-reads").disposition;
+        return crate::fault::model_trace("admitted-universe-snapshot-reads").disposition;
     };
     for universe in &mut universes {
         universe.keys.sort();
@@ -455,11 +455,11 @@ pub(super) fn run_behaviours(
     // This path enumerates every behavior for a package clause. It is not
     // checking a recorded binding, so an empty list is a valid empty result.
     let Ok(instances) = system.instances(&clause.over().1) else {
-        return fault("model-instances-are-listed").disposition;
+        return crate::fault::model_trace("model-instances-are-listed").disposition;
     };
     let letters = match system.clause_letters(node) {
         Ok(letters) => letters,
-        Err(_) => return fault("model-clause-has-letters").disposition,
+        Err(_) => return crate::fault::model_trace("model-clause-has-letters").disposition,
     };
     let evaluator_clause = clause.evaluator_view();
     match crate::model_check::replay::behaviour_valuations(
@@ -533,7 +533,7 @@ pub fn run_package_behaviours(
     } = request;
     let Some(mut universes) = universes(snapshots, std::slice::from_ref(initial)) else {
         return Err(Box::new(
-            fault("admitted-universe-snapshot-reads").disposition,
+            crate::fault::model_trace("admitted-universe-snapshot-reads").disposition,
         ));
     };
     for universe in &mut universes {
@@ -557,10 +557,14 @@ pub fn run_package_behaviours(
     // This route enumerates the complete package behavior set. It does not
     // validate a recorded object binding, and an empty set remains readable.
     let Ok(instances) = system.instances(&clause.over().1) else {
-        return Err(Box::new(fault("model-instances-are-listed").disposition));
+        return Err(Box::new(
+            crate::fault::model_trace("model-instances-are-listed").disposition,
+        ));
     };
     let Ok(letters) = system.package_clause_letters(clause, key) else {
-        return Err(Box::new(fault("model-clause-has-letters").disposition));
+        return Err(Box::new(
+            crate::fault::model_trace("model-clause-has-letters").disposition,
+        ));
     };
     let evaluator_clause = clause.evaluator_view();
     crate::model_check::replay::behaviour_valuations(
@@ -602,17 +606,6 @@ pub(super) fn expansion_stop(
         }
     };
     ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached))
-}
-
-fn fault(invariant: &'static str) -> ModelRun {
-    ModelRun {
-        disposition: ClauseDisposition::EvaluateFault(
-            filament_semantic_value::catalog::InternalFault::new("temporal", invariant),
-        ),
-        usage: ClauseRunUsage::default(),
-        decisive: None,
-        counterexample: None,
-    }
 }
 
 /// FR-330 Outputs: the model-arm counterexample of a `Completed(false)`
@@ -661,7 +654,10 @@ pub(super) fn model_counterexample(
                 interval,
             }),
         ),
-        None => (fault("violation-has-its-counterexample").disposition, None),
+        None => (
+            crate::fault::model_trace("violation-has-its-counterexample").disposition,
+            None,
+        ),
     }
 }
 

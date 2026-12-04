@@ -242,6 +242,7 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+    #[implements("FR-621-AC-37")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -311,6 +312,7 @@ impl<'a> ClauseSubject<'a> {
                 };
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
+                    index,
                     ModelItem {
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
@@ -365,7 +367,7 @@ impl<'a> ClauseSubject<'a> {
                     },
                     cancel,
                 );
-                match report {
+                report.map_report(|report| match report {
                     EngineReport::Model(model) => {
                         let over = model
                             .counterexample
@@ -382,7 +384,7 @@ impl<'a> ClauseSubject<'a> {
                         )
                     }
                     other => other,
-                }
+                })
             },
         )
         .claimed(claim)
@@ -1184,6 +1186,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// form, replaying a counterexample from the package bytes.
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-621-AC-37")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1232,6 +1235,7 @@ impl<'a> PackageClauseSubject<'a> {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let report = settle_model_item(
+                    index,
                     ModelItem {
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
@@ -1292,7 +1296,7 @@ impl<'a> PackageClauseSubject<'a> {
                     }
                     None => report,
                 };
-                match report {
+                report.map_report(|report| match report {
                     EngineReport::Model(model) => {
                         let over = model
                             .counterexample
@@ -1309,7 +1313,7 @@ impl<'a> PackageClauseSubject<'a> {
                         )
                     }
                     other => other,
-                }
+                })
             },
         )
         .claimed(claim)
@@ -1495,6 +1499,7 @@ impl<'a> PackageProtocolWork<'a> {
     #[implements("FR-1048-AC-4")]
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-621-AC-37")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let diagnostics = super::diagnostics::requires_grant(
             &self.input,
@@ -1757,6 +1762,7 @@ impl<'a> PackageProtocolWork<'a> {
                     self.replay(&trace, letters, payload)
                 });
                 let report = settle_protocol_item(
+                    index,
                     ProtocolItem {
                         request,
                         certificate,

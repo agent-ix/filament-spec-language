@@ -166,6 +166,7 @@ fn variable(index: usize) -> HybridTerm {
 }
 fn closed(lower: i64, upper: i64) -> HybridInterval {
     HybridInterval {
+        source: None,
         lower: rational(lower, 1),
         lower_open: false,
         upper: Some(rational(upper, 1)),
@@ -228,14 +229,17 @@ fn hybrid_equality_matches_prior_derived_fields_variants_and_child_order() {
         Some(closed(0, 10)),
         Some(closed(1, 10)),
         Some(HybridInterval {
+            source: None,
             lower_open: true,
             ..closed(0, 10)
         }),
         Some(HybridInterval {
+            source: None,
             upper: None,
             ..closed(0, 10)
         }),
         Some(HybridInterval {
+            source: None,
             upper_open: true,
             ..closed(0, 10)
         }),

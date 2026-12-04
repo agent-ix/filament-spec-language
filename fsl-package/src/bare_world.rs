@@ -20,7 +20,8 @@ use filament_contract_model::{
 use filament_exact::ValueType;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    UnionMemberDeclaration,
 };
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::implements;
@@ -289,7 +290,19 @@ impl BarePackage<'_> {
     /// environment.
     #[ix_trace_rs::string_edge]
     pub fn world(&self) -> Result<BareWorld, BareSelectionFailure> {
-        self.world_of(false, true)
+        self.world_of(false, true, None)
+    }
+
+    /// Construct the same package world while charging every actual native
+    /// type-environment work request to the caller's cumulative ledger before
+    /// semantic-value performs it.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-1044-AC-16")]
+    pub fn world_with_native_budget(
+        &self,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<BareWorld, BareSelectionFailure> {
+        self.world_of(false, true, Some(budget))
     }
 
     /// [`Self::world`] with the object types of the package's source-object
@@ -302,17 +315,30 @@ impl BarePackage<'_> {
     /// a closed set of types.
     #[ix_trace_rs::string_edge]
     pub fn world_with_source_objects(&self) -> Result<BareWorld, BareSelectionFailure> {
-        self.world_of(true, true)
+        self.world_of(true, true, None)
+    }
+
+    /// [`Self::world_with_native_budget`] with the package's source-object
+    /// declarations included in the same owning environment.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-1044-AC-16")]
+    pub fn world_with_source_objects_and_native_budget(
+        &self,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<BareWorld, BareSelectionFailure> {
+        self.world_of(true, true, Some(budget))
     }
 
     #[implements("FR-531-AC-62", "FR-106-AC-72")]
     #[implements("FR-940-AC-30")]
     #[implements("FR-940-AC-29")]
     #[implements("FR-533-AC-6")]
+    #[implements("FR-1044-AC-16")]
     fn world_of(
         &self,
         source_objects: bool,
         include_units: bool,
+        mut budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<BareWorld, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -548,7 +574,7 @@ impl BarePackage<'_> {
             filament_semantic_value::quantity::UnitTable::default()
         };
         for dependency in self.dependency_views() {
-            let world = dependency.world_of(source_objects, false)?;
+            let world = dependency.world_of(source_objects, false, budget.as_deref_mut())?;
             for declaration in world.types.composites() {
                 if composites
                     .get(&declaration.key())
@@ -572,9 +598,32 @@ impl BarePackage<'_> {
                     .or_insert_with(|| declaration.clone());
             }
         }
-        let types = TypeEnvironment::new(composites.into_values(), objects.into_values())
-            .map_err(|_| fault("bare-composites-are-a-closed-environment"))?
-            .with_units(units);
+        let (composites, objects) = (composites.into_values(), objects.into_values());
+        let types = if let Some(budget) = budget {
+            TypeEnvironment::bounded_with_work(
+                composites,
+                objects,
+                TypeEnvironmentLimits::default(),
+                |units| {
+                    let locus = crate::native_row::start(budget, "bare-world-type-environment")?;
+                    crate::native_row::work(budget, locus, units as u128)
+                },
+            )
+            .map_err(|failure| match failure {
+                filament_semantic_value::declaration::AdmissionWorkError::Caller(error) => {
+                    BareSelectionFailure::NativeJoin(
+                        crate::NativeJoinFailure::Rows(error).with_budget(budget),
+                    )
+                }
+                filament_semantic_value::declaration::AdmissionWorkError::Environment(_) => {
+                    fault("bare-composites-are-a-closed-environment")
+                }
+            })?
+        } else {
+            TypeEnvironment::new(composites, objects)
+                .map_err(|_| fault("bare-composites-are-a-closed-environment"))?
+        }
+        .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
         let world = BareWorld {
             owner: self.owner(),

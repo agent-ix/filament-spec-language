@@ -14,6 +14,7 @@
 mod ample;
 mod check;
 mod concretise;
+mod cycle_reads;
 pub mod digital;
 pub(crate) mod digitisable;
 pub(crate) mod fair_summary;
@@ -57,14 +58,22 @@ pub(crate) use check::{
     check_model_retaining_system, check_model_with_stutter_closure, check_protocol_finalizing,
     check_protocol_retaining,
 };
+pub(crate) use check::{
+    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
+    check_protocol_finalizing_with_accounting, check_protocol_retaining_with_accounting,
+};
 #[cfg(feature = "test-support")]
-pub use check::{check_protocol_finalizing_published, ProtocolFinalizer};
+pub use check::{
+    check_protocol_finalizing_published, check_protocol_with_cycle_reads, ProtocolFinalizer,
+};
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
+pub(crate) use hyper::check_hyper_capturing_reductions;
+pub(crate) use hyper::check_single_existential_capturing;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
@@ -86,18 +95,22 @@ pub use reduce::{
     admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
     ClosureRefusal, InstanceGroup, TableForm,
 };
+pub(crate) use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
+pub(crate) use relation::check_model_relation_input_with_accounting;
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
+pub(crate) use scc::component_groups;
 pub use scc::Component;
 #[cfg(feature = "test-support")]
 pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;
 pub use state_graph::{
-    check_and_settle_state_graph, check_state_graph, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, NodeIndex, PredicateLabel, SettledStateGraphRun, StateGraphItem,
-    StateGraphPipelineRefusal, StateGraphRequest, StateGraphRun,
+    check_and_settle_state_graph, check_and_settle_state_graph_with_accounting, check_state_graph,
+    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, NodeIndex, PredicateLabel,
+    SettledStateGraphRun, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
+    StateGraphRun,
 };

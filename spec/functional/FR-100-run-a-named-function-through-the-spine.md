@@ -787,6 +787,7 @@ apply to it.
 | FR-100-AC-23 | A package request admits the optional top-level `sources` array under FR-1039's caller source contract. The same member beside `program`, both as `[]` and as a non-empty valid array naming an unavailable file, refuses `invalid-request` at stage `request`, exit 20, naming `/request/sources`, before any file is opened. A source request without the member retains its existing compilation sources and outcomes. | Test |
 | FR-100-AC-24 | A correlation incomplete result writes `outcome` `{"kind":"incomplete","reasons":[...]}` with each typed reason's exact code and fields; a missing required relationship field is the canonical slot JSON text, a missing valuation field is the exact record identity text, and a resource-limit incomplete keeps the existing `limit` form without `reasons`. | Test (`tests/it/native_run_relationships.rs::resolver_incomplete_reasons_preserve_typed_payloads`) |
 | FR-100-AC-25 | A run-reading request that selects exactly one of `program` and `package`, carries none of `call`, `clause` and `items` and no member FR-1047 exempts from that group, lacks no other member FR-1047 lists, has no unknown, repeated or wrong-kind member, and meets no refusal FR-1047 puts first, refuses `invalid-request` at stage `request`, exit 20, with no result document, before any program, package, model or library file is read, and the refusal message is exactly `a 1-draft program runs through the spine; the request selects no call`. Its `details` are those of FR-1047-AC-10. | Test |
+| FR-100-AC-26 | A native-run internal fault whose FSL envelope retains a concrete source error renders the unchanged `disposition.internal_fault` object with only `stage` and `invariant`; traversing the in-memory fault with `Error::source` still reaches the original error. | Test |
 
 The typed-call acceptance criteria supplement all existing scalar oracles;
 FR-100-AC-13 is the QSL-656 accounting-object criterion.
@@ -870,3 +871,8 @@ TC-786).
 
 The program selection and the `source` member carry the two FR-001 labels
 (FSpec STD-150), not a revision namespace and revision.
+
+An internal fault may carry an in-memory source error through FSL's
+`diagnostic::FaultEnvelope`. The `native-run-result/2` `disposition.internal_fault`
+wire member remains exactly the stable `stage` and `invariant` identifiers;
+source errors are runtime diagnostic context and are not serialized.

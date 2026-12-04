@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898: evaluate a checked finite-hyperproperty over its request population.
 
-use filament_exact::{Meter, Value};
+use filament_exact::{FieldValue, Meter, OptionValue, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::hyper::{
     evaluate_finite_hyper, FiniteHyperOutcome, FinitePopulationError, FiniteQuantifier,
@@ -11,9 +11,12 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::Deserialize;
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 
 use super::{AnalyzeItem, EngineReport, FiniteHyperReport, Refusal, RunInput, SubjectBinding};
 use crate::analyze::{AnalyzeLimits, ClaimItem, FiniteHyperItem};
+use fsl_semantics::model::observation::{admit_record_sample, PathStep};
+use ix_trace_rs::implements;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +47,7 @@ impl PartialEq for FiniteRecord {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-898-AC-8")]
 pub(super) fn item<'a>(
     analysis: &'a RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -69,19 +73,36 @@ pub(super) fn item<'a>(
         crate::model_check::manifest::BACKEND_ID,
         move |_| {
             let Some(reference) = request.options.traces.as_ref() else {
-                return invalid_population(None);
+                return invalid_population(None, None, "finite trace population is not selected");
             };
             let Some(bytes) = binding.snapshots.get(reference) else {
-                return invalid_population(None);
+                return invalid_population(
+                    Some(reference),
+                    None,
+                    "selected finite trace population is not provisioned",
+                );
             };
-            let Ok(document) = serde_json::from_slice::<PopulationDocument>(bytes) else {
-                return invalid_population(None);
+            let document = match serde_json::from_slice::<PopulationDocument>(bytes) {
+                Ok(document) => document,
+                Err(error) => {
+                    return invalid_population(
+                        Some(reference),
+                        Some(String::new()),
+                        error.to_string(),
+                    )
+                }
+            };
+            let invalid_at = |pointer: String, message: String| {
+                invalid_population(Some(reference), Some(pointer), message)
             };
             if document.format != fsl_foundation::wire_format::WireFormat::TracePopulation.as_str()
                 || !matches!(document.closure.as_str(), "closed" | "open")
                 || document.record_type != record_type_name(package, form.clause.record())
             {
-                return invalid_population(None);
+                return invalid_at(
+                    String::new(),
+                    "finite trace population header is invalid".to_owned(),
+                );
             }
             let expression = package.graph().finite_hyper_expression(form.clause.name());
             let Some(expression) = expression else {
@@ -91,6 +112,19 @@ pub(super) fn item<'a>(
                 )));
             };
             let types = package.graph().scope().types();
+            let enums = package.graph().scope().enums();
+            let supplied_run = match filament_semantic_value::supplied_stop::SuppliedRun::new(
+                filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+                filament_exact::Cancel::new(),
+            ) {
+                Ok(run) => std::sync::Mutex::new(run),
+                Err(_) => {
+                    return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))
+                }
+            };
             let record_fields: Vec<_> = expression
                 .parameters()
                 .iter()
@@ -106,31 +140,149 @@ pub(super) fn item<'a>(
                 )));
             };
             let mut traces = Vec::with_capacity(document.traces.len());
-            for trace in document.traces {
+            let mut identities = BTreeSet::new();
+            for (trace_index, trace) in document.traces.into_iter().enumerate() {
                 let named = trace.identity.clone();
+                if named.is_empty() {
+                    return invalid_at(
+                        format!("/traces/{trace_index}/identity"),
+                        "trace identity is empty".to_owned(),
+                    );
+                }
+                if !identities.insert(named.clone()) {
+                    return invalid_at(
+                        format!("/traces/{trace_index}/identity"),
+                        "trace identity is duplicated".to_owned(),
+                    );
+                }
+                if trace.states.is_empty() {
+                    return invalid_at(
+                        format!("/traces/{trace_index}/states"),
+                        "trace has no states".to_owned(),
+                    );
+                }
                 let mut records = Vec::with_capacity(trace.states.len());
-                for state in trace.states {
-                    let Some(fields) = state.as_object() else {
-                        return invalid_population(Some(&named));
-                    };
-                    let mut values = Vec::with_capacity(record_fields.len());
-                    for (qualified_field, field_type) in record_fields.iter().take(fields_per_trace)
-                    {
-                        let Some((_, field)) = qualified_field.split_once('.') else {
+                for (state_index, state) in trace.states.into_iter().enumerate() {
+                    let state_pointer = format!("/traces/{trace_index}/states/{state_index}");
+                    if state.as_object().is_none() {
+                        return invalid_at(
+                            state_pointer,
+                            "trace state must be a canonical record value".to_owned(),
+                        );
+                    }
+                    let canonical_record = match fsl_replay::spine::admit_canonical_value_form(
+                        &state,
+                        &ValueType::Composite(form.clause.record().clone()),
+                        types,
+                        enums,
+                        &supplied_run,
+                    ) {
+                        Ok(value) => value,
+                        Err(fsl_replay::spine::CanonicalValueReadError::Defect(defect)) => {
+                            return invalid_at(
+                                format!("{state_pointer}{}", defect.path),
+                                format!(
+                                    "finite trace record does not conform to the selected type: {}/{}",
+                                    defect.code, defect.cause
+                                ),
+                            );
+                        }
+                        Err(fsl_replay::spine::CanonicalValueReadError::Fault(_)) => {
                             return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                                 "runtime_invariant",
                                 "established-invariant-broken",
                             )));
+                        }
+                        Err(fsl_replay::spine::CanonicalValueReadError::Refusal(refusal)) => {
+                            return EngineReport::Refused(canonical_read_refusal(refusal));
+                        }
+                    };
+                    let Some(fields) = canonical_record
+                        .get("record")
+                        .and_then(|record| record.get("fields"))
+                        .filter(|fields| fields.is_object())
+                    else {
+                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        )));
+                    };
+                    let encoded_fields = match serde_json::to_vec(fields) {
+                        Ok(bytes) => bytes,
+                        Err(_) => {
+                            return invalid_at(
+                                format!("{state_pointer}/fields"),
+                                "record fields cannot be serialized canonically".to_owned(),
+                            );
+                        }
+                    };
+                    let admitted =
+                        match admit_record_sample(types, form.clause.record(), &encoded_fields) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                let pointer = admission_pointer(
+                                    &format!("{state_pointer}/fields"),
+                                    &error.path,
+                                );
+                                let message =
+                                    error.fields.get("message").cloned().unwrap_or_else(|| {
+                                        format!(
+                                            "admission refused: {}/{}",
+                                            error.catalog.code(),
+                                            error.catalog.cause()
+                                        )
+                                    });
+                                return invalid_at(pointer, message);
+                            }
                         };
-                        let Some(json) = fields.get(field) else {
-                            return invalid_population(Some(&named));
-                        };
-                        let Some(value) = crate::protocol_analysis::recording::recording_value(
-                            json, field_type, types,
-                        ) else {
-                            return invalid_population(Some(&named));
-                        };
-                        values.push(value);
+                    let Value::Composite(admitted) = admitted else {
+                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        )));
+                    };
+                    if admitted.declaration() != form.clause.record()
+                        || admitted.slots().len() != fields_per_trace
+                    {
+                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        )));
+                    }
+                    let mut values = Vec::with_capacity(fields_per_trace);
+                    for (slot_index, (slot, (_, field_type))) in admitted
+                        .slots()
+                        .iter()
+                        .zip(record_fields.iter().take(fields_per_trace))
+                        .enumerate()
+                    {
+                        match slot {
+                            FieldValue::Present(value) => values.push(value.clone()),
+                            FieldValue::Absent | FieldValue::Null => match field_type {
+                                ValueType::Option(payload) => {
+                                    values.push(OptionValue::none((**payload).clone()));
+                                }
+                                _ => {
+                                    let Some((_, field_name)) =
+                                        record_fields[slot_index].0.split_once('.')
+                                    else {
+                                        return EngineReport::Refused(Refusal::Failed(
+                                            CatalogCode::new(
+                                                "runtime_invariant",
+                                                "established-invariant-broken",
+                                            ),
+                                        ));
+                                    };
+                                    return invalid_at(
+                                        format!(
+                                            "{state_pointer}/record/fields/{}",
+                                            pointer_escape(field_name)
+                                        ),
+                                        "required record field is absent or null".to_owned(),
+                                    );
+                                }
+                            },
+                        }
                     }
                     records.push(FiniteRecord {
                         values,
@@ -155,13 +307,21 @@ pub(super) fn item<'a>(
             ) {
                 Ok(population) => population,
                 Err(error) => {
-                    return invalid_population(match &error {
-                        FinitePopulationError::EmptyTraceIdentity => None,
-                        FinitePopulationError::EmptyTrace { identity }
-                        | FinitePopulationError::ConflictingTraceIdentity { identity } => {
-                            Some(identity)
-                        }
-                    });
+                    let (pointer, message) = match error {
+                        FinitePopulationError::EmptyTraceIdentity => (
+                            "/traces".to_owned(),
+                            "finite trace identity is empty".to_owned(),
+                        ),
+                        FinitePopulationError::EmptyTrace { .. } => (
+                            "/traces".to_owned(),
+                            "finite trace contains no states".to_owned(),
+                        ),
+                        FinitePopulationError::ConflictingTraceIdentity { .. } => (
+                            "/traces".to_owned(),
+                            "finite trace identity is duplicated".to_owned(),
+                        ),
+                    };
+                    return invalid_at(pointer, message);
                 }
             };
             let quantifiers: Vec<_> = form
@@ -344,6 +504,58 @@ pub(super) fn item<'a>(
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
 }
 
+#[implements("FR-898-AC-8")]
+fn canonical_read_refusal(refusal: Box<fsl_replay::spine::RunRefusal>) -> Refusal {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
+
+    if let Some(source) = refusal.cancel_cause() {
+        return Refusal::Incomplete(IncompleteCause::Cancelled { source });
+    }
+
+    let category = refusal.category();
+    let code = refusal.code();
+    let catalog = CatalogCode::new(
+        code.as_str(),
+        match category {
+            Category::Unsupported => "unsupported-feature",
+            Category::Incomplete => "resource-exhausted",
+            Category::InternalFailure => "established-invariant-broken",
+            _ => "invalid-input",
+        },
+    );
+
+    match category {
+        Category::Incomplete => Refusal::Incomplete(IncompleteCause::ResourceExhausted),
+        Category::InternalFailure => match *refusal {
+            fsl_replay::spine::RunRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+            _ => Refusal::Failed(catalog),
+        },
+        Category::Unsupported => Refusal::Unsupported(catalog),
+        _ => Refusal::Declined(ProofRefusalCause::InvalidInput, DeclineCode::Fsl(code), catalog),
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-898-AC-8")]
+    fn canonical_value_cancel_refusal_stays_incomplete() {
+        let report = canonical_read_refusal(Box::new(
+            fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Requested),
+        ));
+        assert!(matches!(
+            report,
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            })
+        ));
+    }
+}
+
 fn record_type_name(
     package: &fsl_package::CheckedPackage,
     key: &filament_exact::NodeKey,
@@ -367,15 +579,63 @@ fn invalid_population_code() -> CatalogCode {
 }
 
 /// The FR-898 invalid population refusal, naming `trace` when one is at fault.
-fn invalid_population(trace: Option<&str>) -> EngineReport {
+fn invalid_population(
+    reference: Option<&fsl_semantics::model::observation::DocumentRef>,
+    pointer: Option<String>,
+    message: impl Into<String>,
+) -> EngineReport {
     let cause = fsl_replay::ProofRefusalCause::InvalidInput;
     let decline = fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput);
-    EngineReport::Refused(match trace {
-        Some(trace) => {
-            let mut detail = serde_json::Map::new();
-            detail.insert("trace".to_owned(), serde_json::json!(trace));
-            Refusal::declined_with_detail(cause, decline, invalid_population_code(), detail)
+    let locus = pointer.map(|pointer| fsl_replay::OutcomeLocus::Document {
+        document: reference.and_then(|reference| {
+            fsl_foundation::source::provenance::RawSourceRef::new(
+                reference.authority.clone(),
+                reference.identity.clone(),
+            )
+            .ok()
+        }),
+        path: None,
+        member: pointer_member(&pointer),
+        pointer,
+        object: None,
+    });
+    let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+        Some(invalid_population_code().cause()),
+        invalid_population_code().code(),
+        locus,
+        message,
+    );
+    EngineReport::Refused(Refusal::DeclinedWithOutcomeDiagnostic(
+        cause,
+        decline,
+        invalid_population_code(),
+        diagnostic,
+    ))
+}
+
+fn pointer_member(pointer: &str) -> Option<String> {
+    let member = pointer.rsplit('/').next()?;
+    (!member.is_empty()).then(|| member.replace("~1", "/").replace("~0", "~"))
+}
+
+fn pointer_escape(segment: &str) -> String {
+    segment.replace('~', "~0").replace('/', "~1")
+}
+
+fn admission_pointer(root: &str, path: &[PathStep]) -> String {
+    let mut pointer = root.to_owned();
+    for step in path {
+        match step {
+            PathStep::Field(name) => {
+                pointer.push('/');
+                pointer.push_str(&pointer_escape(name));
+            }
+            PathStep::OptionValue => pointer.push_str("/option"),
+            PathStep::Index(index) => {
+                pointer.push('/');
+                pointer.push_str(&index.to_string());
+            }
         }
-        None => Refusal::Declined(cause, decline, invalid_population_code()),
-    })
+    }
+    pointer
 }

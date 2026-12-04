@@ -364,7 +364,7 @@ fn seed_qsl_3324_a_value_one_at_the_initial_key_is_rejected_for_the_closed_step(
 /// closed `Step`: it reads `not late` at the 2 ms instant, so every state the
 /// true monitor keys `reject` is keyed `accept`, and every state is worth 1.
 /// The checker's own product does not reach those keys: `Malformed`.
-#[trace("FR-204-AC-21")]
+#[trace("FR-204-AC-21", "FR-921-AC-3")]
 #[test]
 fn rows_of_a_monitor_reading_inside_a_delay_name_keys_the_checker_does_not_reach() {
     let world = closed_step("NoTarget", ">= 0.99");
@@ -395,7 +395,7 @@ fn rows_of_a_monitor_reading_inside_a_delay_name_keys_the_checker_does_not_reach
             terminal.value(),
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::Malformed,
-                ..
+                at: CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values),
             })
         ),
         "the delay-reading rows are rejected: {:?}",
@@ -466,7 +466,7 @@ fn with_origin_residual(document: &Value, residual: &Value) -> Value {
 /// unchanged, is refused `Malformed` when the key is read. A residual in
 /// normal form that the product does not reach is instead rejected after the
 /// rebuild, so the refusal is the reader's.
-#[trace("FR-196-AC-19", "FR-921-AC-5")]
+#[trace("FR-196-AC-9", "FR-921-AC-3")]
 #[test]
 fn a_non_normal_window_residual_is_refused_by_the_checkers_own_key_reader() {
     let world = closed_step("NoTarget", "<= 0.01");
@@ -511,9 +511,48 @@ fn a_non_normal_window_residual_is_refused_by_the_checkers_own_key_reader() {
             &checked,
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
                 if rejection.rule == ProbabilityCertificateRule::Malformed
+                    && rejection.at == fsl_replay::ProbabilityCertificateLocus::Member("values")
         ),
         "a normal residual the product does not reach: {checked:?}"
     );
+}
+
+/// A missing row rejects at `values` on both the digital deadline and region
+/// window routes; the untouched certificates remain independently accepted.
+#[trace("FR-921-AC-3")]
+#[test]
+fn missing_timed_value_rows_are_rejected_at_values() {
+    for (world, claim) in [
+        (retx_world("0.99"), "Delivery"),
+        (closed_step("NoTarget", "<= 0.01"), "NoTarget"),
+    ] {
+        let record = settle(&world, claim);
+        assert!(is_proved(&record), "{claim}: {record:#?}");
+        let bytes = record
+            .terminal()
+            .and_then(|terminal| terminal.exact_certificate_document())
+            .expect("the proof retains its certificate document");
+        let mut document: Value = serde_json::from_slice(bytes).expect("a JSON document");
+        assert!(matches!(
+            check(&world, claim, &document),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ));
+        assert!(document["values"]
+            .as_array_mut()
+            .expect("value rows")
+            .pop()
+            .is_some());
+        let checked = check(&world, claim, &document);
+        assert!(
+            matches!(
+                &checked,
+                Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                    if rejection.rule == ProbabilityCertificateRule::Malformed
+                        && rejection.at == fsl_replay::ProbabilityCertificateLocus::Member("values")
+            ),
+            "{claim}: {checked:?}"
+        );
+    }
 }
 
 /// The refuting witness of a single window above 0 over a free delay: the

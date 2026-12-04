@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
+use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     causal_relation, channel_endpoints, channel_ordering, control_body, control_operation,
     decision_reads, fifo_key_reads_message, protocol_view, repeat_decision_reads,
@@ -18,7 +19,7 @@ use fsl_package::protocol_view::{
 
 use crate::protocol_analysis::{
     Comm, GlobalEvent, GlobalEventKind, GlobalStructure, JoinPolicy, OutstandingPolicy,
-    RepeatCases, RunBudget, RunLimit, StructureInput, UniformFifo,
+    RepeatCases, RunBudget, RunLimit, StructureBuildStop, StructureInput, UniformFifo,
 };
 
 /// Why a structure was not built.
@@ -33,6 +34,9 @@ pub enum StructureError {
     /// A run limit stopped the build.
     #[error("the structure build reached {} = {}", .0.limit.as_str(), .0.value)]
     Limit(RunLimit),
+    /// The caller cancelled while a covering edge was charged.
+    #[error("the structure build was cancelled: {0:?}")]
+    Cancelled(CancelCause),
 }
 
 struct Reader<'p> {
@@ -487,6 +491,32 @@ impl GlobalStructure {
         protocol: &CheckedNodeId,
         budget: RunBudget,
     ) -> Result<Self, StructureError> {
+        Self::from_package_inner(package, protocol, budget, None)
+    }
+
+    /// Build the protocol structure while polling cancellation at each
+    /// charged covering edge.
+    ///
+    /// # Errors
+    ///
+    /// [`StructureError`] when a view function refuses, a node is absent, a
+    /// run limit stops the build, or the caller cancels a charged edge.
+    #[implements("FR-276-AC-7")]
+    pub fn from_package_with_cancel(
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+        budget: RunBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, StructureError> {
+        Self::from_package_inner(package, protocol, budget, Some(cancel))
+    }
+
+    fn from_package_inner(
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+        budget: RunBudget,
+        cancel: Option<&Cancel>,
+    ) -> Result<Self, StructureError> {
         let view = protocol_view(package, protocol)?;
         let relation = causal_relation(package, protocol)?;
         let mut reader = Reader {
@@ -556,8 +586,14 @@ impl GlobalStructure {
                 maxima.insert((*role).clone(), maximum);
             }
         }
-        let mut structure =
-            GlobalStructure::build(reader.input, budget).map_err(StructureError::Limit)?;
+        let mut structure = match cancel {
+            Some(cancel) => GlobalStructure::build_with_cancel(reader.input, budget, cancel)
+                .map_err(|stop| match stop {
+                    StructureBuildStop::Limit(limit) => StructureError::Limit(limit),
+                    StructureBuildStop::Cancelled(cause) => StructureError::Cancelled(cause),
+                })?,
+            None => GlobalStructure::build(reader.input, budget).map_err(StructureError::Limit)?,
+        };
         structure.set_role_maxima(maxima);
         Ok(structure)
     }

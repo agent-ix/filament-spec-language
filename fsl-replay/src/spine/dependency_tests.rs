@@ -9,7 +9,6 @@ use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::{emit_checked, read_import_view};
-use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -677,12 +676,13 @@ fn a_union_and_an_import_alias_sharing_a_member_name_are_ambiguous() {
     assert_eq!(refusal.code(), Code::AmbiguousDeclaration);
     assert_eq!(refusal.cause(), Some("ambiguous-name"));
     assert_eq!(covered(&source, &refusal), "g::f(1)");
-    let CompileRefusal::Check { refusals, .. } = &*refusal else {
+    let CompileRefusal::Check { refusals } = &*refusal else {
         panic!("a check refusal, not {refusal:?}")
     };
-    let [SemanticCheckRefusal { cause, .. }] = refusals.as_slice() else {
+    let [located] = refusals.as_slice() else {
         panic!("one ambiguity, not {refusals:?}")
     };
+    let cause = &located.cause;
     let CheckCause::AmbiguousQualified(ambiguous) = cause.as_ref() else {
         panic!("one ambiguity, not {refusals:?}")
     };
@@ -767,7 +767,7 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
             .expect_err("a package-dependent signature is ineligible");
         assert_eq!(refusal.code(), Code::IllTyped, "{callee}: {refusal}");
         let cause = match &*refusal {
-            CompileRefusal::Check { refusals, .. } => refusals[0].cause.cause(),
+            CompileRefusal::Check { refusals } => refusals[0].cause.cause(),
             // A type position is the assembler's.
             CompileRefusal::Assembly { refusal, .. } => {
                 Some(refusal.errors[0].cause.catalog_code().cause())
@@ -866,7 +866,7 @@ fn e3_resolves_an_imported_name_only_through_its_qualifier() {
         let refusal = compile_as("u", &source, &dependencies).expect_err("no such name");
         assert_eq!(refusal.stage(), SpineStage::Check, "{call}");
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{call}");
-        let CompileRefusal::Check { refusals, .. } = &*refusal else {
+        let CompileRefusal::Check { refusals } = &*refusal else {
             panic!("{call}: expected a check refusal, got {refusal:?}");
         };
         let missing_name_matches = if call.contains("::") {

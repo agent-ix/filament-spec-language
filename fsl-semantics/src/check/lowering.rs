@@ -29,6 +29,7 @@
 //! `clause` binding, and quantity type nodes. `check` records each model
 //! declaration node it keys in the model correspondence.
 
+use crate::fault::semantic_key as fault;
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind,
     OrderedKind, RecordField, RecordSlot, Visit,
@@ -1398,10 +1399,6 @@ fn union_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
     )
 }
 
-fn fault(location: &Location, fault: KeyFault) -> SemanticCheckRefusal {
-    refuse(location, CheckCause::InternalFault(Box::new(fault)))
-}
-
 /// Charge `work` units to `meter` at `declaration.check`.
 fn charge_work(meter: &mut Meter, work: u64) -> Result<(), NodeKeyRefusal> {
     meter
@@ -2677,6 +2674,7 @@ impl<'a> Lowering<'a> {
             children,
             parts,
             follow_children,
+            interval: None,
         });
         Ok(at)
     }
@@ -5063,6 +5061,35 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// Map entries are ordered two-term aggregates, without named bindings.
+    #[implements("FR-531-AC-65", "FSpec-FR-322-AC-659")]
+    fn captured_map_value_node(
+        &mut self,
+        node: CheckedNode<'_>,
+        semantic_type: NodeRef,
+        terms: Vec<CapturedLeaf>,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        let children = terms.iter().filter_map(|term| term.edge).collect();
+        let mut terms = terms.into_iter();
+        let mut entries = Vec::new();
+        while let Some(key) = terms.next() {
+            let value = terms
+                .next()
+                .ok_or_else(|| fault(node.location(), KeyFault::RecordSlotCount))?;
+            entries.push(MemberTerm::Group(GroupTerm::new(vec![
+                GroupMember::Leaf(key.term),
+                GroupMember::Leaf(value.term),
+            ])));
+        }
+        self.captured_value_node(
+            node,
+            "map_value",
+            semantic_type,
+            BodyTerm::aggregate(entries),
+            children,
+        )
+    }
+
     /// Key a `value` node located at `location` and return a reference to it.
     pub(super) fn value_node_at(
         &mut self,
@@ -6907,23 +6934,7 @@ impl<'a> Lowering<'a> {
                 )
             }
             Keyed::MapValue(semantic_type) => {
-                let children = terms.iter().filter_map(|term| term.edge).collect();
-                let entries = terms
-                    .chunks_exact(2)
-                    .map(|pair| {
-                        MemberTerm::Group(GroupTerm::new(vec![
-                            GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
-                            GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
-                        ]))
-                    })
-                    .collect();
-                self.captured_value_node(
-                    node,
-                    "map_value",
-                    semantic_type,
-                    BodyTerm::aggregate(entries),
-                    children,
-                )
+                self.captured_map_value_node(node, semantic_type, terms)
             }
             Keyed::UnionValue {
                 semantic_type,
@@ -8461,7 +8472,12 @@ fn is_map(content: &NodeContent) -> bool {
 /// hybrid and bounded-domain nodes retain their compact first-occurrence
 /// spelling; this computation-key rule does not revise their encodings. A
 /// decimal or integer range retains repeated text, so equal bounds repeat.
-#[implements("FSpec-FR-322-AC-545", "FSpec-FR-322-AC-546", "FSpec-FR-322-AC-548")]
+#[implements(
+    "FSpec-FR-322-AC-545",
+    "FSpec-FR-322-AC-546",
+    "FSpec-FR-322-AC-548",
+    "FSpec-FR-322-AC-659"
+)]
 #[ix_trace_rs::string_edge]
 fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
@@ -8476,6 +8492,23 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
         }
     }
     match (content.node_tag, content.semantic_form) {
+        (NodeTag::Value, "map_value") => {
+            let mut operands: Vec<_> = content
+                .semantic_type
+                .as_ref()
+                .and_then(NodeRef::admitted)
+                .cloned()
+                .map(PathSegment::Node)
+                .into_iter()
+                .collect();
+            operands.extend(content.body.leaves().into_iter().filter_map(|leaf| {
+                leaf.reference_target()
+                    .and_then(NodeRef::admitted)
+                    .cloned()
+                    .map(PathSegment::Node)
+            }));
+            return operands;
+        }
         (NodeTag::Expression, "clock_predicate") => {
             if let Some(operands) = clock_predicate_body_operands(&content.body) {
                 return operands;
@@ -9665,23 +9698,7 @@ mod stack_safe {
                     )
                 }
                 Keyed::MapValue(semantic_type) => {
-                    let children = terms.iter().filter_map(|term| term.edge).collect();
-                    let entries = terms
-                        .chunks_exact(2)
-                        .map(|pair| {
-                            MemberTerm::Group(GroupTerm::new(vec![
-                                GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
-                                GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
-                            ]))
-                        })
-                        .collect();
-                    self.captured_value_node(
-                        node,
-                        "map_value",
-                        semantic_type,
-                        BodyTerm::aggregate(entries),
-                        children,
-                    )
+                    self.captured_map_value_node(node, semantic_type, terms)
                 }
                 Keyed::UnionValue {
                     semantic_type,

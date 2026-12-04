@@ -90,6 +90,9 @@ pub enum BareSelectionFailure {
     /// The equality rows of the supply are absent, foreign or join no
     /// equality application of the slot's walk (FR-531 "Refusals").
     Equality(EqualityWitnessRefusal),
+    /// A caller-owned native work charge was denied while constructing the
+    /// package's owning type environment.
+    NativeJoin(crate::NativeJoinFailure),
     /// The descriptor names no slot (FR-390 "Selection and supply admission",
     /// rules 1 and 2).
     Slot(SlotSelectionFailure),
@@ -151,6 +154,7 @@ impl BareSelectionFailure {
         match self {
             Self::Identity(refusal) => Ok(UnsupportedView::witness(package, refusal.into())),
             Self::Equality(refusal) => Ok(UnsupportedView::witness(package, refusal.into())),
+            Self::NativeJoin(_) => Err(fault("native-world-work-denial-is-not-a-slot-selection")),
             Self::Slot(failure) => Err(failure),
             Self::Unsupported(view) => Ok(*view),
             Self::FunctionParameterType { view, .. } | Self::FunctionResultType { view, .. } => {
@@ -1500,6 +1504,23 @@ impl<'p> BarePackage<'p> {
         self.project_selected_function(FunctionSelector::Name(name))
     }
 
+    /// [`Self::project_function`] for the function `AnalysisView::value_function`
+    /// resolved: selected by its node, never by a name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::project_function`].
+    #[implements("FR-940-AC-71")]
+    pub fn project_value_function(
+        &self,
+        function: &crate::ValueFunction,
+    ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
+        let Some(key) = self.node_key(&function.node) else {
+            return Ok(None);
+        };
+        self.project_selected_function(FunctionSelector::Node(&key))
+    }
+
     /// The body expression node of the named pure function and the
     /// occurrences the package records at it (FR-940 "Package forms of the
     /// source-checked evaluators"): what the source route reads as the
@@ -1514,6 +1535,30 @@ impl<'p> BarePackage<'p> {
         &self,
         name: &str,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
+        self.selected_function_body(FunctionSelector::Name(name))
+    }
+
+    /// [`Self::function_body`] for the function `AnalysisView::value_function`
+    /// resolved: selected by its node, never by a name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::function_body`].
+    #[implements("FR-940-AC-71")]
+    pub fn value_function_body(
+        &self,
+        function: &crate::ValueFunction,
+    ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
+        let Some(key) = self.node_key(&function.node) else {
+            return Ok(None);
+        };
+        self.selected_function_body(FunctionSelector::Node(&key))
+    }
+
+    fn selected_function_body(
+        &self,
+        function: FunctionSelector<'_>,
+    ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
         let (_, identities) = self.witness()?;
         let walker = BareWalker::new(
             self.package(),
@@ -1524,7 +1569,7 @@ impl<'p> BarePackage<'p> {
         )
         .map_err(SlotSelectionFailure::Fault)?;
         walker
-            .function_body(FunctionSelector::Name(name))
+            .function_body(function)
             .map_err(|failure| SlotSelectionFailure::Fault(failure).into())
     }
 
@@ -1601,7 +1646,7 @@ impl<'p> BarePackage<'p> {
                 || world.types().runtime_type(&result.value_type).is_none()
             {
                 return Err(BareSelectionFailure::FunctionResultType {
-                    function: function.label().to_owned(),
+                    function: walker.selected_function_name(function),
                     view: Box::new(UnsupportedView::missing_type(
                         self.package().name(),
                         result.function_node,

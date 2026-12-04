@@ -2081,7 +2081,7 @@ fn each_generated_successor_is_encoded_once_across_key_consumers() {
 /// parameters, workload and reward, and the strict reader admits them.
 #[trace("TC-2062", "FR-185-AC-7")]
 #[test]
-fn service_checks_and_refuses_emission_naming_its_boolean_random_parameter() {
+fn service_checks_and_emits_its_records_and_rebuilds_its_random_parameters() {
     let world = World::new(&world::service(""));
     let model = world.package.graph().probabilistic_model();
     assert_eq!(model.random_parameters().len(), 2);
@@ -2492,7 +2492,7 @@ fn service_random_parameter_and_workload_are_emitted() {
 /// emits and reads back with its Boolean support and exact weights.
 #[trace("TC-2062", "FR-185-AC-7")]
 #[test]
-fn service_refuses_emission_naming_its_boolean_random_parameter() {
+fn service_emits_and_reads_back_its_boolean_random_parameter() {
     let world = World::new(&service_without_reward(true));
     with_bare(&world, |bare| {
         let read = bare

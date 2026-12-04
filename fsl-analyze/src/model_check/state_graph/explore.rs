@@ -446,7 +446,17 @@ impl Walk {
 impl Exploration<'_, '_, '_> {
     /// Explore the subject.
     #[implements("FR-167-AC-8")]
-    pub(super) fn run(&self, initial: Initial) -> Result<Explored, ModelCheckRefusal> {
+    #[implements("FR-621-AC-37")]
+    pub(super) fn run(
+        &self,
+        initial: Initial,
+        mut accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    ) -> Result<Explored, ModelCheckRefusal> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
@@ -462,6 +472,24 @@ impl Exploration<'_, '_, '_> {
             reduced: !self.symmetry.is_trivial(),
             partial_order_reduced: false,
         };
+        super::capture_accounting(accounting.as_deref_mut(), |record| {
+            if let Some(bytes) = self.spill_memory_ceiling_bytes {
+                record.set_spill_memory_ceiling(bytes)?;
+            }
+            record.set_limit(
+                ModelCheckLimit::AnalysisRetainedBytes.as_str(),
+                self.retained
+                    .bound(fsl_foundation::Setting::AnalysisRetainedBytes),
+            )?;
+            if let Some(options) = self.fingerprint {
+                record.set_fingerprint(
+                    options.bits.get(),
+                    &options.seed.bytes(),
+                    walk.fingerprint_key_inputs,
+                )?;
+            }
+            Ok(())
+        });
         walk.graph.fingerprint = self.fingerprint;
         let Initial { nodes, keys, .. } = initial;
         walk.roots = vec![None; keys.len()];
@@ -472,7 +500,8 @@ impl Exploration<'_, '_, '_> {
                     *root = Some(state.clone());
                 }
             }
-            let identity = self.record_identity(key.as_bytes(), &mut walk);
+            let identity =
+                self.record_identity(key.as_bytes(), &mut walk, accounting.as_deref_mut());
             if known
                 .get(&identity)
                 .map_err(ModelCheckRefusal::SpillStorage)?
@@ -517,6 +546,7 @@ impl Exploration<'_, '_, '_> {
         {
             let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
             let halt = stopped(ModelCheckLimit::SpillMemoryBytes, ceiling);
+            super::capture_stop(accounting.as_deref_mut(), &halt);
             walk.halt(0);
             walk.graph.end = halt.end();
             known.close().map_err(ModelCheckRefusal::SpillStorage)?;
@@ -530,9 +560,10 @@ impl Exploration<'_, '_, '_> {
             .pop_front()
             .map_err(ModelCheckRefusal::SpillStorage)?
         {
-            match self.visit(&mut walk, at, &mut known)? {
+            match self.visit(&mut walk, at, &mut known, accounting.as_deref_mut())? {
                 Ok(()) => {}
                 Err(halt) => {
+                    super::capture_stop(accounting.as_deref_mut(), &halt);
                     walk.halt(at);
                     walk.graph.end = halt.end();
                     break;
@@ -561,6 +592,12 @@ impl Exploration<'_, '_, '_> {
         walk: &mut Walk,
         at: usize,
         known: &mut SeenSet,
+        mut accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
@@ -738,7 +775,8 @@ impl Exploration<'_, '_, '_> {
         for result in keyed {
             match result? {
                 Ok((order, key, transition, state, permutation)) => {
-                    let identity = self.record_identity(key.as_bytes(), walk);
+                    let identity =
+                        self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
                     successors.push((order, key, identity, transition, state, permutation));
                 }
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
@@ -930,9 +968,27 @@ impl Exploration<'_, '_, '_> {
     }
 
     #[implements("FR-126-AC-33")]
-    fn record_identity(&self, key: &[u8], walk: &mut Walk) -> Vec<u8> {
-        if self.fingerprint.is_some() {
+    #[implements("FR-621-AC-37")]
+    fn record_identity(
+        &self,
+        key: &[u8],
+        walk: &mut Walk,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    ) -> Vec<u8> {
+        if let Some(options) = self.fingerprint {
             walk.fingerprint_key_inputs = walk.fingerprint_key_inputs.saturating_add(1);
+            super::capture_accounting(accounting, |record| {
+                record.set_fingerprint(
+                    options.bits.get(),
+                    &options.seed.bytes(),
+                    walk.fingerprint_key_inputs,
+                )
+            });
         }
         self.identity(key)
     }

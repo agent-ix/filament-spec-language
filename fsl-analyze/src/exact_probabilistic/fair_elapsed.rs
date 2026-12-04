@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Producer-owned premise scan for a fairness set on an expected elapsed claim
+//! (FR-198 "Fairness over an expected elapsed claim with a quiescent goal").
+//!
+//! The scan decides only whether the claim has the same set of achievable
+//! values as its fairness-free twin. It computes no value.
+
+use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
+
+/// One reset root of one binding, in the source's own indices.
+pub(crate) struct Root {
+    /// The goal holds at this root.
+    pub target: bool,
+    /// `Some(true)`: a quiescent tail; `Some(false)`: a time lock; `None`:
+    /// operations remain.
+    pub terminal: Option<bool>,
+    /// A lock is reached by waiting before an operation.
+    pub locked: bool,
+    /// Each macro action is one whole positive draw law: `(post root, probability)`.
+    pub actions: Vec<Vec<(usize, Rational)>>,
+}
+
+fn one() -> Rational {
+    Rational::from_integer(Integer::one())
+}
+
+/// Whether every premise of the profile holds for `roots`: a quiescent-tail
+/// goal, no pretarget lock or idle tail, and every pretarget root ranked by the
+/// all-action descent scan. `Ok(false)` is a failed semantic premise; `Err` is
+/// the caller's actual work, storage or cancellation stop.
+#[implements("FR-198-AC-12", "FR-198-AC-13", "FR-198-AC-14", "FR-198-AC-15")]
+pub(crate) fn admits<E>(
+    roots: &[Root],
+    mut step: impl FnMut(usize, usize) -> Result<(), E>,
+) -> Result<bool, E> {
+    let count = roots.len();
+    step(
+        1,
+        count.saturating_mul(std::mem::size_of::<Option<usize>>()),
+    )?;
+    let mut rank: Vec<Option<usize>> = vec![None; count];
+    for (at, root) in roots.iter().enumerate() {
+        step(1 + root.actions.len(), 0)?;
+        if root.target {
+            if root.terminal != Some(true) || !root.actions.is_empty() {
+                return Ok(false);
+            }
+            rank[at] = Some(0);
+            continue;
+        }
+        if root.terminal.is_some() || root.locked || root.actions.is_empty() {
+            return Ok(false);
+        }
+        for action in &root.actions {
+            step(1 + action.len(), 0)?;
+            let mut mass = Rational::from_integer(Integer::zero());
+            for (post, probability) in action {
+                if *post >= count || *probability <= Rational::from_integer(Integer::zero()) {
+                    return Ok(false);
+                }
+                mass = mass.add(probability);
+            }
+            if mass != one() {
+                return Ok(false);
+            }
+        }
+    }
+    // A pass reads only ranks below its own level, so at most `count` levels
+    // add a root.
+    for level in 1..=count {
+        let mut changed = false;
+        for at in 0..count {
+            step(1, 0)?;
+            if rank[at].is_some() {
+                continue;
+            }
+            let mut every = true;
+            for action in &roots[at].actions {
+                step(1 + action.len(), 0)?;
+                every &= action
+                    .iter()
+                    .any(|(post, _)| rank[*post].is_some_and(|earlier| earlier < level));
+            }
+            if every {
+                rank[at] = Some(level);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(rank.iter().all(Option::is_some))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn ratio(numerator: i64, denominator: i64) -> Rational {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    }
+
+    fn goal() -> Root {
+        Root {
+            target: true,
+            terminal: Some(true),
+            locked: false,
+            actions: Vec::new(),
+        }
+    }
+
+    fn pretarget(actions: Vec<Vec<(usize, Rational)>>) -> Root {
+        Root {
+            target: false,
+            terminal: None,
+            locked: false,
+            actions,
+        }
+    }
+
+    fn run(roots: &[Root]) -> bool {
+        admits::<()>(roots, |_, _| Ok(())).expect("no stop")
+    }
+
+    /// Retx: one root, success 9/10 to the goal, loss 1/10 back to the root.
+    #[trace("FR-198-AC-11")]
+    #[test]
+    fn retx_root_ranks_one() {
+        let roots = [
+            pretarget(vec![vec![(1, ratio(9, 10)), (0, ratio(1, 10))]]),
+            goal(),
+        ];
+        assert!(run(&roots));
+    }
+
+    /// A finish action beside a retry that never leaves the root fails the
+    /// all-action scan, though a finish-only policy would be proper.
+    #[trace("FR-198-AC-12")]
+    #[test]
+    fn a_hidden_retry_action_leaves_the_root_unranked() {
+        let roots = [
+            pretarget(vec![vec![(1, ratio(1, 1))], vec![(0, ratio(1, 1))]]),
+            goal(),
+        ];
+        assert!(!run(&roots));
+        // The positive variant: every action reaches the goal with 1/2.
+        let roots = [
+            pretarget(vec![
+                vec![(1, ratio(1, 2)), (0, ratio(1, 2))],
+                vec![(1, ratio(1, 2)), (0, ratio(1, 2))],
+            ]),
+            goal(),
+        ];
+        assert!(run(&roots));
+    }
+
+    #[trace("FR-198-AC-13")]
+    #[test]
+    fn a_waiting_lock_fails_even_with_a_ranked_exit() {
+        let mut root = pretarget(vec![vec![(1, ratio(1, 1))]]);
+        root.locked = true;
+        assert!(!run(&[root, goal()]));
+        let mut ended = pretarget(Vec::new());
+        ended.terminal = Some(false);
+        assert!(!run(&[ended, goal()]));
+    }
+
+    #[trace("FR-198-AC-14")]
+    #[test]
+    fn a_goal_with_a_future_operation_is_not_a_quiescent_tail() {
+        let mut open = goal();
+        open.terminal = None;
+        open.actions = vec![vec![(0, ratio(1, 1))]];
+        assert!(!run(&[pretarget(vec![vec![(1, ratio(1, 1))]]), open]));
+    }
+
+    #[trace("FR-198-AC-12")]
+    #[test]
+    fn an_idle_tail_before_the_goal_and_an_invalid_law_fail() {
+        let mut idle = pretarget(Vec::new());
+        idle.terminal = Some(true);
+        assert!(!run(&[idle, goal()]));
+        // The law does not sum to one.
+        assert!(!run(&[pretarget(vec![vec![(1, ratio(1, 2))]]), goal()]));
+        // A zero-probability branch is not support.
+        assert!(!run(&[
+            pretarget(vec![vec![(1, ratio(1, 1)), (0, ratio(0, 1))]]),
+            goal()
+        ]));
+    }
+
+    #[trace("FR-198-AC-12")]
+    #[test]
+    fn an_initially_true_goal_needs_no_positive_branch() {
+        assert!(run(&[goal()]));
+    }
+
+    #[trace("FR-198-AC-15")]
+    #[test]
+    fn a_stopped_scan_keeps_its_own_cause() {
+        let roots = [
+            pretarget(vec![vec![(1, ratio(9, 10)), (0, ratio(1, 10))]]),
+            goal(),
+        ];
+        assert_eq!(
+            admits(&roots, |_, bytes| if bytes == 0 {
+                Err("work")
+            } else {
+                Ok(())
+            }),
+            Err("work")
+        );
+        assert_eq!(
+            admits(&roots, |_, bytes| if bytes > 0 {
+                Err("storage")
+            } else {
+                Ok(())
+            }),
+            Err("storage")
+        );
+    }
+}

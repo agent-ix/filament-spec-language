@@ -1576,6 +1576,9 @@ struct FieldTargets {
     equations: Vec<Option<Value>>,
     /// Each bound, the field as its left operand.
     bounds: Vec<(OrderingOperator, Option<Value>)>,
+    /// An equation whose `e` is a decimal outside the field's own decimal type:
+    /// no candidate equals it (read only for a decimal field).
+    outside_domain: bool,
 }
 
 /// Which positions of a field's domain a candidate takes, in ascending
@@ -2059,8 +2062,7 @@ impl Run<'_, '_, '_> {
     #[implements("FR-226-AC-13")]
     fn narrowing(&self) -> Result<Option<Narrowing>, ExpansionStop> {
         let effect = self.effect();
-        if self.walk.system.shares_evaluation_meter()
-            || self.postconditions.is_empty()
+        if self.postconditions.is_empty()
             || !effect.creates.is_empty()
             || !effect.deletes.is_empty()
             || effect.deletes_receiver
@@ -2111,12 +2113,10 @@ impl Run<'_, '_, '_> {
             let found = self.walk.system.evaluator().evaluate_post_targets(
                 &info.qualified,
                 &observations,
-                &mut || {
-                    let meter = self.walk.system.fresh_meter();
-                    match &self.walk.cancel {
-                        Some(cancel) => meter.with_cancel(cancel.clone()),
-                        None => meter,
-                    }
+                &mut |evaluate: &mut dyn FnMut(&mut filament_exact::Meter)| {
+                    self.walk
+                        .system
+                        .with_narrowing_meter(self.walk.cancel.as_ref(), evaluate)
                 },
             );
             let Ok(found) = found else {
@@ -2174,6 +2174,9 @@ impl Run<'_, '_, '_> {
                             }
                         }
                         narrowing.entry(field).or_default().equations.push(value);
+                    }
+                    PostTarget::OutsideDomain { field } => {
+                        narrowing.entry(field).or_default().outside_domain = true;
                     }
                     PostTarget::Bound {
                         field,
@@ -2377,6 +2380,25 @@ impl Run<'_, '_, '_> {
                 }
                 .or_else(|| {
                     let targets = plan.narrowing?.get(&field.name)?;
+                    if targets.outside_domain && matches!(&field.value_type, ValueType::Decimal(_))
+                    {
+                        return Some(Domain::Listed(Vec::new()));
+                    }
+                    if let (ValueType::Decimal(decimal_type), [Some(Value::Decimal(target))]) =
+                        (&field.value_type, targets.equations.as_slice())
+                    {
+                        // FR-120 "Directly solved assignments": a decimal
+                        // field has no enumerable domain, so its one
+                        // candidate is the solved value when the type
+                        // admits it, and none otherwise.
+                        return Some(Domain::Listed(
+                            decimal_type
+                                .contains(target)
+                                .then(|| Value::Decimal(target.clone()))
+                                .into_iter()
+                                .collect(),
+                        ));
+                    }
                     let [Some(Value::Float(target))] = targets.equations.as_slice() else {
                         return None;
                     };
@@ -3695,9 +3717,24 @@ fn float_magnitude_mask(width: IeeeWidth) -> u64 {
     }
 }
 
-/// Probe values used only to ask the frame decision whether a float field can
+/// Probe values used only to ask the frame decision whether a float or decimal field can
 /// change. Candidate values still come from the postcondition's solved value.
 fn float_probe_values(value_type: &ValueType, current: Option<&Value>) -> Vec<Value> {
+    if let ValueType::Decimal(decimal_type) = value_type {
+        // A decimal type has no enumerable domain; its two coefficient
+        // bounds at the least scale are members that differ from each other.
+        let ends = [decimal_type.lower(), decimal_type.upper()];
+        return ends
+            .into_iter()
+            .map(|coefficient| {
+                Value::Decimal(filament_exact::Decimal::new(
+                    coefficient.clone(),
+                    decimal_type.min_scale(),
+                ))
+            })
+            .filter(|value| current.is_none_or(|held| !values_equal(held, value)))
+            .collect();
+    }
     let ValueType::Float(float_type) = value_type else {
         return Vec::new();
     };

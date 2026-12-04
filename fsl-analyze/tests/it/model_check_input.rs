@@ -494,9 +494,16 @@ fn package_direct_dense_model_items_match_source_cli_results() {
 }
 
 /// Missing graph coverage cannot become a false-claim replay decision.
-#[trace("FR-940-AC-6", "FR-170-AC-4", "FR-245-AC-7")]
+#[trace(
+    "TC-721",
+    "FR-940-AC-6",
+    "FR-170-AC-4",
+    "FR-245-AC-7",
+    "FR-255-AC-49",
+    "FSpec-FR-461-AC-16"
+)]
 #[test]
-fn dense_replay_rejects_incomplete_certificate_coverage() {
+fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     use filament_exact::{Cancel, Integer};
     use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits};
     use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
@@ -613,7 +620,9 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
             refinement: None,
             task_product: None,
         };
-    let replay = |claim: &fsl_semantics::check::CheckedStateGraphClaim, certificate| {
+    let replay = |claim: &fsl_semantics::check::CheckedStateGraphClaim,
+                  certificate,
+                  bytes: Option<u64>| {
         let occurrence = claim.occurrence().expect("occurrence").clone();
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
@@ -655,10 +664,20 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
             &world.unit,
         );
         wire.replay_target = fsl_replay::RequestTargetWire::default();
+        wire.invocation = None;
+        wire.source_invocation = None;
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
         wire.accounting_limits = request.meter;
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
+        if let Some(bytes) = bytes {
+            wire.stage_limits.insert(
+                fsl_foundation::Setting::CertificateCheckMaxCertificateBytes
+                    .name()
+                    .to_owned(),
+                bytes,
+            );
+        }
         fsl_replay::replay_model_graph(
             wire,
             &fsl_replay::ModelTraceSubject {
@@ -706,7 +725,7 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         fsl_replay::ZoneCertificateVerdict::Accepted
     );
     let fsl_replay::ReplayResult::ModelGraph(actual) =
-        replay(reach, valid.clone()).expect("intact coverage admits")
+        replay(reach, valid.clone(), None).expect("intact coverage admits")
     else {
         panic!("graph result");
     };
@@ -722,7 +741,7 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
     for tampered in [missing_initial, missing_successor] {
         assert!(
             matches!(
-                replay(reach, tampered),
+                replay(reach, tampered, None),
                 Err(ReplayRefusal::ModelGraphMismatch {
                     member: "zone_certificate"
                 })
@@ -736,7 +755,7 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .state_graph_claim("Never")
         .expect("Never");
     let fsl_replay::ReplayResult::ModelGraph(actual) =
-        replay(never, certificate(never)).expect("complete false-claim certificate admits")
+        replay(never, certificate(never), None).expect("complete false-claim certificate admits")
     else {
         panic!("graph result");
     };
@@ -744,6 +763,20 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         actual.settlement,
         fsl_replay::GraphReplaySettlement::Reproduced,
         "complete graph coverage still replays a genuine false claim"
+    );
+
+    let bounded = replay(never, certificate(never), Some(1))
+        .expect("replay accepts the caller's certificate-check bound");
+    let fsl_replay::ReplayResult::ModelGraph(bounded) = bounded else {
+        panic!("graph result");
+    };
+    assert_eq!(
+        bounded.settlement,
+        fsl_replay::GraphReplaySettlement::Stopped(fsl_replay::ReachedLimit {
+            limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+            value: 1,
+        }),
+        "graph replay rechecks its certificate under the caller's byte limit"
     );
 }
 

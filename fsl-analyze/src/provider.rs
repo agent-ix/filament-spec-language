@@ -50,6 +50,8 @@ pub struct ProviderResults {
     pub records: Vec<TerminalRecord>,
     /// Exactly one reproduced counterexample for each refuted record.
     pub counterexamples: Vec<ItemCounterexample>,
+    /// Diagnostics admitted from provider results, associated with their item indices.
+    pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
 }
 
 impl ProviderResults {
@@ -60,7 +62,9 @@ impl ProviderResults {
     ///
     /// As [`crate::analyze::analyze_document`].
     pub fn document(&self) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
-        crate::analyze::analyze_document(&self.records, &self.counterexamples)
+        crate::analyze::analyze_document(&self.records, &self.counterexamples).map(|document| {
+            document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
+        })
     }
 }
 
@@ -101,6 +105,7 @@ pub fn run(
             ProviderResults {
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
+                diagnostics: outcome.diagnostics,
             }
         }
         Err(failure) => {
@@ -160,6 +165,7 @@ pub fn run(
             ProviderResults {
                 records,
                 counterexamples: Vec::new(),
+                diagnostics: Vec::new(),
             }
         }
     }
@@ -741,6 +747,80 @@ pub enum ProviderVerdict {
     Unknown,
 }
 
+/// The typed owner input a provider supplies when its terminal is a refusal.
+/// FSL selects the terminal and associates it with the routed native item.
+#[derive(Clone, Debug)]
+pub enum ProviderPluginInput {
+    /// An owner-validated terminal value and its owner diagnostic, when one is present.
+    Terminal {
+        /// The shared typed terminal value; no wire `Value` is reinterpreted here.
+        value: Box<fsl_replay::TerminalValue>,
+        /// The owner-validated item diagnostic.
+        diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+    },
+    /// An owner diagnostic reported beside the ordinary verdict.
+    Diagnostic(Box<fsl_replay::OutcomeDiagnostic>),
+    /// A refusal returned by the plugin result owner reader.
+    ResultRefusal {
+        /// The typed reader refusal.
+        refusal: fsl_replay::PluginResultRefusal,
+        /// The index in the provider's result array.
+        result_index: usize,
+        /// The spelling or JSON kind received by the reader.
+        received: String,
+    },
+    /// A refusal returned by the planner's result-entry owner reader.
+    EntryRefusal {
+        /// The typed reader refusal.
+        refusal: fsl_replay::planner::ResultEntryRefusal,
+        /// The received result spelling.
+        received: String,
+    },
+}
+
+/// One provider answer in provider-local request order, carrying the existing
+/// verdict, typed plugin input and shared accounting core together.
+#[derive(Debug)]
+pub struct ProviderAnswer {
+    verdict: ProviderVerdict,
+    plugin: Option<ProviderPluginInput>,
+    accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+}
+
+impl ProviderAnswer {
+    /// Build an ordinary verdict answer at the provider-local request index.
+    pub fn new(
+        local_request_index: RequestIndex,
+        verdict: ProviderVerdict,
+    ) -> Result<Self, fsl_replay::outcome::accounting::AccountingError> {
+        Ok(Self {
+            verdict,
+            plugin: None,
+            accounting: fsl_replay::outcome::accounting::AccountingRecord::new(
+                local_request_index,
+                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+            )?,
+        })
+    }
+
+    /// Attach the typed owner input associated with this answer.
+    #[must_use]
+    pub fn with_plugin_input(mut self, plugin: ProviderPluginInput) -> Self {
+        self.plugin = Some(plugin);
+        self
+    }
+
+    /// Replace the default accounting record with the provider-local record.
+    #[must_use]
+    pub fn with_accounting(
+        mut self,
+        accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+    ) -> Self {
+        self.accounting = accounting;
+        self
+    }
+}
+
 /// Why a refuted provider verdict's counterexample cannot be mapped to an
 /// assignment of the claim's parameters: FR-290's closed reason set. The
 /// variants are declared in FR-290's classification priority, highest first,
@@ -847,10 +927,10 @@ impl ProviderLimit {
 /// kinds (FR-968).
 pub trait ExternalProvider: std::fmt::Debug + Send + Sync {
     /// Decide every item of `request`, stopping early when `cancel` fires:
-    /// one verdict per item, in [`ProviderRequest::items`] order. An item
-    /// with no verdict, and every item of a list of another length, settles
+    /// one answer per item, in [`ProviderRequest::items`] order. An item
+    /// with no answer, and every item of a list of another length, settles
     /// as [`ProviderVerdict::Unknown`].
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict>;
+    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer>;
 }
 
 /// Why an external provider descriptor cannot be registered.
@@ -879,6 +959,28 @@ pub struct ProviderRegistrationRefusal {
 
 /// What the arm reports for one provider item.
 pub(crate) enum ProviderReport {
+    /// A normal provider settlement with an owner diagnostic that must not
+    /// change the selected terminal.
+    Reported {
+        /// The underlying FSL provider settlement.
+        report: Box<ProviderReport>,
+        /// The diagnostic reported beside the terminal.
+        diagnostic: fsl_replay::OutcomeDiagnostic,
+    },
+    /// An owner-validated terminal and its item diagnostic.
+    Admitted {
+        /// The typed terminal selected by the owner reader.
+        record: Box<TerminalRecord>,
+        /// The owner diagnostic associated with this item.
+        diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+    },
+    /// A provider outcome together with its admitted, provider-local accounting.
+    Accounted {
+        /// The FSL-selected provider settlement.
+        report: Box<ProviderReport>,
+        /// The shared accounting record, moved from the answer without cloning.
+        accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+    },
     /// The provider proved the claim.
     Proved,
     /// The provider could not decide the claim.
@@ -901,6 +1003,56 @@ pub(crate) enum ProviderReport {
     Mismatch(InterfaceMismatch),
 }
 
+/// Keep a terminal and its owner diagnostic together through item settlement.
+#[implements("FR-281-AC-27")]
+pub(crate) fn admitted_owner_result(
+    record: TerminalRecord,
+    diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+) -> ProviderReport {
+    ProviderReport::Admitted {
+        record: Box::new(record),
+        diagnostic: diagnostic.map(Box::new),
+    }
+}
+
+/// Settle a refusal from the plugin result reader without translating its
+/// typed cause or rebuilding its diagnostic.
+#[implements("FR-281-AC-27")]
+pub(crate) fn plugin_result_refusal(
+    refusal: fsl_replay::PluginResultRefusal,
+    request_index: RequestIndex,
+    backend: BackendId,
+    result_index: usize,
+    received: &str,
+) -> ProviderReport {
+    let diagnostic = refusal.diagnostic(result_index, received);
+    let record = refusal.record(request_index, backend);
+    admitted_owner_result(record, Some(diagnostic))
+}
+
+/// Settle a refusal from the planner's typed result-entry reader.
+#[implements("FR-281-AC-27")]
+pub(crate) fn plugin_entry_refusal(
+    refusal: fsl_replay::planner::ResultEntryRefusal,
+    request_index: RequestIndex,
+    backend: BackendId,
+    received: &str,
+) -> ProviderReport {
+    let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+        Some(refusal.cause.as_str()),
+        refusal.cause.code(),
+        None,
+        format!(
+            "result item {}: document_pointer `{}`, received `{received}`",
+            refusal.item_index, refusal.pointer
+        ),
+    );
+    admitted_owner_result(
+        TerminalRecord::failed(request_index, backend),
+        Some(diagnostic),
+    )
+}
+
 /// The counterexample a settled provider item keeps.
 pub(crate) enum ProviderCounterexample {
     /// A replayed violating assignment.
@@ -911,6 +1063,65 @@ pub(crate) enum ProviderCounterexample {
     Mismatch(Box<InterfaceMismatch>),
     /// Why an unusable provider counterexample could not be replayed.
     Unusable(UnusableCounterexample),
+}
+
+/// The provider outcome after FSL has selected its terminal, preserving the
+/// owner diagnostic and moved accounting record for the item adapter.
+pub(crate) struct SettledProviderItem {
+    pub(crate) record: TerminalRecord,
+    pub(crate) counterexample: Option<ProviderCounterexample>,
+    pub(crate) diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+    pub(crate) accounting:
+        Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
+}
+
+pub(crate) fn settle_report(
+    mut report: ProviderReport,
+    index: RequestIndex,
+    backend: BackendId,
+    origin: ProviderOrigin,
+) -> SettledProviderItem {
+    let mut diagnostic = None;
+    let mut accounting = None;
+    loop {
+        match report {
+            ProviderReport::Accounted {
+                report: inner,
+                accounting: found,
+            } => {
+                accounting = Some(found);
+                report = *inner;
+            }
+            ProviderReport::Reported {
+                report: inner,
+                diagnostic: found,
+            } => {
+                diagnostic = Some(found);
+                report = *inner;
+            }
+            ProviderReport::Admitted {
+                record,
+                diagnostic: found,
+            } => {
+                diagnostic = found.map(|diagnostic| *diagnostic).or(diagnostic);
+                return SettledProviderItem {
+                    record: *record,
+                    counterexample: None,
+                    diagnostic,
+                    accounting,
+                };
+            }
+            base => {
+                let (record, counterexample) = settle_record(base, index, backend, origin);
+                return SettledProviderItem {
+                    record,
+                    counterexample,
+                    diagnostic,
+                    accounting,
+                };
+            }
+        }
+    }
 }
 
 /// The FSpec FR-331 request item of the `value-validity` item at `claim`,
@@ -1291,7 +1502,7 @@ pub(crate) fn routed_composition_item<'d>(
 
 /// Each provider item's verdict, or the refusal it settles with when no
 /// request carried it, by request index.
-pub(crate) type Settled = BTreeMap<RequestIndex, Result<ProviderVerdict, Refusal>>;
+pub(crate) type Settled = BTreeMap<RequestIndex, Result<ProviderAnswer, Refusal>>;
 
 /// The package bytes of `package`'s own S4 emission, as the strict reader
 /// admitted them back against `packages` (FR-940 "Inputs": the source
@@ -1445,7 +1656,7 @@ type Group<'g, 'w> = (
 
 /// Send one FSpec FR-331 request to each external provider that `items`
 /// route to, after routing and negotiation (FR-635), and return each item's
-/// verdict. Nothing is sent once `cancel` has fired: `run` settles every
+/// answer. Nothing is sent once `cancel` has fired: `run` settles every
 /// item of a cancelled handle `incomplete`.
 pub(crate) fn settle_items(
     engines: &Engines,
@@ -1554,27 +1765,86 @@ pub(crate) fn settle_items(
             descriptor: engine.descriptor(),
             limits: engines.options().provider_limits,
         };
-        let verdicts = provider.settle(&request, cancel);
-        let complete = verdicts.len() == indices.len();
-        let mut verdicts = verdicts.into_iter();
-        for index in indices {
-            let verdict = verdicts
-                .next()
-                .filter(|_| complete)
-                .unwrap_or(ProviderVerdict::Unknown);
-            settled.insert(index, Ok(verdict));
+        let answers = provider.settle(&request, cancel);
+        let complete = answers.len() == indices.len();
+        let mut answers = answers.into_iter();
+        for (local_position, index) in indices.into_iter().enumerate() {
+            let local_index = RequestIndex::new(local_position);
+            let answer = match answers.next().filter(|_| complete) {
+                Some(answer) => answer,
+                None => match ProviderAnswer::new(local_index, ProviderVerdict::Unknown) {
+                    Ok(answer) => answer,
+                    Err(_) => {
+                        settled.insert(
+                            index,
+                            Err(Refusal::Failed(CatalogCode::new(
+                                "invalid_result",
+                                "invalid-value",
+                            ))),
+                        );
+                        continue;
+                    }
+                },
+            };
+            if answer
+                .accounting
+                .validate_identity(
+                    local_index,
+                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                )
+                .is_err()
+            {
+                settled.insert(
+                    index,
+                    Err(Refusal::Failed(CatalogCode::new(
+                        "invalid_result",
+                        "invalid-value",
+                    ))),
+                );
+                continue;
+            }
+            let refusal_index = match answer.plugin.as_ref() {
+                Some(ProviderPluginInput::ResultRefusal { result_index, .. }) => {
+                    Some(*result_index)
+                }
+                Some(ProviderPluginInput::EntryRefusal { refusal, .. }) => Some(refusal.item_index),
+                Some(ProviderPluginInput::Terminal { .. } | ProviderPluginInput::Diagnostic(_))
+                | None => None,
+            };
+            if refusal_index.is_some_and(|refusal_index| refusal_index != local_position) {
+                settled.insert(
+                    index,
+                    Err(Refusal::Failed(CatalogCode::new(
+                        "invalid_result",
+                        "invalid-value",
+                    ))),
+                );
+                continue;
+            }
+            let mut answer = answer;
+            if answer.accounting.rebind(index).is_err() {
+                settled.insert(
+                    index,
+                    Err(Refusal::Failed(CatalogCode::new(
+                        "invalid_result",
+                        "invalid-value",
+                    ))),
+                );
+                continue;
+            }
+            settled.insert(index, Ok(answer));
         }
     }
     settled
 }
 
-/// Settle a provider item from its verdict: a refusal of its target first,
+/// Settle a provider item from its answer: a refusal of its target first,
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
-#[implements("FR-1044-AC-14")]
+#[implements("FR-1044-AC-14", "FR-281-AC-27")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
-    settled: Option<Result<ProviderVerdict, Refusal>>,
+    settled: Option<Result<ProviderAnswer, Refusal>>,
     cancel: &Cancel,
     engine: &Engine,
 ) -> EngineReport {
@@ -1593,7 +1863,7 @@ pub(crate) fn finish(
     };
     let mut contract = None;
     let target = match work.selection {
-        ProviderSelection::Value(Ok(target)) => Some(target),
+        ProviderSelection::Value(Ok(target)) => Some(*target),
         ProviderSelection::Value(Err(Selection::NoForm))
         | ProviderSelection::Contract(Err(fsl_replay::contract_check::ContractSelection::NoForm)) =>
         {
@@ -1611,13 +1881,13 @@ pub(crate) fn finish(
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.
         ProviderSelection::Contract(Ok(request)) => {
-            contract = Some(request);
+            contract = Some(*request);
             None
         }
         ProviderSelection::Composition(_) => None,
     };
-    let verdict = match settled {
-        Some(Ok(verdict)) => verdict,
+    let answer = match settled {
+        Some(Ok(answer)) => answer,
         Some(Err(refusal)) => return EngineReport::Refused(refusal),
         None => {
             return EngineReport::Refused(Refusal::Failed(
@@ -1625,6 +1895,200 @@ pub(crate) fn finish(
             ));
         }
     };
+    let index = match work.routed.as_ref() {
+        Some(item) => item.index(),
+        None => {
+            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                "invalid_result",
+                "invalid-value",
+            )));
+        }
+    };
+    let verdict = answer.verdict;
+    let accounting = answer.accounting;
+    if let Some(plugin) = answer.plugin {
+        return match plugin {
+            ProviderPluginInput::Terminal { value, diagnostic } => {
+                match settle_plugin_terminal(
+                    *value,
+                    diagnostic.map(|diagnostic| *diagnostic),
+                    index,
+                    engine.id().clone(),
+                ) {
+                    Ok(report) => account_report(report, accounting),
+                    Err(refusal) => EngineReport::Refused(refusal),
+                }
+            }
+            ProviderPluginInput::Diagnostic(diagnostic) => {
+                match finish_supported(
+                    verdict,
+                    cancel,
+                    engine,
+                    target,
+                    contract,
+                    declared,
+                    composition,
+                ) {
+                    EngineReport::Provider(report) => account_report(
+                        ProviderReport::Reported {
+                            report,
+                            diagnostic: *diagnostic,
+                        },
+                        accounting,
+                    ),
+                    refusal => refusal,
+                }
+            }
+            input @ (ProviderPluginInput::ResultRefusal { .. }
+            | ProviderPluginInput::EntryRefusal { .. }) => {
+                match settle_plugin_input(input, index, engine.id().clone()) {
+                    Ok(report) => account_report(report, accounting),
+                    Err(refusal) => EngineReport::Refused(refusal),
+                }
+            }
+        };
+    }
+    account_engine_report(
+        finish_supported(
+            verdict,
+            cancel,
+            engine,
+            target,
+            contract,
+            declared,
+            composition,
+        ),
+        accounting,
+    )
+}
+
+fn account_report(
+    report: ProviderReport,
+    accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+) -> EngineReport {
+    EngineReport::Provider(Box::new(ProviderReport::Accounted {
+        report: Box::new(report),
+        accounting,
+    }))
+}
+
+fn account_engine_report(
+    report: EngineReport,
+    accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+) -> EngineReport {
+    match report {
+        EngineReport::Provider(report) => {
+            EngineReport::Provider(Box::new(ProviderReport::Accounted { report, accounting }))
+        }
+        refusal => refusal,
+    }
+}
+
+/// Settle owner-validated plugin input using FSL's routed item identity and
+/// terminal constructors. No wire value or diagnostic is reconstructed.
+#[implements("FR-281-AC-27")]
+fn settle_plugin_terminal(
+    value: fsl_replay::TerminalValue,
+    diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+    index: RequestIndex,
+    backend: BackendId,
+) -> Result<ProviderReport, Refusal> {
+    let admitted = admitted_owner_result;
+    let (record, diagnostic) = match value {
+        fsl_replay::TerminalValue::Declined { cause, code } => {
+            let diagnostic = diagnostic.ok_or_else(|| {
+                Refusal::Failed(
+                    InternalFault::new("external-provider", "decline-diagnostic-missing")
+                        .catalog_code(),
+                )
+            })?;
+            let record = match code {
+                fsl_replay::DeclineCode::Fsl(code) => {
+                    let catalog = CatalogCode::new(code.as_str(), cause.as_str());
+                    TerminalRecord::declined_with(
+                        index,
+                        backend,
+                        cause,
+                        fsl_replay::DeclineCode::Fsl(code),
+                        catalog,
+                    )
+                }
+                code @ fsl_replay::DeclineCode::Std001(_) => {
+                    TerminalRecord::declined(index, backend, cause, code)
+                }
+            };
+            (record, Some(diagnostic))
+        }
+        fsl_replay::TerminalValue::Failed => {
+            let diagnostic = diagnostic.ok_or_else(|| {
+                Refusal::Failed(
+                    InternalFault::new("external-provider", "failure-diagnostic-missing")
+                        .catalog_code(),
+                )
+            })?;
+            let record = TerminalRecord::failed(index, backend);
+            (record, Some(diagnostic))
+        }
+        fsl_replay::TerminalValue::Unsupported(cause) => (
+            TerminalRecord::unsupported(index, backend, cause),
+            diagnostic,
+        ),
+        fsl_replay::TerminalValue::ToolFailed(cause) => (
+            TerminalRecord::tool_failed(index, backend, cause),
+            diagnostic,
+        ),
+        fsl_replay::TerminalValue::Incomplete(cause) => (
+            TerminalRecord::incomplete(index, backend, cause),
+            diagnostic,
+        ),
+        _ => {
+            return Err(Refusal::Failed(
+                InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
+                    .catalog_code(),
+            ));
+        }
+    };
+    Ok(admitted(record, diagnostic))
+}
+
+fn settle_plugin_input(
+    plugin: ProviderPluginInput,
+    index: RequestIndex,
+    backend: BackendId,
+) -> Result<ProviderReport, Refusal> {
+    match plugin {
+        ProviderPluginInput::ResultRefusal {
+            refusal,
+            result_index,
+            received,
+        } => Ok(plugin_result_refusal(
+            refusal,
+            index,
+            backend,
+            result_index,
+            &received,
+        )),
+        ProviderPluginInput::EntryRefusal { refusal, received } => {
+            Ok(plugin_entry_refusal(refusal, index, backend, &received))
+        }
+        ProviderPluginInput::Terminal { .. } | ProviderPluginInput::Diagnostic(_) => {
+            unreachable!(
+                "terminal and diagnostic-only plugin inputs are settled by their own paths"
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_supported(
+    verdict: ProviderVerdict,
+    cancel: &Cancel,
+    engine: &Engine,
+    target: Option<ValueTarget>,
+    contract: Option<crate::contract_check::ContractRequest<'_>>,
+    declared: Option<InterfaceMismatch>,
+    composition: bool,
+) -> EngineReport {
     let budget = engine
         .max_cases()
         .unwrap_or(manifest::DEFAULT_MAX_CASES)
@@ -1664,7 +2128,7 @@ pub(crate) fn finish(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => read_contract(*request, &counterexample),
+                Some(request) => read_contract(request, &counterexample),
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),
@@ -1778,6 +2242,10 @@ pub(crate) fn settle_record(
     origin: ProviderOrigin,
 ) -> (TerminalRecord, Option<ProviderCounterexample>) {
     match report {
+        ProviderReport::Accounted { report, .. } | ProviderReport::Reported { report, .. } => {
+            settle_record(*report, index, backend, origin)
+        }
+        ProviderReport::Admitted { record, .. } => (*record, None),
         ProviderReport::Proved => (
             TerminalRecord::proved_by_provider(index, backend, certification(origin)),
             None,

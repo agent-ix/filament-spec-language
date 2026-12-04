@@ -76,6 +76,7 @@ pub(super) fn append_probabilistic_nodes(
             role: CheckedOccurrenceRole::Declaration,
             ordinal: 0,
             regions: vec![region],
+            temporal_intervals: None,
         });
         nodes.push(node);
     }

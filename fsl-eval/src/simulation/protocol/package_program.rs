@@ -1664,3 +1664,23 @@ impl<'a> PackageProtocolProgram<'a> {
             .collect()
     }
 }
+
+impl PackageProtocolProgram<'_> {
+    /// The protocol node of the control that the package node `node` is.
+    #[must_use]
+    pub fn protocol_node_of(&self, node: &fsl_package::CheckedNodeId) -> Option<ProtocolNodeId> {
+        self.form
+            .controls
+            .iter()
+            .find(|control| &control.node.node_id == node)
+            .map(|control| control.id)
+    }
+
+    /// Whether `node` is an `effect` control of this protocol.
+    #[must_use]
+    pub fn is_effect(&self, node: ProtocolNodeId) -> bool {
+        self.controls
+            .get(&node)
+            .is_some_and(|control| control.operation == ControlOperation::Effect)
+    }
+}

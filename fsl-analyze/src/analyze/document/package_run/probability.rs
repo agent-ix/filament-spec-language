@@ -151,6 +151,7 @@ pub(super) fn item<'a>(
     let binding = binding.clone();
     let limits = *limits;
     let occurrence = item.claim.clone();
+    let index = item.request_index;
     super::AnalyzeItem::new(
         item.request_index,
         Capability::ProbabilisticSatisfaction,
@@ -176,6 +177,7 @@ pub(super) fn item<'a>(
             let simulation =
                 super::super::super::request::probability_simulation(&model, &binding, &limits);
             super::super::super::exact::run_package_exact(
+                index,
                 crate::exact_probabilistic::ProductRequest {
                     subject: fsl_eval::model_subject::ModelSubject {
                         simulation,

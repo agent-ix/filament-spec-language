@@ -27,10 +27,7 @@ use fsl_replay::{
     ModelCheckLimit, ProofBasis, ResultLabel, SeparatingWitnessRecord, SettlementBasis,
     TerminalValue, Truth, UnavailabilityCause,
 };
-use fsl_route::{
-    settle_candidates, Candidate, CandidateOutcome, NegotiationCause, NegotiationSettlement,
-    Registry,
-};
+use fsl_route::{Candidate, CandidateOutcome, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -231,7 +228,7 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
-        realize(&self.admitted, request).expect("the request is admitted")
+        realize(&self.admitted, request, &Cancel::new()).expect("the request is admitted")
     }
 
     pub(crate) fn run(&self) -> RealizabilityOutcome {
@@ -518,7 +515,7 @@ fn a_premise_that_holds_a_fact_is_refused() {
     let mut request = fixture.request(64);
     request.environment = Some(Some(BTreeSet::from(["loss".to_owned()])));
     assert!(matches!(
-        realize(&fixture.admitted, request),
+        realize(&fixture.admitted, request, &Cancel::new()),
         Err(RealizabilityRefusal::PremiseFact("environment"))
     ));
 }
@@ -1181,8 +1178,8 @@ fn axes(
 
 /// TC-155, ADR-036 PA-4: the linked engines advertise `local-projection`
 /// and `realizability` through one manifest, so each kind has one
-/// candidate, and naming it settles a single backend; a backend that lacks
-/// the kind still settles the unchanged `UnsupportedRequestedCapability`.
+/// candidate, and naming it carries exactly that candidate; naming a
+/// backend that lacks the kind carries an empty set.
 #[trace("TC-155", "FR-057-AC-15")]
 #[test]
 fn the_protocol_kinds_are_served_by_the_linked_manifest() {
@@ -1202,22 +1199,12 @@ fn the_protocol_kinds_are_served_by_the_linked_manifest() {
             [Candidate::new(engine.clone())],
             "{kind:?}"
         );
-        assert_eq!(
-            settle_candidates(
-                &registry.candidates(kind, Some(&engine)),
-                kind,
-                Some(&engine)
-            ),
-            NegotiationSettlement::Single(engine.clone())
-        );
-        let other = BackendId::new("en-1");
-        assert_eq!(
-            settle_candidates(&registry.candidates(kind, Some(&other)), kind, Some(&other)),
-            NegotiationSettlement::Cause(NegotiationCause::UnsupportedRequestedCapability(
-                kind,
-                Some(other)
-            ))
-        );
+        let named = |backend: &BackendId| match registry.candidates(kind, Some(backend)) {
+            CandidateOutcome::Candidates(set) => set.candidates().to_vec(),
+            other => panic!("{kind:?}: a candidate set, got {other:?}"),
+        };
+        assert_eq!(named(&engine), [Candidate::new(engine.clone())]);
+        assert_eq!(named(&BackendId::new("en-1")), []);
     }
 }
 
@@ -1656,7 +1643,8 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
             .collect();
         request
     };
-    let decided = |capacities: &[(&str, u64)]| realize(&fixture.admitted, bound(capacities));
+    let decided =
+        |capacities: &[(&str, u64)]| realize(&fixture.admitted, bound(capacities), &Cancel::new());
     let premise = |outcome: &RealizabilityOutcome| {
         let ProtocolAnalysisKey::Realizability(key) = &outcome.key else {
             panic!("a realizability key");
@@ -2190,4 +2178,79 @@ pub(crate) fn counterexample_key(native: &serde_json::Value) -> serde_json::Valu
         }
     }
     key
+}
+
+#[trace("FR-276-AC-1")]
+#[test]
+fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::protocol_analysis::realizability_item;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{IncompleteCause, TerminalValue};
+
+    let fixture = worked("exactly-once-premise", PICK, CANCELLED);
+    let mut request = fixture.request(64);
+    request.strategy_profile = Some("unsupported-profile".to_owned());
+    let (cancel, polls) = crate::protocol_projection::cancel_after_polls(usize::MAX);
+    cancel.cancel(CancelCause::Requested);
+
+    let records = analyze_items(
+        &Engines::fsl().expect("the protocol engine registers"),
+        vec![realizability_item(
+            RequestIndex::new(0),
+            &fixture.admitted,
+            request,
+        )],
+        &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+
+    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(records[0].protocol_analysis.is_none());
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("a terminal cancellation")
+            .value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        })
+    );
+}
+
+#[trace("FR-276-AC-7")]
+#[test]
+fn realizability_stops_at_the_cancelled_work_poll() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::protocol_analysis::realizability_item;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{IncompleteCause, TerminalValue};
+
+    let fixture = worked("exactly-once-premise", PICK, CANCELLED);
+    let request = fixture.request(64);
+    let (cancel, polls) = crate::protocol_projection::cancel_after_polls(3);
+
+    let records = analyze_items(
+        &Engines::fsl().expect("the protocol engine registers"),
+        vec![realizability_item(
+            RequestIndex::new(0),
+            &fixture.admitted,
+            request,
+        )],
+        &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+
+    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(cancel.cause(), Some(CancelCause::Requested));
+    assert!(records[0].protocol_analysis.is_none());
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("a terminal cancellation")
+            .value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        })
+    );
 }

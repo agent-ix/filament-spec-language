@@ -58,6 +58,7 @@ use filament_contract_model::{
 use filament_semantic_value::protocol::LossSelector;
 use ix_trace_rs::implements;
 
+use crate::bare::fault::malformed_protocol_view as malformed;
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
 pub use fsl_semantics::check::{EdgeKind, Port, ProtocolNodeId};
@@ -455,13 +456,6 @@ impl<'p> Index<'p> {
 
 fn missing(node: &CheckedNodeId, member: &'static str) -> ViewRefusal {
     ViewRefusal::MissingMember {
-        node: node.clone(),
-        member,
-    }
-}
-
-fn malformed(node: &CheckedNodeId, member: &'static str) -> ViewRefusal {
-    ViewRefusal::MalformedMember {
         node: node.clone(),
         member,
     }

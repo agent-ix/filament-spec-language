@@ -2806,6 +2806,7 @@ pub fn atom_form<'a, C: Copy, L, N>(
 
 /// Every node under `root`, root excluded, in pre-order.
 #[implements("FR-155-AC-2")]
+#[implements("FR-356-AC-11")]
 fn descendants<'a, N: ReadNode<'a>>(root: N) -> Vec<N> {
     let result = descendants_using(
         root,

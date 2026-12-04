@@ -107,7 +107,7 @@ pub fn check_state_graph(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let shape = malformed(certificate, Carried::of(request.claim.form()), cancel);
+    let shape = validate_certificate_shape(certificate, Carried::of(request.claim.form()), cancel);
     if shape.is_err() {
         return finish(shape);
     }
@@ -215,7 +215,11 @@ impl Carried {
 /// Stop at the first `Malformed` entry, reading the certificate once: closure
 /// domain and order, then ranks, then counts, polling `cancel` at every
 /// closure state. Every entry of the list not `carried` is malformed.
-fn malformed(certificate: &StateGraphCertificate, carried: Carried, cancel: &Cancel) -> Step<()> {
+fn validate_certificate_shape(
+    certificate: &StateGraphCertificate,
+    carried: Carried,
+    cancel: &Cancel,
+) -> Step<()> {
     let mut previous: Option<&StateKey> = None;
     for state in &certificate.closure {
         poll(cancel)?;
@@ -329,6 +333,7 @@ impl Check<'_, '_> {
             })
     }
 
+    #[implements("FR-169-AC-9")]
     fn run(&self, form: &StateGraphForm) -> Step<()> {
         self.poll()?;
         let mut initial = StateKeyMap::default();
@@ -352,7 +357,7 @@ impl Check<'_, '_> {
             return Err(reject(CertificateRule::InitialMissing, (*missing).clone()));
         }
         let mut reached = self.explore(&initial)?;
-        self.read_predicates(reached.iter_mut().into_iter())?;
+        self.read_predicates(reached.iter_mut())?;
         match form {
             StateGraphForm::Possible { .. } => {
                 let ranks = self.ranks()?;
@@ -615,7 +620,11 @@ mod tests {
         carried: Carried,
         certificate: StateGraphCertificate,
     ) -> Option<(CertificateRule, CertificateLocus)> {
-        match finish(malformed(&certificate, carried, &Cancel::new())) {
+        match finish(validate_certificate_shape(
+            &certificate,
+            carried,
+            &Cancel::new(),
+        )) {
             Ok(TemporalCertificateCheck::Accepted) => None,
             Ok(TemporalCertificateCheck::Rejected(rejection)) => {
                 Some((rejection.rule, rejection.at))

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
 
 use super::identity::{DeliveryIdentity, MessageOccurrence, ProtocolTransition, ThreadPath};
@@ -12,6 +13,60 @@ use super::{Entry, ProtocolRefusal, ProtocolState, ProtocolSystem};
 use crate::simulation::model::encode::{value_enc, Enc, Typing};
 use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::{EncodingRefusal, StateKey, TransitionSystem};
+
+/// Which business-effect identities a checked item reads (FR-205 "Read
+/// business-effect ordinals stay apart"). A read effect node keeps its
+/// occurrence ordinals in the cycle key; an unread one canonicalizes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EffectReads {
+    /// Exactly these effect nodes are read.
+    Nodes(BTreeSet<ProtocolNodeId>),
+    /// Which effect nodes are read is not known, so every one counts as read:
+    /// the key only ever keeps more distinctions than needed.
+    All,
+}
+
+impl EffectReads {
+    /// No effect node is read.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self::Nodes(BTreeSet::new())
+    }
+
+    /// Whether the effect node `node` is read.
+    #[must_use]
+    pub fn reads(&self, node: ProtocolNodeId) -> bool {
+        match self {
+            Self::Nodes(nodes) => nodes.contains(&node),
+            Self::All => true,
+        }
+    }
+}
+
+/// The identity reads of one checked item that FR-205's cycle key keeps
+/// apart: message and delivery reads by qualified channel name, effect
+/// reads by protocol node.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CycleReads {
+    /// Qualified channel names whose message identities are read.
+    pub message: BTreeSet<String>,
+    /// Qualified channel names whose delivery identities are read.
+    pub delivery: BTreeSet<String>,
+    /// The business-effect nodes whose occurrence identities are read.
+    pub effect: EffectReads,
+}
+
+impl CycleReads {
+    /// An item that reads no step identity.
+    #[must_use]
+    pub const fn unread() -> Self {
+        Self {
+            message: BTreeSet::new(),
+            delivery: BTreeSet::new(),
+            effect: EffectReads::none(),
+        }
+    }
+}
 
 type MessageLabels = BTreeMap<MessageOccurrence, MessageOccurrence>;
 type DeliveryLabels = BTreeMap<(MessageOccurrence, u64), u64>;
@@ -122,11 +177,23 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// execution state and transition receipts retain their original values.
     #[must_use]
     #[implements("FR-205-AC-16")]
-    pub fn with_effect_identity_reads(
-        mut self,
-        reads: BTreeSet<fsl_semantics::source::ProtocolNodeId>,
-    ) -> Self {
-        self.effect_reads = reads;
+    pub fn with_effect_identity_reads(mut self, reads: BTreeSet<ProtocolNodeId>) -> Self {
+        self.effect_reads = EffectReads::Nodes(reads);
+        self
+    }
+
+    /// Select every identity read set a checked item holds for the cycle key.
+    /// [`CycleReads::unread`] is the item that reads no step identity.
+    #[must_use]
+    #[implements("FR-205-AC-16")]
+    pub fn with_cycle_reads(mut self, reads: CycleReads) -> Self {
+        let CycleReads {
+            message,
+            delivery,
+            effect,
+        } = reads;
+        self = self.with_cycle_read_sets(message, delivery);
+        self.effect_reads = effect;
         self
     }
 
@@ -232,7 +299,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for instance in canonical.instances.values_mut() {
             instance
                 .effect_ordinals
-                .retain(|(node, _), _| self.effect_reads.contains(node));
+                .retain(|(node, _), _| self.effect_reads.reads(*node));
         }
         self.encoded_state_key(&canonical, identity)
     }
@@ -688,4 +755,65 @@ fn entry_with_labels(
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn encode(value: &Enc, identity: IdentityLimits) -> Result<Vec<u8>, EncodingRefusal> {
     crate::simulation::key::canonical_bytes(value, identity)
+}
+
+impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// The effect reads of an item whose read effect nodes are `nodes`, by
+    /// protocol node, on either route. A node that is no effect control of
+    /// this protocol makes the read set unknown, so every effect node counts
+    /// as read.
+    #[must_use]
+    pub fn effect_reads_of_nodes(&self, nodes: &BTreeSet<ProtocolNodeId>) -> EffectReads {
+        let is_effect = |node: &ProtocolNodeId| match (&self.package_program, self.protocol) {
+            (Some(package), _) => package.is_effect(*node),
+            (None, Some(protocol)) => protocol.controls.controls.iter().any(|control| {
+                control.node == *node
+                    && control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect
+            }),
+            (None, None) => false,
+        };
+        if nodes.iter().all(is_effect) {
+            EffectReads::Nodes(nodes.clone())
+        } else {
+            EffectReads::All
+        }
+    }
+
+    /// The effect reads of an item from the package nodes its read targets
+    /// name (the package route's map from checked node identity to protocol
+    /// node). `exact` is whether the item's reads were all resolved; when it
+    /// is not, or a target names no control of this protocol, every effect
+    /// node counts as read. A source-route system has no package node
+    /// identities, so any target there is unresolved.
+    ///
+    /// The caller passes only the item's effect targets: filter a step read
+    /// set to its effect targets first, because a target that is no effect
+    /// control (a message or delivery node) yields `All`.
+    #[must_use]
+    pub fn effect_reads_of_targets<'t>(
+        &self,
+        targets: impl IntoIterator<Item = &'t fsl_package::CheckedNodeId>,
+        exact: bool,
+    ) -> EffectReads {
+        let Some(package) = &self.package_program else {
+            return if exact && targets.into_iter().next().is_none() {
+                EffectReads::none()
+            } else {
+                EffectReads::All
+            };
+        };
+        if !exact {
+            return EffectReads::All;
+        }
+        let mut nodes = BTreeSet::new();
+        for target in targets {
+            match package.protocol_node_of(target) {
+                Some(node) => {
+                    nodes.insert(node);
+                }
+                None => return EffectReads::All,
+            }
+        }
+        self.effect_reads_of_nodes(&nodes)
+    }
 }
