@@ -2081,7 +2081,7 @@ struct PackageLetters<'a> {
     aggregates: Option<(&'a BTreeMap<usize, source::CheckedAggregate>, u64)>,
     /// The exact clock stamps a `duration` aggregate window reads, when the
     /// trace is timestamped.
-    window_stamps: Option<WindowTrace>,
+    window_stamps: Option<std::rc::Rc<WindowTrace>>,
     /// The `(position, atom)` valuations absent from the admitted
     /// observations: a window member absent for an aggregate atom reads as
     /// missing (FR-194-AC-17).
@@ -2248,7 +2248,7 @@ impl PackageLetters<'_> {
                 .window_stamps
                 .clone()
                 .ok_or_else(|| fault("duration-window-reads-stamps"))?,
-            AggregateWindow::Positions { .. } => WindowTrace::positions(len),
+            AggregateWindow::Positions { .. } => std::rc::Rc::new(WindowTrace::positions(len)),
         };
         let reading = aggregate.evaluate_valuation_with_visits(
             &window_trace,
@@ -2770,7 +2770,7 @@ fn evaluate_package_finite_window_with_context(
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
             aggregates: aggregates.map(|facts| (facts, valuations.max_window_values)),
-            window_stamps: trace.timed_window_trace().ok(),
+            window_stamps: trace.timed_window_trace().ok().map(std::rc::Rc::new),
             absent: valuations.absent,
             context,
             evaluator,
