@@ -257,7 +257,7 @@ pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
     run_package, run_package_with_snapshot_views, run_package_with_sources,
-    run_package_with_sources_and_budget, DomainPackages, PackageCallResult,
+    run_package_with_sources_and_budget, DomainPackages, EvaluationUsage, PackageCallResult,
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
@@ -277,6 +277,7 @@ pub use clause::{
     read_ledger, render_clause_atom, run_clause, run_clause_batch, run_clause_observed,
     run_clause_with_source_map, run_clause_with_temporal_selections, run_package_behaviours,
     run_package_sampled, run_package_sampled_authenticated,
+    package_function_claim_refusal, package_function_claim_report,
     run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_state_clause,
     run_package_temporal,
     run_package_temporal_bounded, run_package_trace_subject, run_package_valuation,

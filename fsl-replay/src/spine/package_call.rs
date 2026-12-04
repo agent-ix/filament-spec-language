@@ -74,7 +74,20 @@ pub struct PackageCallResult {
     pub outcome: Result<CallOutcome, Box<RunRefusal>>,
     /// An admitted location whose occurrence attribution was unavailable.
     pub attribution: Option<PackageSourceAttributionFailure>,
+    /// What the evaluation meter charged, when the call reached evaluation.
+    pub evaluation: Option<EvaluationUsage>,
 }
+
+/// What a call's evaluation meter charged: the admissions and each limit's
+/// consumed total.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvaluationUsage {
+    /// How many charges the meter admitted in total.
+    pub admissions: u64,
+    /// The consumed total of each `LimitKind::ALL`.
+    pub consumed: Vec<(filament_exact::LimitKind, u64)>,
+}
+
 
 /// A source-attribution failure retained beside the original evaluated result.
 #[derive(Debug)]
@@ -98,6 +111,7 @@ pub fn run_package_with_sources(
     cancel: &Cancel,
 ) -> PackageCallResult {
     let attribution = std::cell::RefCell::new(None);
+    let usage = std::cell::RefCell::new(None);
     let outcome = run_package_resolving(
         package,
         call,
@@ -106,10 +120,12 @@ pub fn run_package_with_sources(
         sources,
         cancel,
         &attribution,
+        &usage,
     );
     PackageCallResult {
         outcome,
         attribution: attribution.into_inner(),
+        evaluation: usage.into_inner(),
     }
 }
 
@@ -125,6 +141,7 @@ pub fn run_package_with_sources_and_budget(
     cancel: &Cancel,
 ) -> PackageCallResult {
     let attribution = std::cell::RefCell::new(None);
+    let usage = std::cell::RefCell::new(None);
     let outcome = run_package_resolving(
         package,
         call,
@@ -133,10 +150,12 @@ pub fn run_package_with_sources_and_budget(
         sources,
         cancel,
         &attribution,
+        &usage,
     );
     PackageCallResult {
         outcome,
         attribution: attribution.into_inner(),
+        evaluation: usage.into_inner(),
     }
 }
 
@@ -153,6 +172,7 @@ pub fn run_package_with_snapshot_views(
     cancel: &Cancel,
 ) -> PackageCallResult {
     let attribution = std::cell::RefCell::new(None);
+    let usage = std::cell::RefCell::new(None);
     let outcome = run_package_resolving(
         package,
         call,
@@ -161,10 +181,12 @@ pub fn run_package_with_snapshot_views(
         sources,
         cancel,
         &attribution,
+        &usage,
     );
     PackageCallResult {
         outcome,
         attribution: attribution.into_inner(),
+        evaluation: usage.into_inner(),
     }
 }
 
@@ -180,6 +202,7 @@ fn run_package_resolving(
     sources: &[fsl_foundation::Source],
     cancel: &Cancel,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
+    usage: &std::cell::RefCell<Option<EvaluationUsage>>,
 ) -> Result<CallOutcome, Box<RunRefusal>> {
     let views = match source {
         ViewSource::Snapshot(views) => Some(views),
@@ -384,6 +407,13 @@ fn run_package_resolving(
             .lock()
             .expect("conversion and execution do not unwind"),
     );
+    *usage.borrow_mut() = Some(EvaluationUsage {
+        admissions: meter.admission_count(),
+        consumed: filament_exact::LimitKind::ALL
+            .iter()
+            .map(|kind| (*kind, meter.consumed(*kind)))
+            .collect(),
+    });
     if let Some(cause) = cancel.tripped() {
         return Err(Box::new(RunRefusal::Cancelled(cause)));
     }

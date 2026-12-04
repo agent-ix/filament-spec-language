@@ -69,6 +69,8 @@ enum Work {
     Clause(Box<ClauseWork>),
     /// FR-1039: run a state clause the package names over its snapshot.
     State(Box<StateWork>),
+    /// FR-1039: run a function the package names as a clause claim.
+    Claim(Box<ClaimWork>),
 }
 
 /// A `clause` run over a selected package: the clause, the trace it reads and
@@ -87,6 +89,13 @@ struct ClauseWork {
     selection: fsl_replay::spine::ClauseRunSelection,
     accounting: filament_exact::ScalarLimits,
     progress_capacity: u64,
+}
+
+/// A function claim over a selected package: the call it runs and the
+/// selection the result echoes.
+struct ClaimWork {
+    call: fsl_replay::spine::Call,
+    selection: fsl_replay::spine::ClauseRunSelection,
 }
 
 /// A `clause` run of a state clause over a selected package: the selection
@@ -177,7 +186,25 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             ),
         };
     }
-    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
+    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error    if let Some((name, arguments, key)) = function {
+        return prepare_claim(
+            ClaimParts {
+                name,
+                arguments,
+                snapshot: observations
+                    .get(&key)
+                    .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
+                    .clone(),
+                observation_limits,
+                accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
+                supplied: request.limits.supplied.unwrap_or_default(),
+                population_admission: overrides.population_admission_limits(),
+            },
+            admitted,
+            overrides,
+        );
+    }
+)) =
         refusal.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
@@ -190,7 +217,7 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(limit) = refusal.limit {
         let pointer = refusal
             .pointer
-            .map(|pointer| format!("/request/package{pointer}"));
+            .map(|(objects, usage, views)| (objects, Some(views), usage))|pointer| format!("/request/package{pointer}"));
         let location = pointer.as_deref().unwrap_or("/request/package");
         return RunCause::PackageReadLimit {
             message: format!("stage_limit_exceeded at {location}: {limit}"),
@@ -414,10 +441,21 @@ fn prepare_clause(
         .map_err(|error| invalid(&error.member, error.reason))?;
     if !matches!(
         parts,
-        ClauseSelectionPartsKind::Temporal { .. } | ClauseSelectionPartsKind::Clause(_)
+        ClauseSelectionPartsKind::Temporal { .. }
+            | ClauseSelectionPartsKind::Clause(_)
+            | ClauseSelectionPartsKind::Function { .. }
+| ClauseSelectionPartsKind::Clause(_)
     ) {
         return Err(not_read("clause.selection"));
     }
+    let function = match &parts {
+        ClauseSelectionPartsKind::Function {
+            name,
+            arguments,
+            snapshot,
+        } => Some((name.clone(), arguments.clone(), snapshot.clone())),
+        _ => None,
+    };
     // FR-312: as the source route, one source states the observation limits.
     let observation_override = overrides.observation_limits();
     if observation_override.is_some() && clause.observation_limits.is_some() {
@@ -1264,8 +1302,18 @@ fn execute_inner(
                 .map_err(fsl_package::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
+    let mut claim_selection = None;
     let (call, requirements) = match work {
         Work::Call(call, requirements) => (*call, requirements),
+        Work::Claim(work) => {
+            if let Some(report) = fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function) {
+                let mut result = output::clause_report(*report, &work.selection)?;
+                result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+                return Ok(result);
+            }
+            claim_selection = Some(work.selection);
+            (work.call, None)
+        }
         Work::State(work) => {
             let mut result = execute_state(
                 &bare,
@@ -1333,7 +1381,7 @@ fn execute_inner(
             return Ok(result);
         }
     };
-    let (objects, snapshot_views) = if let Some(snapshot) = &call.snapshot {
+    let (objects, snapshot_views, admission_usage) = if let Some(snapshot) = &call.snapshot {
         let provision = std::collections::BTreeMap::from([(
             snapshot.observation.reference.clone(),
             snapshot.observation.bytes.clone(),
@@ -1389,6 +1437,7 @@ fn execute_inner(
         (
             fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             None,
+            fsl_semantics::model::observation::AdmissionUsage::default(),
         )
     };
     if let Some(snapshot) = call.snapshot.as_ref() {
@@ -1477,6 +1526,16 @@ fn execute_inner(
             &cancel,
         ),
     };
+    if let Some(claim) = claim_selection {
+        let report = fsl_replay::spine::package_function_claim_report(
+            called,
+            admission_usage,
+            bare.package(),
+        );
+        let mut result = output::clause_report(*report, &claim)?;
+        result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+        return Ok(result);
+    }
     let outcome = called
         .outcome
         .map_err(|refusal| RunCause::SpineRun(Box::new(*refusal)))?;
@@ -1798,4 +1857,90 @@ mod reader_failure_tests {
             assert!(!message.is_empty(), "{kind}");
         }
     }
+}
+
+/// What a function claim reads from its request.
+struct ClaimParts {
+    name: String,
+    arguments: Vec<(String, Box<serde_json::value::RawValue>)>,
+    snapshot: SuppliedObservation,
+    observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    accounting: filament_exact::ScalarLimits,
+    supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
+    population_admission: fsl_semantics::model::population::PopulationAdmissionLimits,
+}
+
+/// FR-1039, FR-867: a `function` clause selection over a selected package
+/// runs as the package call of that function over the selected snapshot, and
+/// reports as the source route reports a function claim.
+#[implements("FR-1039-AC-15")]
+fn prepare_claim(
+    parts: ClaimParts,
+    admitted: AdmittedPackage,
+    overrides: &super::RequestOverrides<'_>,
+) -> Result<PreparedPackageRun> {
+    let ClaimParts {
+        name,
+        arguments,
+        snapshot,
+        observation_limits,
+        accounting,
+        supplied,
+        population_admission,
+    } = parts;
+    let wire_arguments = arguments
+        .iter()
+        .map(|(parameter, raw)| {
+            let value: serde_json::Value = serde_json::from_str(raw.get())
+                .map_err(|error| invalid("clause.selection", error.to_string()))?;
+            if !value.is_object() {
+                return Err(invalid(
+                    "clause.selection",
+                    format!("the argument {parameter} is not a typed canonical value object"),
+                ));
+            }
+            Ok(fsl_replay::spine::WireArgument {
+                parameter: parameter.clone(),
+                value,
+                selected_object: None,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let cancel = filament_exact::Cancel::new();
+    let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+        name: name.clone(),
+        arguments: wire_arguments.clone(),
+        snapshot: snapshot.reference.clone(),
+        supplied,
+        cancel,
+    };
+    let mut call = fsl_replay::spine::Call::new(name, Vec::new(), accounting, supplied);
+    call.wire_arguments = wire_arguments;
+    call.canonical_values = true;
+    call.snapshot = Some(fsl_replay::spine::CallSnapshot {
+        observation: snapshot,
+        limits: observation_limits,
+        admission_limits: population_admission,
+        relationship_selection: None,
+        relationship_extents: None,
+        relationship_navigation: None,
+    });
+    Ok(PreparedPackageRun {
+        package: admitted.package,
+        package_bytes: admitted.package_bytes,
+        dependencies: admitted.dependencies,
+        identities: admitted.identities,
+        equality: admitted.equality,
+        budget: admitted.budget,
+        definition_catalog: admitted.definition_catalog,
+        packages: admitted.packages,
+        model_limits: admitted.model_limits,
+        work: Work::Claim(Box::new(ClaimWork { call, selection })),
+        // A clause run settles no proof.
+        certification: CertificationPolicy::AdmitAny,
+        item_limits: super::overrides::item_limits(overrides),
+        selection: admitted.selection,
+        models: admitted.models,
+        sources: admitted.sources,
+    })
 }

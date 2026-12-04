@@ -58,7 +58,10 @@ pub use correction::{
 };
 pub use ledger_wire::{read_ledger, write_ledger, LedgerReadError};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
-pub use package_state::{run_package_state_clause, PackageStateClauseRequest};
+pub use package_state::{
+    package_function_claim_refusal, package_function_claim_report, run_package_state_clause,
+    PackageStateClauseRequest,
+};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
 };
@@ -1656,6 +1659,25 @@ pub enum ConsequentSourceEvents {
 }
 
 impl ClauseRunUsage {
+    /// The usage of a run whose meter was read as `evaluation`, or none when
+    /// the run never reached evaluation.
+    pub fn from_evaluation(
+        evaluation: Option<&super::EvaluationUsage>,
+        admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
+    ) -> Self {
+        Self {
+            admission_consumed,
+            evaluation_admissions: evaluation.map_or(0, |usage| usage.admissions),
+            temporal_visits: 0,
+            trace_positions: 0,
+            ledger_positions: 0,
+            evaluation_consumed: evaluation.map_or_else(
+                || filament_exact::LimitKind::ALL.iter().map(|kind| (*kind, 0)).collect(),
+                |usage| usage.consumed.clone(),
+            ),
+        }
+    }
+
     fn from_meter(
         meter: &Meter,
         admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
@@ -1787,6 +1809,19 @@ impl RunBinding {
             },
             claim,
         })
+    }
+
+    /// The binding of a run that selects no clause node (a function claim):
+    /// the admitted `package`'s `{name, lock}` identity and no claim.
+    #[implements("FR-267-AC-38")]
+    pub fn of_admitted_package(package: &filament_contract_model::CheckedPackageV2) -> Self {
+        Self {
+            package_id: filament_contract_model::ContractSourceV1 {
+                name: package.name().into(),
+                lock: package.lock().clone(),
+            },
+            claim: None,
+        }
     }
 
     /// The binding of a run of the state clause the admitted `package` names

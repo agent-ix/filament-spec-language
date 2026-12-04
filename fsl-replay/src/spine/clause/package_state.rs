@@ -33,7 +33,8 @@ use ix_trace_rs::implements;
 use super::{
     settle_state_clause_report, state_clause_failure, undecided_report,
     ClauseDisposition, ClauseRunReport, ConsequentEventRefusal, ConsequentSourceEvent,
-    ConsequentSourceEvents, ConsequentState, PackageSelectionNotRead, RunBinding, RunRefusal,
+    ClauseRunUsage, ConsequentSourceEvents, ConsequentState, PackageSelectionNotRead, RunBinding,
+    RunRefusal,
     StateClauseSettlement,
 };
 
@@ -372,4 +373,85 @@ fn derive_consequent_source_events(
         }
     }
     ConsequentSourceEvents::Produced(events)
+}
+
+/// FR-867, FR-1039: the refusal a function claim over a package gets before
+/// any admission, or `None` when `name` selects a Boolean function (or one
+/// whose refusal the call itself reports). A package holds no source, so
+/// `NotAPredicate` names the declared result in checker spelling and no
+/// source position.
+#[implements("FR-1039-AC-15")]
+pub fn package_function_claim_refusal(
+    package: &fsl_package::BarePackage<'_>,
+    name: &str,
+) -> Option<Box<ClauseRunReport>> {
+    use fsl_package::BareSelectionFailure;
+    let bound = |disposition| {
+        let mut report = undecided_report(disposition);
+        report.binding = Some(Box::new(RunBinding::of_admitted_package(package.package())));
+        Box::new(report)
+    };
+    let not_a_predicate = |actual: String| {
+        bound(ClauseDisposition::NotAPredicate {
+            name: name.to_owned(),
+            actual,
+            result_type_locus: None,
+        })
+    };
+    match package.project_function(name) {
+        Ok(None) => Some(bound(ClauseDisposition::MissingName {
+            name: name.to_owned(),
+        })),|actual: String| {
+        Box::new(undecided_report(ClauseDisposition::NotAPredicate {
+            name: name.to_owned(),
+            actual,
+            result_type_locus: None,
+        }))
+    };
+    match package.project_function(name) {
+        Ok(None) => Some(Box::new(undecided_report(ClauseDisposition::MissingName {
+            name: name.to_owned(),
+        }))),
+        Ok(Some(projection)) => {
+            let selected = projection.selected_function()?;
+            (!matches!(selected.result_type, filament_exact::ValueType::Boolean))
+                .then(|| not_a_predicate(super::checker_type_spelling(selected.result_type)))
+        }
+        Err(BareSelectionFailure::FunctionResultType { .. }) => {
+            Some(not_a_predicate("unknown".to_owned()))
+        }
+        Err(_) => None,
+    }
+}
+
+/// FR-109, FR-1039: the report of a function claim a package call ran:
+/// the call's outcome as the clause report's disposition, the snapshot's
+/// admission usage and the call meter's charges as its usage.
+#[implements("FR-1039-AC-15")]
+pub fn package_function_claim_report(
+    called: super::super::package_call::PackageCallResult,
+    admission: fsl_semantics::model::observation::AdmissionUsage,
+    package: &filament_contract_model::CheckedPackageV2,
+) -> Box<ClauseRunReport> {
+    use super::super::call::{CallOutcome, CallValue};
+    let disposition = match called.outcome {
+        Ok(CallOutcome::Completed(CallValue::Written(form))) => {
+            // The package call writes a Boolean in FR-650's run value form;
+            // a function claim reads it as the Boolean it is.
+            let boolean = form.get("boolean").and_then(serde_json::Value::as_bool);
+            ClauseDisposition::Evaluate(CallOutcome::Completed(match boolean {
+                Some(held) => CallValue::Boolean(held),
+                None => CallValue::Written(form),
+            }))
+        }
+        Ok(outcome) => ClauseDisposition::Evaluate(outcome),
+        Err(refusal) => match *refusal {
+            RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
+            other => ClauseDisposition::ArgumentRefusal(Box::new(other)),
+        },
+    };
+    let mut report = undecided_report(disposition);
+    report.usage = ClauseRunUsage::from_evaluation(called.evaluation.as_ref(), admission);
+    report.binding = Some(Box::new(RunBinding::of_admitted_package(package)));
+    Box::new(report)
 }
