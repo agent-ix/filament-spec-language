@@ -77,6 +77,7 @@ pub enum CheckCause {
         expected: String,
     },
     IllTyped(IllTypedCause),
+    DuplicateMapKey,
     NullExpression,
     UndeclaredVariantCase {
         owner: String,
@@ -299,6 +300,7 @@ impl From<&native::CheckCause> for CheckCause {
                 expected: expected.clone(),
             },
             native::CheckCause::IllTyped(f0) => Self::IllTyped(*f0),
+            native::CheckCause::DuplicateMapKey => Self::DuplicateMapKey,
             native::CheckCause::NullExpression => Self::NullExpression,
             native::CheckCause::UndeclaredVariantCase { owner, case } => {
                 Self::UndeclaredVariantCase {
