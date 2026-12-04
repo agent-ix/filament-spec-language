@@ -19,10 +19,10 @@
 version = 1
 
 [ratchet]
-upward = 92
+upward = 91
 sideways = 0
 scc_modules = 36
-items_upward = 210
+items_upward = 207
 items_sideways = 0
 
 [[crates]]
@@ -46,7 +46,7 @@ paths = [
 name = "spine"
 rank = 1
 paths = [
-    "admitted", "application", "backends", "build_inventory", "call_replay_context",
+    "admitted", "application", "execute::scalar_site::walk", "scalar::operator", "backends", "build_inventory", "call_replay_context",
     "call_requirements", "call_site", "compile", "object_environment", "replay_model_input", "request",
     "source_inventory", "spine", "spine_eval_api", "written_operation",
 ]
