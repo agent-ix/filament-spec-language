@@ -5523,3 +5523,46 @@ fn plan_search_solves_a_decimal_assignment_to_a_field() {
         assert!(coefficient <= one, "soc above 1 in {soc}");
     }
 }
+
+/// FR-120-AC-43: over the o2 `Battery` where only `charge` is available and
+/// the plan must end at `hour` 1, from `soc` 0.50 the one `charge` successor
+/// (`soc` 0.75) gives the plan `charge`; from `soc` 0.90 the charge to 1.15
+/// cannot be formed in `Decimal[0, 1]`, so it has no successor and no
+/// finding, and the search ends without a plan and without a stop.
+#[test]
+#[trace("TC-1418", "FR-120-AC-43")]
+fn a_decimal_charge_past_the_field_type_has_no_successor_and_no_finding() {
+    let only_charge = |unit: String| {
+        unit.replace(
+            "self.draw = 1 and self.previousDraw",
+            "self.draw = 1 and self.draw = 0 and self.previousDraw",
+        )
+        .replace(
+            "self.draw = 0 and self.previousDraw",
+            "self.draw = 0 and self.draw = 1 and self.previousDraw",
+        )
+        .replace("Reach.final.hour = 4", "Reach.final.hour = 1")
+    };
+    let run = |coefficient: &str| {
+        let (_directory, path) = fixture_request("o2-battery-dispatch", &only_charge, json!({}));
+        let snapshot_path = path.parent().unwrap().join("snapshot.json");
+        let mut snapshot: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        let soc = &mut snapshot["populations"][0]["objects"][0]["fields"]["soc"];
+        assert_eq!(soc["coefficient"], "50");
+        soc["coefficient"] = json!(coefficient);
+        std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        run_plan_path(&path)
+    };
+    let (exit, value) = run("50");
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(operations(&value["synthesis"]), ["charge"], "{value}");
+    let (exit, value) = run("90");
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 10, "{value}");
+    assert_eq!(outcome["status"], "infeasible", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+    assert!(outcome["cause"].is_null() && outcome["plan"].is_null(), "{value}");
+    assert_eq!(outcome["explored"]["states"], 1, "{value}");
+}

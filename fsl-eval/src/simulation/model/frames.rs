@@ -1303,8 +1303,8 @@ struct FieldTargets {
     equations: Vec<Option<Value>>,
     /// Each bound, the field as its left operand.
     bounds: Vec<(OrderingOperator, Option<Value>)>,
-    /// An equation whose `e` is a decimal outside the field's own type: no
-    /// candidate equals it.
+    /// An equation whose `e` is a decimal outside the field's own decimal type:
+    /// no candidate equals it (read only for a decimal field).
     outside_domain: bool,
 }
 
@@ -1326,9 +1326,6 @@ impl Allowed {
     /// or an `e` the field reads has no value (FR-120 "Value", FR-851
     /// "Narrowing").
     fn of(domain: &Domain, targets: &FieldTargets) -> Option<Self> {
-        if targets.outside_domain {
-            return Some(Self::Listed(Vec::new()));
-        }
         // FR-851: a bound narrows only an integer field with a finite range;
         // on any other field it is a conjunct like any other.
         let integers = match domain {
