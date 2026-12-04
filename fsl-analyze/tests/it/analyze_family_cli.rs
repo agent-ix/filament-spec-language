@@ -1245,6 +1245,7 @@ fn analyze_builds_the_fr331_request_for_a_boolean_value_clause() {
     .expect("the descriptor is unbounded");
     let options = fsl_analyze::provider::ProviderOptions {
         provider_limits: limits,
+        ..Default::default()
     };
     let run =
         crate::analyze_cli_support::analyze_with_providers_under(&request, vec![engine], &options);

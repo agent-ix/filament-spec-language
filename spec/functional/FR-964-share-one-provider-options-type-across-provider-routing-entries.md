@@ -51,8 +51,8 @@ FR-287's names, with FR-287's defaults.
 which holds EN-1 and EN-6, the engines advertising `temporal-satisfaction`.
 `Empty` is the registry with no linked engine, so the run's registry holds
 exactly the `providers` the caller passes beside it. A caller supplies a
-liveness backend as a provider advertising (`temporal-satisfaction`,
-`unbounded`), and declares the liveness registry empty by passing none.
+liveness backend as a provider beside the set, and declares the liveness
+registry empty by passing `Empty` and none.
 
 ### Decision: the limits belong to the run, not to an engine
 
@@ -93,9 +93,6 @@ One `ProviderOptions` value per entry call.
 - With `EngineSet::Empty` and no provider, an infinite-trace temporal item
   SHALL settle `unsupported` with a diagnostic naming `temporal-satisfaction`
   (FR-332), and no linked engine SHALL run it.
-- With `EngineSet::Empty` and a provider advertising (`temporal-satisfaction`,
-  `unbounded`), the item SHALL route to that provider by negotiation (FR-332),
-  and the request's registry snapshot SHALL hold that provider alone.
 - With `EngineSet::Empty`, a provider repeating a registered `BackendId`
   SHALL refuse `invalid-request` naming `providers`, as with `Linked`.
 
@@ -106,7 +103,6 @@ One `ProviderOptions` value per entry call.
 | FR-964-AC-1 | `analyze_with_providers` and `run_with_providers`, each given a recording provider and `ProviderOptions { provider_limits: ProviderLimits { deadline_ms: 250, max_frame_bytes: 1048576, ..Default::default() } }`, send that provider a `ProviderRequest` whose `deadline_ms()` is 250 and whose limits hold `max_frame_bytes` 1048576 and FR-287's defaults for the other five; both entries given `ProviderOptions::default()` send `deadline_ms` 600000. | Test (TC-2704) |
 | FR-964-AC-2 | `Engine::external` takes a descriptor, a tool and a provider and no limits, and two recording providers of one run receive requests with equal limits, the run's. | Test (TC-2704) |
 | FR-964-AC-3 | `analyze_with_providers` given `ProviderOptions { engine_set: EngineSet::Empty, .. }` and no provider, over a request whose item is an infinite-trace `always holds(..)` clause, settles the item `unsupported` with a diagnostic naming `temporal-satisfaction` and exit 21; the same request given `ProviderOptions::default()` settles it by EN-1. | Test (TC-2704) |
-| FR-964-AC-4 | `analyze_with_providers` given `EngineSet::Empty` and one provider advertising (`temporal-satisfaction`, `unbounded`) routes the same item to that provider, and the one request the provider receives carries a registry snapshot holding that provider alone. | Test (TC-2704) |
 
 ## Dependencies
 

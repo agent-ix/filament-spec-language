@@ -8,7 +8,7 @@
 //! copied as `fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json`.
 
 use filament_exact::Cancel;
-use fsl_analyze::provider::ProviderOptions;
+use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_command::command::RunLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -1578,4 +1578,49 @@ mod persisted_analyze {
         )
         .expect("source admission retains original item refusals");
     }
+}
+
+fn empty_set() -> ProviderOptions {
+    ProviderOptions {
+        engine_set: EngineSet::Empty,
+        ..ProviderOptions::default()
+    }
+}
+
+/// FR-964-AC-3: the default engine set settles an infinite-trace item through
+/// EN-1.
+#[test]
+#[trace("FR-964-AC-3")]
+fn the_linked_engine_set_settles_an_infinite_trace_item() {
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let outcome = analyze(&path);
+    assert_eq!(outcome.exit, 0, "{}", outcome.document);
+    assert_eq!(results(&outcome.document), ["proved"]);
+}
+
+/// FR-964-AC-3: an empty engine set leaves the infinite-trace item no
+/// candidate, so it settles `unsupported` naming `temporal-satisfaction`.
+#[test]
+#[trace("FR-964-AC-3")]
+fn the_empty_engine_set_settles_an_infinite_trace_item_unsupported() {
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let outcome = analyze_under(
+        &path,
+        RunLimits::default(),
+        &empty_set(),
+        &Cancel::new(),
+    );
+    assert_eq!(outcome.exit, 21, "{}", outcome.document);
+    assert_eq!(results(&outcome.document), ["unsupported"]);
+    assert!(
+        outcome.document.to_string().contains("temporal-satisfaction"),
+        "{}",
+        outcome.document
+    );
 }

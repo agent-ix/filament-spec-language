@@ -16,7 +16,7 @@ use fsl_analyze::analyze::document::{
     SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
-use fsl_analyze::provider::ProviderOptions;
+use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
@@ -1881,12 +1881,16 @@ pub(super) fn apply_certification_override(
     caller.or(request)
 }
 
-/// FSL's engines with the caller's process providers registered beside them,
-/// under the run's provider `options`.
+/// The run's registry: the engines `options.engine_set` selects with the
+/// caller's process providers registered beside them, under the run's provider
+/// `options`.
+#[implements("FR-964-AC-3")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
-    let mut engines = Engines::fsl()
-        .map_err(|_| RunCause::AnalyzeFault)?
-        .under(*options);
+    let linked = match options.engine_set {
+        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Empty => Engines::default(),
+    };
+    let mut engines = linked.under(*options);
     for provider in providers {
         engines.with(provider).map_err(|duplicate| {
             invalid(
