@@ -11,8 +11,8 @@ use fsl_eval::simulation::protocol::ResolvedMemory;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     read_protocol_counterexample, replay_protocol_wire, CheckedItemSource, CounterexampleKind,
-    ModelTraceSettlement, ModelTraceSubject, OperationIdentities, ProtocolTraceSubject,
-    ProtocolWire, ReplayRefusal, TemporalCounterexample,
+    ModelTraceSettlement, ModelTraceSubject, ProtocolTraceSubject, ProtocolWire, ReplayRefusal,
+    TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
 use ix_trace_rs::implements;
@@ -27,24 +27,17 @@ fn refused(code: &str, cause: &str) -> Recheck {
 fn over_instance(
     binding: &fsl_analyze::analyze::SubjectBinding<'_>,
     over: &(String, String),
-) -> ModelInstance {
+) -> Option<ModelInstance> {
     let (population, key) = over;
     let declaration = binding
         .universes
         .iter()
         .find(|universe| universe.population.node == *population)
-        .map(|universe| universe.population.clone())
-        .unwrap_or_else(|| filament_checked::key::DeclarationKey {
-            package: population
-                .strip_prefix("ix://")
-                .and_then(|rest| rest.rsplit_once('/'))
-                .map_or_else(String::new, |(package, _)| package.to_owned()),
-            node: population.clone(),
-        });
-    ModelInstance {
+        .map(|universe| universe.population.clone())?;
+    Some(ModelInstance {
         population: declaration,
         key: key.clone(),
-    }
+    })
 }
 
 fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
@@ -126,7 +119,6 @@ pub(super) fn recheck_protocol(
         Ok(system) => system,
         Err(failure) => return from_refusal(&ReplayRefusal::Admission(failure)),
     };
-    let operations = OperationIdentities::from_identity_texts(system.operation_identity_texts());
     let Ok(wire) = read_protocol_counterexample(counterexample) else {
         return Recheck::Inconclusive;
     };
@@ -140,7 +132,9 @@ pub(super) fn recheck_protocol(
         Ok(memory) => memory,
         Err(_) => return refused("evaluator_unsupported", "protocol-memory-not-resolved"),
     };
-    let over = over_instance(&binding, over_binding);
+    let Some(over) = over_instance(&binding, over_binding) else {
+        return refused("evaluator_unsupported", "protocol-over-not-in-subject");
+    };
     let Some(over_reference) = fsl_eval::simulation::protocol::over_reference(
         simulation.clone(),
         &protocol_binding.protocol,
