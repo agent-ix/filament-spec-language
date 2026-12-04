@@ -2605,7 +2605,6 @@ impl TerminalRecord {
     /// `backend` itself returned (an invalid option value): FR-621 "The
     /// record's `backend` member" has the record name the engine that decided
     /// it.
-    #[implements("FR-621-AC-37")]
     pub fn disposition_invalid_request_by(
         request_index: RequestIndex,
         backend: Option<BackendId>,
@@ -3123,7 +3122,6 @@ impl TerminalRecord {
     /// item was negotiated to. A record a disposition settled names only the
     /// engine that decided it (`disposition_unsupported_by`,
     /// `disposition_invalid_request_by`), never the negotiated backend.
-    #[implements("FR-621-AC-37")]
     pub fn producer<'a>(&'a self, negotiated: Option<&'a BackendId>) -> Option<&'a BackendId> {
         if self.disposed {
             self.backend.as_ref()
@@ -3516,11 +3514,10 @@ mod tests {
         }
     }
 
-    /// FR-621-AC-37: a disposition an engine refused names the engine, on
+    /// A disposition an engine refused names the engine, on
     /// the record and in `producer`, whether it settled `unsupported` or
     /// `invalid-request`; a disposition no engine decided names none, even
     /// when its item was negotiated to a backend.
-    #[trace("FR-621-AC-37")]
     #[test]
     fn a_disposition_an_engine_refused_names_the_engine() {
         let diagnostic = CatalogCode::new("unsupported_projection", "unbounded-extent");
