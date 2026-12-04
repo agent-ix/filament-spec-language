@@ -234,12 +234,29 @@ fn admitted_read<'p>(
     limits: AnalyzeLimits,
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
-    let package = checked.package();
+    admitted_read_of(
+        checked.package(),
+        members.temporal_selections(),
+        packages,
+        limits,
+        cancel,
+    )
+}
+
+/// [`admitted_read`] over a checked `package` and the clock `selections` its
+/// emission carries: the one read-back every program route settles over.
+pub(super) fn admitted_read_of<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+    packages: &fsl_semantics::model::intake::PackageInput,
+    limits: AnalyzeLimits,
+    cancel: &Cancel,
+) -> Option<fsl_package::AdmittedPackageRead<'p>> {
     let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
     let fsl_package::AnalysisEmission::Complete(emission) =
         fsl_package::emit_checked_for_analysis_with_cancel(
             package,
-            members.temporal_selections(),
+            selections,
             cancel,
             limits.emit,
         )

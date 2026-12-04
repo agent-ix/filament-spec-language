@@ -969,6 +969,7 @@ fn drive(
                             &packages,
                             std::iter::once(&program).chain(libraries.iter().copied()),
                             selections,
+                            None,
                             routed,
                             &settle,
                             fsl_replay::Operation::Analyze,

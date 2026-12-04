@@ -124,6 +124,22 @@ impl SourceSupply {
         &self.identity_bytes
     }
 
+    /// The root's serialized equality rows over `read`'s admitted package,
+    /// which replay reads; serialized on request, since a call settles
+    /// without them.
+    ///
+    /// # Errors
+    ///
+    /// [`SourceSupplyRefusal::Incomplete`] when the rows do not serialize.
+    pub fn equality_bytes(
+        &self,
+        read: &AdmittedPackageRead<'_>,
+    ) -> Result<Vec<u8>, SourceSupplyRefusal> {
+        self.equality
+            .to_bytes(read.admitted())
+            .map_err(|_| SourceSupplyRefusal::Incomplete("the root witness serializes"))
+    }
+
     /// The bare package over `read`'s admitted package with this supply
     /// joined on `budget`, the caller's one native allowance.
     ///
