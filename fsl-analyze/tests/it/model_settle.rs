@@ -1018,3 +1018,63 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
         format!("{:?}", run(Setting::AnalysisRetainedBytes.default_bound()))
     );
 }
+
+/// FR-237-AC-15: the FR-364 document of a native undefined-guard refutation,
+/// read as a wire and replayed over the checked item's own subject, settles as
+/// the typed replay does; a post-state of one step replaced by another's is
+/// refused at its pointer.
+#[trace("FR-237-AC-15")]
+#[test]
+fn an_undefined_guard_wire_replays_over_the_native_subject() {
+    let case = kernel_case(GUARDED, DIVIDE, &[0]);
+    let payload = counterexample(&case);
+    let (_, item) = crate::model_settle_support::deadlock_freedom_clause();
+    let written = fsl_replay::temporal_wire(&payload, None, Some(&item)).expect("spelled");
+    let operations = fsl_replay::OperationIdentities::from_identity_texts(
+        payload.prefix.iter().map(|step| step.transition.operation()),
+    );
+    let limits = fsl_replay::CallerLimits::default();
+    let source = fsl_replay::CheckedItemSource {
+        package: &case.checked,
+        packages: &case.documents.packages,
+        snapshots: &case.documents.snapshots,
+        limits: &limits,
+    };
+    let read = fsl_replay::read_model_counterexample_wire(&written, &operations)
+        .expect("the written document reads");
+    assert!(read.undefined_claim().is_some());
+    let native = fsl_replay::replay_model_wire(
+        &source,
+        &trace_subject(&case),
+        &read,
+        &item,
+        &NO_ATOMS,
+    )
+    .expect("the native subject replays the wire");
+    assert_eq!(
+        native.settlement,
+        replay(&case, payload).expect("replays").settlement
+    );
+
+    let mut tampered = written.clone();
+    let first = tampered["prefix"][0]["post_state"].clone();
+    tampered["prefix"][1]["post_state"] = first;
+    let read = fsl_replay::read_model_counterexample_wire(&tampered, &operations)
+        .expect("a well-shaped document reads");
+    let refusal = fsl_replay::replay_model_wire(
+        &source,
+        &trace_subject(&case),
+        &read,
+        &item,
+        &NO_ATOMS,
+    );
+    match refusal {
+        Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
+            *refusal,
+            ModelTraceRefusal::NativeWire {
+                pointer: "/prefix/1/post_state".to_owned()
+            }
+        ),
+        other => panic!("expected the native-wire refusal, got {other:?}"),
+    }
+}
