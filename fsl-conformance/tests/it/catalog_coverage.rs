@@ -847,12 +847,12 @@ fn source_map_entries_keep_their_shape_and_order_through_admission() {
     for (body, count) in [
         ("map[]", 0),
         ("map[1 -> 2, 3 -> 4]", 2),
-        ("map[first -> value, second -> value]", 2),
+        ("map[a -> x, b -> x]", 2),
     ] {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
-             function build using v(first: Integer, second: Integer, value: Integer): \
+             function build using v(a: Integer, b: Integer, x: Integer): \
              Map<Integer, Integer> pure {{ {body} }}"
         );
         let package = try_compile_supplied_inspecting(
@@ -912,7 +912,7 @@ fn source_map_entries_keep_their_shape_and_order_through_admission() {
                 .collect();
             assert_eq!(values, ["1", "2", "3", "4"], "authored entry order");
         }
-        if body.contains("second") {
+        if body == "map[a -> x, b -> x]" {
             assert_eq!(
                 entries[0]["members"][1]["target"], entries[1]["members"][1]["target"],
                 "the repeated value target remains in both path positions"
