@@ -14,6 +14,7 @@ use fsl_foundation::bound::ProofBound;
 
 use crate::scalar::OperandIdentity;
 use fsl_package::{ObligationIdentity, ObligationIdentityError};
+use ix_trace_rs::implements;
 
 /// Why an identity could not be minted. The claim refuses; no identity is
 /// ever produced from an error.
@@ -168,6 +169,7 @@ pub fn value_parity_obligation(
 /// tuple of its declared domains (the item's bounds), the occurrence's node,
 /// role and ordinal, and the `process-provider` subject kind. A process item
 /// has no CG obligation (ADR-029 PV-4 ruling 3), so FSL mints it.
+#[implements("FR-290-AC-13")]
 pub(crate) fn process_provider_obligation(
     node: &NodeKey,
     occurrence: &Origin,
