@@ -67,7 +67,8 @@ pub enum HyperForm {
 ```
 
 - `Requirements{kind: temporal-satisfaction, extent: Unbounded{domains}}`
-  with the `HyperForm` beside it; for HP-1 with a code binding, the
+  for an infinite-trace clause and `extent: Bounded` for an event-position
+  clause (ADR-014 section 4), with the `HyperForm` beside it; for HP-1 with a code binding, the
   additional record FR-180 states.
 
 ## Behavior
@@ -89,9 +90,11 @@ pub enum HyperForm {
 - `Other` SHALL carry which rule placed it there.
 - If an HP-5 clause carries a `match` block, then S3 SHALL refuse
   `unsupported_construct`/`expression-form` at the block (ADR-023 SE-1).
-- S3 SHALL record each clause as `Requirements{kind: temporal-satisfaction,
-  extent: Unbounded{domains}}` (FR-057, ADR-014 A-3) with its `HyperForm`
-  beside it, so it routes on the existing kind and a candidate's arm reads
+- S3 SHALL record each infinite-trace clause as
+  `Requirements{kind: temporal-satisfaction, extent: Unbounded{domains}}`
+  (FR-057, ADR-014 A-3) and each event-position clause with `extent: Bounded`
+  (ADR-014 section 4: it has no infinite-trace domain), each with its
+  `HyperForm` beside it, so it routes on the existing kind and a candidate's arm reads
   the form.
 - The EN-1 provider manifest SHALL advertise HP-1, HP-2, HP-3, HP-5 and HP-6
   through FR-075's registration, and no provider SHALL advertise HP-4, so
@@ -195,7 +198,7 @@ variable, so its form is decided over tuples of closed finite traces.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-173-AC-1 | ADR-023 §1's `NonInterference` classifies `Universal`; §8.2's `Opaque` `ForallExistsSafety`; FR-171-AC-3's `Det` `StepRelation`; §13's clause with `align skip` `ProjectionAligned`; `exists trace b of V { eventually holds(v.l @ b = 1) }` `SingleExistential`. Each records (`temporal-satisfaction`, `Unbounded`) with its form. | Test (TC-598) |
+| FR-173-AC-1 | ADR-023 §1's `NonInterference` classifies `Universal`; §8.2's `Opaque` `ForallExistsSafety`; FR-171-AC-3's `Det` `StepRelation`; §13's clause with `align skip` `ProjectionAligned`; `exists trace b of V { eventually holds(v.l @ b = 1) }` `SingleExistential`. Each records `temporal-satisfaction` with its form: `Unbounded` for an infinite-trace clause, `Bounded` for an event-position clause. | Test (TC-598) |
 | FR-173-AC-2 | `Other`, each naming its rule: `exists trace b of V forall trace a of V`; `Opaque` with body `always eventually holds(v.l @ a = v.l @ b)`; `Opaque` with `fair { weak V::Vault::step }` on `b`; §13's clause with an `exists` variable. Each settles V-8 `unsupported-requested-capability` in negotiation with no engine run. | Test (TC-598) |
 | FR-173-AC-3 | `SingleExistential` with a `match` block refuses `unsupported_construct`/`expression-form` at the block. `NonInterference` under the event-position profile records profile event-position and form `Universal`, and `form()` returns `Some(Universal)`; the same clause under the fixed-sample profile records its profile and no form, `form()` returns `None`, and negotiation settles it V-8 `unsupported-requested-capability` with no engine run. | Test (TC-598) |
 | FR-173-AC-4 | A request with `SavesPower` supplies subjects for `S` and `N` and carries two deadlock-freedom items; a request with `NonInterference` and `Opaque` over `V` carries one. | Test (TC-598) |
