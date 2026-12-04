@@ -7,11 +7,6 @@
 //! with rank 0 for a zero fraction and ranks compacted to `1..=K`. The only
 //! thing shared with the producer is the wire type [`ClockPlace`].
 
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the region route is wired in QSL-3495 step 6.3")
-)]
-
 use crate::ClockPlace;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -487,6 +482,10 @@ impl CheckerRegion {
 
     /// The same native race-clock append with original caller admission before
     /// either enlarged vector is allocated.
+    #[allow(
+        dead_code,
+        reason = "its callers are the long-run planner's ready-frame items that no route calls yet"
+    )]
     #[implements("FR-204-AC-9", "FR-204-AC-45")]
     pub(super) fn with_race_clock_with_budget(
         &self,

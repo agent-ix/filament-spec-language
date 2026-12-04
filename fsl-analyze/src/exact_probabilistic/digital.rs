@@ -6921,7 +6921,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// both read under the tail `tail`.
     ///
     /// A walk over a finer grid, not the symbolic region MDP of
-    /// ADR-038 RL-3; it remains for the forms of QSL-4211 and the windows of QSL-4210.
+    /// ADR-038 RL-3; it remains for the window forms (QSL-4210) and expected-time forms.
     #[implements("FR-922-AC-4")]
     fn successor_delay(
         &mut self,
