@@ -111,7 +111,7 @@ theorem states.
 | EN-5 digital | Step-bounded and long-run measures that read only the sequence of discrete steps | Closed, class `free`, no time-lock, no fairness set | Argument S below (argument below) |
 | EN-5 digital | Deadline events; `steps` and `accumulate` within a time horizon; a `weighted by R` fraction over `[0, h]`, `R` reading no clock; each `on origin`; `M <= c` of an elapsed measure that starts at position 0 on every run | Closed, class `free`, no time-lock, no fairness set | KNPS 2006 Proposition 23 (checked) with argument B below (argument below) |
 | EN-5 digital | The maximum of the probability of a reachability or until event over state predicates, or of a deadline event read `on origin`, which is the minimum of the matching `always` | Closed, class `free`, a time-lock reachable, no fairness set | Argument E below (argument below) |
-| EN-5 region | Every exact probabilistic claim that states a fairness set | Any subject, `given` and `free` included | No digital row admits it (the `FairLoop` vector). Region process with enabledness at every instant (FSpec FR-416 "Strong fairness over time"). The bounded U0 argument below covers only independently authenticated, uniformly proper free-delay reset elapsed claims on a selected attained side; the other fairness cases retain their required general route and its explicit unavailable outcome until built |
+| EN-5 region | Every exact probabilistic claim that states a fairness set | Any subject, `given` and `free` included | No digital row admits it (the `FairLoop` vector). Region process with enabledness at every instant (FSpec FR-416 "Strong fairness over time"). The fairness argument below covers only an origin expected elapsed claim whose premises each side authenticates independently, and which is then settled as its fairness-free twin; every other fairness case retains its required general route and its explicit unavailable outcome until built |
 | EN-5 region | Every exact probabilistic claim over a diagonal-free subject with some delays given and others not | Neither class | Region process with class rows: the free delays are region classes chosen after the given draw (RL-3). Argument M below; the RL-4 vectors `Overtake`, the narrower mixed shape, two free identities in one open cell, an empty conditioned window and a reachable time-lock, several clocks with distinct fractions and strict guards are its falsifiers. FR-204-AC-6 to AC-12, FR-196-AC-14, FR-202-AC-8, FR-202-AC-11, FR-920-AC-4, FSpec FR-421-AC-6 and FSpec FR-413-AC-8 are decided on this route with their stated values; a claim form the route does not build settles `Incomplete` |
 | EN-5 region | Every other exact probabilistic timed claim with `discrete` or free delays | Any such subject | Region graph of a probabilistic timed automaton (Kwiatkowska, Norman, Segala and Sproston, 2002). Statement not checked. A claim monitor adds clocks to the region key |
 | EN-4 sampler | Statistical items | Every racing delay given | A measurement, not a proof (ADR-026 SS-2, SS-3) |
@@ -241,120 +241,60 @@ and progress code under RL-2; shared data remain RL-1/RL-5/RL-7's declared
 concrete run and wire/key types. All stages use existing request limits and
 cancellation; no per-construction budget or new source restriction is added.
 
-### Uniformly proper reset elapsed fairness argument
+### Fairness over an expected elapsed claim with a quiescent goal
 
 [FR-198](../functional/FR-198-decide-unbounded-reachability-and-expected-rewards.md)
-defines U0: an origin expected-elapsed claim under every scheduler with a
-nonempty strong fairness set, one actual zero-clock original initial state,
-finite complete nonclock roots, fixed live rate-1 clocks, free delays and
-full effective zero resets after every actual pretarget operation. The goal
-is discrete. Every identity/no-op and positive draw is retained, each draw
-has one concrete post, and complete legal delay pieces have constant full
-laws within finite bounds `0<L<=d<=U`. No reachable legal pretarget waiting
-state permits an ended lock or quiescent idle escape. The independent target
-suffix check establishes quiescence and disabledness of every named fair
-group over **all** future delays, not only at the goal's zero valuation.
-These are source premises, not restrictions inferred from an optimizer's
-chosen policy or a supplied component.
+states the premises: an origin expected-elapsed claim under every scheduler
+with a fairness set, one zero-clock original initial state, every live clock
+reset by every pretarget operation, free delays, a goal that reads no clock,
+finite complete roots with one concrete post per positive draw, bounded
+constant-law delay pieces with a positive lower end fixed before the draw, no
+pretarget lock or idle tail, and a quiescent-tail goal.
 
 **Uniform absorption.** Starting from goals, give a root a rank only when
-every macro action has a positive-probability successor of earlier rank.
-If the scan covers n pretarget roots, let p be the least positive branch
-probability. Every causal policy has conditional probability at least
-`eta=p^n` of n successive rank descents, hence of reaching the goal within
-`K=n` operations. Thus `Pr(N>m*K)<=(1-eta)^m`, `E[N]<=K/eta` and expected
-elapsed is at most `U*K/eta`. An initially true goal is the separate zero
-case. If the scan leaves roots outside, each such root has an action whose
-whole support stays outside, so a selected proper policy cannot establish
-U0. The test quantifies over all actions and all histories, randomized
-choices included; it is not an ordinary selected-policy MEC argument.
+every macro action has a positive-probability successor of earlier rank. If
+the scan covers `n` pretarget roots and `p` is the least positive branch
+probability, every causal policy has conditional probability at least
+`eta=p^n` of `n` successive rank descents. Thus `Pr(N>m*n)<=(1-eta)^m`, and
+with every window bounded the expected elapsed time is finite. A root left
+unranked has an action whose whole support stays outside, so a selected
+proper policy cannot establish the profile. The test quantifies over all
+actions and all histories, randomized choices included, and runs for every
+`over` binding.
 
-**Physical fairness.** The source waiting/no-lock premises and finite upper
-delay bound exclude an admitted pretarget continuation that diverges without
-completing operations. The uniform bound makes the number of pregoal
-operations finite almost surely; the positive lower bound also prevents a
-closure scheduler from manufacturing zero-time operation cycles. Attach
-positive idle delays at the quiescent goal. These create actual public
-positions with unbounded timestamps while every named constraint remains
-disabled. A finite physical-time prefix cannot violate enabling at
-arbitrarily late instants, including instants inside its delays. Therefore
-each causal pretarget policy extends to a scheduler fair and progressive
-almost surely, with the same elapsed-until value. A probability-zero
-infinite failure history need not be pathwise divergent or fair. Conversely
-every admitted fair scheduler's prefix is a causal pretarget policy. The
-fair and unrestricted proper macro infima/suprema coincide. This argument
-does not transport recurring enabledness for FairLoop/Blink or prove a
-general fair-region construction.
+**Value-set equality.** Fair schedulers are among the unrestricted schedulers
+(FSpec FR-406: a fair scheduler has its fair behaviours with probability 1).
+Conversely take any unrestricted scheduler. It reaches a goal almost surely,
+so following the goal by positive idle delays without end gives a scheduler
+with the same prefix and the same elapsed-until-goal value. No operation is
+enabled at any delay at a quiescent-tail goal, so no constraint is enabled at
+an instant of the idle tail, instants inside delays included
+(FSpec FR-416 "Strong fairness over time"), and time diverges. A finite prefix
+cannot violate a tail property, and the paths that never reach the goal have
+probability zero. Hence the two sets of achievable values coincide, and the
+existing MeanTime route's verdict for the claim without the fairness set is
+the verdict with it. This does not transport recurring enabledness for
+FairLoop or Blink, and proves nothing for reachability, windows, weak
+fairness over mixed delays or any other form.
 
-**Corner correspondence and values.** At every reset root all unsaturated
-clocks agree. An applying finite upper-bound clock remains unsaturated while
-waiting legally and tracks the total delay. Each side separately derives
-the next symbolic region and compatible closure corners; the tracking
-coordinate fixes each nonnegative corner difference and those differences
-telescope to the total operation delay. Internal cells progress strictly
-forward even when the corner reward is zero. All-saturated pretarget
-self-successors are blocked by the active bound. Actual operation edges
-retain the draw law, carry zero elapsed, and reset the full model/corner to
-zero after carries. No internal crossing is a claim observation. Thus each
-finite control fragment collapses to the same root/identity/draw law and
-closure-endpoint elapsed reward. Saturated representatives do not become
-prices, and a singleton's different law does not replace a one-sided law.
-[FR-922](../functional/FR-922-certify-strict-clock-verdicts-over-clock-regions.md)
-requires each side's independent authentication of this correspondence.
+**Admission.** Neither side changes the shared `region_built(Fairness)`
+declaration. At the route decision a claim whose only reason for being unbuilt
+is its fairness set may be re-read as its fairness-free twin once the
+premise scan passes; the twin's own route (digital or region) and its own
+unbuilt causes then apply, the certificate scale is the twin's, and the
+document retains the fairness records. A failed semantic premise keeps
+`RegionCause::Fairness`; a real admission, work, storage, scalar, state,
+edge, time or cancellation failure keeps its own typed cause. A fair claim
+whose bound fails, or that would need the twin's refuting-chain search,
+keeps `RegionCause::Fairness`: a refuting chain is not built for a fairness
+set. The independent checker re-establishes the premises with its own
+reconstruction and scan ([FR-921](../functional/FR-921-check-a-timed-product-certificate-without-the-engine.md)).
+RL-1/RL-5/RL-7 share concrete run, wire/key and declared data only; RL-2
+keeps the scans separate.
 
-On a constant-law piece the root expression is `d+E[V(next)]`. Endpoint
-closure gives its infimum and supremum. The K-step root operator contracts
-by at most `1-eta` under the same survival coupling, so it has a unique
-bounded value. A stationary closure policy is proper by the uniform bound
-and its finite exact rational solve determines that value. For an excluded
-endpoint choose a rational same-piece interior delay within delta, before
-the draw. Full resets couple the discrete histories exactly; expected
-elapsed error is at most `delta*E[N]<=delta*K/eta`. This proves arbitrary
-approximation without a waiting cap or changing the probabilities, not
-attainment of the excluded delay.
-
-**Selected-side attainment and evidence.** Keep every legal included-endpoint
-action tight for the selected exact root vector, then repeatedly remove a
-non-goal root with no tight action whose entire positive support remains
-retained. The initial root remaining supplies a proper tight policy;
-Bellman telescoping attains its value. Conversely an attaining policy has
-zero expected cumulative nonnegative Bellman slack (reverse it for maximum),
-justified by the uniform geometric tail. Its reachable support supplies a
-retained set. On a constant-law interval the elapsed slope is one, so a
-tight legal delay is its appropriate included endpoint. Another included
-tight action may attain the same value as an excluded endpoint.
-
-Only a selected side proved attained is admitted by this bounded increment,
-through the unchanged ordinary
-[FR-920](../functional/FR-920-emit-a-timed-product-probability-certificate.md)
-document. U0 adds no public field, `attained` member or strict MeanTime
-threshold syntax. The selected unattained side keeps the existing unbuilt
-Fairness region stop; FR-922's full unattained-bound/strict-comparison
-contract remains required and unfinished there. Retx is a U0 instance with
-`L=1`, `U=2`, `K=1`, `eta=1/10` (the least positive branch probability, the bound the scan computes), giving attained extrema `10/9` and `20/9`;
-those values alone do not authenticate an arbitrary subject. FR-198-AC-6's
-two documents must still pass the separate checker before their staged
-tests can be activated.
-
-**Dynamic ownership and bounds.** Neither side changes the shared const
-`region_built(Fairness)` declaration to true. Its private owner may defer a
-syntactic U0 candidate's unavailable route only to authenticate that actual
-subject, never directly to solve it. Initial-state/instance precedence stays
-unchanged. The checker compares the original fairness objective and
-identities before using U0 values, then builds its own source, ranks, future
-goal windows, corner correspondence and tight-action scan. Partial Lower
-mean-policy/bounds entrypoints do not inherit this exact profile.
-[FR-921](../functional/FR-921-check-a-timed-product-certificate-without-the-engine.md)
-owns that check. RL-1/RL-5/RL-7 share concrete run, wire/key and declared data
-only; RL-2 keeps these abstractions and classifications separate. A failed
-semantic premise or selected unattained side retains the unbuilt Fairness
-stop; a real admission/work/storage/scalar/state/edge/time/cancel failure
-retains its original typed cause, bound and setting. Repeating or retaining
-a pass spends the existing cumulative item allowance; no fresh meter,
-catch-to-outside conversion or sentinel success establishes U0. The proof
-does not admit mixed/given races, other objectives, weak fairness or broader
-fairness behavior through this helper, and narrows none of their full
-requirements.
+Retx is an instance: `send` window `[1,2]`, loss probability `1/10`, every
+send resets `x`. One pretarget root ranks 1 with `p=1/10`; a constant delay
+`d` has value `d/(9/10)`, so the extrema are `10/9` and `20/9`.
 
 ### General elapsed-time potential obligation
 
