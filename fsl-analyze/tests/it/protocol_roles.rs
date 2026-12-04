@@ -3116,28 +3116,37 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
         ),
         other => panic!("expected the native-wire refusal at {pointer}, got {other:?}"),
     };
-    // Change the first leaf of a member that is not a `type` tag.
+    // Append to the first string leaf of a member that is not a `type` tag.
     fn bump(value: &mut Json) -> bool {
         match value {
-            Json::Number(number) => {
-                *value = Json::from(number.as_i64().unwrap_or(0) + 1);
-                true
-            }
-            Json::Bool(flag) => {
-                *flag = !*flag;
-                true
-            }
             Json::Array(items) => items.iter_mut().any(bump),
             Json::Object(members) => members
                 .iter_mut()
                 .filter(|(name, _)| name.as_str() != "type")
                 .any(|(_, member)| bump(member)),
-            _ => false,
+            Json::String(text) => {
+                text.push('x');
+                true
+            }
+            Json::Null | Json::Number(_) | Json::Bool(_) => false,
         }
     }
     let last = written["prefix"].as_array().expect("a prefix").len() - 1;
     let mut post = written.clone();
-    assert!(bump(&mut post["prefix"][last]["post_state"]), "{}", written["prefix"][last]);
+    {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let key = post["prefix"][last]["post_state"]["key"]
+            .as_str()
+            .expect("a key")
+            .to_owned();
+        let mut state: Json = serde_json::from_slice(&engine.decode(key).expect("base64url"))
+            .expect("a canonical key");
+        state["queues"]["entries"] = Json::from(vec![Json::from(0)]);
+        post["prefix"][last]["post_state"]["key"] = Json::from(
+            engine.encode(serde_json::to_vec(&state).expect("the key writes")),
+        );
+    }
     refused(post, &format!("/prefix/{last}/post_state"));
     let mut step = written.clone();
     assert!(bump(&mut step["prefix"][last]["transition"]));
