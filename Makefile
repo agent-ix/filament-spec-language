@@ -276,9 +276,17 @@ use-remote:
 # even here. The `-p` runs below build each crate alone, with the feature
 # off: they lint the `not(feature = "test-support")` code paths under
 # `-D warnings`, and check that the modules of each crate's own `tests/it`
-# not gated on the feature compile and pass without it. These are the only
-# two workspace crates with a `test-support` feature; `filament-exact`'s own
-# default-feature gate runs in its repository.
+# not gated on the feature compile and pass without it. Ten workspace
+# crates declare a `test-support` feature: fsl-semantics and fsl-cst (lint and
+# tests, above), fsl-command, fsl-conformance, fsl-eval, fsl-jit, fsl-package
+# and fsl-replay (library lint without the feature, `--lib`: the
+# crates list themselves, or a sibling that does, as a dev-dependency with the
+# feature on, so an `--all-targets` `-p` run would build them with it on), and
+# fsl-analyze has no lane yet: its library, built without the feature, warns
+# about imports used only under it (fsl-analyze/src/model_check/mod.rs, in an
+# open PR); QSL-4213 adds the lane with that fix, and
+# xtask (its feature only forwards `fsl-conformance/test-support`).
+# `filament-exact`'s own default-feature gate runs in its repository.
 # Explicit children keep feature-lane executables separate even on warm runs.
 # Every command receives its lane's directory; tooling outside these lanes
 # continues to use the caller's root and its own Cargo feature selection.
@@ -301,6 +309,12 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-semantics --locked -p fsl-semantics
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-cst --all-targets -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-cst --locked -p fsl-cst
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-command --lib -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-conformance --lib -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-eval --lib -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-jit --lib -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package --lib -- -D warnings
+	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
 
 ci-all-features:
 	CARGO_TARGET_DIR="$${CI_ALL_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-all-features}" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
