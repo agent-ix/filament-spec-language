@@ -96,7 +96,7 @@ fn interval_lattice_laws() {
         contains(&left.intersect(&right), value),
         left_has && right_has
     );
-    assert_eq!(contains(&left.hull(&right), value), left_has || right_has);
+    assert!(!(left_has || right_has) || contains(&left.hull(&right), value));
     assert_eq!(
         left.within(&right),
         right.lower <= left.lower && left.upper <= right.upper
@@ -105,19 +105,25 @@ fn interval_lattice_laws() {
     if !left.within(&right) {
         let outside = if left.lower < right.lower {
             match (&left.lower, &right.lower) {
-                (End::Finite(value), _) => *value,
-                (End::NegativeInfinity, End::Finite(value)) => *value - 1,
+                (End::Finite(value), _) => i128::from(*value),
+                (End::NegativeInfinity, End::Finite(value)) => match &left.upper {
+                    End::Finite(upper) if upper < value => i128::from(*upper),
+                    _ => i128::from(*value) - 1,
+                },
                 _ => unreachable!(),
             }
         } else {
             match (&left.upper, &right.upper) {
-                (End::Finite(value), _) => *value,
-                (End::PositiveInfinity, End::Finite(value)) => *value + 1,
+                (End::Finite(value), _) => i128::from(*value),
+                (End::PositiveInfinity, End::Finite(value)) => match &left.lower {
+                    End::Finite(lower) if lower > value => i128::from(*lower),
+                    _ => i128::from(*value) + 1,
+                },
                 _ => unreachable!(),
             }
         };
-        assert!(contains(&left, outside));
-        assert!(!contains(&right, outside));
+        assert!(contains_wide(&left, outside));
+        assert!(!contains_wide(&right, outside));
     }
     assert!(left.intersect(&right).within(&left));
     assert!(left.intersect(&right).within(&right));
