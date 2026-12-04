@@ -4088,7 +4088,8 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// FR-196 "Delay" then "Read a position": the residual `source` of the
     /// state a move leaves, its obligation clocks moved by `elapsed` grid
-    /// ticks with expiry, then read at each position of `letters`, in normal
+    /// ticks with expiry (a drawn delay, whole base units; a region delay
+    /// arrives in `race_residual` from `residual::successor`), then read at each position of `letters`, in normal
     /// form. `reached` takes the residual, and its model clocks are packed
     /// with the obligation clocks: each fraction moved to its rank among
     /// them, so that grid and key agree on every class.
