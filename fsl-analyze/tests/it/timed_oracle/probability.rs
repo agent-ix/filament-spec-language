@@ -12,7 +12,7 @@
 //! delay adds none.
 
 use filament_exact::{Rational, Value};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelSystem, RegionCause};
 use fsl_eval::temporal::{
     timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
     timed_weighted_fraction, TemporalPosition,
@@ -56,6 +56,12 @@ enum Payoff {
     RewardFraction(&'static str, &'static str, i64),
     /// A fraction weighted by the time spent at each position.
     DelayFraction(&'static str, i64),
+    /// 1 where the value of the inner payoff is at least the bound, else 0.
+    ValueAtLeast(Box<Payoff>, Rational),
+    /// The delay-weighted long-run fraction of the name (FR-407-AC-31): 0 for a
+    /// run that reaches a time-lock, even where it holds there; otherwise the
+    /// constant value of the quiescent idle tail the run repeats forever.
+    LongRunDelayFraction(&'static str),
 }
 
 fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) -> Rational {
@@ -182,6 +188,11 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 .flatten()
                 .expect("a positive duration window")
         }
+        Payoff::LongRunDelayFraction(name) => {
+            let tail = truths(name).last().copied().unwrap_or(false);
+            indicator(tail && !b.ends_locked())
+        }
+        Payoff::ValueAtLeast(inner, bound) => indicator(&pay(inner, world, system, b) >= bound),
     }
 }
 
@@ -192,8 +203,9 @@ enum Expect {
     Hand,
     /// Exactly this named decline.
     Declines(&'static str),
-    /// The region construction is unfinished; a resource stop is not equivalent.
-    RegionUnavailable,
+    /// The region construction is unfinished, for exactly this reason of the
+    /// admission table; a resource stop is not equivalent.
+    RegionUnavailable(RegionCause),
 }
 
 /// One claim of a model with its hand extrema.
@@ -276,9 +288,11 @@ impl Claim {
             Expect::Declines(named) => {
                 matches!(verdict, Verdict::Declined(found) if found == named)
             }
-            Expect::RegionUnavailable => {
-                matches!(verdict, Verdict::Declined(found) if found == "incomplete:RouteUnavailableRegionMdp")
-            }
+            Expect::RegionUnavailable(cause) => matches!(
+                verdict,
+                Verdict::Declined(found)
+                    if *found == format!("incomplete:RouteUnavailableRegionMdp/{}", cause.as_str())
+            ),
         }
     }
 
@@ -307,6 +321,12 @@ struct Row {
 }
 
 impl Row {
+    /// The row with one more claim.
+    fn with_claim(mut self, claim: Claim) -> Self {
+        self.claims.push(claim);
+        self
+    }
+
     /// The row read by EN-5 alone.
     fn exact_route(mut self) -> Self {
         for claim in &mut self.claims {
@@ -873,7 +893,9 @@ fn skew_each() -> Row {
         space,
         // A free subject read from a later position waits on the region
         // process (FSpec FR-421 "Closed and strict conditions").
-        claims: vec![claim_each().exact_expects(Expect::RegionUnavailable)],
+        claims: vec![
+            claim_each().exact_expects(Expect::RegionUnavailable(RegionCause::LaterPosition))
+        ],
     }
 }
 
@@ -943,7 +965,9 @@ fn mean_fraction() -> Row {
             half(),
         )
         .also_sampled("MeanS")
-        .exact_expects(Expect::RegionUnavailable),
+        .exact_expects(Expect::RegionUnavailable(
+            RegionCause::UnweightedTimeFraction,
+        )),
     )
 }
 
@@ -1131,7 +1155,7 @@ fn at_least_four(name: &'static str, send: u32, comparison: &str, bound: Bound) 
     // `M >= c` is not a digital elapsed form (FSpec FR-421): it waits on the
     // region process.
     for claim in &mut row.claims {
-        claim.exact_expect = Expect::RegionUnavailable;
+        claim.exact_expect = Expect::RegionUnavailable(RegionCause::OtherElapsed);
     }
     row
 }
@@ -1403,7 +1427,9 @@ fn burst() -> Row {
             ratio(101, 102),
         )
         .also_sampled("BurstS")
-        .exact_expects(Expect::RegionUnavailable)
+        .exact_expects(Expect::RegionUnavailable(
+            RegionCause::UnweightedTimeFraction,
+        ))
         .sampled_expects(Expect::Declines("unsupported:NotStochasticIdleTail"))],
     }
 }

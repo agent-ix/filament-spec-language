@@ -116,3 +116,313 @@ fn row_3447_delay_fraction_concrete_stamps_routes() {
     assert_routes(&delay_fraction("0.5", half()));
     assert_routes(&delay_fraction("0.6", ratio(3, 5)).exact_route());
 }
+
+// --- QSL-3491: hand rows over a free subject ---------------------------------
+
+/// The free two-step subject of QSL-3324's workload pair: `a` runs at `t` in
+/// [0, 1] ms and `b` exactly 2 ms later, so the positions are 0 (phase 0), `t`
+/// (phase 1, step `a`, reward 1), `t + 2` (phase 2, step `b`, reward 3) and an
+/// idle tail in phase 2. Each claim is `(name, form)` under workload `W`.
+fn free_two_step(name: &'static str, forms: &[(&str, &str)], claims: Vec<Claim>) -> Row {
+    let mut text = String::from(
+        "reward cost on M::Call::a = 1;\n\
+         reward cost on M::Call::b = 3;\n",
+    );
+    for (claim, form) in forms {
+        text += &under("W", claim, form);
+    }
+    text += &phases();
+    Row {
+        name,
+        world: models::workload_pair(false, &text),
+        space: Space::new(3, Lock::Frozen),
+        claims,
+    }
+}
+
+/// `accumulate cost` from phase 0 to phase 2. Within 2 ms phase 2 is reached
+/// only for `t = 0` (stamp 2): then the measure is 1 + 3 = 4 and the
+/// indicator of `<= 4` is 1. For `t > 0` the stamp `t + 2` is past the window,
+/// the measure is censored (above every bound) and the indicator is 0.
+/// Extrema 0 and 1.
+fn free_accumulate_window_two() -> Row {
+    let form = "probability >= 0.5 [accumulate cost from holds(c.phase = 0) \
+                until holds(c.phase = 2) within 2 ms <= 4]";
+    free_two_step(
+        "3447-free-accumulate-2ms",
+        &[("Q", form)],
+        vec![claim(
+            "Q",
+            Payoff::AccumulateAtMost("P0", "P2", "cost", 2, 4),
+            AtLeast(half()),
+            zero(),
+            one(),
+        )],
+    )
+}
+
+/// Within 3 ms phase 2 is reached for every `t <= 1`, the measure is
+/// 1 + 3 = 4 always: `<= 4` has indicator 1 on every behaviour and `<= 3`
+/// indicator 0.
+fn free_accumulate_window_three() -> Row {
+    let form = |bound: i64| {
+        format!(
+            "[accumulate cost from holds(c.phase = 0) \
+             until holds(c.phase = 2) within 3 ms <= {bound}]"
+        )
+    };
+    free_two_step(
+        "3447-free-accumulate-3ms",
+        &[
+            ("Four", &format!("probability >= 0.5 {}", form(4))),
+            ("Three", &format!("probability <= 0.5 {}", form(3))),
+        ],
+        vec![
+            claim(
+                "Four",
+                Payoff::AccumulateAtMost("P0", "P2", "cost", 3, 4),
+                AtLeast(half()),
+                one(),
+                one(),
+            ),
+            claim(
+                "Three",
+                Payoff::AccumulateAtMost("P0", "P2", "cost", 3, 3),
+                AtMost(half()),
+                zero(),
+                zero(),
+            ),
+        ],
+    )
+}
+
+/// `fraction holds(phase = 1) over [0, 0 ms] weighted by cost`. The window
+/// holds the positions stamped 0. For `t = 0` they are position 0 (the step
+/// leaving it costs 1) and position 1 (the step leaving it costs 3, phase 1
+/// holds): 3 / (1 + 3) = 3/4, at least 1/2. For `t > 0` only position 0 is in
+/// it: 0 / 1 = 0. Extrema 0 and 1.
+fn free_reward_fraction() -> Row {
+    let form = "probability >= 0.5 [fraction holds(c.phase = 1) over [0, 0 ms] \
+                weighted by cost >= rational(1, 2)]";
+    free_two_step(
+        "3447-free-reward-fraction",
+        &[("Q", form)],
+        vec![claim(
+            "Q",
+            Payoff::ValueAtLeast(Box::new(Payoff::RewardFraction("P1", "cost", 0)), half()),
+            AtLeast(half()),
+            zero(),
+            one(),
+        )],
+    )
+}
+
+/// `fraction holds(phase = 1) over [0, 2 ms] weighted by delay`. Phase 1
+/// holds on [t, t + 2], so within [0, 2] it holds for 2 - t of the 2 ms: the
+/// value is (2 - t) / 2, 1 at `t = 0` and 1/2 at `t = 1`, and it is at least
+/// 3/4 exactly for `t <= 1/2`. Extrema of the indicator 0 and 1. (Weighting
+/// the positions of the window instead gives 1/3 at `t = 0`, 1 of the 3
+/// positions.) A free subject with a delay-weighted fraction has no digital
+/// route: the region process is unfinished.
+fn free_delay_fraction() -> Row {
+    let form = "probability >= 0.5 [fraction holds(c.phase = 1) over [0, 2 ms] \
+                weighted by delay >= rational(3, 4)]";
+    free_two_step(
+        "3447-free-delay-fraction",
+        &[("Q", form)],
+        vec![claim(
+            "Q",
+            Payoff::ValueAtLeast(Box::new(Payoff::DelayFraction("P1", 2)), ratio(3, 4)),
+            AtLeast(half()),
+            zero(),
+            one(),
+        )
+        .exact_expects(Expect::RegionUnavailable(
+            RegionCause::DelayWeightedFraction,
+        ))],
+    )
+}
+
+#[trace("FSpec-FR-407-AC-23")]
+#[test]
+fn row_3491_free_accumulate_hand() {
+    assert_hand(&free_accumulate_window_two());
+    assert_hand(&free_accumulate_window_three());
+}
+
+#[trace("FSpec-FR-407-AC-23")]
+#[test]
+fn row_3491_free_accumulate_routes() {
+    assert_routes(&free_accumulate_window_two().exact_route());
+    assert_routes(&free_accumulate_window_three().exact_route());
+}
+
+#[trace("FSpec-FR-407-AC-22")]
+#[test]
+fn row_3491_free_reward_fraction_hand() {
+    assert_hand(&free_reward_fraction());
+}
+
+#[trace("FSpec-FR-407-AC-22")]
+#[test]
+fn row_3491_free_reward_fraction_routes() {
+    assert_routes(&free_reward_fraction().exact_route());
+}
+
+#[trace("FSpec-FR-407-AC-20")]
+#[test]
+fn row_3491_free_delay_fraction_hand() {
+    assert_hand(&free_delay_fraction());
+}
+
+#[trace("FSpec-FR-407-AC-20")]
+#[test]
+fn row_3491_free_delay_fraction_routes() {
+    assert_routes(&free_delay_fraction().exact_route());
+}
+
+// --- QSL-3491: a fraction over a time-lock (FR-407-AC-27) ---------------------
+
+/// `go` runs at 1/2 ms and time stops at 1 ms (`x <= 1 ms` in phase 1). Over
+/// `[0, 2 ms]` the lock at 1 comes before the window completes, so the
+/// fraction counts 0, weighted by delay or not (FR-407-AC-27), where reading
+/// the two recorded positions would give 1/2. Over `[0, 1 ms]` the lock is
+/// reached as the window completes: positions 0 and 1/2, phase 1 at one of
+/// two: 1/2.
+fn locked_fraction() -> Row {
+    let text = under(
+        "One",
+        "Unweighted",
+        "mean of (fraction holds(c.phase = 1) over [0, 2 ms]) <= 0.5",
+    ) + &under(
+        "One",
+        "Weighted",
+        "mean of (fraction holds(c.phase = 1) over [0, 2 ms] weighted by delay) <= 0.5",
+    ) + &under(
+        "One",
+        "Complete",
+        "mean of (fraction holds(c.phase = 1) over [0, 1 ms]) <= 0.5",
+    ) + &phases();
+    let mut space = Space::new(1, Lock::Frozen);
+    space.delays = Some(vec![ratio(1, 2)]);
+    space.fixed = vec![("go", ratio(1, 2))];
+    Row {
+        name: "3491-locked-fraction",
+        world: models::lock_after_a_step(&text),
+        space,
+        claims: vec![
+            claim(
+                "Unweighted",
+                Payoff::Fraction("P1", 2),
+                AtMost(half()),
+                zero(),
+                zero(),
+            )
+            .exact_expects(Expect::RegionUnavailable(
+                RegionCause::UnweightedTimeFraction,
+            )),
+            claim(
+                "Weighted",
+                Payoff::DelayFraction("P1", 2),
+                AtMost(half()),
+                zero(),
+                zero(),
+            ),
+            claim(
+                "Complete",
+                Payoff::Fraction("P1", 1),
+                AtMost(half()),
+                half(),
+                half(),
+            )
+            .exact_expects(Expect::RegionUnavailable(
+                RegionCause::UnweightedTimeFraction,
+            )),
+        ],
+    }
+}
+
+#[trace("FSpec-FR-407-AC-27")]
+#[test]
+fn row_3491_locked_fraction_hand() {
+    assert_hand(&locked_fraction());
+}
+
+#[trace("FSpec-FR-407-AC-27")]
+#[test]
+fn row_3491_locked_fraction_routes() {
+    assert_routes(&locked_fraction().exact_route());
+}
+
+// --- QSL-3491: long-run fractions (FR-407-AC-31) -----------------------------
+
+/// A run that reaches a time-lock reads 0 even where `P` holds there
+/// (FR-407-AC-31): after `go` at 1/2 ms phase 1 holds at the lock at 1 ms,
+/// and the long-run fraction is 0.
+fn locked_long_run() -> Row {
+    let form = "long_run_fraction holds(c.phase = 1) weighted by delay >= rational(1, 10)";
+    let mut space = Space::new(1, Lock::Frozen);
+    space.delays = Some(vec![ratio(1, 2)]);
+    space.fixed = vec![("go", ratio(1, 2))];
+    Row {
+        name: "3491-locked-long-run",
+        world: models::lock_after_a_step(&(under("One", "Locked", form) + &phases())),
+        space,
+        claims: vec![claim(
+            "Locked",
+            Payoff::LongRunDelayFraction("P1"),
+            AtLeast(ratio(1, 10)),
+            zero(),
+            zero(),
+        )],
+    }
+}
+
+/// A constant-true quiescent idle tail reads 1 and a constant-false one 0
+/// (FR-407-AC-31), whatever the finite prefix: `send` at 2 ms leaves phase 1
+/// forever.
+fn idle_tail_long_run() -> Row {
+    let text = under(
+        "Even",
+        "True",
+        "long_run_fraction holds(c.phase = 1) weighted by delay >= rational(1, 2)",
+    ) + &under(
+        "Even",
+        "False",
+        "long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2)",
+    ) + &phases();
+    fixed_row(
+        "3491-idle-tail-long-run",
+        2,
+        None,
+        &text,
+        claim(
+            "True",
+            Payoff::LongRunDelayFraction("P1"),
+            AtLeast(half()),
+            one(),
+            one(),
+        ),
+    )
+    .with_claim(claim(
+        "False",
+        Payoff::LongRunDelayFraction("P0"),
+        AtLeast(half()),
+        zero(),
+        zero(),
+    ))
+}
+
+#[trace("FSpec-FR-407-AC-31")]
+#[test]
+fn row_3491_long_run_hand() {
+    assert_hand(&locked_long_run());
+    assert_hand(&idle_tail_long_run());
+}
+
+#[trace("FSpec-FR-407-AC-31")]
+#[test]
+fn row_3491_long_run_routes() {
+    assert_routes(&locked_long_run().exact_route());
+    assert_routes(&idle_tail_long_run().exact_route());
+}
