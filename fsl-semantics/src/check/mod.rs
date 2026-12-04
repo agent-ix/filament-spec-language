@@ -4500,10 +4500,19 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
+        let mut type_invariant_carried = Vec::with_capacity(self.type_invariants.len());
         let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
-            let location = invariant.location();
+            type_spans.insert(
+                lowering::type_invariant_site(type_invariants.len()),
+                invariant.span,
+            );
+            type_spans.insert(
+                lowering::type_invariant_expression_site(type_invariants.len()),
+                invariant.span,
+            );
+            let location = lowering::type_invariant_expression_location(type_invariants.len());
             let declarations = state_clause::ClauseDeclarations {
                 unit: None,
                 scope: &scope,
@@ -4533,6 +4542,7 @@ impl PackageDeclarations {
                 Ok((checked, used)) => {
                     nodes_used = used;
                     type_invariants.push(checked);
+                    type_invariant_carried.push(invariant.carried);
                 }
                 Err(refusal) => {
                     let exhausted = matches!(
@@ -7497,6 +7507,23 @@ impl PackageDeclarations {
                     (declaration.model.clone(), declaration.package.clone()),
                     key,
                 )),
+                Err(refusal) => {
+                    refusals.push(refusal);
+                    if cancel.tripped().is_some() {
+                        return Err(refusals);
+                    }
+                }
+            }
+        }
+        // FR-366, FSpec FR-832: each carried type invariant's original
+        // level-zero receiver and checked Boolean body, after every function
+        // the body may call.
+        for (index, invariant) in type_invariants.iter_mut().enumerate() {
+            if !type_invariant_carried[index] {
+                continue;
+            }
+            match lowering.type_invariant(index, invariant) {
+                Ok(lowered) => invariant.lowered = Some(lowered),
                 Err(refusal) => {
                     refusals.push(refusal);
                     if cancel.tripped().is_some() {

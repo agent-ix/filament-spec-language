@@ -3299,6 +3299,7 @@ fn operation_clause_declarations(
 /// of the driver's input.
 fn type_invariant_declarations(
     alias: &str,
+    span: fsl_foundation::Span,
     model: &SelectedModel,
     handles: &BTreeMap<DeclarationKey, NodeKey>,
 ) -> Result<Vec<TypeInvariantDeclaration>, AssemblyCause> {
@@ -3348,6 +3349,11 @@ fn type_invariant_declarations(
                 self_type,
                 context,
                 applies_to,
+                span,
+                carried: !package.records.iter().any(|record| {
+                    record.key() == &invariant.owner
+                        && matches!(record, DomainPackageRecord::PersistenceInterface(_))
+                }),
             })
         })
         .collect()
@@ -5263,7 +5269,7 @@ impl PackageDeclarations {
                             span: selection.span,
                         }),
                     }
-                    match type_invariant_declarations(&selection.alias, model, &handles) {
+                    match type_invariant_declarations(&selection.alias, selection.span, model, &handles) {
                         Ok(resolved) => type_invariants.extend(resolved),
                         Err(cause) => errors.push(AssemblyError {
                             cause,

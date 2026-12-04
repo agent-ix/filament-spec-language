@@ -2226,6 +2226,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                     "emit_checked writes its own requirement rows; only a re-encoder carries them"
                 )
             }
+            Err(EmitRefusal::TypeInvariantCarry(_)) => {
+                panic!("emit_checked builds its own invariant rows; only a re-encoder carries them")
+            }
             Err(EmitRefusal::MonitorPlanAmbiguous { .. }) => Seen::MonitorPlanAmbiguous,
             Err(EmitRefusal::MonitorBaseRefused(_)) => Seen::MonitorBaseRefused,
             Err(EmitRefusal::RefinementSubjectNotEmitted) => Seen::RefinementSubjectNotEmitted,

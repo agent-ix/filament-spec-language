@@ -95,6 +95,7 @@ mod synthesis;
 mod temporal;
 mod terminal;
 mod timed_clause;
+mod type_invariant;
 pub(crate) mod use_capture;
 
 use use_capture::{CapturedLeaf, CapturedMember};
@@ -142,6 +143,10 @@ pub(crate) use temporal::{
 };
 pub(crate) use terminal::{terminal_location, terminal_site, TerminalInput, TerminalSite};
 pub(crate) use timed_clause::TimedClauseInput;
+pub(crate) use type_invariant::{
+    is_type_invariant_expression_site, type_invariant_expression_location,
+    type_invariant_expression_site, type_invariant_site,
+};
 
 /// A node's place in its recursion group (FR-092 "Recursion groups"): the
 /// node's ordinal and the number of the group's nodes.

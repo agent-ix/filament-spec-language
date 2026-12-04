@@ -17,9 +17,6 @@
 
 use crate::check::Edge;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
-};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use ix_trace_rs::implements;
@@ -74,6 +71,12 @@ pub struct TypeInvariantDeclaration {
     /// Every type the clause is an effective invariant of: its owner and
     /// each descendant of the owner that does not make it a guard.
     pub applies_to: Vec<TypeSlot>,
+    /// Whether the shared checked-package carrier holds this clause: a clause
+    /// of a persistence interface is not one of its eligible owners.
+    pub carried: bool,
+    /// The program span of the model selection that carries the clause: the
+    /// only region of the unit its occurrences can honestly be located at.
+    pub span: fsl_foundation::Span,
 }
 
 impl TypeInvariantDeclaration {
@@ -108,9 +111,15 @@ impl TypeInvariantDeclaration {
         }
     }
 
-    /// The root location of the clause's expression.
-    pub(crate) fn location(&self) -> Location {
-        Location::root(Origin::Expression)
+    /// The clause's original identity within its owner's selected document:
+    /// its `clauseId`, the member name its declaration identity ends in
+    /// (intake rejects any other `clauseId`). `None` for a key that is not a
+    /// member of its owner.
+    pub(crate) fn clause_id(&self) -> Option<&str> {
+        crate::model::intake::member_identity_name(
+            &self.invariant.owner.node,
+            &self.invariant.clause.node,
+        )
     }
 }
 
@@ -179,9 +188,60 @@ pub struct CheckedTypeInvariant {
     pub(crate) parameters: Vec<(String, ValueType)>,
     pub(crate) body: CheckedBody,
     pub(crate) slots: usize,
+    /// The name each evaluation slot was bound under.
+    pub(crate) slot_names: Vec<String>,
+    /// The clause's original identity in its owner's selected document.
+    pub(crate) clause_id: Option<String>,
+    /// The graph nodes lowering gave the clause; `None` for a clause the
+    /// shared carrier does not hold.
+    pub(crate) lowered: Option<LoweredTypeInvariant>,
 }
 
-fsl_foundation::debug_with_struct!(CheckedTypeInvariant, "CheckedTypeInvariant" { clause: plain, owner: plain, applies_to: with, parameters: plain, body: plain, slots: plain });
+/// The graph nodes of one lowered type invariant: its original declaring
+/// type, level-zero receiver, checked Boolean body and every effective type
+/// it applies to (FSpec FR-832).
+#[derive(Clone)]
+pub struct LoweredTypeInvariant {
+    pub(crate) owner: NodeKey,
+    pub(crate) self_parameter: NodeKey,
+    pub(crate) body: NodeKey,
+    pub(crate) applies_to: Vec<NodeKey>,
+}
+
+impl LoweredTypeInvariant {
+    /// The model node of the type that originally declares the clause.
+    pub fn owner(&self) -> &NodeKey {
+        &self.owner
+    }
+
+    /// The `self` parameter node, bound at lexical level zero.
+    pub fn self_parameter(&self) -> &NodeKey {
+        &self.self_parameter
+    }
+
+    /// The checked Boolean body's root node.
+    pub fn body(&self) -> &NodeKey {
+        &self.body
+    }
+
+    /// The model node of each type the clause is an effective invariant of.
+    pub fn applies_to(&self) -> &[NodeKey] {
+        &self.applies_to
+    }
+}
+
+impl DebugWith for LoweredTypeInvariant {
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
+        f.debug_struct("LoweredTypeInvariant")
+            .field("owner", &NodeKeyDebug(&self.owner, table))
+            .field("self_parameter", &NodeKeyDebug(&self.self_parameter, table))
+            .field("body", &NodeKeyDebug(&self.body, table))
+            .field("applies_to", &self.applies_to.len())
+            .finish()
+    }
+}
+
+fsl_foundation::debug_with_struct!(CheckedTypeInvariant, "CheckedTypeInvariant" { clause: plain, owner: plain, applies_to: with, parameters: plain, body: plain, slots: plain, lowered: with });
 
 impl CheckedTypeInvariant {
     /// Project evaluator values while retaining the FSL type and source
@@ -237,5 +297,21 @@ impl CheckedTypeInvariant {
     /// The number of evaluation slots of the body.
     pub fn slots(&self) -> usize {
         self.slots
+    }
+
+    /// The clause's original identity in its owner's selected document.
+    pub fn clause_id(&self) -> Option<&str> {
+        self.clause_id.as_deref()
+    }
+
+    /// The graph nodes the clause was lowered to, when the shared carrier
+    /// holds it.
+    pub fn lowered(&self) -> Option<&LoweredTypeInvariant> {
+        self.lowered.as_ref()
+    }
+
+    /// The effective types the clause applies to.
+    pub fn applicable_types(&self) -> &[TypeSlot] {
+        &self.applies_to
     }
 }
