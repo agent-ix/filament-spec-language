@@ -590,7 +590,7 @@ fn execute(
                 run(inputs, limits, overrides, &schemas.call)
             }
         }
-        (ConsumerType::Runtime | ConsumerType::Tool, Operation::Analyze) => {
+        (ConsumerType::Runtime, Operation::Analyze) => {
             let (file, bytes) = native_run::request(
                 inputs,
                 fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
@@ -652,13 +652,15 @@ fn execute(
                 Err(refusal) => diagnostic(&refusal),
             }
         }
-        (consumer, operation) => library_subjects::execute(&inputs, consumer, operation, overrides)
-            .unwrap_or_else(|| {
-                Err(Failure::decode(
-                    "/subject",
-                    "subject has no FSL public operation",
-                ))
-            }),
+        (consumer, operation) => {
+            library_subjects::execute(inputs, consumer, operation, overrides, analysis)
+                .unwrap_or_else(|| {
+                    Err(Failure::decode(
+                        "/subject",
+                        "subject has no FSL public operation",
+                    ))
+                })
+        }
     }
 }
 

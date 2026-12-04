@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use ix_trace_rs::trace;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 use xtask::qualification::{subject_scope, SubjectScope};
 
@@ -93,6 +93,16 @@ impl xtask::qualify::NativeAnalysis for Host {
             &fsl_analyze::provider::ProviderOptions::default(),
             cancel,
         )
+    }
+
+    fn run_specialized(
+        &self,
+        _path: &Path,
+        _limits: fsl_command::command::RunLimits,
+        _overrides: &fsl_command::command::RequestOverrides<'_>,
+        _cancel: &fsl_replay::Cancel,
+    ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+        unreachable!("no library subject selects a specialized run")
     }
 }
 
@@ -195,6 +205,7 @@ fn library_subject_vectors_execute() {
         "{report}"
     );
     let corpus_value = read_corpus(corpus.path());
+    let mut analyze_vectors = 0;
     for row in report["capabilities"].as_array().unwrap() {
         for vector in row["vectors"].as_array().into_iter().flatten() {
             let id = vector["id"].as_str().unwrap();
@@ -213,8 +224,14 @@ fn library_subject_vectors_execute() {
                 .unwrap()
                 .retain(|entry| entry["backend"] != "fsl-hybrid-reference");
             assert_eq!(vector["actual"], expected, "{id}");
+            assert_eq!(vector["outcome"], "failed", "{id}");
+            analyze_vectors += 1;
         }
     }
+    assert_eq!(
+        analyze_vectors, 2,
+        "TOOL-002 and TOOL-010 analyze vectors ran"
+    );
     let tool_002 = report["capabilities"]
         .as_array()
         .unwrap()
@@ -230,12 +247,66 @@ fn library_subject_vectors_execute() {
     assert_eq!(prove["outcome"], "failed", "{prove}");
 }
 
-/// Changing one expected member settles that vector `failed`, never
-/// `unsupported` or `passed`.
+fn only_vector(value: &mut Value, id: &str) {
+    value["vectors"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["id"] == id);
+    assert_eq!(value["vectors"].as_array().unwrap().len(), 1, "{id}");
+    // Recorded results name vectors of the full corpus.
+    value["results"] = json!([]);
+}
+
+fn vector_report<'a>(report: &'a Value, capability: &str, id: &str) -> &'a Value {
+    report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["capability_id"] == capability)
+        .unwrap()["vectors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is reported in {report}"))
+}
+
+fn vector_outcome(report: &Value, capability: &str, id: &str) -> String {
+    // A passed vector is counted, not detailed; read the capability's counts.
+    let row = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["capability_id"] == capability)
+        .unwrap();
+    let detailed = row["vectors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == id);
+    match detailed {
+        Some(vector) => vector["outcome"].as_str().unwrap().to_owned(),
+        None => {
+            let passed = row["vector_counts"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|class| class["outcomes"]["passed"].as_u64().unwrap())
+                .sum::<u64>();
+            assert_eq!(passed, 1, "{id} is the one passed vector: {row}");
+            "passed".to_owned()
+        }
+    }
+}
+
+/// For each new subject: the vector first settles `passed` against an
+/// authored expectation equal to the real route's output, then changing one
+/// member of that expectation settles the vector and its capability `failed`,
+/// not `unsupported` or `passed`.
 #[test]
 #[trace("FR-350-AC-47")]
-fn a_mutated_expected_member_settles_failed_for_each_new_subject() {
-    for (capability, vector, pointer) in [
+fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject() {
+    for (capability, id, pointer) in [
         (
             "V1-TOOL-010",
             "V1-TOOL-010-positive-analyze",
@@ -246,28 +317,83 @@ fn a_mutated_expected_member_settles_failed_for_each_new_subject() {
             "V1-TOOL-002-refusal-prove-unrouted",
             "/expected/code",
         ),
-        ("V1-BACK-025", "V1-BACK-025-refusal", "/expected/code"),
         (
             "V1-BACK-025",
             "V1-BACK-025-positive",
             "/expected/value/kind",
         ),
+        ("V1-BACK-025", "V1-BACK-025-refusal", "/expected/code"),
     ] {
         let (fspec, corpus) = published_corpus();
         let mut value = read_corpus(corpus.path());
-        let row = value["vectors"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|row| row["id"] == vector)
-            .unwrap();
-        *row.pointer_mut(pointer).unwrap() = Value::String("mutated".to_owned());
+        only_vector(&mut value, id);
         write_corpus(corpus.path(), &value);
-        let report = qualify(fspec.path(), corpus.path(), &[capability]);
+        // Authored baseline: the expectation equals what the route returns.
+        let first = qualify(fspec.path(), corpus.path(), &[capability]);
+        if vector_outcome(&first, capability, id) != "passed" {
+            let actual = vector_report(&first, capability, id)["actual"].clone();
+            let row = &mut value["vectors"][0];
+            row["expected"] = if id.contains("analyze") {
+                json!({"disposition": "value", "value": actual})
+            } else {
+                let mut refusal = json!({
+                    "disposition": "refusal",
+                    "code": actual["code"],
+                    "details": {"exit_code": actual["exit_code"]},
+                });
+                if !actual["cause"].is_null() {
+                    refusal["cause"] = actual["cause"].clone();
+                }
+                refusal
+            };
+            write_corpus(corpus.path(), &value);
+        }
+        let baseline = qualify(fspec.path(), corpus.path(), &[capability]);
         assert_eq!(
-            capability_outcome(&report, capability),
-            "failed",
-            "{vector}"
+            vector_outcome(&baseline, capability, id),
+            "passed",
+            "{id}: {baseline}"
         );
+        assert_eq!(capability_outcome(&baseline, capability), "passed", "{id}");
+        // A catalog code that differs from the real one keeps the corpus valid.
+        *value["vectors"][0].pointer_mut(pointer).unwrap() = json!(if pointer.ends_with("/code") {
+            "ill_typed"
+        } else {
+            "mutated"
+        });
+        write_corpus(corpus.path(), &value);
+        let mutated = qualify(fspec.path(), corpus.path(), &[capability]);
+        assert_eq!(vector_outcome(&mutated, capability, id), "failed", "{id}");
+        assert_eq!(capability_outcome(&mutated, capability), "failed", "{id}");
     }
+}
+
+/// An export request without an `export` member, and a prove vector that
+/// lists neither a request nor a source, are corpus-decode failures.
+#[test]
+#[trace("FR-350-AC-44", "FR-350-AC-45")]
+fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() {
+    let (fspec, corpus) = published_corpus();
+    let path = corpus.path().join("inputs/back-025-refusal.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["request"].as_object_mut().unwrap().remove("export");
+    fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let mut value = read_corpus(corpus.path());
+    only_vector(&mut value, "V1-BACK-025-refusal");
+    write_corpus(corpus.path(), &value);
+    let report = qualify(fspec.path(), corpus.path(), &["V1-BACK-025"]);
+    let vector = vector_report(&report, "V1-BACK-025", "V1-BACK-025-refusal");
+    assert_eq!(vector["outcome"], "tool-failure", "{vector}");
+    assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
+
+    let (fspec, corpus) = published_corpus();
+    let mut value = read_corpus(corpus.path());
+    only_vector(&mut value, "V1-TOOL-002-refusal-prove-unrouted");
+    value["vectors"][0]["input"]["files"] =
+        json!([{"kind": "model", "path": "inputs/plan-counter.semantic-ir.json"}]);
+    write_corpus(corpus.path(), &value);
+    let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-002"]);
+    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-unrouted");
+    assert_eq!(vector["outcome"], "tool-failure", "{vector}");
+    assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
 }

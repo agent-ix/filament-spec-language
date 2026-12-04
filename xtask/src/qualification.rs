@@ -1138,7 +1138,7 @@ fn is_fsl_subject(subject: &Subject) -> bool {
                 ConsumerType::Runtime,
                 Operation::Run | Operation::Replay | Operation::Analyze
             )
-            | (ConsumerType::Tool, Operation::Format | Operation::Analyze)
+            | (ConsumerType::Tool, Operation::Format)
     ) || adapters::claims(subject.consumer_type, &subject.operation)
 }
 
@@ -1158,7 +1158,7 @@ pub enum SubjectScope {
 pub const OUT_OF_SCOPE_SUBJECTS: &[(&str, &str, &str)] = &[(
     "tool",
     "generate",
-    "the generate executor (lowering and backend dispatch) is owned by the driver; FSL exposes no public route that runs it",
+    "the generate route needs a driver-owned GenerateExecutor (lowering, backend dispatch); FSL supplies none",
 )];
 
 /// Classify one subject pair by the corpus spellings of its parts.
@@ -1169,10 +1169,12 @@ pub fn subject_scope(consumer_type: &str, operation: &str) -> SubjectScope {
     else {
         return SubjectScope::Unclaimed;
     };
+    let Ok(operation_kind) = Operation::deserialize(Value::String(operation.to_owned())) else {
+        return SubjectScope::Unclaimed;
+    };
     let subject = Subject {
         consumer_type: consumer,
-        operation: Operation::deserialize(Value::String(operation.to_owned()))
-            .expect("an operation spelling decodes"),
+        operation: operation_kind,
     };
     if is_fsl_subject(&subject) {
         SubjectScope::Handled
