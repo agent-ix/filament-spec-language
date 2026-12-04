@@ -1129,7 +1129,11 @@ pub(super) fn graph_failure_at_claim(
         | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
         ExactProbabilityGraphError::MissingSuccessor
         | ExactProbabilityGraphError::InvalidDigitalKey
-        | ExactProbabilityGraphError::ClaimNotBound => broken(),
+        | ExactProbabilityGraphError::ClaimNotBound
+        // A claim identity carries no declared domains, so it never repeats one.
+        | ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::DuplicateDomainKey,
+        ) => broken(),
         ExactProbabilityGraphError::ClaimIdentity(
             fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
         ) => {

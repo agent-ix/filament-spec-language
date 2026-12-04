@@ -44,6 +44,9 @@ pub enum ObligationIdentityError {
         /// The original source occurrence ordinal.
         ordinal: u64,
     },
+    /// Two declared domains of a `process-provider` identity name one domain
+    /// key.
+    DuplicateDomainKey,
 }
 
 impl fmt::Display for ObligationIdentityError {
@@ -51,6 +54,9 @@ impl fmt::Display for ObligationIdentityError {
         match self {
             Self::ClaimOrdinalOutOfRange { ordinal } => {
                 write!(f, "claim occurrence ordinal {ordinal} exceeds u32::MAX")
+            }
+            Self::DuplicateDomainKey => {
+                write!(f, "two declared domains name one domain key")
             }
         }
     }
@@ -104,13 +110,15 @@ impl ObligationIdentity {
     /// item's declared domains `domains` (FSL FR-290-AC-13): the tuple
     /// `declared_domains`, `node`, `obligation_kind` `value-validity`,
     /// `occurrence_key` (role, ordinal) and `subject_kind`
-    /// `process-provider`. The domains are held ascending by domain key; the
-    /// caller refuses a repeated key. No domain gives an empty list.
+    /// `process-provider`. The domains are held ascending by domain key, so
+    /// the order given does not matter. No domain gives an empty list.
     ///
     /// # Errors
     ///
     /// Returns [`ObligationIdentityError::ClaimOrdinalOutOfRange`] when the
-    /// occurrence ordinal exceeds `u32::MAX`.
+    /// occurrence ordinal exceeds `u32::MAX`, and
+    /// [`ObligationIdentityError::DuplicateDomainKey`] when two domains name
+    /// one key.
     #[implements("FR-290-AC-13")]
     pub fn process_provider(
         node: NodeKey,
@@ -122,6 +130,12 @@ impl ObligationIdentity {
             .map_err(|_| ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal })?;
         let mut declared_domains = domains.to_vec();
         declared_domains.sort_by(|left, right| left.domain().cmp(right.domain()));
+        if declared_domains
+            .windows(2)
+            .any(|pair| pair[0].domain() == pair[1].domain())
+        {
+            return Err(ObligationIdentityError::DuplicateDomainKey);
+        }
         Ok(Self(Box::new(ObligationParts {
             node,
             model: None,

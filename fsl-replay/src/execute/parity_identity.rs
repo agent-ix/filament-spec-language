@@ -13,7 +13,7 @@ use filament_exact::{IntegerInterval, NodeKey, Origin};
 use fsl_foundation::bound::ProofBound;
 
 use crate::scalar::OperandIdentity;
-use fsl_package::ObligationIdentity;
+use fsl_package::{ObligationIdentity, ObligationIdentityError};
 
 /// Why an identity could not be minted. The claim refuses; no identity is
 /// ever produced from an error.
@@ -173,11 +173,22 @@ pub(crate) fn process_provider_obligation(
     occurrence: &Origin,
     bounds: &BoundEntries,
 ) -> Result<ObligationIdentity, IdentityEncodeError> {
-    ObligationIdentity::process_provider(node.clone(), occurrence, bounds.entries()).map_err(|_| {
-        IdentityEncodeError::IntegerBeyondEncoder {
-            magnitude: i128::from(occurrence.ordinal()),
-        }
-    })
+    ObligationIdentity::process_provider(node.clone(), occurrence, bounds.entries()).map_err(
+        |error| match error {
+            ObligationIdentityError::DuplicateDomainKey => IdentityEncodeError::DuplicateKey {
+                key: bounds
+                    .entries()
+                    .windows(2)
+                    .find(|pair| pair[0].domain() == pair[1].domain())
+                    .map_or_else(String::new, |pair| pair[0].domain().to_string()),
+            },
+            ObligationIdentityError::ClaimOrdinalOutOfRange { .. } => {
+                IdentityEncodeError::IntegerBeyondEncoder {
+                    magnitude: i128::from(occurrence.ordinal()),
+                }
+            }
+        },
+    )
 }
 
 #[cfg(test)]
