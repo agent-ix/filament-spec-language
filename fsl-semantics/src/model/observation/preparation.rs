@@ -26,8 +26,8 @@ pub enum ObservationPreparationError {
     /// The original native field/identity copy failed. Capacity is not an
     /// allocator refusal or a guessed logical byte limit. A Policy marker
     /// retains the caller's first original construction stop separately.
-    #[error(transparent)]
-    IdentityCopy(#[from] filament_exact::IdentityCopyError<filament_exact::ReservationDenied>),
+    #[error("native identity copy failed: {0:?}")]
+    IdentityCopy(filament_exact::IdentityCopyError<filament_exact::ReservationDenied>),
     /// The original reference-origin installer or projection stopped. Keep
     /// its complete native failure distinct from Clock and observation data.
     #[error(transparent)]
@@ -69,5 +69,13 @@ impl From<filament_semantic_value::object_closure::ObjectClosureFundingRefusal<S
             Failure::Allocation { request } => Self::ObjectClosure(Failure::Allocation { request }),
             Failure::Capacity { request } => Self::ObjectClosure(Failure::Capacity { request }),
         }
+    }
+}
+
+impl From<filament_exact::IdentityCopyError<filament_exact::ReservationDenied>>
+    for ObservationPreparationError
+{
+    fn from(error: filament_exact::IdentityCopyError<filament_exact::ReservationDenied>) -> Self {
+        Self::IdentityCopy(error)
     }
 }

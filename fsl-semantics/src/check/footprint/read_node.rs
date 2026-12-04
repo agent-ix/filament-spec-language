@@ -584,7 +584,7 @@ pub fn derive_selected_footprint_over_with_budget<
     clauses: &'node [ClauseBody<'node, N, P, R>],
     fields: &std::collections::BTreeMap<
         filament_checked::key::DeclarationKey,
-        Vec<crate::model::state::StateField>,
+        std::sync::Arc<Vec<crate::model::state::StateField>>,
     >,
     reference_literals: &'node ReferenceLiterals,
     operation: PackageOperation<'node>,
@@ -624,7 +624,7 @@ pub fn derive_footprint_over_selecting_with_budget<
     clauses: &'node [ClauseBody<'node, N, P, R>],
     fields: &std::collections::BTreeMap<
         filament_checked::key::DeclarationKey,
-        Vec<crate::model::state::StateField>,
+        std::sync::Arc<Vec<crate::model::state::StateField>>,
     >,
     reference_literals: &'node ReferenceLiterals,
     operation: PackageOperation<'node>,
