@@ -31,7 +31,6 @@ fn refusal_codes(document: &Value) -> Vec<Code> {
 /// the package map type `ClockMap` and every node reads.
 #[trace("FSpec-TC-1481", "FSpec-FR-154-AC-50")]
 #[test]
-#[ignore = "STD-544: the published orders document does not read through domain-package intake yet (refuses invalid_model_binding)"]
 fn the_published_orders_document_names_its_clock_map_and_reads() {
     let document = orders();
     assert_eq!(

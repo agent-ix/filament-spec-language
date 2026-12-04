@@ -407,18 +407,17 @@ FSL SHALL refuse it.
 Writing a candidate's identity and reading it back SHALL give the same
 candidate.
 
-### A repeated identity is idempotent when identical, and conflicts otherwise
+### A repeated identity conflicts whatever its manifest
 
 If a registration names a `BackendId` the registry already holds, the
-registry SHALL compare identity, provider origin, advertised
-pairs, retained `domains`, the evidence-kind set and the `dynamics` member as supplied. A second registration of one identity is
-refused whatever its manifest (FSpec FR-290-AC-10, TC-282). A different identity is a different registry key and is
-not a duplicate-registration conflict:
+registry SHALL refuse the identity, whatever the two registrations'
+manifests and even when every member is equal (FSpec FR-290-AC-10, TC-282).
+A different identity is a different registry key and is not a
+duplicate-registration conflict:
 
-- If the two are equal in every equality-compared member, the
-  repeat SHALL be treated as one registration and SHALL NOT be refused
-  (FR-075-AC-7).
-- If the two differ in any equality-compared member, the registry SHALL refuse the identity
+- If the two are equal in every member, the registry SHALL still refuse the
+  identity; an equal repeat is not merged (FR-075-AC-7).
+- If the two differ in any member, the registry SHALL refuse the identity
   once with `invalid_capability`/`duplicate-backend`, keyed by the identity,
   SHALL withdraw the held registration, and SHALL treat the identity as permanently
   unregistered: a later registration of it, even one identical to an earlier
@@ -447,7 +446,7 @@ Two registries built from the same set of `BackendDescriptor` values, added
 in any order, SHALL be equal, SHALL report the same registration refusals in
 the same order, and SHALL compute the identical candidate set, in the
 identical order, for every item. This holds whether or not the set contains
-identical repeats or conflicting descriptors under one identity: candidate
+two or more registrations of one identity: candidate
 computation, and the conflict/refusal state, SHALL depend only on the
 registry's contents and the requested item, never on the order registrations
 were added.
@@ -463,19 +462,19 @@ were added.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-075-AC-1 | For a non-probabilistic item, given a registry holding one backend that advertises the item's capability kind and no named backend, the candidate set is exactly that backend; a backend not advertising the kind is excluded. For `probabilistic-satisfaction`, a backend is a candidate only when it advertises both the kind and the item's exact evidence kind; neither `statistical` nor `exact` substitutes for the other. A state-graph item is also matched by exact form as FR-075-AC-21 specifies. | Test (TC-193) |
-| FR-075-AC-2 | Given two registries built by adding the same set of `BackendDescriptor` values in two different orders, the two registries are equal, they report the same registration refusals in the same order, and computing candidate sets for the same set of items against each yields identical sets in identical order for every item -- including probabilistic items and a set that contains an identical repeat of one identity's complete descriptor and a conflicting pair under another. | Test (TC-194) |
+| FR-075-AC-2 | Given two registries built by adding the same set of `BackendDescriptor` values in two different orders, the two registries are equal, they report the same registration refusals in the same order, and computing candidate sets for the same set of items against each yields identical sets in identical order for every item -- including probabilistic items and a set that contains two registrations of one identity with equal complete descriptors and a conflicting pair under another. | Test (TC-194) |
 | FR-075-AC-3 | Given a request naming a `BackendId` the registry does not hold, the result is the unknown-backend marker carrying that identity, distinguishable from an empty candidate set (which arises when a registered backend does not advertise the item's kind or exact probabilistic evidence kind, or no registrant advertises that required combination). | Test (TC-195) |
 | FR-075-AC-4 | Given a registration naming a `BackendId` already held by the registry with an unequal descriptor, including one differing in `state_graph_forms`, the identity is refused once with `invalid_capability`/`duplicate-backend`, keyed by the identity; the held registration is withdrawn, the identity is permanently unregistered (a later registration of it, even an identical one, is refused on arrival, and a request naming it receives the unknown-backend marker), and registrations of other identities are unaffected. | Test (TC-196, TC-447, TC-193) |
 | FR-075-AC-5 | The registry module's public and internal capability-kind matching uses only the canonical `Capability` type; no enum defined inside `#185`'s scope carries variants named for an FR-290 capability-kind label. | Test (TC-193) |
 | FR-075-AC-6 | A `backend` member written from a candidate and read back equals it, an identity with leading and trailing spaces is kept verbatim, and an empty identity refuses. | Test (TC-433) |
-| FR-075-AC-7 | Given a registration naming a `BackendId` already held by the registry with equal identity, provider origin, advertised pairs, retained `domains`, evidence-kind set, dynamics set and `state_graph_forms` set, the repeat is one registration and is not refused; the registry and its candidate sets are unchanged. A repeat differing only in any of those compared members is unequal and follows FR-075-AC-4. A different identity is a different registry key. | Test (TC-447, TC-448, TC-982, TC-193) |
+| FR-075-AC-7 | Given a registration naming a `BackendId` already held by the registry with equal identity, provider origin, advertised pairs, retained `domains`, evidence-kind set, dynamics set and `state_graph_forms` set, the identity is refused once with `invalid_capability`/`duplicate-backend`, keyed by the identity, exactly as FR-075-AC-4 states: the registry holds no registration of it, a request naming it receives the unknown-backend marker, and registrations of other identities stand; two or more equal registrations are not merged. A different identity is a different registry key. | Test (TC-447, TC-448, TC-982, TC-193) |
 | FR-075-AC-8 | Given the checked package of FR-062's RR-5 (`function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }`) and a registry holding one backend advertising `value-validity` in `bounded` mode, and no named backend, the request builder returns exactly one `RequirementItem` per requirement record, in bytewise occurrence-key order with request indices 0, 1, 2: the two `+` records are two items with the same node and distinct occurrence keys, and every item is `value-validity`, classified `bounded`, with no unbounded domain, its record's result bound, and that one backend as its candidate set. With RR-6 (`n + 1` over `n: Integer`), the one item is classified `unbounded` with `finite_bound_available` true and carries one unbounded domain, `Integer` at `n`'s parameter node, and a bounded follow-up that supplies an `IntegerRange` for that key is a new request whose single item has request index 0, is classified `bounded` and carries the occurrence key passed to `bounded_item`, the original item's, and the follow-up request holds exactly one item for that occurrence key. With RR-16, the two `+` items carry result bounds `Int[0, 10]` and `Int[0, 20]`. With a registry advertising no `value-validity`, every item is still returned, each with an empty candidate set. With a named unregistered backend, every item carries the unknown-backend marker. A package with no records gives no items. | Test (TC-449) |
 | FR-075-AC-9 | For the checked function `function f using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x + 1 }`, the two `x + 1` records share the same application node and have distinct occurrence keys. Their items preserve the two terminal frame ids and each item's borrowed `path_condition()` view yields the exact `if p` guard occurrence, with holds true for the then occurrence and false for the else occurrence. The table is shared by both items; neither item stores an expanded guard vector, and an unguarded item's view is empty. | Test |
 | FR-075-AC-10 | A descriptor advertising `probabilistic-satisfaction` with evidence kinds `{statistical}`, `{exact}` or `{statistical, exact}` is admitted and retains exactly the supplied set on the descriptor. | Test |
 | FR-075-AC-11 | A descriptor advertising `probabilistic-satisfaction` with an absent evidence-kind set, an empty set, or any member other than the exact labels `statistical` and `exact` is refused by `descriptor_from_manifest` with `invalid_capability`/`unknown-evidence-kind`, keyed by `BackendId`, before registry insertion; it contributes no candidate and leaves any earlier registration under that identity standing. The same conversion judges the labels after every advertised pair, `domains` and `fairness_kinds` (a registration with an earlier defect refuses with the earlier cause), ignores labels supplied for a backend advertising no probabilistic kind, and reads a repeated label as one member. | Test |
 | FR-075-AC-12 | A descriptor that advertises no `probabilistic-satisfaction` kind is admitted without evidence-kind labels, and its admission is unaffected by whether it advertises any of the other eleven kinds. | Test |
 | FR-075-AC-13 | For a probabilistic item naming `statistical` or `exact`, the candidate set contains exactly registrations advertising that same evidence kind; a registration advertising only the other evidence kind is excluded, including when it is the only registration. Missing or unknown evidence remains available to downstream negotiation for the corresponding invalid-request refusal and is not substituted. | Test (TC-980, TC-983) |
-| FR-075-AC-14 | Two registrations identical in every descriptor member except that their evidence-kind sets differ are conflicting descriptors: the registry refuses the identity with `invalid_capability`/`duplicate-backend`, withdraws its registration, and reports no candidate for it; equal complete descriptors remain idempotent under FR-075-AC-7. A request naming a registered backend with the nonmatching evidence kind has an empty candidate set. | Test (TC-981, TC-983) |
+| FR-075-AC-14 | Two registrations identical in every descriptor member except that their evidence-kind sets differ are conflicting descriptors: the registry refuses the identity with `invalid_capability`/`duplicate-backend`, withdraws its registration, and reports no candidate for it; equal complete descriptors are refused as well under FR-075-AC-7. A request naming a registered backend with the nonmatching evidence kind has an empty candidate set. | Test (TC-981, TC-983) |
 | FR-075-AC-15 | For every request item, `conversion_context()` returns the record's direct conversion context as `Option<&OccurrenceKey>`, separate from `result_bound()`. In FR-062 RR-16, the two requirement records share the `+` node but have distinct occurrence keys and directly wrapping narrow occurrence keys; the builder returns two items in occurrence-key order, and each item's `conversion_context()` equals its own record's narrow occurrence key while its `result_bound()` is respectively `Int[0, 10]` or `Int[0, 20]`. A record with no directly wrapping narrow returns `None`; when the same application node occurs multiple times, each item retains its own site's context and no context is selected by the shared expression node key. The two narrow contexts add no `RequirementItem`, routed item or claim. | Test (TC-449) |
 | FR-075-AC-16 | For `function f using v(a: Int[0, 9]): Int[0, 10] pure { a + 1 }`, the driver's IR call includes roots `[item.node(), conversion_context.node()]` (or the equivalent contextual entry point), with context paired to the item by request index and occurrence key. For RR-16, the driver makes this mapping independently for both items, which share the `+` node but have different request indices and conversion contexts: each item passes its own narrow context root, and neither context is swapped or selected by node key. In both vectors, the narrow is context only; it creates no additional requirement item, routed item or claim, and the routed claim remains the scalar application occurrence. A bare `lower([add])` call still returns the behavior specified by Contract IR and is not changed by this criterion. | Test (TC-449) |
 | FR-075-AC-17 | For every `CallRequirement` of FR-395 over fixture K, `items_from_requirements` over the package's records yields at the member's request index an item whose `occurrence()` equals the member's key. | Test (TC-1089) |
@@ -502,8 +501,8 @@ were added.
   is the normative source for the twelve capability-kind labels, the
   `(kind, mode)` advertisement shape, and the candidate-set ordering rule
   this requirement's Outputs section restates. Its "Candidate set and
-  negotiation" section (FR-290-AC-9, FR-290-AC-10) is also the normative
-  source for the idempotent-repeat and conflicting-identity rules
+  negotiation" section (FR-290-AC-10) is also the normative
+  source for the duplicate-identity rule
   FR-075-AC-7 and FR-075-AC-4 implement.
 - [filament-spec-language#185](https://github.com/agent-ix/filament-spec-language/issues/185)'s
   issue body describes "the canonical six-kind `Capability` value type,"

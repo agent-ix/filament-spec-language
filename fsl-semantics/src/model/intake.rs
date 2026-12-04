@@ -5497,8 +5497,9 @@ const TEXT_MAX_LENGTH_CEILING: u64 = 1_048_576;
 /// and a `format` named `text-profile:<profile>`, each once. The first defect
 /// refuses in the paragraph's order: a constraint outside those three or a
 /// `format` that is no text profile; a keyword given twice; no `format`; no
-/// `minLength`, then no `maxLength`; a profile outside the six; bounds outside
-/// `0 <= min <= max`.
+/// `minLength`, then no `maxLength`. A profile outside the six or bounds
+/// outside `0 <= min <= max` read as [`ScalarValueDomain::UncheckedText`].
+#[implements("FR-056-AC-11")]
 #[ix_trace_rs::string_edge]
 fn read_text_value_type(
     package: &str,
@@ -5587,19 +5588,27 @@ fn read_text_value_type(
     };
     let min = bound("minLength", min)?;
     let max = bound("maxLength", max)?;
-    let Some(profile) = TextProfile::from_code(profile_name) else {
-        return Err(form(format!("profile={profile_name}")));
-    };
     if max > TEXT_MAX_LENGTH_CEILING {
         return Err(form(format!(
             "maxLength={max} exceeds the Contract IR text ceiling {TEXT_MAX_LENGTH_CEILING}"
         )));
     }
-    let text =
-        TextType::new(min, max, profile).map_err(|_| form(format!("bounds={min}..{max}")))?;
+    // A profile outside the six or bounds outside `0 <= min <= max` read: the
+    // value type has no checked type and a member it types refuses at field
+    // typing (FSpec FR-322-AC-44, TC-280 MA-14 and MA-15).
+    let domain = match TextProfile::from_code(profile_name)
+        .and_then(|profile| TextType::new(min, max, profile).ok())
+    {
+        Some(text) => ScalarValueDomain::Text(text),
+        None => ScalarValueDomain::UncheckedText {
+            min,
+            max,
+            profile: profile_name.to_owned(),
+        },
+    };
     Ok(ScalarTypeRecord {
         key: declaration_key(package, node),
-        domain: ScalarValueDomain::Text(text),
+        domain,
     })
 }
 
@@ -11962,33 +11971,6 @@ mod tests {
                 Code::InvalidModelBinding,
                 "maxLength: missing",
             ),
-            (
-                "(h) profile nfx",
-                with(&|c| c[2].1 = profile("nfx")),
-                Code::UnsupportedConstruct,
-                ":profile=nfx",
-            ),
-            (
-                "(i) profile NFC",
-                with(&|c| c[2].1 = profile("NFC")),
-                Code::UnsupportedConstruct,
-                ":profile=NFC",
-            ),
-            (
-                "(j) bounds 5 and 2",
-                with(&bounds(5, 2)),
-                Code::UnsupportedConstruct,
-                ":bounds=5..2",
-            ),
-            (
-                "(k) profile before bounds",
-                with(&|c| {
-                    bounds(5, 2)(c);
-                    c[2].1 = profile("nfx");
-                }),
-                Code::UnsupportedConstruct,
-                ":profile=nfx",
-            ),
         ];
         for (row, constraints, code, naming) in cases {
             let refusal = read_title(&constraints).expect_err(row);
@@ -12003,6 +11985,61 @@ mod tests {
                 refusal.detail.starts_with("$.types[0]") && refusal.detail.contains(naming),
                 "{row}: {}",
                 refusal.detail
+            );
+        }
+    }
+
+    /// FSpec FR-322-AC-44, TC-280 MA-14 and MA-15 (FSL FR-056-AC-11): a profile
+    /// outside the six (`nfx`, `NFC`, `casefold`), bounds outside
+    /// `0 <= min <= max`, and both together read as an unchecked Text domain
+    /// carrying the declared bounds and profile; the refusal is at field typing.
+    #[trace("TC-1044", "FR-056-AC-11")]
+    #[test]
+    fn reads_an_ill_bound_or_unsupported_profile_text_value_type() {
+        let with = |edit: &dyn Fn(&mut TitleConstraints)| {
+            let mut constraints = base_title();
+            edit(&mut constraints);
+            constraints
+        };
+        let profile = |name: &str| serde_json::json!({"name": format!("text-profile:{name}")});
+        let bounds = |min: u64, max: u64| {
+            move |constraints: &mut TitleConstraints| {
+                constraints[0].1 = serde_json::json!({"value": min});
+                constraints[1].1 = serde_json::json!({"value": max});
+            }
+        };
+        let cases: Vec<(&str, TitleConstraints, (u64, u64, &str))> = vec![
+            (
+                "(h) profile nfx",
+                with(&|c| c[2].1 = profile("nfx")),
+                (1, 8, "nfx"),
+            ),
+            (
+                "(i) profile NFC",
+                with(&|c| c[2].1 = profile("NFC")),
+                (1, 8, "NFC"),
+            ),
+            ("(j) bounds 5 and 2", with(&bounds(5, 2)), (5, 2, "nfc")),
+            (
+                "(k) bounds 5 and 2, profile nfx",
+                with(&|c| {
+                    bounds(5, 2)(c);
+                    c[2].1 = profile("nfx");
+                }),
+                (5, 2, "nfx"),
+            ),
+        ];
+        for (row, constraints, (min, max, name)) in cases {
+            let record =
+                read_title(&constraints).unwrap_or_else(|refusal| panic!("{row}: {refusal:?}"));
+            assert_eq!(
+                record.domain,
+                ScalarValueDomain::UncheckedText {
+                    min,
+                    max,
+                    profile: name.to_owned(),
+                },
+                "{row}"
             );
         }
     }

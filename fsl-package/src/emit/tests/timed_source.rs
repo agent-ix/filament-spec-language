@@ -667,7 +667,25 @@ fn three_time_dimensions_have_distinct_structural_keys() {
 #[trace("FR-230-AC-32")]
 #[test]
 fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
-    let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    // `ConfigVersion` carries a type invariant, so the reseal has a non-empty
+    // table to carry beside its timed model.
+    let mut domain: serde_json::Value =
+        serde_json::from_str(config_version_unit::DOMAIN_PACKAGE).expect("the domain package");
+    let owner = "ix://example/config-version/ConfigVersion";
+    domain["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|declared| declared["identity"] == owner)
+        .expect("ConfigVersion")["clauses"] = serde_json::json!([{
+        "identity": format!("{owner}/NonNegative"), "language": "filament",
+        "clauseId": "NonNegative", "text": "self.versionNumber >= 0",
+        "origin": {"generated": {"generatorIdentity": format!("{owner}/NonNegative"),
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [format!("{owner}/NonNegative")]}},
+    }]);
+    let document = super::wire_bytes(&domain).expect("the domain package serializes");
+    let document = document.as_slice();
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
@@ -722,6 +740,16 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(reread) => reread,
         other => panic!("the re-emitted value-validity rows read: {other:?}"),
     };
+    // The reseal of a package with a timed selection carries the base's
+    // non-empty invariant table unchanged.
+    let carried = wire["type_invariant_forms"]
+        .as_array()
+        .expect("a complete table");
+    assert_eq!(carried.len(), 1, "the original clause is carried");
+    assert_eq!(
+        super::wire(&re_emitted)["type_invariant_forms"],
+        wire["type_invariant_forms"]
+    );
     let source_id = |package: &filament_contract_model::CheckedPackageV2| {
         package
             .resolved_graph()

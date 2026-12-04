@@ -28,13 +28,14 @@ struct CallOutput {
     requirements: Option<super::requirements::Requirements>,
     certification_override: Option<fsl_replay::CertificationPolicy>,
     packages: fsl_semantics::model::intake::PackageInput,
+    extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
-struct ValueInvariantInput<'a> {
-    selection: &'a Value,
-    observations: &'a Value,
-    accounting: Option<&'a Value>,
-    observation_limits: Option<&'a Value>,
+pub(super) struct ValueInvariantInput<'a> {
+    pub(super) selection: &'a Value,
+    pub(super) observations: &'a Value,
+    pub(super) accounting: Option<&'a Value>,
+    pub(super) observation_limits: Option<&'a Value>,
 }
 
 struct PreparedValueInvariants {
@@ -42,6 +43,7 @@ struct PreparedValueInvariants {
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }
 
+#[implements("FR-1039-AC-16", "FR-1039-AC-21")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -334,7 +336,24 @@ pub(super) fn run_bytes(
         }
     }
 
+    // FR-1039-AC-21: a value-invariants selection reads the type invariants
+    // of the source; a package carries no rows of them.
+    if request
+        .get("request")
+        .is_some_and(|body| body.get("package").is_some())
+        && expanded
+            .iter()
+            .any(|(_, kind, ..)| kind == "value_invariants")
+    {
+        return Err(super::package_run::unsupported_over_package(
+            "/request/items/selections",
+            "value-invariants-type-invariant-rows",
+            "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
+        ));
+    }
     let mut prepared = Vec::with_capacity(expanded.len());
+    // FR-1039-AC-16: a package the selections run over is read once.
+    let admission = super::package_run::AdmissionCache::default();
     let mut compilation = None;
     for (index, kind, value, object, missing_population) in expanded {
         if let Some(population) = missing_population {
@@ -381,29 +400,56 @@ pub(super) fn run_bytes(
         }
         let single_bytes = serde_json::to_vec(&single).map_err(RunCause::Json)?;
         let execution = if kind == "value_invariants" {
-            let prepared = prepare_value_invariants(
+            let input = ValueInvariantInput {
+                selection: &value,
+                observations: &observations,
+                accounting: accounting.as_ref(),
+                observation_limits: observation_limits.as_ref(),
+            };
+            let parsed: super::wire::Request =
+                super::request_with_overrides(&single_bytes, overrides)?;
+            if let Some(package) = &parsed.package {
+                // FR-940: the package route runs from the admitted package's
+                // own facts through the same selection, admission and
+                // accounting; no source is read or compiled.
+                let prepared = super::package_run::prepare_value_invariants(
+                    directory,
+                    &parsed,
+                    package,
+                    limits.dependent_bytes,
+                    overrides,
+                    &input,
+                    settle.cancel,
+                )?;
+                let (result, package_id) = super::package_run::execute_value_invariants(prepared)?;
+                ItemExecution::ValueInvariants(value_invariant_items(result, Some(&package_id)))
+            } else {
+                let prepared = prepare_value_invariants(
+                    directory,
+                    &single_bytes,
+                    limits.dependent_bytes,
+                    overrides,
+                    input,
+                    settle.cancel,
+                )?;
+                set_compilation(&mut compilation, prepared.compilation)?;
+                ItemExecution::Batch {
+                    selection: Some(Box::new(
+                        fsl_replay::spine::ProgramBatchSelection::ValueInvariants(Box::new(
+                            prepared.request,
+                        )),
+                    )),
+                    call_output: None,
+                }
+            }
+        } else {
+            match prepare_run_bytes(
                 directory,
                 &single_bytes,
                 limits.dependent_bytes,
                 overrides,
-                ValueInvariantInput {
-                    selection: &value,
-                    observations: &observations,
-                    accounting: accounting.as_ref(),
-                    observation_limits: observation_limits.as_ref(),
-                },
-            )?;
-            set_compilation(&mut compilation, prepared.compilation)?;
-            ItemExecution::Batch {
-                selection: Some(Box::new(
-                    fsl_replay::spine::ProgramBatchSelection::ValueInvariants(Box::new(
-                        prepared.request,
-                    )),
-                )),
-                call_output: None,
-            }
-        } else {
-            match prepare_run_bytes(directory, &single_bytes, limits.dependent_bytes, overrides) {
+                Some(&admission),
+            ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();
                     if let (Some(parameter), Some(object)) =
@@ -430,9 +476,10 @@ pub(super) fn run_bytes(
                         call_output: None,
                     }
                 }
-                Ok(super::PreparedRun::Function(prepared_function)) => {
+                Ok(super::PreparedRun::Function(mut prepared_function)) => {
                     let requirements = prepared_function.requirements().cloned();
                     let certification_override = prepared_function.certification_override();
+                    let extension_catalog = prepared_function.take_extension_catalog();
                     let mut input = prepared_function.into_input();
                     if let (Some(parameter), Some(object)) =
                         (population_parameters.get(&index), object.as_ref())
@@ -448,6 +495,7 @@ pub(super) fn run_bytes(
                         requirements: requirements.clone(),
                         certification_override,
                         packages: input.packages.clone(),
+                        extension_catalog,
                     });
                     ItemExecution::Batch {
                         selection: Some(Box::new(fsl_replay::spine::ProgramBatchSelection::Call {
@@ -463,8 +511,8 @@ pub(super) fn run_bytes(
                         "tl_lowering is not an item selection",
                     ));
                 }
-                Ok(super::PreparedRun::Package(mut package)) if kind == "call" => {
-                    // FR-1039: each call selection executes from the admitted
+                Ok(super::PreparedRun::Package(mut package)) => {
+                    // FR-1039: each selection executes from the admitted
                     // package bytes. The package route owns admission and
                     // evaluation; this batch layer only preserves selection
                     // order and result framing.
@@ -476,12 +524,6 @@ pub(super) fn run_bytes(
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
                         *package, settle,
                     )))
-                }
-                Ok(super::PreparedRun::Package(_)) => {
-                    return Err(refused(
-                        "items.selections",
-                        "this package item selection has no checked-package execution route",
-                    ));
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
                     return Err(refused(
@@ -600,6 +642,7 @@ pub(super) fn run_bytes(
                                     &requirements,
                                     &selection,
                                     &call_output.packages,
+                                    &call_output.extension_catalog,
                                     *call_output.item_limits,
                                     settle,
                                     super::analyze::certification_for_profile(
@@ -759,6 +802,7 @@ fn prepare_value_invariants(
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     input: ValueInvariantInput<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedValueInvariants> {
     super::overrides::admit(super::overrides::RunRoute::ValueInvariants, overrides)?;
     let request: super::wire::Request = super::request_with_overrides(bytes, overrides)?;
@@ -869,6 +913,7 @@ fn prepare_value_invariants(
             invocation,
             observation_limits: inputs.observation_limits,
             accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            cancel: cancel.clone(),
         },
     })
 }
@@ -982,9 +1027,67 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),
         )) => Err(RunCause::ItemsFault),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Cancelled(cause),
+        )) => Err(cancelled_cause(cause)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
         }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
+            Err(funding_cause(&failure))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
+            Err(super::settle::supply_cause(refusal))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Join(refusal)) => {
+            Err(super::analyze::dependency_join_cause(refusal))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
+            super::settle::pending_form_cause(&refusal, "/items/selections"),
+        ),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Read(refusal)) => {
+            Err(super::settle::read_refusal_cause(&refusal))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::PackageName) => {
+            Err(RunCause::AnalyzeFault)
+        }
+    }
+}
+
+/// A cancelled request stops with its own refusal, never an item result.
+fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
+    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+}
+
+/// The typed outcome of a denied or cancelled funded read of the invariant
+/// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
+/// with the first unpaid charge, a cancel is the request's cancellation.
+fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
+    use filament_contract_model::{
+        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
+        NativeJoinChargeKind,
+    };
+    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::StageLimitExceeded,
+        cause: None,
+        pointer: None,
+        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
+    };
+    match failure {
+        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
+        Traversal::Budget(Budget::Exhausted { denied, .. }) => stage_limit(match denied.kind {
+            NativeJoinChargeKind::Work => fsl_foundation::Setting::I2WorkUnits,
+            NativeJoinChargeKind::Storage => fsl_foundation::Setting::I2NativeJoinStorage,
+        }),
+        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
+            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
+        }
+        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::ResourceExhausted,
+            cause: None,
+            pointer: None,
+            message: format!("resource_exhausted: type invariant table read: {failure}"),
+        },
     }
 }
 

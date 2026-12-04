@@ -244,6 +244,17 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     prop_assert!(types == filtered);
     prop_assert_eq!(types.len(), model.parents.len());
 
+    // An owner the view does not hold, or a member identity, owns nothing.
+    let foreign = effective_id_of(None, &DeclarationKey::fixture("model.Foreign"));
+    let member = effective_id_of(Some(type_id(0)), &field_key(0));
+    for owner in [&foreign, &member] {
+        prop_assert_eq!(declarations.members_of(owner).count(), 0);
+        prop_assert_eq!(Declarations::from(&owned).members_of(owner).count(), 0);
+        prop_assert!(declarations
+            .iter()
+            .all(|entry| !entry.has_owner(Some(owner))));
+    }
+
     // Every row, against the generated shape.
     for (at, parents) in model.parents.iter().enumerate() {
         let declared = &types[at];
@@ -266,6 +277,41 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
             .iter()
             .filter(|entry| entry.owner_effective_type() == Some(type_id(at)))
             .collect();
+        // The borrowed lookups read the same members as the value scan, over
+        // the rows, the entries in order and the entries in reverse.
+        let id = type_id(at);
+        prop_assert!(declarations.members_of(&id).eq(members.iter().copied()));
+        prop_assert!(Declarations::from(&owned)
+            .members_of(&id)
+            .eq(members.iter().copied()));
+        let reversed: Vec<_> = owned.iter().rev().cloned().collect();
+        let reversed_members: Vec<_> = Declarations::from(&reversed)
+            .iter()
+            .filter(|entry| entry.owner_effective_type() == Some(id.clone()))
+            .collect();
+        prop_assert!(Declarations::from(&reversed)
+            .members_of(&id)
+            .eq(reversed_members.iter().copied()));
+        for entry in declarations.iter() {
+            prop_assert_eq!(
+                entry.has_owner(Some(&id)),
+                entry.owner_effective_type() == Some(id.clone())
+            );
+            prop_assert_eq!(
+                entry.has_owner(None),
+                entry.owner_effective_type().is_none()
+            );
+        }
+        for entry in Declarations::from(&owned).iter() {
+            prop_assert_eq!(
+                entry.has_owner(Some(&id)),
+                entry.owner_effective_type() == Some(id.clone())
+            );
+            prop_assert_eq!(
+                entry.has_owner(None),
+                entry.owner_effective_type().is_none()
+            );
+        }
         let originals: Vec<_> = members
             .iter()
             .map(|entry| entry.original().clone())

@@ -8016,7 +8016,7 @@ mod tests {
     /// Whether a connective records a decision is read from its origin, not
     /// from where it sits. Every node of this body has one location, so an
     /// authored connective shares its left operand's.
-    #[trace("TC-1091", "FR-397-AC-12")]
+    #[trace("TC-1091", "FR-397-AC-12", "FR-265-AC-10")]
     #[test]
     fn a_connective_records_a_decision_by_its_origin_not_its_location() {
         use fsl_semantics::CheckedBody;

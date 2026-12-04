@@ -540,11 +540,10 @@ impl Exploration<'_, '_, '_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         walk.graph.initial = of_initial;
-        if self
+        if let Some(ceiling) = self
             .spill_memory_ceiling_bytes
-            .is_some_and(|ceiling| ceiling < 64)
+            .filter(|ceiling| *ceiling < 64)
         {
-            let ceiling = self.spill_memory_ceiling_bytes.expect("checked above");
             let halt = stopped(ModelCheckLimit::SpillMemoryBytes, ceiling);
             super::capture_stop(accounting.as_deref_mut(), &halt);
             walk.halt(0);

@@ -1,0 +1,47 @@
+{
+  "population_identity": "sha256-jcs:e571d3bbad2c64d9ffcb5a4d7b570ceaaa66f0378a60abce936786eef79bb08d",
+  "producer": {
+    "authority": {
+      "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+      "bundleRevision": {
+        "namespace": "filament-core-data/producer-object-revision-1",
+        "value": "2026-09-11-1"
+      },
+      "digest": {
+        "label": "filament-canonical-json-1/1",
+        "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+      }
+    },
+    "interface_version": "1.2.0"
+  },
+  "membership_rule_identity": "sha256-jcs:8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659",
+  "membership_digest": "8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659",
+  "selection": {
+    "kind": "snapshot",
+    "identity": "snapshot:O1"
+  },
+  "required_members": [
+    "member:refund:0",
+    "member:refund:1"
+  ],
+  "observation_sources": [
+    "source:payments"
+  ],
+  "configuration": {
+    "identity": "ix://agent-ix/commerce/config/evaluation-default",
+    "digest": {
+      "label": "filament-canonical-json-1/1",
+      "value": "sha256:20ccb33ceda91edc3bb95c28867e5ff9a46c5c9c808b41a2bda64092792d64b3"
+    }
+  },
+  "closure": {
+    "identity": "closure-definition:windows",
+    "digest": "0404040404040404040404040404040404040404040404040404040404040404"
+  },
+  "completeness_dependencies": [
+    "completeness:refunds"
+  ],
+  "progress_dependencies": [
+    "progress:refunds"
+  ]
+}

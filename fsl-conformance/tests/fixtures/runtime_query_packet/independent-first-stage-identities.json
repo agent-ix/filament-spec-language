@@ -1,0 +1,31 @@
+[
+  {
+    "case": "first-window",
+    "record_identities": [
+      "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+      "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125"
+    ],
+    "membership_rule_identity": "sha256-jcs:8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659",
+    "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+    "scope_identity": "window:O1"
+  },
+  {
+    "case": "second-window",
+    "record_identities": [
+      "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985"
+    ],
+    "membership_rule_identity": "sha256-jcs:590faa7f1079ee1ba836e3091167a87c548fc149f1a38a6e7ce0620aa52123e9",
+    "population_identity": "sha256-jcs:37cf9a283c0c1e0cd14a9cdea7237e8f2b368b1534f27ada6b93b9e8718ea89e",
+    "scope_identity": "window:O1-next"
+  },
+  {
+    "case": "snapshot",
+    "record_identities": [
+      "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+      "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52"
+    ],
+    "membership_rule_identity": "sha256-jcs:8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659",
+    "population_identity": "sha256-jcs:e571d3bbad2c64d9ffcb5a4d7b570ceaaa66f0378a60abce936786eef79bb08d",
+    "scope_identity": "snapshot:O1"
+  }
+]

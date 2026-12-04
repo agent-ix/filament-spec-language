@@ -1,0 +1,16 @@
+{
+  "scope_identity": "window:O1-next",
+  "clock_identity": "clock:event-time",
+  "clock_revision": "1",
+  "required_sources": [
+    "source:payments"
+  ],
+  "boundary": {
+    "clock_family": "timestamped-event",
+    "lower_nanos": "30",
+    "upper_inclusive_nanos": "59",
+    "carrier_end_exclusive_nanos": "60",
+    "watermark_nanos": "60"
+  },
+  "state": "closed"
+}

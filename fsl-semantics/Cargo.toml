@@ -100,6 +100,11 @@ name = "it_model_dispatch"
 path = "tests/it/model_dispatch.rs"
 required-features = ["allocation-counter-tests"]
 
+[[test]]
+name = "it_borrowed_owner"
+path = "tests/it/borrowed_owner.rs"
+required-features = ["allocation-counter-tests", "test-support"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
@@ -107,7 +112,7 @@ missing_docs = "warn"
 # builds this crate under (see the root crate's own `[lints.rust]` note);
 # `seam_probe_downstream` is set only in its build of the crates above this
 # one (`FamilyKind::catalog_code_prefix`'s own comment says why).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(kani)"] }
 
 [lints.clippy]
 all = "deny"

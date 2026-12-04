@@ -383,22 +383,6 @@ fn frame(document: &mut Value, owner: &str, name: &str, frame: Value) {
     }
 }
 
-/// The k2 document without its first transition's guard: IR resolves a guard
-/// by clause identity, not by the local clause id the k2 document gives it.
-fn guardless_k2() -> Value {
-    let mut document = k2::k2();
-    document["types"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|declared| declared["identity"] == k2::id("OrderLifecycle"))
-        .unwrap()["transitions"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("guard");
-    document
-}
-
 /// FR-496-AC-4 (TC-1286 step 2): a state machine, a process and an object
 /// type each emit rows for the operations they declare; a subtype that only
 /// inherits an operation emits none, and no row is declared by a node of
@@ -407,7 +391,7 @@ fn guardless_k2() -> Value {
 #[trace("FR-496-AC-4", "TC-1286")]
 #[test]
 fn state_machines_processes_and_object_types_emit_rows_and_a_subtype_does_not() {
-    let mut document = guardless_k2();
+    let mut document = k2::k2();
     document["types"]
         .as_array_mut()
         .unwrap()
@@ -602,7 +586,7 @@ fn each_node_an_effect_names_omits_the_whole_member_when_the_package_lacks_it() 
             && CheckedNodeKind::decode(tag, form).is_some()
     };
     for (arm, (owner, operation, operation_frame)) in cases {
-        let mut document = guardless_k2();
+        let mut document = k2::k2();
         frame(&mut document, owner, operation, operation_frame);
         let clauses = format!("post Named using v on M::{owner}::{operation} {{ true }}\n");
         let bytes = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
@@ -686,32 +670,41 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         )
         .collect();
     let graph = package.graph().to_owned_wire();
-    let bytes =
-        filament_contract_model::encode_checked_package_v2_with_protocol_correlation_occurrences(
-            package.name(),
-            package.lock(),
-            &graph,
-            filament_contract_model::CheckedPackageSourceCorrespondenceRef {
-                source_map: package.source_map(),
-                refinement_step_rows: package.refinement_step_rows(),
-            },
-            filament_contract_model::CheckedPackageSidecarsRef {
-                checked_term_data: package.checked_term_data(),
-                temporal_bindings: package.temporal_bindings(),
-                temporal_clause_names: package.temporal_clause_names(),
-                claim_names: package.claim_names(),
-                operation_effects: None,
-                operation_bodies: package.operation_body_rows(),
-                schedulability_claims: (!schedulability_claims.is_empty())
-                    .then_some(schedulability_claims.as_slice()),
-            },
-            (!package.requirement_items().is_empty()).then_some(package.requirement_items()),
-            correlation.as_deref(),
-            package.capability_report(),
-            package.diagnostics(),
-            ceiling().canonical(),
-        )
-        .expect("the typed writer encodes an admitted package");
+    let mut ledger = crate::NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let cancel = filament_exact::Cancel::new();
+    let mut funded =
+        filament_contract_model::CheckedNativeTraversalBudget::new(&mut ledger, &cancel);
+    let type_invariant_forms: Option<Vec<_>> = package
+        .type_invariant_forms_with_budget(&mut funded)
+        .expect("an unbounded ledger funds the table read")
+        .map(|forms| forms.into_iter().map(|form| form.row.clone()).collect());
+    let bytes = filament_contract_model::encode_checked_package_v2_with_type_invariant_forms(
+        package.name(),
+        package.lock(),
+        &graph,
+        filament_contract_model::CheckedPackageSourceCorrespondenceRef {
+            source_map: package.source_map(),
+            refinement_step_rows: package.refinement_step_rows(),
+        },
+        filament_contract_model::CheckedPackageSidecarsRef {
+            checked_term_data: package.checked_term_data(),
+            temporal_bindings: package.temporal_bindings(),
+            temporal_clause_names: package.temporal_clause_names(),
+            claim_names: package.claim_names(),
+            operation_effects: None,
+            operation_bodies: package.operation_body_rows(),
+            schedulability_claims: (!schedulability_claims.is_empty())
+                .then_some(schedulability_claims.as_slice()),
+        },
+        (!package.requirement_items().is_empty()).then_some(package.requirement_items()),
+        correlation.as_deref(),
+        (!package.path_condition_frames().is_empty()).then_some(package.path_condition_frames()),
+        type_invariant_forms.as_deref(),
+        package.capability_report(),
+        package.diagnostics(),
+        ceiling().canonical(),
+    )
+    .expect("the typed writer encodes an admitted package");
     let mut wire = serde_json::from_slice(&bytes).expect("the wire is JSON");
     fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
         .expect("every operand slot names a row entry");

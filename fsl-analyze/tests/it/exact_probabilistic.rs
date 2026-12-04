@@ -6632,3 +6632,235 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         );
     }
 }
+
+/// FNV-1a over the complete `Debug` text of a build, with its length: any
+/// change to a state, key, edge, label, probability, reward, initial list,
+/// decided list or omitted-edge completion changes it. The expected values
+/// were taken from the build before untimed EN-5 stored its nodes and edges
+/// in `model_check`'s retained graph, so these tests hold the product
+/// byte-for-byte (FR-196, QSL-4179).
+fn digest(build: &ProbBuild) -> (u64, usize) {
+    let text = format!("{build:?}");
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    (hash, text.len())
+}
+
+fn digest_of(world: &World, claim: &str, limits: ModelCheckLimits) -> (u64, usize) {
+    let build = build_product(world.request(claim, limits), &Cancel::new())
+        .unwrap_or_else(|refusal| panic!("{claim}: {refusal:?}"));
+    digest(&build)
+}
+
+/// A layered DTMC with decided states: states, edges, initial
+/// list and decided list are unchanged.
+#[trace("TC-631")]
+#[test]
+fn the_dtmc_product_keeps_its_states_edges_and_decided_list() {
+    let world = World::new(&prob_world::no_fault(NO_FAULT));
+    assert_eq!(
+        digest_of(&world, "NoFault", ModelCheckLimits::default()),
+        (3_886_326_267_863_991_267, 6_302_302)
+    );
+}
+
+/// MDP products over every scheduler, with the pending draws of a fair
+/// request and the same model under a workload.
+#[trace("TC-631")]
+#[test]
+fn the_mdp_and_workload_products_keep_their_draws_and_probabilities() {
+    let world = World::new(&prob_world::link(DELIVER));
+    let digests = ["Deliver", "DeliverMax", "DeliverFair", "DeliverEven"]
+        .map(|claim| digest_of(&world, claim, ModelCheckLimits::default()));
+    assert_eq!(
+        digests,
+        [
+            (11_258_308_444_699_850_775, 30_645),
+            (11_258_308_444_699_850_775, 30_645),
+            (8_949_185_121_769_598_491, 31_116),
+            (15_772_383_723_809_964_274, 30_648),
+        ]
+    );
+}
+
+/// An accumulator product.
+#[trace("TC-631")]
+#[test]
+fn the_accumulator_product_keeps_its_keys() {
+    let world = World::new(&prob_world::service(P95));
+    assert_eq!(
+        digest_of(&world, "P95", ModelCheckLimits::default()),
+        (11_263_352_791_071_058_555, 79_587)
+    );
+}
+
+/// A partial product and its completion keep the explored prefix, the
+/// omitted edges and their place in the edge order (FR-196 "The partial
+/// product").
+#[trace("TC-631")]
+#[test]
+fn the_partial_product_keeps_its_prefix_and_omitted_edges() {
+    let world = World::new(&prob_world::no_fault(NO_FAULT));
+    let defaults = ModelCheckLimits::default();
+    let limits = |max_states| ModelCheckLimits {
+        limits: Limits {
+            max_states,
+            ..defaults.limits
+        },
+        ..defaults
+    };
+    let digests = [5, 17, 40].map(|max| digest_of(&world, "NoFault", limits(max)));
+    assert_eq!(
+        digests,
+        [
+            (1_691_283_335_814_422_114, 62_570),
+            (17_275_804_002_325_898_665, 213_493),
+            (3_812_559_566_122_558_120, 502_833),
+        ]
+    );
+}
+
+/// The path to an undefined state.
+#[trace("TC-641")]
+#[test]
+fn the_undefined_path_keeps_its_steps_and_keys() {
+    let world = World::new(&prob_world::coin(COIN));
+    assert_eq!(
+        digest_of(&world, "Dropped", ModelCheckLimits::default()),
+        (5_631_993_202_893_575_321, 11_482)
+    );
+}
+
+/// A key budget that records every reservation and refuses past `limit`
+/// bytes in total.
+struct Recorded {
+    attempts: usize,
+    reserved: usize,
+    limit: usize,
+}
+
+impl filament_exact::Reservation for Recorded {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.attempts += 1;
+        if self.reserved.saturating_add(bytes) > self.limit {
+            return Err(filament_exact::ReservationDenied);
+        }
+        self.reserved += bytes;
+        Ok(())
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for Recorded {
+    fn work(&mut self, _units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        Ok(())
+    }
+}
+
+impl fsl_eval::simulation::model::ModelKeyBudget for Recorded {
+    fn integer(&mut self, _value: &Integer) -> Result<(), filament_exact::ReservationDenied> {
+        Ok(())
+    }
+}
+
+fn budgeted(
+    world: &World,
+    limit: usize,
+) -> (
+    Result<ProbBuild, fsl_analyze::exact_probabilistic::BudgetedProductError>,
+    Recorded,
+) {
+    use fsl_analyze::exact_probabilistic::build_product_with_key_budget;
+    let mut budget = Recorded {
+        attempts: 0,
+        reserved: 0,
+        limit,
+    };
+    let result = build_product_with_key_budget(
+        world.request("NoFault", ModelCheckLimits::default()),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &Cancel::new(),
+    );
+    (result, budget)
+}
+
+/// FR-196-AC-9: a budget stop returns no default or truncated key and lands
+/// at the same reservation. Every node reserves its key, its `ProbKey`, its
+/// stored node and a handle, so the reservation count and total are pinned:
+/// storing nodes in the shared graph must not move where a budget refuses.
+#[trace("TC-631", "FR-196-AC-9")]
+#[test]
+fn a_consumed_key_budget_refuses_at_the_same_reservation() {
+    let world = World::new(&prob_world::no_fault(NO_FAULT));
+    let (built, all) = budgeted(&world, usize::MAX);
+    let built = built.expect("an unlimited budget builds");
+    let plain = digest_of(&world, "NoFault", ModelCheckLimits::default());
+    assert_eq!(digest(&built), plain, "a budget leaves the product alone");
+    assert_eq!((all.attempts, all.reserved), (1_479_482, 151_737_079));
+    let (exact, at_total) = budgeted(&world, all.reserved);
+    assert!(exact.is_ok(), "a budget of exactly the total admits");
+    assert_eq!(at_total.attempts, all.attempts);
+    for limit in [all.reserved - 1, all.reserved / 2, 0] {
+        let (refused, spent) = budgeted(&world, limit);
+        assert!(
+            matches!(
+                refused,
+                Err(fsl_analyze::exact_probabilistic::BudgetedProductError::Key(_))
+            ),
+            "limit {limit} refuses with no product"
+        );
+        assert!(spent.reserved <= limit);
+    }
+    let (_, half) = budgeted(&world, all.reserved / 2);
+    let (_, last) = budgeted(&world, all.reserved - 1);
+    assert_eq!((half.attempts, last.attempts), (739_786, 1_479_482));
+}
+
+/// FR-203 (cancellation): a handle cancelled between two polls of the build
+/// stops it with the handle's cause and no product, and the charge that saw
+/// it is recorded as the first cause.
+#[trace("TC-631")]
+#[test]
+fn a_cancellation_during_expansion_stops_the_build_with_the_first_cause() {
+    use std::sync::{Arc, OnceLock};
+    let world = World::new(&prob_world::no_fault(NO_FAULT));
+    let counted = Cancel::new();
+    let guard = counted.count_charges();
+    assert!(build_product(
+        world.request("NoFault", ModelCheckLimits::default()),
+        &counted
+    )
+    .is_ok());
+    let polls = counted.charges();
+    drop(guard);
+    assert!(polls > 10, "the build polls while it expands: {polls}");
+    for at in [1, polls / 2, polls - 1] {
+        let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
+        let seen = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let cancel = {
+            let (handle, seen) = (handle.clone(), seen.clone());
+            Cancel::observing(move || {
+                if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == at {
+                    if let Some(cancel) = handle.get() {
+                        // The first cause stays; a later one changes nothing.
+                        cancel.cancel(CancelCause::Deadline);
+                        cancel.cancel(CancelCause::Requested);
+                    }
+                }
+            })
+        };
+        handle.set(cancel.clone()).ok();
+        let result = build_product(world.request("NoFault", ModelCheckLimits::default()), &cancel);
+        assert!(
+            matches!(
+                result,
+                Err(ProductRefusal::Stopped(ProductStop::Cancelled(
+                    CancelCause::Deadline
+                )))
+            ),
+            "cancelled at poll {at}: {result:?}"
+        );
+        assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+    }
+}

@@ -17,6 +17,11 @@ use crate::error::{Error, Result};
 use crate::Outcome;
 
 mod adapters;
+pub mod runtime_i11;
+#[cfg(feature = "test-support")]
+pub mod runtime_owner_test_fixture;
+#[cfg(feature = "test-support")]
+pub mod specialized_test_fixture;
 
 #[path = "backend_agreement.rs"]
 pub mod backend_agreement;
@@ -695,6 +700,7 @@ pub(crate) fn execute_with_parts_and_parity(
     "FR-567-AC-9",
     "FR-567-AC-10",
     "FR-353-AC-6",
+    "FR-1061-AC-6",
     "FR-352-AC-4",
     "FR-352-AC-5",
     "FR-352-AC-6"
@@ -706,6 +712,104 @@ pub(crate) fn execute_with_host(
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
+    let prepared = prepare(fspec, operands)?;
+    require_analysis_host(&prepared, analysis)?;
+    if prepared.corpus.vectors.iter().any(|vector| {
+        prepared.scope_ids.contains(&vector.capability_id)
+            && vector
+                .applicability
+                .consumer_types
+                .contains(&vector.subject.consumer_type)
+            && adapters::requires_i11_caller(vector, &prepared.corpus_root)
+    }) {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingI11Caller,
+            locus: crate::error::QualificationLocus::I11Caller,
+        });
+    }
+    execute_prepared(
+        prepared,
+        matrix,
+        parity_runner,
+        |vector, root, limits, overrides, schemas| {
+            execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis)
+        },
+    )
+}
+
+#[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    caller: &C,
+) -> Result<Execution> {
+    let prepared = prepare(fspec, operands)?;
+    require_analysis_host(&prepared, analysis)?;
+    execute_prepared(
+        prepared,
+        matrix,
+        parity_runner,
+        |vector, root, limits, overrides, schemas| {
+            adapters::execute_i11_with_settlement(vector, root, caller, |result| {
+                settle_execution(vector, result)
+            })
+            .unwrap_or_else(|| {
+                execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis)
+            })
+        },
+    )
+}
+
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
+fn require_analysis_host(
+    prepared: &PreparedCorpus,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+) -> Result<()> {
+    if analysis.is_none()
+        && prepared.corpus.vectors.iter().any(|vector| {
+            prepared.scope_ids.contains(&vector.capability_id)
+                && vector
+                    .applicability
+                    .consumer_types
+                    .contains(&vector.subject.consumer_type)
+                && vector.subject.consumer_type == ConsumerType::Runtime
+                && (vector.subject.operation == Operation::Analyze
+                    || (vector.subject.operation == Operation::Run
+                        && adapters::requires_specialized_host(vector, &prepared.corpus_root)))
+        })
+    {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingAnalysisHost,
+            locus: crate::error::QualificationLocus::AnalysisHost,
+        });
+    }
+    Ok(())
+}
+
+#[implements(
+    "FR-350-AC-7",
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-1061-AC-5",
+    "FR-352-AC-4",
+    "FR-352-AC-5",
+    "FR-352-AC-6"
+)]
+fn execute_prepared(
+    prepared: PreparedCorpus,
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    mut run_vector: impl FnMut(
+        &Vector,
+        &Path,
+        &fsl_replay::CallerLimits,
+        &[String],
+        &adapters::Schemas,
+    ) -> (VectorReport, Option<Vec<u8>>),
+) -> Result<Execution> {
     let PreparedCorpus {
         args,
         limits,
@@ -714,23 +818,7 @@ pub(crate) fn execute_with_host(
         corpus,
         scope_ids,
         default_scope,
-    } = prepare(fspec, operands)?;
-    if analysis.is_none()
-        && corpus.vectors.iter().any(|vector| {
-            scope_ids.contains(&vector.capability_id)
-                && vector
-                    .applicability
-                    .consumer_types
-                    .contains(&vector.subject.consumer_type)
-                && vector.subject.consumer_type == ConsumerType::Runtime
-                && vector.subject.operation == Operation::Analyze
-        })
-    {
-        return Err(Error::QualificationHostRefusal {
-            cause: crate::error::QualificationCause::MissingAnalysisHost,
-            locus: crate::error::QualificationLocus::AnalysisHost,
-        });
-    }
+    } = prepared;
     let scope = corpus
         .coverage
         .primary
@@ -751,14 +839,7 @@ pub(crate) fn execute_with_host(
         {
             continue;
         }
-        let (report, bytes) = execute_vector_with_analysis(
-            vector,
-            &corpus_root,
-            &limits,
-            &args.limits,
-            &adapters,
-            analysis,
-        );
+        let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
         vector_counts
             .entry(vector.capability_id.clone())
             .or_insert_with(empty_vector_counts)
@@ -1057,7 +1138,13 @@ fn is_fsl_subject(subject: &Subject) -> bool {
     )
 }
 
-#[implements("FR-350-AC-27", "FR-567-AC-12")]
+#[implements(
+    "FR-350-AC-27",
+    "FR-567-AC-12",
+    "FR-1062-AC-3",
+    "FR-1063-AC-2",
+    "FR-1063-AC-3"
+)]
 fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,
@@ -1066,19 +1153,22 @@ fn execute_vector_with_analysis(
     schemas: &adapters::Schemas,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> (VectorReport, Option<Vec<u8>>) {
-    let parser_context = fsl_cst::ParserContext::new();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapters::execute(
-            vector,
-            root,
-            limits,
-            overrides,
-            schemas,
-            &parser_context,
-            analysis,
-        )
-    }))
-    .unwrap_or_else(|payload| Err(adapters::Failure::panic(payload)));
+    adapters::with_settlement(
+        vector,
+        root,
+        limits,
+        overrides,
+        schemas,
+        analysis,
+        |result| settle_execution(vector, result),
+    )
+}
+
+#[implements("FR-350-AC-27", "FR-567-AC-12", "FR-1061-AC-5", "FR-1061-AC-6")]
+fn settle_execution(
+    vector: &Vector,
+    result: std::result::Result<adapters::Execution, adapters::Failure>,
+) -> (VectorReport, Option<Vec<u8>>) {
     match result {
         Ok(result) => {
             let outcome = match result.partition {

@@ -19,6 +19,7 @@ use crate::simulation::protocol::{
     AccessRecord, BlockedThread, DataRace, ProtocolFairness, ProtocolFairnessError,
     ProtocolLoopProofViolation, ProtocolTransition,
 };
+use filament_checked::model::protocol::CheckedProtocolFairness;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
 
@@ -306,7 +307,9 @@ pub trait SubjectSystem:
     /// subject resolves FR-123's constraints in the clause's order (a `whole`
     /// constraint covers every transition of its operation, an `each`
     /// constraint is one constraint per such transition, in `transitions`'
-    /// order). A protocol subject resolves its fairness set (FR-212).
+    /// order). A protocol subject resolves its fairness set (FR-212) with the
+    /// clause's `authored_targets`, the checked protocol-node targets of its
+    /// `fair` members; a model subject has none and ignores them.
     ///
     /// # Errors
     ///
@@ -316,6 +319,7 @@ pub trait SubjectSystem:
     fn clause_constraints(
         &self,
         authored: &[FairnessConstraint],
+        authored_targets: &[CheckedProtocolFairness],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError>;
@@ -461,6 +465,7 @@ impl SubjectSystem for ModelSystem<'_> {
     fn clause_constraints(
         &self,
         authored: &[FairnessConstraint],
+        _authored_targets: &[CheckedProtocolFairness],
         transitions: &[ModelTransition],
         identity: &dyn Fn(&ModelTransition) -> Result<Option<Identity>, EncodingRefusal>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
