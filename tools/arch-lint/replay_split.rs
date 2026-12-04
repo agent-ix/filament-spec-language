@@ -39,6 +39,7 @@ const SRC: &str = "fsl-replay/src";
 const DATA: &str = "spec/architecture/replay-split.toml";
 const SURFACE: &str = "spec/architecture/replay-root-surface.txt";
 const CONSUMERS: &str = "spec/architecture/replay-path-consumers.txt";
+const ITEMS: &str = "spec/architecture/replay-split-items.toml";
 
 #[derive(Debug, Deserialize)]
 struct Policy {
@@ -51,6 +52,11 @@ struct Ratchet {
     upward: usize,
     sideways: usize,
     scc_modules: usize,
+    /// Distinct crossing items (not file pairs) reached so far; checked when set.
+    #[serde(default)]
+    items_upward: Option<usize>,
+    #[serde(default)]
+    items_sideways: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +65,25 @@ struct PlannedCrate {
     rank: u8,
     paths: Vec<String>,
 }
+
+/// The committed classification of every crossing item.
+#[derive(Debug, Deserialize)]
+struct Table {
+    item: Vec<Classified>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Classified {
+    item: String,
+    class: String,
+    #[serde(default)]
+    held_by: Vec<String>,
+    #[serde(default)]
+    #[allow(dead_code)] // read by people and reviewers; not by the check
+    note: String,
+}
+
+const CLASSES: [&str; 4] = ["move-down", "remap-up", "invert", "wait-4737"];
 
 /// One module-path prefix and the planned crate that owns it.
 struct Owner {
@@ -310,8 +335,37 @@ pub(crate) fn surface(root: &Path) -> Result<Vec<String>> {
     Ok(lines.into_iter().collect())
 }
 
+/// An item that crosses a crate boundary upward or sideways, with the files
+/// that reference it.
+#[derive(Debug, Clone)]
+struct CrossItem {
+    from: String,
+    to: String,
+    item: String,
+    sideways: bool,
+    files: BTreeSet<String>,
+}
+
+/// The item a path names: the path up to and including its first type-like
+/// (upper-case) segment, with a trailing `self` dropped. Lower-case paths are
+/// a module or function and stay whole.
+fn item_of(path: &[String]) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for segment in path {
+        if segment == "self" && !kept.is_empty() {
+            break;
+        }
+        kept.push(segment);
+        if segment.chars().next().is_some_and(char::is_uppercase) {
+            break;
+        }
+    }
+    kept.join("::")
+}
+
 struct Counts {
     modules: usize,
+    items: Vec<CrossItem>,
     scc_modules: usize,
     scc_lines: usize,
     total_lines: usize,
@@ -356,6 +410,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     // target crate; module edges among top-level modules for the component.
     let mut pairs: BTreeMap<(String, String), (usize, usize, usize, String)> = BTreeMap::new();
     let mut module_edges: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut crossing: BTreeMap<(usize, usize, String), BTreeSet<String>> = BTreeMap::new();
     for source in sources.iter().filter(|source| !source.module.is_empty()) {
         if is_test_file(&source.relative) {
             continue;
@@ -397,6 +452,10 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
                 module_edges.insert((from_top.clone(), to_top.clone()));
             }
             if from_crate != to_crate {
+                crossing
+                    .entry((from_crate, to_crate, item_of(&path)))
+                    .or_default()
+                    .insert(source.relative.display().to_string());
                 pairs
                     .entry((source.relative.display().to_string(), prefix))
                     .or_insert((from_crate, to_crate, reference.line, path.join("::")));
@@ -404,6 +463,19 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         }
     }
 
+    let mut items = Vec::new();
+    for ((from, to, item), files) in crossing {
+        let (from_crate, to_crate) = (&map.crates[from], &map.crates[to]);
+        if to_crate.rank >= from_crate.rank {
+            items.push(CrossItem {
+                from: from_crate.name.clone(),
+                to: to_crate.name.clone(),
+                item,
+                sideways: to_crate.rank == from_crate.rank,
+                files,
+            });
+        }
+    }
     let mut upward = Vec::new();
     let mut sideways = Vec::new();
     for ((file, _), (from, to, line, item)) in &pairs {
@@ -462,6 +534,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         .sum();
     Ok(Counts {
         modules: size,
+        items,
         scc_modules: largest.len(),
         scc_lines,
         total_lines,
@@ -492,6 +565,104 @@ fn consumer_problems(root: &Path) -> Result<Vec<String>> {
         }
     }
     Ok(problems)
+}
+
+/// The item-level report: crossing items per boundary with their files, the
+/// class counts, and the failures for an unclassified item, an unknown class
+/// or an item count above its ratchet. A classified item that no longer
+/// crosses is listed as resolved and is not a failure.
+fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &mut bool) -> String {
+    let mut report = String::new();
+    let classes: BTreeMap<&str, &Classified> = table
+        .item
+        .iter()
+        .map(|entry| (entry.item.as_str(), entry))
+        .collect();
+    let upward = items.iter().filter(|item| !item.sideways).count();
+    let sideways = items.len() - upward;
+    report.push_str(&format!(
+        "  crossing items: upward {upward}; sideways {sideways}; classified entries {}\n",
+        table.item.len()
+    ));
+    for (label, found, limit) in [
+        ("item upward", upward, ratchet.items_upward),
+        ("item sideways", sideways, ratchet.items_sideways),
+    ] {
+        match limit {
+            Some(limit) if found > limit => {
+                *passed = false;
+                report.push_str(&format!("  FAIL {label}: {found} above ratchet {limit}\n"));
+            }
+            Some(limit) if found < limit => report.push_str(&format!(
+                "  {label}: {found} is below ratchet {limit}; lower `[ratchet]` in {DATA}\n"
+            )),
+            _ => {}
+        }
+    }
+    for entry in &table.item {
+        if !CLASSES.contains(&entry.class.as_str()) {
+            *passed = false;
+            report.push_str(&format!(
+                "  FAIL {ITEMS}: {} has unknown class {}\n",
+                entry.item, entry.class
+            ));
+        }
+    }
+    let mut by_boundary: BTreeMap<(&str, &str), Vec<&CrossItem>> = BTreeMap::new();
+    let mut by_class: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in items {
+        by_boundary
+            .entry((item.from.as_str(), item.to.as_str()))
+            .or_default()
+            .push(item);
+        match classes.get(item.item.as_str()) {
+            Some(entry) => *by_class.entry(entry.class.as_str()).or_default() += 1,
+            None => {
+                *passed = false;
+                report.push_str(&format!(
+                    "  FAIL {ITEMS}: {} ({} -> {}) is not classified\n",
+                    item.item, item.from, item.to
+                ));
+            }
+        }
+    }
+    let crossing: BTreeSet<&str> = items.iter().map(|item| item.item.as_str()).collect();
+    let resolved = table
+        .item
+        .iter()
+        .filter(|entry| !crossing.contains(entry.item.as_str()))
+        .count();
+    report.push_str(&format!(
+        "  classes of crossing items: {by_class:?}; classified entries that no longer cross: {resolved}\n"
+    ));
+    report.push_str("  items per boundary (referencing files):\n");
+    for ((from, to), list) in &by_boundary {
+        let kind = if list.iter().any(|item| item.sideways) {
+            "sideways"
+        } else {
+            "upward"
+        };
+        report.push_str(&format!(
+            "    {from} -> {to} ({kind}): {} items\n",
+            list.len()
+        ));
+        for item in list {
+            let entry = classes.get(item.item.as_str());
+            let class = entry.map_or("?", |e| e.class.as_str());
+            let held = entry
+                .filter(|e| !e.held_by.is_empty())
+                .map_or(String::new(), |e| {
+                    format!(" held by {}", e.held_by.join(" "))
+                });
+            let files: Vec<&str> = item.files.iter().map(String::as_str).collect();
+            report.push_str(&format!(
+                "      {} [{class}]{held} <- {}\n",
+                item.item,
+                files.join(", ")
+            ));
+        }
+    }
+    report
 }
 
 /// Run the report. `print_surface` prints the root surface instead.
@@ -536,6 +707,17 @@ pub(crate) fn run(root: &Path, print_surface: bool) -> Result<(String, bool)> {
             ));
         }
     }
+    let table_path = root.join(ITEMS);
+    let table_text =
+        fs::read_to_string(&table_path).map_err(|error| Error::io(&table_path, error))?;
+    let table: Table = toml::from_str(&table_text)
+        .map_err(|error| Error::new(Code::LayeringPolicy, format!("{ITEMS}: {error}")))?;
+    report.push_str(&item_report(
+        &counts.items,
+        &table,
+        &policy.ratchet,
+        &mut passed,
+    ));
     for problem in consumer_problems(root)? {
         passed = false;
         report.push_str(&format!("  FAIL {CONSUMERS}: {problem}\n"));
@@ -615,6 +797,7 @@ paths = ["side"]
         write(dir.path(), SURFACE, &surface_text);
         write(dir.path(), "Cargo.toml", "members = [\"fsl-replay\"]\n");
         write(dir.path(), CONSUMERS, "# inventory\nCargo.toml\n");
+        write(dir.path(), ITEMS, "item = []\n");
         dir
     }
 
@@ -668,6 +851,55 @@ paths = ["side"]
         ]);
         let found = counts(&dir);
         assert_eq!(found.upward.len(), 0);
+    }
+
+    #[test]
+    fn crossing_items_are_counted_once_with_their_files() {
+        let dir = fixture(&[
+            ("low.rs", "use crate::high::Top;\npub struct Item;\n"),
+            (
+                "split/down.rs",
+                "fn f() -> crate::high::Top::Made { todo!() }\n",
+            ),
+        ]);
+        let found = counts(&dir);
+        assert_eq!(found.items.len(), 1, "{:?}", found.items);
+        let item = &found.items[0];
+        assert_eq!(item.item, "high::Top");
+        assert!(!item.sideways);
+        assert_eq!(item.files.len(), 2);
+        assert_eq!(item_of(&["a".into(), "B".into(), "c".into()]), "a::B");
+        assert_eq!(item_of(&["a".into(), "b".into(), "self".into()]), "a::b");
+    }
+
+    #[test]
+    fn an_unclassified_crossing_item_fails_the_run_and_a_classified_one_passes() {
+        let dir = fixture(&[("low.rs", "use crate::high::Top;\npub struct Item;\n")]);
+        let mut data = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        data = data.replace("upward = 0", "upward = 1\nitems_upward = 1");
+        write(dir.path(), DATA, &data);
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed && report.contains("high::Top (low -> high) is not classified"),
+            "{report}"
+        );
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"high::Top\"\nclass = \"invert\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(passed, "{report}");
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"high::Top\"\nclass = \"bogus\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed && report.contains("unknown class bogus"),
+            "{report}"
+        );
     }
 
     #[test]
