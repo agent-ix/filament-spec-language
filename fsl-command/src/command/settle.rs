@@ -26,6 +26,25 @@ pub(super) struct Settle<'a> {
     pub cancel: &'a Cancel,
 }
 
+/// One requirement item of a call with the backend and options the run names
+/// for it (FR-960 "Precedence"): the one decision both the program route and
+/// the package route make for an item once its occurrence and request index
+/// are known.
+pub(super) fn call_item(
+    claim: filament_semantic_value::provenance::OccurrenceKey,
+    request_index: fsl_foundation::RequestIndex,
+    wire: &serde_json::Value,
+    selection: &Requirements,
+) -> CallItem {
+    let named = selection.named_for(wire);
+    CallItem {
+        claim,
+        request_index,
+        backend: named.backend.clone(),
+        options: named.options.clone(),
+    }
+}
+
 /// Settle the items of the call of `function` that `checked` was compiled
 /// for, in FR-395's package order, under `selection`'s named backends.
 ///
@@ -76,13 +95,12 @@ pub(super) fn settle_call(
         .iter()
         .zip(&claims)
         .map(|(member, claim)| {
-            let named = selection.named_for(claim);
-            CallItem {
-                claim: member.occurrence().clone(),
-                request_index: member.request_index(),
-                backend: named.backend.clone(),
-                options: named.options.clone(),
-            }
+            call_item(
+                member.occurrence().clone(),
+                member.request_index(),
+                claim,
+                selection,
+            )
         })
         .collect();
     let package = checked.package();

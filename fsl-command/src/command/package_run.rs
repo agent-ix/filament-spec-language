@@ -1438,7 +1438,7 @@ fn settle_value_call(
         definition_catalog,
     }: ValueCall<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
-    use fsl_analyze::analyze::document::{CallItem, ItemSelection, PackageRun, SubjectSelection};
+    use fsl_analyze::analyze::document::{ItemSelection, PackageRun, SubjectSelection};
     use fsl_package::AnalysisView;
     let graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(bytes)
         .map_err(|_| RunCause::AnalyzeFault)?;
@@ -1481,12 +1481,12 @@ fn settle_value_call(
         );
         let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
         let named = requirements.named_for(&wire);
-        items.push(CallItem {
+        items.push(super::settle::call_item(
             claim,
-            request_index: fsl_foundation::RequestIndex::new(position),
-            backend: named.backend.clone(),
-            options: named.options.clone(),
-        });
+            fsl_foundation::RequestIndex::new(position),
+            &wire,
+            requirements,
+        ));
         selections.push(ItemSelection {
             claim: Some(function.to_owned()),
             kind: Some("value-validity".to_owned()),
