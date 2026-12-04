@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
@@ -68,6 +69,9 @@ pub enum ProjectionRefusal {
     /// The structure did not build for a reason other than a run limit.
     #[error(transparent)]
     Structure(StructureError),
+    /// The caller cancelled the analysis.
+    #[error("the projection was cancelled: {0:?}")]
+    Cancelled(CancelCause),
 }
 
 /// The settlement of one projection (PA-20).
@@ -84,18 +88,23 @@ fn result(
 ///
 /// # Errors
 ///
-/// [`ProjectionRefusal`] for a request the engine refuses at admission.
+/// [`ProjectionRefusal`] for a request the engine refuses at admission or if
+/// the caller cancels while the run is charging its work budget.
+#[implements("FR-276-AC-7")]
 pub fn project(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
+    cancel: &Cancel,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    project_accounted(package, request, &mut |_| {})
+    project_accounted(package, request, cancel, &mut |_| {})
 }
 
 #[implements("FR-621-AC-37")]
+#[implements("FR-276-AC-7")]
 pub(super) fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
+    cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
     let premises = ProtocolPremises::from_view(package, &request.protocol)?;
@@ -135,11 +144,20 @@ pub(super) fn project_accounted(
         .transpose()?
         .flatten();
     capture(request.budget);
-    let structure = match GlobalStructure::from_package(package, &request.protocol, request.budget)
-    {
+    poll_cancel(cancel)?;
+    let structure = match GlobalStructure::from_package_with_cancel(
+        package,
+        &request.protocol,
+        request.budget,
+        cancel,
+    ) {
         Ok(structure) => structure,
         Err(StructureError::Limit(limit)) => {
+            poll_cancel(cancel)?;
             return Ok(result(key, AnalysisOutcome::Failed(limit)));
+        }
+        Err(StructureError::Cancelled(cause)) => {
+            return Err(ProjectionRefusal::Cancelled(cause));
         }
         Err(other) => return Err(ProjectionRefusal::Structure(other)),
     };
@@ -164,11 +182,13 @@ pub(super) fn project_accounted(
                     prior.at != candidate.at && structure.precedes(&prior.at, &candidate.at)
                 })
         }) {
+            poll_cancel(cancel)?;
             let position = structure
                 .depth(&event.at)
                 .map(|depth| usize::try_from(depth.saturating_sub(1)).unwrap_or(usize::MAX))
                 .unwrap_or_default();
             let separating_witness = root.record(&event.at.node, position)?;
+            poll_cancel(cancel)?;
             return Ok(result(
                 key.clone(),
                 AnalysisOutcome::Refuted(ProjectionCounterexample {
@@ -196,6 +216,7 @@ pub(super) fn project_accounted(
     let mut evidence = Vec::new();
     let mut best: Option<Candidate> = None;
     for event in structure.events() {
+        poll_cancel(cancel)?;
         let Some(point) = structure.decision_point(&event.at) else {
             continue;
         };
@@ -213,17 +234,22 @@ pub(super) fn project_accounted(
         if basis == ChoiceBasis::MustMerge {
             for (first, case_first) in cases.iter().enumerate() {
                 for case_second in &cases[first + 1..] {
-                    match structure.merge(
-                        role,
-                        &event.at,
-                        case_first,
-                        case_second,
-                        max_depth,
-                        &mut merge_calls,
-                    ) {
+                    let merge = structure
+                        .merge_with_cancel(
+                            role,
+                            &event.at,
+                            case_first,
+                            case_second,
+                            max_depth,
+                            &mut merge_calls,
+                            cancel,
+                        )
+                        .map_err(ProjectionRefusal::Cancelled)?;
+                    match merge {
                         BranchMerge::Merged(pairs) => merged.extend(pairs),
                         BranchMerge::Cut => cut = true,
                         BranchMerge::Exhausted => {
+                            poll_cancel(cancel)?;
                             return Ok(result(
                                 key,
                                 AnalysisOutcome::Failed(RunLimit {
@@ -278,6 +304,7 @@ pub(super) fn project_accounted(
         });
     }
 
+    poll_cancel(cancel)?;
     if let Some(candidate) = best {
         let counterexample = candidate.finish(&structure, key.clone(), role, &root)?;
         let outcome = match replay_projection_counterexample(&structure, &counterexample, max_depth)
@@ -285,6 +312,7 @@ pub(super) fn project_accounted(
             Ok(()) => AnalysisOutcome::Refuted(counterexample),
             Err(_) => AnalysisOutcome::Inconclusive(InconclusiveCause::ReplayDisagreed),
         };
+        poll_cancel(cancel)?;
         return Ok(result(key, outcome));
     }
     if cut {
@@ -294,6 +322,7 @@ pub(super) fn project_accounted(
         ));
     }
     let activation = clause_activation_trigger(package, &request.protocol)?;
+    poll_cancel(cancel)?;
     match witness(
         &structure,
         key.clone(),
@@ -302,9 +331,27 @@ pub(super) fn project_accounted(
         evidence,
         activation,
     ) {
-        Ok(witness) => Ok(result(key, AnalysisOutcome::Proved(witness))),
-        Err(limit) => Ok(result(key, AnalysisOutcome::Failed(limit))),
+        Ok(witness) => {
+            poll_cancel(cancel)?;
+            Ok(result(key, AnalysisOutcome::Proved(witness)))
+        }
+        Err(limit) => {
+            poll_cancel(cancel)?;
+            Ok(result(key, AnalysisOutcome::Failed(limit)))
+        }
     }
+}
+
+#[implements("FR-276-AC-7")]
+fn poll_cancel(cancel: &Cancel) -> Result<(), ProjectionRefusal> {
+    if cancel.poll() {
+        return Err(ProjectionRefusal::Cancelled(
+            cancel
+                .cause()
+                .expect("a cancelled handle records its cancellation cause"),
+        ));
+    }
+    Ok(())
 }
 
 struct Side {
