@@ -128,10 +128,13 @@ pub(super) fn execute(
         .map_err(|error| Failure::decode("", error.to_string()))?;
     let actual =
         fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    let native = Some(crate::qualify::assess_native_outcome(&actual));
     Ok(Execution {
         actual,
         bytes: Some(bytes),
         partition,
+        category: Some(outcome.category()),
+        native,
     })
 }
 

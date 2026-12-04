@@ -493,6 +493,8 @@ fn observe(native: &Result<query::Evaluation, QueryRefusal>) -> Result<Execution
                 actual,
                 bytes: Some(bytes),
                 partition: Partition::Result,
+                category: None,
+                native: None,
             })
         }
         Err(error) => {
@@ -512,6 +514,8 @@ fn observe(native: &Result<query::Evaluation, QueryRefusal>) -> Result<Execution
                 actual,
                 bytes: None,
                 partition: Partition::Result,
+                category: None,
+                native: None,
             })
         }
     }

@@ -274,9 +274,11 @@ fn required_policy_nonunsupported_target_refuses_before_vector_execution() {
     };
     assert_eq!(refusal["code"], "unsupported_construct", "{refusal}");
     assert_eq!(refusal["cause"], "expression-form", "{refusal}");
-    assert!(fsl_foundation::diagnostic::Code::from_code("unsupported_construct")
-        .unwrap()
-        .is_unsupported());
+    assert!(
+        fsl_foundation::diagnostic::Code::from_code("unsupported_construct")
+            .unwrap()
+            .is_unsupported()
+    );
 
     // Put the fixture at the binding's exact repository-relative corpus path.
     fixture.corpus = fixture.fspec.join(CORPUS).parent().unwrap().to_path_buf();
@@ -297,8 +299,7 @@ fn required_policy_nonunsupported_target_refuses_before_vector_execution() {
     )
     .unwrap();
     let package: Value = serde_json::from_slice(
-        filament_specification::published_file("proposals/checked-package-v2/schema.json")
-            .unwrap(),
+        filament_specification::published_file("proposals/checked-package-v2/schema.json").unwrap(),
     )
     .unwrap();
     let validator = jsonschema::JSONSchema::options()
@@ -306,7 +307,10 @@ fn required_policy_nonunsupported_target_refuses_before_vector_execution() {
         .with_document("urn:filament:checked-package:v2".to_owned(), package)
         .compile(&schema)
         .unwrap();
-    assert!(validator.is_valid(&fixture.value), "the fixture must be well formed");
+    assert!(
+        validator.is_valid(&fixture.value),
+        "the fixture must be well formed"
+    );
     assert!(!fsl_foundation::diagnostic::Code::from_code("ill_typed")
         .unwrap()
         .is_unsupported());
@@ -355,10 +359,318 @@ fn required_policy_nonunsupported_target_refuses_before_vector_execution() {
     let diagnostic: Value = serde_json::from_str(&error.to_string())
         .expect("the policy preflight refusal retains its diagnostic assessment");
     assert_eq!(diagnostic["cause"], "non-unsupported-policy-target");
-    assert_eq!(diagnostic["locus"], format!("{CORPUS}#required-unsupported"));
+    assert_eq!(
+        diagnostic["locus"],
+        format!("{CORPUS}#required-unsupported")
+    );
     assert!(diagnostic.get("assessment").is_some());
     assert!(diagnostic.get("verdict").is_none());
     assert!(diagnostic.get("coverage").is_none());
+}
+
+#[cfg(feature = "test-support")]
+fn guard_fixture_execution(
+    fixture: &Fixture,
+    inventory: &[filament_specification::InventoryCapability<'_>],
+    bindings: &[filament_specification::ConformancePolicyBinding<'_>],
+    scope: &[&str],
+) -> xtask::error::Result<xtask::qualification::Execution> {
+    fixture.write();
+    let mut operands = vec!["--corpus".into(), fixture.corpus.as_os_str().to_owned()];
+    for capability in scope {
+        operands.extend(["--capability".into(), (*capability).into()]);
+    }
+    let interpreter = fsl_eval::execution::Interpreter;
+    xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+        fspec: fixture.fspec.clone(),
+        operands,
+        matrix: Some(Vec::new()),
+        parity: Some(xtask::qualify::ParityTestOverride {
+            reference: &interpreter,
+            backends: Vec::new(),
+        }),
+        parity_count: Some(8),
+        inventory: Some(inventory),
+        policy_bindings: Some(bindings),
+    })
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-351-AC-5", "FR-352-AC-9", "FR-353-AC-9", "FR-350-AC-29")]
+fn required_guard_exact_exception_keeps_gap_ticket_oracle_and_class_counts() {
+    use filament_specification::{
+        ConformancePolicyBinding, CorpusConsumerType, CorpusSubject, TicketKey,
+        UnsupportedVectorPolicy,
+    };
+    const CORPUS: &str = "proposals/conformance-corpus-v1/fixtures/complete-v1.json";
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile t = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Watch using t over (r: Reading) clock \"events\" on origin { eventually holds(r.level = 2) }\n";
+    let capability = *filament_specification::V1_CAPABILITIES
+        .iter()
+        .find(|row| row.id == "V1-TEMP-001")
+        .unwrap();
+    assert_eq!(
+        capability.class,
+        filament_specification::CapabilityClass::Required
+    );
+    let mut fixture = Fixture::new(
+        "language",
+        "compile",
+        SOURCE,
+        json!({"disposition":"refusal", "code":"unsupported_construct", "cause":"expression-form"}),
+    );
+    fixture.corpus = fixture.fspec.join(CORPUS).parent().unwrap().to_path_buf();
+    fs::create_dir_all(fixture.corpus.join("inputs")).unwrap();
+    fs::write(fixture.corpus.join("inputs/unit.native"), SOURCE).unwrap();
+    fixture.value["vectors"][0]["id"] = json!("required-unsupported");
+    fixture.value["vectors"][0]["capability_id"] = json!(capability.id);
+    fixture.value["vectors"][0]["class"] = json!("refusal");
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!(capability.id);
+    let inventory = [capability];
+    let bindings = [ConformancePolicyBinding {
+        corpus: CORPUS,
+        vector_id: "required-unsupported",
+        capability_id: capability.id,
+        subject: CorpusSubject {
+            consumer_type: CorpusConsumerType::Language,
+            operation: "compile",
+        },
+        policy: UnsupportedVectorPolicy::RequiredException {
+            ticket: TicketKey::parse("QSL-2049").unwrap(),
+        },
+    }];
+    let first = guard_fixture_execution(&fixture, &inventory, &bindings, &[capability.id]).unwrap();
+    let actual = report(&first);
+    assert_eq!(first.outcome.code, 1, "{actual}");
+    assert_eq!(actual["capabilities"][0]["outcome"], "unsupported");
+    assert_eq!(actual["capabilities"][0]["vectors"][0]["outcome"], "passed");
+    assert_eq!(
+        actual["capabilities"][0]["vector_counts"]["refusal"],
+        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0])
+    );
+    assert_eq!(
+        actual["required_gaps"],
+        json!([{"capability_id":capability.id,"vector_id":"required-unsupported","kind":"unserved-root","basis":"actual","item_index":null,"ticket":"QSL-2049"}])
+    );
+    assert_eq!(
+        first.outcome.stdout,
+        guard_fixture_execution(&fixture, &inventory, &bindings, &[capability.id])
+            .unwrap()
+            .outcome
+            .stdout
+    );
+    let removed =
+        report(&guard_fixture_execution(&fixture, &inventory, &[], &[capability.id]).unwrap());
+    assert_eq!(removed["required_gaps"][0]["ticket"], Value::Null);
+    assert_eq!(removed["capabilities"][0]["outcome"], "unsupported");
+    fixture.value["vectors"][0]["expected"]["cause"] = json!("type-mismatch");
+    let mutated = report(
+        &guard_fixture_execution(&fixture, &inventory, &bindings, &[capability.id]).unwrap(),
+    );
+    assert_ne!(
+        mutated["capabilities"][0]["vectors"][0]["outcome"],
+        "passed"
+    );
+    assert_eq!(mutated["required_gaps"][0]["ticket"], Value::Null);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-351-AC-6", "FR-352-AC-7", "FR-353-AC-7", "FR-353-AC-8")]
+fn required_guard_full_inventory_default_and_scoped_verdicts_keep_same_gap() {
+    let mut fixture = Fixture::new(
+        "runtime",
+        "run",
+        COUNTER,
+        json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}}),
+    );
+    fixture.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({}),
+    );
+    let inventory = ["V1-TOOL-004", "V1-TEMP-001"].map(|id| {
+        *filament_specification::V1_CAPABILITIES
+            .iter()
+            .find(|row| row.id == id)
+            .unwrap()
+    });
+    let default = guard_fixture_execution(&fixture, &inventory, &[], &[]).unwrap();
+    let selected = guard_fixture_execution(&fixture, &inventory, &[], &["V1-TOOL-004"]).unwrap();
+    let default_report = report(&default);
+    let selected_report = report(&selected);
+    assert_eq!(default.outcome.code, 1, "{default_report}");
+    assert_eq!(selected.outcome.code, 0, "{selected_report}");
+    assert_eq!(
+        default_report["coverage"],
+        json!({"passed":1,"in_scope":1,"percent":100.0})
+    );
+    assert_eq!(default_report["coverage"], selected_report["coverage"]);
+    assert_eq!(
+        default_report["full_inventory"],
+        selected_report["full_inventory"]
+    );
+    assert_eq!(
+        default_report["full_inventory"],
+        json!({"status":"incomplete","gaps":[{"capability_id":"V1-TEMP-001","reason":"missing-primary","instance_path":"/coverage/primary"}]})
+    );
+    assert_eq!(
+        default_report["parts"][0]["failures"],
+        json!(["inventory/V1-TEMP-001/missing-primary"])
+    );
+    assert!(default_report.get("qualification").is_none());
+    assert!(selected_report.get("qualification").is_none());
+    fixture.value["coverage"]["primary"][0]["applicability"]
+        .as_object_mut()
+        .unwrap()
+        .remove("consumer_types");
+    let error = match guard_fixture_execution(&fixture, &inventory, &[], &["V1-TOOL-004"]) {
+        Err(error) => error,
+        Ok(_) => panic!("invalid applicability cannot execute"),
+    };
+    assert_eq!(error.exit_code(), 2);
+    let refusal: Value = serde_json::from_str(&error.to_string()).unwrap();
+    let gaps = refusal["assessment"]["full_inventory"]["gaps"]
+        .as_array()
+        .unwrap();
+    assert!(gaps.iter().any(|gap| gap["capability_id"] == "V1-TOOL-004"
+        && gap["reason"] == "invalid-applicability"
+        && gap["instance_path"] == "/coverage/primary/0/applicability/consumer_types"));
+    assert!(refusal.get("coverage").is_none());
+    assert!(refusal.get("verdict").is_none());
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace(
+    "FR-350-AC-28",
+    "FR-350-AC-30",
+    "FR-351-AC-5",
+    "FR-352-AC-8",
+    "FR-353-AC-8"
+)]
+fn required_guard_unknown_expected_item_retains_non_first_known_gap_without_execution() {
+    use filament_specification::{
+        ConformancePolicyBinding, CorpusConsumerType, CorpusSubject, TicketKey,
+        UnsupportedVectorPolicy,
+    };
+    const CORPUS: &str = "proposals/conformance-corpus-v1/fixtures/guard-native/complete-v1.json";
+    let capability = *filament_specification::V1_CAPABILITIES
+        .iter()
+        .find(|row| row.id == "V1-TEMP-001")
+        .unwrap();
+    let mut fixture = native_clause_fixture();
+    let original = fixture.corpus.clone();
+    fixture.corpus = fixture.fspec.join(CORPUS).parent().unwrap().to_path_buf();
+    for file in fixture.value["vectors"][0]["input"]["files"]
+        .as_array()
+        .unwrap()
+    {
+        let path = Path::new(file["path"].as_str().unwrap());
+        fs::create_dir_all(fixture.corpus.join(path).parent().unwrap()).unwrap();
+        fs::copy(original.join(path), fixture.corpus.join(path)).unwrap();
+    }
+    fixture.value["vectors"][0]["id"] = json!("known-and-unknown");
+    fixture.value["vectors"][0]["capability_id"] = json!(capability.id);
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!(capability.id);
+    let items = fixture.value["vectors"][0]["expected"]["value"]["items"]
+        .as_array_mut()
+        .unwrap();
+    let mut unsupported = items[0].clone();
+    unsupported["category"] = json!("unsupported");
+    let mut unknown = items[0].clone();
+    unknown["category"] = json!("not-a-category");
+    items.extend([unsupported, unknown]);
+    let bindings = [ConformancePolicyBinding {
+        corpus: CORPUS,
+        vector_id: "known-and-unknown",
+        capability_id: capability.id,
+        subject: CorpusSubject {
+            consumer_type: CorpusConsumerType::Runtime,
+            operation: "run",
+        },
+        policy: UnsupportedVectorPolicy::RequiredException {
+            ticket: TicketKey::parse("QSL-2049").unwrap(),
+        },
+    }];
+    let error = match guard_fixture_execution(&fixture, &[capability], &bindings, &[capability.id])
+    {
+        Err(error) => error,
+        Ok(_) => panic!("unknown expected native category must refuse preflight"),
+    };
+    let refusal: Value = serde_json::from_str(&error.to_string()).unwrap();
+    assert_eq!(refusal["cause"], "unclassified-expected-outcome");
+    assert_eq!(
+        refusal["assessment"]["required_gaps"],
+        json!([
+            {"capability_id":capability.id,"vector_id":"known-and-unknown","kind":"unserved-item","basis":"expected","item_index":1,"ticket":"QSL-2049"},
+            {"capability_id":capability.id,"vector_id":"known-and-unknown","kind":"unclassified-outcome","basis":"expected","item_index":2,"ticket":"QSL-2049"}
+        ])
+    );
+    assert_eq!(error.exit_code(), 2);
+    assert!(refusal.get("verdict").is_none());
+    assert!(refusal.get("coverage").is_none());
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-350-AC-28", "FR-350-AC-29", "FR-353-AC-8")]
+fn required_guard_ordinary_value_lookalike_never_becomes_native_permission() {
+    use filament_specification::{
+        ConformancePolicyBinding, CorpusConsumerType, CorpusSubject, TicketKey,
+        UnsupportedVectorPolicy,
+    };
+    const CORPUS: &str = "proposals/conformance-corpus-v1/fixtures/guard-value/complete-v1.json";
+    let capability = *filament_specification::V1_CAPABILITIES
+        .iter()
+        .find(|row| row.id == "V1-TEMP-001")
+        .unwrap();
+    let mut fixture = Fixture::new(
+        "runtime",
+        "run",
+        COUNTER,
+        json!({"disposition":"value", "value":{
+            "format":"filament-outcome/1", "category":"unsupported", "items":[{"category":"unsupported"}]
+        }}),
+    );
+    fixture.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({}),
+    );
+    let original = fixture.corpus.clone();
+    fixture.corpus = fixture.fspec.join(CORPUS).parent().unwrap().to_path_buf();
+    fs::create_dir_all(fixture.corpus.join("inputs")).unwrap();
+    fs::copy(
+        original.join("inputs/unit.native"),
+        fixture.corpus.join("inputs/unit.native"),
+    )
+    .unwrap();
+    fs::copy(
+        original.join("inputs/call.json"),
+        fixture.corpus.join("inputs/call.json"),
+    )
+    .unwrap();
+    fixture.value["vectors"][0]["capability_id"] = json!(capability.id);
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!(capability.id);
+    let bindings = [ConformancePolicyBinding {
+        corpus: CORPUS,
+        vector_id: "V1-TOOL-004-operation",
+        capability_id: capability.id,
+        subject: CorpusSubject {
+            consumer_type: CorpusConsumerType::Runtime,
+            operation: "run",
+        },
+        policy: UnsupportedVectorPolicy::RequiredException {
+            ticket: TicketKey::parse("QSL-2049").unwrap(),
+        },
+    }];
+    let error = match guard_fixture_execution(&fixture, &[capability], &bindings, &[capability.id])
+    {
+        Err(error) => error,
+        Ok(_) => panic!("ordinary typed values cannot grant native unsupported permission"),
+    };
+    let refusal: Value = serde_json::from_str(&error.to_string()).unwrap();
+    assert_eq!(refusal["cause"], "non-unsupported-policy-target");
+    assert_eq!(refusal["assessment"]["required_gaps"], json!([]));
 }
 
 #[test]

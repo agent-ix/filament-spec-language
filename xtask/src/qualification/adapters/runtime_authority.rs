@@ -273,6 +273,8 @@ pub(super) fn with_settlement<R>(
                             actual,
                             bytes: None,
                             partition: Partition::Result,
+                            category: None,
+                            native: None,
                         }
                     })
                 });

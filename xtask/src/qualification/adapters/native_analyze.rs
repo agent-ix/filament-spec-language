@@ -59,15 +59,16 @@ pub(super) fn execute(
     }?;
     let actual =
         fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
-    let category_name = actual.get("category").and_then(serde_json::Value::as_str);
-    let category = filament_semantic_value::catalog::Category::ALL
-        .into_iter()
-        .find(|category| Some(category.as_str()) == category_name)
-        .ok_or_else(|| Failure::decode("", "analyze returned an unknown category"))?;
-    let partition = super::partition(category);
+    let native = crate::qualify::assess_native_outcome(&actual);
+    let category = native.1;
+    let partition = category
+        .map(super::partition)
+        .unwrap_or(super::Partition::ToolFailure);
     Ok(Execution {
         actual,
         bytes: Some(bytes),
         partition,
+        category,
+        native: Some(native),
     })
 }

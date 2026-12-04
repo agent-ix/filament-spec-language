@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use filament_semantic_value::catalog::Category;
 use fsl_command::unique_json::{self, Deep};
-use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
@@ -164,6 +164,106 @@ pub(super) struct Execution {
     pub(super) actual: Deep,
     pub(super) bytes: Option<Vec<u8>>,
     pub(super) partition: Partition,
+    pub(super) category: Option<Category>,
+    pub(super) native: Option<crate::qualify::NativeOutcomeAssessment>,
+}
+
+/// Observe expected categories only after the existing adapter selects a carrier.
+pub(super) fn expected_observation(
+    vector: &Vector,
+    root: &Path,
+    host: Option<&dyn crate::qualify::NativeAnalysis>,
+) -> Result<super::policy::Observation, crate::error::QualificationCause> {
+    use crate::error::QualificationCause;
+    let native = match (vector.subject.consumer_type, &vector.subject.operation) {
+        (ConsumerType::Runtime, Operation::Analyze) => {
+            let inputs = match Inputs::read(vector, root) {
+                Ok(inputs) => inputs,
+                Err(_) => return Ok((None, None, Vec::new())),
+            };
+            if !matches!(
+                native_run::request(
+                    &inputs,
+                    fsl_foundation::wire_format::WireFormat::AnalyzeRequest
+                ),
+                Ok(Some(_))
+            ) {
+                return Ok((None, None, Vec::new()));
+            }
+            Some(fsl_replay::Operation::Analyze)
+        }
+        (ConsumerType::Runtime, Operation::Run) => {
+            let inputs = match Inputs::read(vector, root) {
+                Ok(inputs) => inputs,
+                Err(_) => return Ok((None, None, Vec::new())),
+            };
+            for selection in [
+                runtime_i11::request(&inputs),
+                runtime_authority::request(&inputs),
+                runtime_query::request(&inputs),
+            ] {
+                match selection {
+                    Ok(Some(_)) => return Ok((Some(false), None, Vec::new())),
+                    Err(_) => return Ok((None, None, Vec::new())),
+                    Ok(None) => {}
+                }
+            }
+            match native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)
+            {
+                Ok(Some((_, bytes))) => {
+                    let document = match unique_json::read(bytes) {
+                        Ok(document) => document,
+                        Err(_) => return Ok((None, None, Vec::new())),
+                    };
+                    if specialized_run::selects(&document) {
+                        return Ok((None, None, Vec::new()));
+                    }
+                    Some(if document["request"].get("clause").is_some() {
+                        fsl_replay::Operation::Monitor
+                    } else {
+                        fsl_replay::Operation::Execute
+                    })
+                }
+                Ok(None) => None,
+                Err(_) => return Ok((None, None, Vec::new())),
+            }
+        }
+        _ => None,
+    };
+    if let Some(operation) = native {
+        let super::Expected::Value { value } = &vector.expected else {
+            return Ok((None, None, Vec::new()));
+        };
+        let assessment = crate::qualify::assess_native_outcome(value);
+        let mut observation = super::policy::native_observation(&assessment);
+        if !matches!(&assessment.0, Ok(Ok(document)) if document.operation() == operation) {
+            observation.0 = None;
+        }
+        Ok(observation)
+    } else {
+        match &vector.expected {
+            super::Expected::Refusal { code, .. } => {
+                if let Some(code) = Code::from_code(code) {
+                    return Ok((
+                        Some(code.is_unsupported()),
+                        Some(code.category()),
+                        Vec::new(),
+                    ));
+                }
+                if vector.subject.consumer_type == ConsumerType::Tool {
+                    let host = host.ok_or(QualificationCause::MissingOwnerClassifier)?;
+                    Ok((
+                        host.classify_expected(&vector.subject, &vector.expected),
+                        None,
+                        Vec::new(),
+                    ))
+                } else {
+                    Ok((None, None, Vec::new()))
+                }
+            }
+            super::Expected::Value { .. } => Ok((Some(false), Some(Category::Success), Vec::new())),
+        }
+    }
 }
 
 struct Inputs<'a> {
@@ -272,6 +372,8 @@ fn compile_native_request(
                 actual: Deep::new(actual),
                 bytes: Some(bytes.to_vec()),
                 partition: Partition::Result,
+                category: Some(Category::Success),
+                native: None,
             })
         }
         Err(error) => {
@@ -300,6 +402,8 @@ fn compile_native_request(
                 actual: Deep::new(actual),
                 bytes: None,
                 partition: partition(error.category()),
+                category: Some(error.category()),
+                native: None,
             })
         }
     }
@@ -501,6 +605,8 @@ fn from_document(document: OutcomeDocument, actual: Option<Deep>) -> Result<Exec
         actual,
         bytes: Some(bytes),
         partition,
+        category: Some(document.category()),
+        native: None,
     })
 }
 
@@ -551,6 +657,8 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
         actual: Deep::new(actual),
         bytes: None,
         partition: partition(refusal.code().category()),
+        category: Some(refusal.code().category()),
+        native: None,
     })
 }
 
@@ -620,6 +728,8 @@ fn execute(
                     ),
                     bytes: Some(compiled.bytes().to_vec()),
                     partition: Partition::Result,
+                    category: Some(Category::Success),
+                    native: None,
                 }),
                 Err(refusal) => compile_refusal(&refusal),
             }
@@ -639,6 +749,8 @@ fn execute(
                         actual: Deep::new(json!(formatted)),
                         bytes: Some(formatted.into_bytes()),
                         partition: Partition::Result,
+                        category: Some(Category::Success),
+                        native: None,
                     }),
                     Err(refusal) => diagnostic(refusal.diagnostic()),
                 },
@@ -659,6 +771,8 @@ fn diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Result<Ex
         ),
         bytes: None,
         partition: partition(diagnostic.code.category()),
+        category: Some(diagnostic.code.category()),
+        native: None,
     })
 }
 
@@ -882,6 +996,8 @@ fn run(
                             } else {
                                 Partition::Result
                             },
+                            category: Some(refusal.code.category()),
+                            native: None,
                         });
                     }
                     AdmissionOutcome::Incomplete(incomplete) => {
@@ -891,6 +1007,8 @@ fn run(
                             ),
                             bytes: None,
                             partition: Partition::Incomplete,
+                            category: Some(Code::ResourceExhausted.category()),
+                            native: None,
                         });
                     }
                 };
@@ -975,6 +1093,8 @@ fn admission_failure(failure: observation::AdmissionFailure) -> Result<Execution
             ),
             bytes: None,
             partition,
+            category: Code::from_code(record.catalog.code()).map(Code::category),
+            native: None,
         }),
         observation::AdmissionFailure::Fault(fault) => Ok(Execution {
             actual: Deep::new(
@@ -982,6 +1102,8 @@ fn admission_failure(failure: observation::AdmissionFailure) -> Result<Execution
             ),
             bytes: None,
             partition: Partition::ToolFailure,
+            category: Code::from_code(fault.catalog_code().code()).map(Code::category),
+            native: None,
         }),
     }
 }

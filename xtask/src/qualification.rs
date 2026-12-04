@@ -17,6 +17,8 @@ use crate::error::{Error, Result};
 use crate::Outcome;
 
 mod adapters;
+mod policy;
+pub(crate) use policy::Metadata;
 pub mod runtime_i11;
 #[cfg(feature = "test-support")]
 pub mod runtime_owner_test_fixture;
@@ -387,6 +389,8 @@ struct VectorReport {
     outcome: VectorOutcome,
     expected: Expected,
     actual: Deep,
+    #[serde(skip)]
+    observation: Option<policy::Observation>,
 }
 
 #[derive(Debug, Serialize)]
@@ -494,6 +498,8 @@ struct Report {
     capabilities: Vec<CapabilityReport>,
     /// FR-567: the parts the verdict covers, in the order they ran.
     parts: Vec<crate::qualify::PartReport>,
+    full_inventory: policy::FullInventory,
+    required_gaps: Vec<policy::RequiredGap>,
 }
 
 /// Run `cargo xtask qualify` after a full preflight. All corpus reads and
@@ -526,7 +532,15 @@ pub fn execute_with_fspec(fspec: &Path, operands: &[OsString]) -> Result<Executi
 
 /// Shared corpus, schema, scope and settings preflight. No vector executes here.
 #[implements("FR-353-AC-5")]
-fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
+fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus<'static>> {
+    prepare_with_metadata(fspec, operands, policy::published())
+}
+
+fn prepare_with_metadata<'a>(
+    fspec: &Path,
+    operands: &[OsString],
+    metadata: policy::Metadata<'a>,
+) -> Result<PreparedCorpus<'a>> {
     let args = parse_args(operands)?;
     let limits = fsl_replay::CallerLimits::from_operands(args.limits.iter().map(String::as_str))
         .map_err(|error| Error::QualificationRefusal(error.to_string()))?;
@@ -578,6 +592,10 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
             corpus_path.display()
         )));
     }
+    let mut assessment = policy::Assessment {
+        full_inventory: policy::FullInventory::assess(&value, metadata.0),
+        required_gaps: Vec::new(),
+    };
     if let Err(errors) = schema.validate(&value) {
         let reasons = errors
             .map(|error| {
@@ -588,10 +606,19 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
                         pointer.push_str(&property.replace('~', "~0").replace('/', "~1"));
                     }
                 }
+                assessment
+                    .full_inventory
+                    .invalid_applicability(&value, &pointer, metadata.0);
                 format!("{}: fails schema {}", pointer, error.schema_path)
             })
             .collect::<Vec<_>>()
             .join("; ");
+        if assessment.full_inventory.has_invalid_applicability() {
+            return Err(assessment.refusal(
+                crate::error::QualificationCause::InvalidApplicability,
+                reasons,
+            ));
+        }
         return Err(Error::QualificationRefusal(reasons));
     }
     // Fixed-shape corpus fields decode directly from the bytes. Expected
@@ -659,10 +686,19 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
         corpus,
         scope_ids,
         default_scope,
+        corpus_file: corpus_path
+            .strip_prefix(fspec)
+            .ok()
+            .and_then(Path::to_str)
+            .unwrap_or("")
+            .to_owned(),
+        metadata,
+        bindings: BTreeMap::new(),
+        assessment,
     })
 }
 
-struct PreparedCorpus {
+struct PreparedCorpus<'a> {
     args: Args,
     limits: fsl_replay::CallerLimits,
     corpus_root: PathBuf,
@@ -670,6 +706,10 @@ struct PreparedCorpus {
     corpus: Corpus,
     scope_ids: Vec<String>,
     default_scope: bool,
+    corpus_file: String,
+    metadata: policy::Metadata<'a>,
+    bindings: BTreeMap<String, filament_specification::PreflightedPolicyBinding<'a>>,
+    assessment: policy::Assessment,
 }
 
 /// Qualification over the preflight corpus and the selected lifecycle matrix.
@@ -712,8 +752,27 @@ pub(crate) fn execute_with_host(
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
-    let prepared = prepare(fspec, operands)?;
+    execute_with_host_metadata(
+        fspec,
+        operands,
+        matrix,
+        parity_runner,
+        analysis,
+        policy::published(),
+    )
+}
+
+pub(crate) fn execute_with_host_metadata<'a>(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    metadata: Metadata<'a>,
+) -> Result<Execution> {
+    let mut prepared = prepare_with_metadata(fspec, operands, metadata)?;
     require_analysis_host(&prepared, analysis)?;
+    preflight_policy(&mut prepared, analysis)?;
     if prepared.corpus.vectors.iter().any(|vector| {
         prepared.scope_ids.contains(&vector.capability_id)
             && vector
@@ -746,8 +805,29 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
     caller: &C,
 ) -> Result<Execution> {
-    let prepared = prepare(fspec, operands)?;
+    execute_with_i11_host_metadata(
+        fspec,
+        operands,
+        matrix,
+        parity_runner,
+        analysis,
+        caller,
+        policy::published(),
+    )
+}
+
+pub(crate) fn execute_with_i11_host_metadata<'a, C: runtime_i11::NativeI11Caller>(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    caller: &C,
+    metadata: Metadata<'a>,
+) -> Result<Execution> {
+    let mut prepared = prepare_with_metadata(fspec, operands, metadata)?;
     require_analysis_host(&prepared, analysis)?;
+    preflight_policy(&mut prepared, analysis)?;
     execute_prepared(
         prepared,
         matrix,
@@ -763,9 +843,24 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     )
 }
 
+fn preflight_policy(
+    prepared: &mut PreparedCorpus<'_>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+) -> Result<()> {
+    prepared.bindings = policy::preflight(
+        &prepared.corpus,
+        &prepared.corpus_file,
+        &prepared.scope_ids,
+        prepared.metadata,
+        &mut prepared.assessment,
+        |vector| adapters::expected_observation(vector, &prepared.corpus_root, analysis),
+    )?;
+    Ok(())
+}
+
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
 fn require_analysis_host(
-    prepared: &PreparedCorpus,
+    prepared: &PreparedCorpus<'_>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<()> {
     if analysis.is_none()
@@ -799,7 +894,7 @@ fn require_analysis_host(
     "FR-352-AC-6"
 )]
 fn execute_prepared(
-    prepared: PreparedCorpus,
+    prepared: PreparedCorpus<'_>,
     matrix: Option<&[fsl_conformance::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
     mut run_vector: impl FnMut(
@@ -818,6 +913,10 @@ fn execute_prepared(
         corpus,
         scope_ids,
         default_scope,
+        corpus_file,
+        metadata,
+        bindings,
+        mut assessment,
     } = prepared;
     let scope = corpus
         .coverage
@@ -829,6 +928,8 @@ fn execute_prepared(
     let mut vector_outcomes = BTreeMap::<String, Vec<(String, VectorOutcome)>>::new();
     let mut vector_counts = BTreeMap::<String, BTreeMap<String, ClassVectorCounts>>::new();
     let mut outputs = BTreeMap::new();
+    let mut served = BTreeSet::new();
+    let mut negatives = Vec::new();
     for vector in &corpus.vectors {
         if !scope_ids.iter().any(|id| id == &vector.capability_id)
             || !vector
@@ -840,6 +941,45 @@ fn execute_prepared(
             continue;
         }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
+        if let Some(capability) = metadata
+            .0
+            .iter()
+            .find(|row| row.id == vector.capability_id)
+            .filter(|row| row.class == filament_specification::CapabilityClass::Required)
+        {
+            let unknown = (None, None, Vec::new());
+            let observation = report.observation.as_ref().unwrap_or(&unknown);
+            let permission = bindings.get(&vector.id).and_then(|binding| {
+                binding.for_matched_unsupported(
+                    &corpus_file,
+                    &vector.id,
+                    *capability,
+                    policy::subject(&vector.subject),
+                    matches_expected(&vector.expected, &report.actual),
+                    observation.0 == Some(true),
+                )
+            });
+            if report.observation.is_some() {
+                assessment.record(vector, "actual", observation, permission);
+            }
+            if matches!(
+                permission,
+                Some(filament_specification::UnsupportedVectorPolicy::IntentionalNegative { .. })
+            ) {
+                negatives.push((vector, permission.expect("matched negative policy")));
+            }
+            if report.outcome == VectorOutcome::Passed
+                && vector.class == "positive"
+                && matches!(&vector.expected, Expected::Value { .. })
+                && observation.1 == Some(filament_semantic_value::catalog::Category::Success)
+                && observation
+                    .2
+                    .iter()
+                    .all(|item| *item == Some(filament_semantic_value::catalog::Category::Success))
+            {
+                served.insert(vector.capability_id.as_str());
+            }
+        }
         vector_counts
             .entry(vector.capability_id.clone())
             .or_insert_with(empty_vector_counts)
@@ -860,19 +1000,43 @@ fn execute_prepared(
             .or_default()
             .push(report);
     }
+    for (vector, permission) in negatives {
+        if !served.contains(vector.capability_id.as_str()) {
+            assessment.adverse_only(vector, permission);
+        }
+    }
+    assessment.sort();
     let mut capability_reports = Vec::new();
     for cap in &scope {
         let outcomes = vector_outcomes
             .remove(&cap.capability_id)
             .unwrap_or_default();
-        let outcome = settle(&outcomes);
+        let gapped = assessment
+            .required_gaps
+            .iter()
+            .filter(|gap| gap.capability_id == cap.capability_id)
+            .map(|gap| gap.vector_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut outcome = settle(&outcomes);
+        if !gapped.is_empty()
+            && !matches!(
+                outcome,
+                CapabilityOutcome::Failed | CapabilityOutcome::ToolFailure
+            )
+        {
+            outcome = CapabilityOutcome::Unsupported;
+        }
         let deciding_vector_ids =
             if outcome == CapabilityOutcome::Passed || outcome == CapabilityOutcome::Uncovered {
                 Vec::new()
             } else {
                 outcomes
                     .iter()
-                    .filter(|(_, vector_outcome)| matches_outcome(outcome, *vector_outcome))
+                    .filter(|(id, vector_outcome)| {
+                        matches_outcome(outcome, *vector_outcome)
+                            || (outcome == CapabilityOutcome::Unsupported
+                                && gapped.contains(id.as_str()))
+                    })
                     .map(|(id, _)| id.clone())
                     .collect()
             };
@@ -880,7 +1044,9 @@ fn execute_prepared(
             .remove(&cap.capability_id)
             .unwrap_or_default();
         details.sort_by(|left, right| left.id.cmp(&right.id));
-        details.retain(|detail| detail.outcome != VectorOutcome::Passed);
+        details.retain(|detail| {
+            detail.outcome != VectorOutcome::Passed || gapped.contains(detail.id.as_str())
+        });
         capability_reports.push(CapabilityReport {
             capability_id: cap.capability_id.clone(),
             outcome,
@@ -893,14 +1059,17 @@ fn execute_prepared(
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
     let counts = count_outcomes(&capability_reports);
-    let corpus_failures: Vec<String> = capability_reports
+    let mut corpus_failures: Vec<String> = capability_reports
         .iter()
         .filter(|capability| capability.outcome != CapabilityOutcome::Passed)
         .map(|capability| capability.capability_id.clone())
         .collect();
+    if default_scope {
+        corpus_failures.extend(assessment.full_inventory.failures());
+    }
     let mut parts = vec![crate::qualify::PartReport {
         part: "corpus",
-        result: if counts.passed == scope_ids.len() {
+        result: if corpus_failures.is_empty() {
             crate::qualify::PartResult::Passed
         } else {
             crate::qualify::PartResult::Failed
@@ -916,7 +1085,8 @@ fn execute_prepared(
     let qualified = parts.iter().all(crate::qualify::PartReport::passed);
     let report = Report {
         fsl_version: filament_spec_language::VERSION,
-        qualification: default_scope.then_some("complete-v1"),
+        qualification: (default_scope && assessment.full_inventory.complete())
+            .then_some("complete-v1"),
         scope: scope_ids.clone(),
         verdict: if qualified {
             "qualified"
@@ -932,6 +1102,8 @@ fn execute_prepared(
         counts,
         capabilities: capability_reports,
         parts,
+        full_inventory: assessment.full_inventory,
+        required_gaps: assessment.required_gaps,
     };
     let stdout = if args.text {
         render_text(&report)
@@ -1171,23 +1343,42 @@ fn settle_execution(
 ) -> (VectorReport, Option<Vec<u8>>) {
     match result {
         Ok(result) => {
-            let outcome = match result.partition {
-                adapters::Partition::Result => settle_vector(&vector.expected, &result.actual),
-                adapters::Partition::Unsupported => {
-                    if matches_expected(&vector.expected, &result.actual) {
-                        VectorOutcome::Passed
-                    } else {
-                        VectorOutcome::Unsupported
+            let oracle_matches = matches_expected(&vector.expected, &result.actual);
+            let observation = result
+                .native
+                .as_ref()
+                .map(policy::native_observation)
+                .unwrap_or_else(|| {
+                    (
+                        result.category.map(|category| {
+                            category == filament_semantic_value::catalog::Category::Unsupported
+                        }),
+                        result.category,
+                        Vec::new(),
+                    )
+                });
+            let observed = result.native.is_some() || result.category.is_some();
+            let outcome = if result.native.is_some() && observation.0.is_none() {
+                VectorOutcome::ToolFailure
+            } else {
+                match result.partition {
+                    adapters::Partition::Result => settle_vector(&vector.expected, &result.actual),
+                    adapters::Partition::Unsupported => {
+                        if oracle_matches {
+                            VectorOutcome::Passed
+                        } else {
+                            VectorOutcome::Unsupported
+                        }
                     }
-                }
-                adapters::Partition::Incomplete => {
-                    if matches_expected(&vector.expected, &result.actual) {
-                        VectorOutcome::Passed
-                    } else {
-                        VectorOutcome::Incomplete
+                    adapters::Partition::Incomplete => {
+                        if oracle_matches {
+                            VectorOutcome::Passed
+                        } else {
+                            VectorOutcome::Incomplete
+                        }
                     }
+                    adapters::Partition::ToolFailure => VectorOutcome::ToolFailure,
                 }
-                adapters::Partition::ToolFailure => VectorOutcome::ToolFailure,
             };
             (
                 VectorReport {
@@ -1195,6 +1386,7 @@ fn settle_execution(
                     outcome,
                     expected: vector.expected.clone(),
                     actual: result.actual,
+                    observation: observed.then_some(observation),
                 },
                 result.bytes,
             )
@@ -1243,6 +1435,7 @@ fn vector_failure(
         outcome,
         expected,
         actual: Deep::new(actual),
+        observation: Some((None, None, Vec::new())),
     }
 }
 
@@ -1373,6 +1566,17 @@ fn render_text(report: &Report) -> String {
                 counts.outcomes.tool_failure,
             ));
         }
+    }
+    output.push_str(&format!(
+        "full_inventory: {}\n",
+        serde_json::to_string(&report.full_inventory)
+            .expect("inventory assessment holds JSON scalars")
+    ));
+    for gap in &report.required_gaps {
+        output.push_str(&format!(
+            "required_gap: {}\n",
+            serde_json::to_string(gap).expect("Required gap holds JSON scalars")
+        ));
     }
     output
 }

@@ -77,7 +77,7 @@ pub(super) fn execute(
         &overrides,
         &cancel,
     );
-    let (bytes, category) = match result {
+    let (bytes, category, lifecycle) = match result {
         Ok(result) => {
             if document["request"].get("synthesis").is_some()
                 && result
@@ -95,6 +95,7 @@ pub(super) fn execute(
                 .ok_or_else(|| {
                     Failure::decode("", "native run returned an unknown exit category")
                 })?;
+            let lifecycle = result.outcome.is_some();
             let bytes = match result.outcome {
                 Some(outcome) => outcome
                     .to_bytes()
@@ -104,7 +105,7 @@ pub(super) fn execute(
                     .to_bytes()
                     .map_err(|error| Failure::decode("", error.to_string()))?,
             };
-            (bytes, category)
+            (bytes, category, lifecycle)
         }
         Err(error) => {
             let outcome = error.outcome_document(fsl_replay::Operation::Execute);
@@ -112,14 +113,17 @@ pub(super) fn execute(
             let bytes = outcome
                 .to_bytes()
                 .map_err(|error| Failure::decode("", error.to_string()))?;
-            (bytes, category)
+            (bytes, category, true)
         }
     };
     let actual =
         fsl_command::unique_json::read(&bytes).map_err(|message| Failure::decode("", message))?;
+    let native = lifecycle.then(|| crate::qualify::assess_native_outcome(&actual));
     Ok(Execution {
         actual,
         bytes: Some(bytes),
         partition: super::partition(category),
+        category: Some(category),
+        native,
     })
 }

@@ -318,7 +318,14 @@ pub fn execute_with_analysis(
     analysis: Option<&dyn NativeAnalysis>,
 ) -> Result<qualification::Execution> {
     execute_configured(inputs, |matrix, parity| {
-        qualification::execute_with_host(&inputs.fspec, &inputs.operands, matrix, parity, analysis)
+        qualification::execute_with_host_metadata(
+            &inputs.fspec,
+            &inputs.operands,
+            matrix,
+            parity,
+            analysis,
+            metadata(inputs),
+        )
     })
 }
 
@@ -336,15 +343,36 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     caller: &C,
 ) -> Result<qualification::Execution> {
     execute_configured(inputs, |matrix, parity| {
-        qualification::execute_with_i11_host(
+        qualification::execute_with_i11_host_metadata(
             &inputs.fspec,
             &inputs.operands,
             matrix,
             parity,
             analysis,
             caller,
+            metadata(inputs),
         )
     })
+}
+
+fn metadata<'a>(inputs: &'a QualifyInputs<'_>) -> qualification::Metadata<'a> {
+    #[cfg(feature = "test-support")]
+    return (
+        inputs
+            .inventory
+            .unwrap_or(filament_specification::V1_CAPABILITIES),
+        inputs
+            .policy_bindings
+            .unwrap_or(filament_specification::V1_CONFORMANCE_POLICY_BINDINGS),
+    );
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = inputs;
+        (
+            filament_specification::V1_CAPABILITIES,
+            filament_specification::V1_CONFORMANCE_POLICY_BINDINGS,
+        )
+    }
 }
 
 #[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-5")]

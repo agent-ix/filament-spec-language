@@ -12,7 +12,7 @@ use super::super::{ConsumerType, Expected, Operation, Vector};
 use super::{panic_to_tool, Execution, Failure, InputFile, InputKind, Inputs, Partition};
 
 #[implements("FR-1061-AC-6")]
-fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
+pub(super) fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
     // This named manifest selects only the host route. Native preparation is
     // the sole descriptor decoder and validates every policy fact afterward.
     if !inputs.files.iter().any(|(file, bytes)| {
@@ -152,6 +152,8 @@ fn serialize_observation(observation: &impl serde::Serialize) -> Result<Executio
         actual: value,
         bytes: Some(bytes),
         partition: Partition::Result,
+        category: None,
+        native: None,
     })
 }
 

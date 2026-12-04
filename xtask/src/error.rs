@@ -16,6 +16,16 @@ pub enum QualificationCause {
     MissingAnalysisHost,
     /// The named I11 fixture requires its actual isolated integration caller.
     MissingI11Caller,
+    /// A relevant policy target requires an absent operation-owner classifier.
+    MissingOwnerClassifier,
+    /// The operation owner cannot classify the bound expected carrier.
+    UnclassifiedExpectedOutcome,
+    /// A bound expected result is not wholly unsupported.
+    NonUnsupportedPolicyTarget,
+    /// Raw policy metadata fails its standard-owned reference contract.
+    InvalidPolicyBinding,
+    /// Declared inventory applicability fails its published schema.
+    InvalidApplicability,
 }
 
 impl fmt::Display for QualificationCause {
@@ -25,6 +35,11 @@ impl fmt::Display for QualificationCause {
             Self::EmptyScope => f.write_str("empty-scope"),
             Self::MissingAnalysisHost => f.write_str("missing-analysis-host"),
             Self::MissingI11Caller => f.write_str("missing-i11-caller"),
+            Self::MissingOwnerClassifier => f.write_str("missing-owner-classifier"),
+            Self::UnclassifiedExpectedOutcome => f.write_str("unclassified-expected-outcome"),
+            Self::NonUnsupportedPolicyTarget => f.write_str("non-unsupported-policy-target"),
+            Self::InvalidPolicyBinding => f.write_str("invalid-policy-binding"),
+            Self::InvalidApplicability => f.write_str("invalid-applicability"),
         }
     }
 }
@@ -537,6 +552,16 @@ pub enum Error {
     /// FR-353: corpus preflight or invocation refused before any vector ran.
     #[error("qualify: {0}")]
     QualificationRefusal(String),
+    /// A policy or metadata refusal retaining known facts without execution.
+    #[error("{}", serde_json::json!({"cause": cause.to_string(), "locus": locus, "assessment": assessment}))]
+    QualificationAssessedRefusal {
+        /// Stable admission failure, independent of diagnostic rendering.
+        cause: QualificationCause,
+        /// Exact binding or schema instance path.
+        locus: String,
+        /// Diagnostic facts only; never a qualification report or permission.
+        assessment: serde_json::Value,
+    },
     /// FR-353-AC-5: the resolved default scope contains no capabilities.
     #[error("qualify: {cause} at {locus}")]
     QualificationScopeRefusal {
@@ -612,6 +637,7 @@ impl Error {
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
             Self::QualificationRefusal(_)
+            | Self::QualificationAssessedRefusal { .. }
             | Self::QualificationScopeRefusal { .. }
             | Self::QualificationHostRefusal { .. } => Code::Qualification,
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
