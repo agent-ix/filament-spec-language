@@ -384,8 +384,11 @@ fn a_deep_until_chain_reaches_an_outcome_in_both_targets() {
     });
 }
 
-/// Whether the run was refused at the stage limit named `setting`: an I2 reader
-/// limit the request may raise is a refusal, exit 20 (FSpec FR-805-AC-13).
+/// Whether the run was refused at the stage limit named `setting`. Production
+/// gives `RunCause::PackageReadLimit` the category Refusal (exit 20, #4901). No
+/// FSL criterion states the exit of an export or package-run
+/// `i2.read_storage_bytes` refusal; FR-285-AC-5 maps `stage_limit_exceeded` to
+/// incomplete (22) for `run`.
 pub(crate) fn refused_on(exit: u8, value: &Value, setting: &str) -> bool {
     exit == 20
         && value
@@ -557,7 +560,7 @@ read_control!(
     "FR-255-AC-51: the deep past operators' read-storage bound is exact."
 );
 read_control!(the_deep_temporal_conjunction_read_storage_bound_is_exact, TEMPORAL_FORMULAS, temporal_conjunction_tail, "T", TLA, 0,
-    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,466,273 bytes; its negation and atom exports need 24.99 M and 27.33 M): N admits, N-1 refuses.");
+    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,466,273 bytes; its negation and atom exports needed 24.99 M and 27.33 M when measured on dafa04a269): N admits, N-1 refuses.");
 
 /// The work-unit bound of each case is tight: one unit less refuses the
 /// export naming `i2.work_units`. No FR-255 acceptance criterion states a
