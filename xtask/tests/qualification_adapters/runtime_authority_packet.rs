@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Independent negative corpus data; the complete positive packet remains a gate.
+//! Negative corpus data and the original positive; positive counters are owner-pinned (QSL-4221).
 
 use std::ffi::OsString;
 use std::fs;
@@ -37,6 +37,34 @@ fn packet() -> Fixture {
         ("source","inputs/monitor.native",SOURCE),
         ("model","inputs/model.semantic-ir.json",include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_authority_packet/negative-empty-progress/model.semantic-ir.json").as_slice()),
         ("bytes","inputs/progress.json",include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_authority_packet/negative-empty-progress/progress.json").as_slice()),
+    ] { fixture.file(kind,path,bytes); }
+    fixture.write();
+    fixture
+}
+
+const POSITIVE_ID: &str = "V1-RUN-006-independent-original-positive";
+const POSITIVE_EXPECTED: &[u8] = include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_authority_packet/positive-original/expected-observation.json");
+
+/// The original source, model and progress descriptor only. The expected
+/// value is the vector's expectation and never an input.
+fn positive_packet() -> Fixture {
+    let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
+    let mut fixture = Fixture::new(
+        "runtime",
+        "run",
+        std::str::from_utf8(SOURCE).unwrap(),
+        json!({"disposition":"value","value":expected}),
+    );
+    fixture.value["vectors"][0]["id"] = json!(POSITIVE_ID);
+    fixture.value["vectors"][0]["capability_id"] = json!("V1-RUN-006");
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!("V1-RUN-006");
+    fixture.value["coverage"]["primary"].as_array_mut().unwrap().push(json!({"capability_id":"V1-RUN-007","applicability":{"consumer_types":["runtime"],"semantic_profiles":["filament.value.complete/v1"]}}));
+    fixture.value["vectors"][0]["input"]["files"] = json!([]);
+    for (kind,path,bytes) in [
+        ("input","inputs/fixture.json",include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_authority_packet/positive-original/fixture.json").as_slice()),
+        ("source","inputs/monitor.native",SOURCE),
+        ("model","inputs/model.semantic-ir.json",include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_authority_packet/positive-original/model.semantic-ir.json").as_slice()),
+        ("bytes","inputs/progress.request.json",include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_authority_packet/positive-original/progress.request.json").as_slice()),
     ] { fixture.file(kind,path,bytes); }
     fixture.write();
     fixture
@@ -123,7 +151,102 @@ fn independent_empty_progress_corpus_negative_compares_all_expected_fields() {
     }
 }
 
+fn positive_vector(report: &Value) -> &Value {
+    report
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == POSITIVE_ID)
+        .unwrap()
+}
+
+/// Full positive: the original descriptor through the real producer and
+/// native owner reproduces the whole expected observation. The expected value
+/// is an oracle value byte-compared with the owner's package (its derivation
+/// read owner-dumped doc-held nodes, see the fixture's r15-provenance). The
+/// four budget counters are owner-observed regression pins, not independently
+/// derived; residuals are +96 B read storage and -11/-12 work (QSL-4221).
 #[test]
+#[trace("FR-1062-AC-1", "FR-1060-AC-5")]
+fn independent_original_positive_corpus_matches_whole_expected_value() {
+    let fixture = positive_packet();
+    let report = execute(&fixture);
+    let row = positive_vector(&report);
+    let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
+    let budget = &row["actual"]["budget"];
+    let pinned = &expected["budget"];
+    assert_eq!(
+        budget["read_storage_consumed"], pinned["read_storage_consumed"],
+        "{budget}"
+    );
+    assert_eq!(
+        budget["consumed"]["work"], pinned["consumed"]["work"],
+        "{budget}"
+    );
+    assert_eq!(
+        budget["consumed"]["storage"], pinned["consumed"]["storage"],
+        "{budget}"
+    );
+    assert_eq!(
+        budget["last_success_delta"], pinned["last_success_delta"],
+        "{budget}"
+    );
+    assert_eq!(&row["actual"], &expected, "whole expected observation");
+    assert_eq!(row["outcome"], "passed");
+}
+
+/// Bounded expected-field controls: each changed expected field (counters pin+1,
+/// one package_bytes byte, owner, variant) must fail the comparison and cannot
+/// alter the native observation.
+#[test]
+#[trace("FR-1062-AC-1", "FR-1060-AC-5")]
+fn independent_original_positive_expected_fields_are_compared() {
+    let mut fixture = positive_packet();
+    let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
+    let actual = positive_vector(&execute(&fixture))["actual"].clone();
+    let plus_one = |pointer: &str| json!(expected.pointer(pointer).unwrap().as_u64().unwrap() + 1);
+    let mut package = expected["payload"]["package_bytes"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let flipped = if package.pop().unwrap() == 'x' {
+        'y'
+    } else {
+        'x'
+    };
+    package.push(flipped);
+    for (pointer, replacement) in [
+        ("/budget/consumed/work", plus_one("/budget/consumed/work")),
+        (
+            "/budget/consumed/storage",
+            plus_one("/budget/consumed/storage"),
+        ),
+        (
+            "/budget/read_storage_consumed",
+            plus_one("/budget/read_storage_consumed"),
+        ),
+        (
+            "/budget/last_success_delta/work",
+            plus_one("/budget/last_success_delta/work"),
+        ),
+        ("/payload/checked_tick_period/numerator", json!("3")),
+        ("/payload/package_bytes", json!(package)),
+        ("/owner", json!("not-the-owner")),
+        ("/variant", json!("not-the-variant")),
+    ] {
+        let mut changed = expected.clone();
+        *changed.pointer_mut(pointer).unwrap() = replacement;
+        fixture.value["vectors"][0]["expected"]["value"] = changed;
+        let report = execute(&fixture);
+        assert_eq!(positive_vector(&report)["outcome"], "failed", "{pointer}");
+        assert_eq!(
+            positive_vector(&report)["actual"],
+            actual,
+            "{pointer} cannot decorate the native result"
+        );
+    }
+}
+
 #[trace("FR-1062-AC-4", "FR-1063-AC-4")]
 fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     let fixture = packet();

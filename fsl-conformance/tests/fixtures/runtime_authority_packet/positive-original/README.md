@@ -1,0 +1,58 @@
+# Independent original-profile positive (RUN006)
+
+`fixture.json`, `monitor.native`, `model.semantic-ir.json` and `progress.request.json` are the original independently authored source, model and progress descriptor (`fixture.original.json` and `progress.request.original.json` in the off-repo packet; only the progress file name differs). They are the only system-under-test inputs. The native producer and owner run on them unchanged; no package, ledger or golden mode is substituted.
+
+## Expected value (R6 package, counters pinned owner-observed)
+
+`expected-observation.json` is the independently derived ORIGINAL-PROFILE-R6 expected value (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with exactly two member values replaced (below). Its SHA256 is `f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c`. It was authored off-repo without running the product and is never a system input.
+
+Compared exactly against the independent oracle: the package bytes (`payload.package_bytes`, 9,189,759 bytes with no trailing newline, SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`, byte-identical to `monitor-package.expected.r6.native.canonical-bytes.json`) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
+
+`expected-observation.json` is 10.8 MB (10,838,242 B) because it carries the 9,189,759 B package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
+
+## Provenance
+
+Two facts about the R6 package that the paragraphs above do not state:
+
+1. The scripts that derived the R6 package (`apply-region-rule.jq`, `mkemu2.sh`, `gate4.sh` in `r6-correction/`) read data dumped from the owner run: the owner's doc-held nodes (`in-owner.json`), owner source_map starts (`kas-a.json`, gate only) and walks computed over those nodes (`walk-*.json`). The package bytes therefore cannot be rebuilt from spec, source and the packet alone, and R6-NOTE's "never as an input" is not strictly true for the doc-held nodes.
+2. The final R6 package was verified byte-identical to the owner's package (sha256 above). That is a comparison with the owner's output, not an independent derivation.
+
+Copies of the inputs, their SHA256 and the per-file detail are in `r15-provenance/` of the off-repo packet (`PROVENANCE.md`, `inputs/SHA256SUMS`).
+
+The four budget counters are NOT independent. They are regression pins of the owner-observed values (the admitted owner run on these unchanged inputs), kept because the independent derivation has not closed on them (QSL-4221, spec gap: the budget charging rules are not fully specified). Residual means the owner-observed pin minus the final independent derivation.
+
+| Counter | R6 independent value | Final independent derivation | Owner-observed pin | Residual (pin minus derivation) |
+|---|---|---|---|---|
+| `budget.read_storage_consumed` | 85,513,985 | 85,521,471 (owner + 96 B) | 85,521,375 | -96 |
+| `budget.consumed.work` | 12,141,288 | 12,142,080 / 12,142,081 (owner minus 11 / minus 12; two readings of one -12 constant) | 12,142,069 | +11 / +12 |
+| `budget.consumed.storage` | 6,079 | 6,079 | 6,079 | 0 (equals the owner) |
+| `budget.last_success_delta` | {work 7, storage 1} | {work 7, storage 1} | {work 7, storage 1} | 0 (equals the owner) |
+
+Only `read_storage_consumed` and `consumed.work` differ from the R6 file; storage and last_success_delta in R6 already equal the owner. The unchanged caller ceilings are 100000000 each for work, storage and read storage, with the fixture read caps.
+
+Sources: r6 values and the R6 package from `r6-correction/` (R6-NOTE.md: remaining vs owner RS +7,390, W +781 at R6). The read-storage derivation 85,521,471 is from `r7-correction` through `r14-readstorage` (`r8-readstorage`, `r9-readstorage`, `r10-readstorage`, `r11-readstorage`, `r12-readstorage`, `r13-readstorage`, `r14-readstorage/RS-NOTE.md`: Z1 exact, the +96 lies between name_sources and the 80,676,379 anchor and is not closed). The work derivation 12,142,080/81 is from `r8-work` through `r12-work` (`r12-work/WORK-NOTE.md`: every anchor exact from store #513 onward; the -12 sits in the segment between the 72M source-map reading and store #513). The owner-observed values are from the owner's admitted run row on the unchanged inputs. The open derivation gaps are tracked in QSL-4221. A residual here is a finding on the derivation or the spec, not a reason to change the pins without a new owner observation.
+
+## Progress request corrections
+
+`progress.request.json` is the R4 request (SHA256 `bd73b5ab7f75bb6db5c4c30f1347b6d9732256cb58215a508c541501b7b545c3`, 26660 bytes), byte-identical to `progress.request.corrected4.json` in the off-repo packet's `r4-correction/`. The original request (SHA256 `8740d52b3126910810fad1115ba6cc66c04a1c87f88a3091cbbd72977743756a`) had defects found by the pinned owners refusing it before any native work:
+
+1. Missing top-level `observation_source` (`PROGRESS-REQUEST-DEFECT-AND-JUSTIFICATION.md`, `progress-request-correction/`).
+2. Producer raw `configuration.digest` in folded form, not `{algorithm, domain, version, value}` (`PRODUCER-DIGEST-SHAPE-DEFECT-AND-AUDIT.md`, `progress-request-correction-2/`).
+3. The clause key used the narrow node; the claim stage refused it (`CLAIM-REFUSAL-ROOT-CAUSE.md`, `progress-request-correction-3/`).
+
+
+## Fixture descriptor correction
+
+`fixture.json` carries the independently derived R4 `checked_claim` (`checked_claim.r4.json` in `r4-correction/`), so the clause key matches the request (`CLAIM-REFUSAL-ROOT-CAUSE.md`, `progress-request-correction-3/`). SHA256 d99949ec7b8e9f6a5f25141dc26d38a6a106a9eb0be7eb18e2690f087caed2be. The earlier descriptor (SHA256 c3e347b0e6826b01b89d4928bd3163072eddeff8a742780867e78ba60cd81d93, original `checked_claim` with the narrow-node clause key) is withdrawn. Every other member is unchanged and in the original order.
+
+## Narrow-node semantic_form correction
+
+The narrow node's second path segment is the semantic_form `conversion`, not `convert` (`R4-PARTIAL-STATUS.md`, `r4-correction/`). The request and the fixture's `checked_claim` were regenerated: `progress.request.json` is now `progress.request.corrected4.json` (SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b) and `fixture.json` (SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96) carries the new `checked_claim.r4.json`. The previous fixture (SHA256 d99949ec7b8e9f6a5f25141dc26d38a6a106a9eb0be7eb18e2690f087caed2be) and the previous request are withdrawn. Every other fixture member is unchanged.
+
+## Corrections list and hashes (final state)
+
+1. R3 to R4: request `observation_source`, producer digest shape, wide clause node key (descriptor `checked_claim.r4`).
+2. R4 to R5/R6: narrow-node `conversion` semantic_form; package rules through R6 (source_map region rule for all 905 multi-use nodes, literal-3 occurrence count); R6 package is byte-identical to the owner's package.
+3. R7 to R14: read-storage and work derivations (see the table); no change to the package.
+
+Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2; `expected-observation.json` SHA256 f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c.
