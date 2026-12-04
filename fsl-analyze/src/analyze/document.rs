@@ -2005,30 +2005,34 @@ fn value_clause_extent(
 /// over `behaviours` is `temporal-satisfaction` with an `Unbounded` extent
 /// whose domain is its infinite trace). Both the source and package routes
 /// classify this one fact.
-pub(super) fn hyper_requirements_extent(
+pub(super) fn requirements_extent_classification(
     requirements: &fsl_semantics::family::Requirements,
 ) -> ExtentClassification {
     ExtentClassification::of(requirements.extent())
 }
 
 /// The extent of the hyper clause assembled at `claim`, from the clause's own
-/// checked requirements; `None` when `claim` is no hyper clause or its record
-/// does not read.
+/// checked requirements. `Ok(None)` when `claim` is no hyper clause; `Err`
+/// when the clause's requirement record does not read (an internal fault, as
+/// the package route treats it).
 fn hyper_clause_extent(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
-) -> Option<ExtentClassification> {
-    let clause = package
+) -> Result<Option<ExtentClassification>, ()> {
+    let Some(clause) = package
         .graph()
         .hyper_clauses()
         .iter()
-        .find(|clause| clause.assembled_occurrence() == Some(claim))?;
+        .find(|clause| clause.assembled_occurrence() == Some(claim))
+    else {
+        return Ok(None);
+    };
     let metadata = fsl_semantics::source::hyper_clause_metadata(clause, claim.node());
     metadata
         .requirements()
         .as_ref()
-        .ok()
-        .map(hyper_requirements_extent)
+        .map(|requirements| Some(requirements_extent_classification(requirements)))
+        .map_err(|_| ())
 }
 
 /// The domains of the Boolean value clause `claim` that the function `name`
@@ -2713,7 +2717,22 @@ fn resolve_one_at_occurrence(
         None if kind == Capability::ValueValidity => {
             value_clause_extent(package, name, &node, &claim)
         }
-        None => hyper_clause_extent(package, &claim).unwrap_or(ExtentClassification::Bounded),
+        None => match hyper_clause_extent(package, &claim) {
+            Ok(extent) => extent.unwrap_or(ExtentClassification::Bounded),
+            Err(()) => {
+                return ResolvedItem::Settled {
+                    claim_name: Some(name.to_owned()),
+                    record: Box::new(TerminalRecord::disposition_failed(
+                        index,
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "hyper-requirements",
+                            "requirement-record-reads",
+                        )
+                        .catalog_code(),
+                    )),
+                };
+            }
+        },
     };
     let candidates = match &probabilistic {
         Some(item) => registry.candidates_for_evidence(

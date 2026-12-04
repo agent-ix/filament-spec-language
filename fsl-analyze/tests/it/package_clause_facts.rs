@@ -734,10 +734,11 @@ fn finite_aggregate_keeps_the_callers_zero_work_allowance() {
     );
 }
 
-/// ADR-023 section 3 and ADR-014 A-3 record a universal hyper clause as
-/// `temporal-satisfaction` with an `Unbounded` extent whose domain is its
-/// infinite trace; FR-097-AC-3 classifies that domain as having no available
-/// finite bound. Both routes read this one checked requirement.
+/// ADR-023 section 3 and ADR-014 A-3 record a universal hyper clause over
+/// `behaviours` under the infinite-trace profile as `temporal-satisfaction`
+/// with an `Unbounded` extent whose domain is its infinite trace; FR-097-AC-3
+/// classifies that domain as having no available finite bound. Both routes
+/// read the one checked requirement.
 #[trace("FR-097-AC-3", "FR-850-AC-2")]
 #[test]
 fn hyper_item_extent_is_the_checked_infinite_trace_extent_on_both_routes() {
@@ -768,5 +769,39 @@ fn hyper_item_extent_is_the_checked_infinite_trace_extent_on_both_routes() {
                 run.document()
             );
         }
+    }
+}
+
+/// FR-173: a hyper clause under the event-position profile has no
+/// infinite-trace domain, so its checked requirement extent is `Bounded`.
+/// `Resolver::hyper` admits this profile, so a regression to a hard-coded
+/// `Unbounded` on the package route fails here.
+#[trace("FR-173-AC-3", "FR-097-AC-3", "FR-850-AC-2")]
+#[test]
+fn event_position_hyper_item_extent_is_bounded_on_both_routes() {
+    use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
+    let declaration =
+        "hyper EventPosition using ep over behaviours (v: V::Vault) forall trace a of V { true }";
+    let (unit, model, snapshots) =
+        request_files_over_starts(Vault::Secure, false, &STARTS, declaration);
+    let ws = Workspace::new("clause-fact-hyper-extent-event-position");
+    let path = request_over(
+        &ws,
+        &unit,
+        &model,
+        &snapshots,
+        json!({"items": [{"claim": "EventPosition", "temporal": {"max_depth": 1}}]}),
+    );
+    let source = analyze(&path);
+    report_source("event-position", &source);
+    let package = package_run(&ws, &path);
+    assert_pair("event-position", &source, &package);
+    for run in [&source, &package] {
+        assert_eq!(
+            run.item(0)["request"]["extent"],
+            json!({"classification": "bounded", "bounds": []}),
+            "{}",
+            run.document()
+        );
     }
 }
