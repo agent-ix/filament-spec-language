@@ -245,12 +245,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             delivery_reads,
             identity,
         )?;
-        for instance in canonical.instances.values_mut() {
+        self.forget_unread_effect_ordinals(&mut canonical);
+        self.encoded_state_key(&canonical, identity)
+    }
+
+    /// FR-205-AC-16: drop the occurrence ordinals of every effect node the
+    /// checked item does not read. The one definition both the cycle key and
+    /// the cycle-key mode of [`TransitionSystem::key`] apply.
+    pub(super) fn forget_unread_effect_ordinals(&self, state: &mut ProtocolState<M>) {
+        for instance in state.instances.values_mut() {
             instance
                 .effect_ordinals
                 .retain(|(node, _), _| self.effect_reads.reads(*node));
         }
-        self.encoded_state_key(&canonical, identity)
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]

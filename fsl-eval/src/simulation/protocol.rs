@@ -4062,7 +4062,21 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         })
     }
 
+    /// In cycle-key mode ([`ProtocolSystem::with_cycle_reads`], which every
+    /// checking site and the certificate checker select) the occurrence
+    /// ordinals of effect nodes the checked item does not read are not part of
+    /// the key, so the search and the checker recognise a repeated state by
+    /// the identity the cycle key defines. Otherwise the key is concrete.
+    #[implements("FR-205-AC-16")]
     fn key(&self, state: &Self::State) -> Self::Key {
+        if self.message_reads.is_some() {
+            let mut quotient = state.clone();
+            self.forget_unread_effect_ordinals(&mut quotient);
+            return ProtocolKey {
+                members: self.key_members(&quotient),
+                memory: quotient.memory,
+            };
+        }
         ProtocolKey {
             members: self.key_members(state),
             memory: state.memory.clone(),
