@@ -274,8 +274,8 @@ pub(crate) const RULES: &[Rule] = &[
     Rule {
         id: "T12-H",
         description: "production `fsl-eval` names only the `ValueFunctionFamily` and \
-                      `ProtocolClauseFamily` markers of `fsl_semantics::check` (ADR-011 FB-14, \
-                      FR-060)",
+                      `ProtocolClauseFamily` markers at the `fsl_semantics::check` path \
+                      (ADR-011 FB-14, FR-060); crate-root re-exports are not followed",
         role: Role::Fsl,
         // `fsl_semantics::check` is the checker's own module; `fsl-eval` may
         // name only its two marker items. A use leaf (plain, aliased, nested
@@ -289,7 +289,12 @@ pub(crate) const RULES: &[Rule] = &[
         requires_path: None,
         pending_reason: "",
         scope_note: Some(
-            "scoped to `fsl-eval/src`; a reference through a re-export of `fsl_semantics` in \
+            "scoped to `fsl-eval/src`; matches the literal `fsl_semantics::check` path only: \
+             crate-root re-exports of `check` items (`evaluator`, `CheckedExpression`, \
+             `CheckedNode`, `FormedUnits`, `CheckedGraph`, `PackageDeclarations`, \
+             `clock_reference_target`, `RewardEvaluator`, `StatePredicate`) are not followed \
+             (open gap, expires when the checked graph moves to `filament-checked` or the dual \
+             graph is deleted, QSL-4181); a reference through a re-export of `fsl_semantics` in \
              another crate is not followed",
         ),
         constructors: &[],
@@ -381,6 +386,7 @@ fn module_allowed(crate_src: &str, module: &str, allowed: &[AllowedCaller]) -> b
 
 /// Whether `attrs` includes `#[cfg(test)]` -- FR-060 Behavior, shipped code
 /// only.
+#[implements("FR-060-AC-10")]
 fn has_cfg_test(attrs: &[syn::Attribute]) -> bool {
     /// Whether one `cfg` predicate is `test`, `feature = "test-support"` or an
     /// `all(..)` containing either; `any` and `not` are consumed, not matched.
@@ -2368,6 +2374,10 @@ mod tests {
                 "/// See `fsl_semantics::check::CheckedExpression`.\n// fsl_semantics::check::Y\nfn f() { let _ = \"fsl_semantics::check::Z\"; }\n",
             ),
             (
+                "fsl-eval/src/any_test.rs",
+                "#[cfg(any(test, feature = \"x\"))]\nuse fsl_semantics::check::CheckedExpression;\n",
+            ),
+            (
                 "fsl-eval/src/not_test.rs",
                 "#[cfg(not(test))]\nuse fsl_semantics::check::W;\n",
             ),
@@ -2383,8 +2393,11 @@ mod tests {
         let found = t12h_found(dir.path());
         assert_eq!(
             found,
-            vec![("fsl-eval/src/not_test.rs".to_owned(), 2, "not_test".to_owned())],
-            "only the `cfg(not(test))` item is production"
+            vec![
+                ("fsl-eval/src/any_test.rs".to_owned(), 2, "any_test".to_owned()),
+                ("fsl-eval/src/not_test.rs".to_owned(), 2, "not_test".to_owned()),
+            ],
+            "only the `cfg(any(test, ..))` and `cfg(not(test))` items are reported"
         );
     }
 
