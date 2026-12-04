@@ -429,9 +429,6 @@ pub use model_check::refinement_settle::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use model_check::identity::ClauseRootRefusal;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub use model_check::replay::identity::{confirms_hyper, confirms_state_graph};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
