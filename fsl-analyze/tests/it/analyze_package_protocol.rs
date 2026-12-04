@@ -314,8 +314,11 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
                     .iter()
                     .map(|(step, next)| {
                         (
-                            quire_canonical::to_vec(step, quire_canonical::Limits::new(u64::MAX))
-                                .expect("transition identity"),
+                            filament_canonical::to_vec(
+                                step,
+                                filament_canonical::Limits::new(u64::MAX),
+                            )
+                            .expect("transition identity"),
                             states[*next].key.as_bytes().to_vec(),
                         )
                     })
@@ -650,8 +653,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         &actor.object
     );
     let without_actor = |transition: &ProtocolTransition| {
-        let bytes = quire_canonical::to_vec(transition, quire_canonical::Limits::new(u64::MAX))
-            .expect("transition encodes");
+        let bytes =
+            filament_canonical::to_vec(transition, filament_canonical::Limits::new(u64::MAX))
+                .expect("transition encodes");
         let mut value: Value = serde_json::from_slice(&bytes).expect("transition JSON");
         value
             .as_object_mut()
@@ -4657,9 +4661,11 @@ fn a_replicated_role_object_names_the_admitted_member_type_on_both_routes() {
                     .flat_map(|state| &state.steps)
                     .filter(|(step, _)| step.kind() == StepKind::Spawn)
                     .map(|(step, _)| {
-                        let bytes =
-                            quire_canonical::to_vec(step, quire_canonical::Limits::new(u64::MAX))
-                                .expect("transition identity");
+                        let bytes = filament_canonical::to_vec(
+                            step,
+                            filament_canonical::Limits::new(u64::MAX),
+                        )
+                        .expect("transition identity");
                         String::from_utf8(bytes).expect("canonical JSON")
                     })
                     .collect();

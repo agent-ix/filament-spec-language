@@ -455,14 +455,14 @@ fn clock_identity_halt(
 ) -> Halt {
     use fsl_semantics::model::clock_reference::identity::IdentityError;
     match error {
-        IdentityError::Canonical(quire_canonical::Error::Limit(limit)) => Halt::Family(
+        IdentityError::Canonical(filament_canonical::Error::Limit(limit)) => Halt::Family(
             FamilyResult::Refused(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::setting::Setting::IdentityInputBytes,
                 limit.bound,
                 u128::from(limit.required),
             ))),
         ),
-        IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => {
+        IdentityError::Canonical(filament_canonical::Error::Allocation { requested }) => {
             Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
         }
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
@@ -1621,7 +1621,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(Stop::Undefined(Undefined::NoElement).into());
         }
         let text = identity
-            .encode(quire_canonical::Limits::new(
+            .encode(filament_canonical::Limits::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;

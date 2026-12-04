@@ -523,7 +523,7 @@ mod tests {
                     .expect("a receiver"),
             ),
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a transition");
         let not_markov = NotMarkov {

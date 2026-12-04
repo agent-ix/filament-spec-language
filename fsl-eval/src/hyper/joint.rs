@@ -353,7 +353,7 @@ impl<'r, 's> Joint<'r, 's> {
     /// The canonical encoding that orders a joint step among its siblings.
     fn order(&self, step: &HyperTransition) -> Result<Vec<u8>, ExpansionStop> {
         let identity = IdentityLimits::default();
-        quire_canonical::to_vec(step, quire_canonical::Limits::new(identity.input_bytes))
+        filament_canonical::to_vec(step, filament_canonical::Limits::new(identity.input_bytes))
             .map_err(|error| self.record(Halt::Encoding(EncodingRefusal::of(&error, identity))))
     }
 }

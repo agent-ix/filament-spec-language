@@ -25,7 +25,7 @@ fn caps() -> PlanAuthorityValidationCaps {
             diagnostics: 10_000,
             work: 1_000_000_000,
         },
-        order: quire_canonical::Limits::new(1 << 20),
+        order: filament_canonical::Limits::new(1 << 20),
     }
 }
 

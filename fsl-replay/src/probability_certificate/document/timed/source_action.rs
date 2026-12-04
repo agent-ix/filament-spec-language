@@ -3,11 +3,11 @@
 
 use crate::probability_certificate::ModelKeyScope;
 use crate::{FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule};
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem, ScheduledIdentity};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cmp::Ordering;
 
 /// Derive a schedule from the source owner's admitted identity facts. The
@@ -142,7 +142,7 @@ impl Encode for Fields<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         self.operation.encode_into(writer)?;
         self.receiver.encode_into(writer)?;
@@ -162,7 +162,7 @@ impl Encode for Receiver<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         fsl_eval::simulation::model::encode_reference(self.0, writer)
     }
 }

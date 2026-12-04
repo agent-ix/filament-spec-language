@@ -306,10 +306,10 @@ pub enum ProtocolRecordError {
     Json(#[from] serde_json::Error),
     /// The canonical reader refused the producer document.
     #[error("cannot read the protocol-analysis record for canonical encoding: {0}")]
-    Read(#[from] quire_canonical::ReadError),
+    Read(#[from] filament_canonical::ReadError),
     /// The canonical encoder could not write the record.
     #[error("cannot encode the protocol-analysis record canonically: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
 }
 
 /// A FSpec FR-352 protocol-analysis record: the result of one
@@ -453,10 +453,10 @@ impl ProtocolAnalysisRecord {
             witness: self.witness.clone(),
         };
         let json = serde_json::to_vec(&document)?;
-        let parsed = quire_canonical::read(&json, u64::MAX)?;
-        Ok(quire_canonical::to_vec(
+        let parsed = filament_canonical::read(&json, u64::MAX)?;
+        Ok(filament_canonical::to_vec(
             &parsed.root(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )?)
     }
 

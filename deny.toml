@@ -6,8 +6,8 @@
 # that would catch a future contributor reintroducing one -- it is not
 # satisfied merely by the crate graph's current absence of the three crates.
 #
-# ADR-013 §2: `quire-canonical` is FSL's one RFC 8785 implementation, so the
-# `quire-canonical` entry denies a second copy of it in the resolved graph.
+# ADR-013 §2: `filament-canonical` is FSL's one RFC 8785 implementation, so the
+# `filament-canonical` entry denies a second copy of it in the resolved graph.
 #
 # `make cargo-deny-bans` runs `cargo deny --workspace check bans` over every
 # workspace crate. The license allowlist also includes this repository's own
@@ -38,7 +38,7 @@ deny = [
     { name = "ctor" },
     # ADR-013 §2: one RFC 8785 implementation. Two copies of the encoder
     # could produce different package_ids.
-    { crate = "quire-canonical", deny-multiple-versions = true },
+    { crate = "filament-canonical", deny-multiple-versions = true },
     # One copy of each shared leaf in the lock: `filament-semantic-value` and
     # every FSL crate must resolve `filament-exact` to the same source.
     { crate = "filament-exact", deny-multiple-versions = true },

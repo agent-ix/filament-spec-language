@@ -902,7 +902,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         constraints
             .iter()
             .map(|constraint| {
-                quire_canonical::to_vec(constraint, quire_canonical::Limits::new(1_000_000))
+                filament_canonical::to_vec(constraint, filament_canonical::Limits::new(1_000_000))
                     .expect("canonical fairness key member")
             })
             .collect::<Vec<_>>()

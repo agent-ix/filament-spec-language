@@ -271,7 +271,7 @@ fn model_intake_and_identity_encoding_stay_in_the_check_core() {
     assert!(semantics
         .normal
         .iter()
-        .any(|dependency| dependency == "quire-canonical"));
+        .any(|dependency| dependency == "filament-canonical"));
     assert!(!semantics
         .normal
         .iter()

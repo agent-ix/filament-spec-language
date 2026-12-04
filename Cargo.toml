@@ -9,7 +9,7 @@ filament-specification = { package = "filament-specification-qualification", git
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
-quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", default-features = false }
+filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
@@ -73,7 +73,7 @@ filament-semantic-value = { workspace = true }
 # ADR-013 §2 (ADR-013:113): the FR-051/FR-052 checked-handoff and
 # native-temporal document identities encode through the one RFC 8785
 # implementation.
-quire-canonical = { workspace = true }
+filament-canonical = { workspace = true }
 # ADR-011 §7.3 X-2: layer F, extracted out of this crate.
 fsl-foundation = { path = "fsl-foundation" }
 # ADR-011 §7.3 X-3: layer 1, extracted out of this crate.
@@ -206,7 +206,7 @@ all = "deny"
 opt-level = 3
 [profile.dev.package.serde_json]
 opt-level = 3
-[profile.dev.package.quire-canonical]
+[profile.dev.package.filament-canonical]
 opt-level = 3
 [profile.dev.package.filament-contract-model]
 opt-level = 3

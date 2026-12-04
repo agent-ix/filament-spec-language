@@ -52,7 +52,7 @@ or nesting limit for checking, and that a host stack limit is never a
 Complete-V1 outcome.
 
 Other fixed depth constants sit under FSL's identity and intake paths:
-`quire_canonical::Limits::MAX_DEPTH`, which is the stack budget of a
+`filament_canonical::Limits::MAX_DEPTH`, which is the stack budget of a
 serde-driven recursive encoder; `IDENTITY_LIMITS`
 (`filament-semantic-value/src/semantic_node.rs`), which takes that constant as
 its depth; and the semantic-IR reader's `json::MAX_DEPTH`, which FSL's intake
@@ -68,7 +68,7 @@ the CST lexer and parser keep explicit stacks; forms builds `Expression` trees
 over an explicit stack; typing, facts and expression lowering in the checker
 run over explicit frame stacks; the evaluator runs on an explicit task stack;
 `filament_exact::Value` has hand-written iterative traits; and the
-`quire-canonical` encoder already keeps an explicit frame stack for open
+`filament-canonical` encoder already keeps an explicit frame stack for open
 objects. FSL's emitted v2 checked package is already one node per expression,
 with arguments as references, but the v2 schema still admits inline nested
 terms.
@@ -300,7 +300,7 @@ smaller than one frame per level would need (D-6).
   the caller raises with no ceiling, and it loses its depth.
   Every identity preimage it encodes has a schema-fixed depth after D-2 and
   D-4.3: node keys, compound-unit ids, the checked and v2 package identity,
-  type and enum preimages. Each such type encodes through `quire-canonical`'s
+  type and enum preimages. Each such type encodes through `filament-canonical`'s
   fixed-depth serde path (D-4.5). An identity over data whose depth follows
   the input (a simulation state key, a replay value, an intake or
   observation document) encodes through the event API (D-4.5) instead.
@@ -312,9 +312,9 @@ smaller than one frame per level would need (D-6).
 - **Criterion.** The identity of a package holding a 100,000-deep expression
   is minted, and equals the identity minted on an ordinary thread.
 
-#### D-4.5 What FSL relies on from `quire-canonical`
+#### D-4.5 What FSL relies on from `filament-canonical`
 
-`quire-canonical` is a separate repository and designs its own crate (D-8
+`filament-canonical` is a separate repository and designs its own crate (D-8
 overlap item O-6). FSL relies on these capabilities, named here, not
 designed:
 
@@ -334,7 +334,7 @@ fixed-depth path or the event API as D-4.4 states.
 #### D-4.6 Semantic-IR intake
 
 - **Redesign.**
-  - Intake reads the document once, through `quire-canonical`'s reader
+  - Intake reads the document once, through `filament-canonical`'s reader
     (D-4.5), under the caller's intake byte limit.
   - `ByteScan` and `IntakeLimit::NestingDepth` are deleted. The reader
     refuses a lone surrogate escape itself.
@@ -377,7 +377,7 @@ fixed-depth path or the event API as D-4.4 states.
 
 - **Redesign.** Replay inherits every change above: recompilation through
   D-4.1 to D-4.3, identities through D-4.4, values through D-4.7. Canonical
-  assignment values decode into `filament_exact::Value` from `quire-canonical`'s
+  assignment values decode into `filament_exact::Value` from `filament-canonical`'s
   reader tree (D-4.5). Every identity over a value is the value
   itself and encodes, where canonical bytes are needed, through the event API.
 - **Limit.** The proving run's stage limits and accounting limits, carried in
@@ -409,7 +409,7 @@ fixed-depth path or the event API as D-4.4 states.
 #### D-4.10 Other JSON reads in FSL
 
 - **Redesign.** Every FSL read of untrusted JSON that does not go through a
-  typed reader uses `quire-canonical`'s reader and its arena tree (D-4.5):
+  typed reader uses `filament-canonical`'s reader and its arena tree (D-4.5):
   - library package identity (`library/package_identity.rs`);
   - observation admission (`model/observation.rs`);
   - the observation document reader (`model/observation/document.rs`).
@@ -464,7 +464,7 @@ requirements work that follows this record.
 - Deep inputs cover a sum, an `else if` chain and nested `let`s through parse,
   forms, check, lower, emit, v2 read and evaluate; a deep `Option` type and a
   recursive list value through state key, replay and identity; deep JSON
-  through intake, each D-4.10 site and `quire-canonical`; and long composite
+  through intake, each D-4.10 site and `filament-canonical`; and long composite
   cycles through intake.
 - Existing limit tests stay, re-parameterised onto the remaining limits.
 - **Default limits.** The defaults stay as they are, sized for realistic
@@ -505,7 +505,7 @@ it waits on.
   The precondition is that every identity preimage a checked body produces
   is fixed-depth (D-4.4). The slice confirms it with a deep-expression
   identity test before deleting the checker cap.
-- **Slice 2. Waits on the `quire-canonical` capabilities (O-6).**
+- **Slice 2. Waits on the `filament-canonical` capabilities (O-6).**
   - `IDENTITY_LIMITS` loses its depth, and every identity preimage takes the
     fixed-depth path (D-4.4).
   - The state key moves to the event API (D-4.7).
@@ -528,7 +528,7 @@ D-2.
   machinery behind it are IR's to remove. So are enforcing D-2 in term
   validation, the reader's recursive decode, admit and preimage, the
   quadratic reference grouping, and moving its package identity encoding onto
-  `quire-canonical`. IR's reader reads through `quire-canonical`'s shared
+  `filament-canonical`. IR's reader reads through `filament-canonical`'s shared
   reader. FSL's D-4.9 waits on this.
 - **O-2 CG.** Generated-code analysis and rendering, and generated Rust whose
   nesting follows expression depth, are CG's. One option is flat, one
@@ -536,14 +536,14 @@ D-2.
 - **O-3 RT.** `MAX_CALL_DEPTH` and RT's host-recursive call path are RT's to
   replace with work fuel and an explicit frame stack. So are RT's recursive
   `ValueType` and `CollectionType`, and moving its snapshot reader onto
-  `quire-canonical`'s shared reader. RT's own checking
+  `filament-canonical`'s shared reader. RT's own checking
   limits are a call-depth limit with defaults different from FSL's.
 - **O-4 Filament (semantic-IR in `filament-core-data`).** This covers:
   - the JSON reader, with its depth constant and fixed byte constant. It is
-    replaced by `quire-canonical`'s shared reader, under the caller's byte
+    replaced by `filament-canonical`'s shared reader, under the caller's byte
     limit, and the crate's checks take the reader's arena tree;
   - the recursive `Json` traits and writers, which the arena tree and the
-    `quire-canonical` encoder replace;
+    `filament-canonical` encoder replace;
   - the rules' traversal constant `DEPTH_LIMIT`.
 
   **Likely bug.** `composite_visit` and `package_visit` return "no cycle"
@@ -555,10 +555,10 @@ D-2.
 - **O-5 FSpec.** D-1 and D-2 as requirements, including FR-322's read limits,
   the depth rows of the diagnostics catalogs that D-1 retires, and the
   setting name on the `stage_limit_exceeded` row (D-3).
-- **O-6 `quire-canonical`.** The capabilities D-4.5 names (byte-only
+- **O-6 `filament-canonical`.** The capabilities D-4.5 names (byte-only
   canonical encoding, an event API driven from the caller's stack, the
   shared non-recursive JSON reader, and a serde path for fixed-depth types
-  only) are `quire-canonical`'s to design and deliver. FSL's slice 2 waits on them.
+  only) are `filament-canonical`'s to design and deliver. FSL's slice 2 waits on them.
 
 ### D-9. Rulings on the draft's questions
 
@@ -567,7 +567,7 @@ The owner ruled on the questions the draft left open, on 2026-10-01.
 | ID | Question | Ruling | Rationale | Where it lands |
 | --- | --- | --- | --- | --- |
 | RU-1 | Whether any stage keeps an optional caller depth setting | **No depth setting of any kind.** | Depth is not a resource once nothing recurses. Nodes, bytes and work bound memory and time | D-1 items 1 and 5; D-4.1 to D-4.3, D-4.6, D-4.10; Alternatives |
-| RU-2 | Where the shared iterative JSON reader lives | **In `quire-canonical`.** | It is the shared `no_std` leaf crate, so one reader serves FSL, IR and RT | D-4.5; D-4.6, D-4.8, D-4.10; D-7 slice 2; O-1, O-3, O-4, O-6 |
+| RU-2 | Where the shared iterative JSON reader lives | **In `filament-canonical`.** | It is the shared `no_std` leaf crate, so one reader serves FSL, IR and RT | D-4.5; D-4.6, D-4.8, D-4.10; D-7 slice 2; O-1, O-3, O-4, O-6 |
 | RU-3 | Whether the default size limits rise to fit 100,000-deep inputs | **The defaults stay, sized for realistic specifications.** A limit reached gives `stage_limit_exceeded` naming the limit, its value and how to raise it. The 100,000-deep criteria set their own limits | A default bounds a realistic specification's cost. A deep input states the limits it needs, and the outcome tells the caller which setting to raise | D-1 items 4 and 5; D-3; D-4 criteria; D-6 |
 
 ## Consequences
@@ -611,7 +611,7 @@ The owner ruled on the questions the draft left open, on 2026-10-01.
   limit kind in every catalog.
 - **A JSON reader per crate, or one in an FSL foundation crate.** Rejected
   (RU-2). IR and RT need the same reader and cannot depend on FSL.
-  `quire-canonical` is the shared `no_std` leaf they all depend on already.
+  `filament-canonical` is the shared `no_std` leaf they all depend on already.
 - **Raise the default size limits so a 100,000-deep chain fits unconfigured.**
   Rejected (RU-3). Defaults are sized for realistic specifications. A deep
   input raises its limits, and the outcome says which setting to raise.

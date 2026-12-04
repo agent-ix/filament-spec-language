@@ -312,7 +312,7 @@ const BASE: &[BaseRow] = &[
     whole(
         "B-3",
         &[
-            "quire_canonical",
+            "filament_canonical",
             "serde",
             "serde_json",
             "serde_path_to_error",

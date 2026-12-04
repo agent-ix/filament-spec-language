@@ -11,9 +11,9 @@
 //! items is the choice over `k` unit weights, so FR-101's step draw is this
 //! function at choice index 0.
 
+use filament_canonical::FixedShape;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
-use quire_canonical::FixedShape;
 use serde::Serialize;
 
 use crate::simulation::key::plain_digest;

@@ -6,10 +6,10 @@
 //! placeholders before admission. Body terms retain typed semantic content;
 //! they no longer derive identities from canonical preimages or digests.
 
+use filament_canonical::FixedShape;
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use fsl_foundation::walk::{drop_owned, fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
-use quire_canonical::FixedShape;
 use serde::Serialize;
 
 use crate::value::semantic_node::{NodeOwner, OwnerSubject};
@@ -2210,7 +2210,7 @@ pub enum NodeKeyRefusal {
     /// node's literals are typed at builtin scalars.
     #[error("a type position names a member of the node's own recursion group")]
     GroupMemberAtTypePosition,
-    /// `quire-canonical` found no RFC 8785 encoding of a preimage, a shape
+    /// `filament-canonical` found no RFC 8785 encoding of a preimage, a shape
     /// or a signature round. Unreachable for these types (every member name
     /// is a fixed string, every number is checked against RFC 8785's exact
     /// range first, and no `Serialize` impl here errors), but encoding is

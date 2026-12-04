@@ -648,18 +648,18 @@ pub(super) fn decode_clock_identity(
     limits: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::clock_reference::identity::PlaceIdentity, AdmissionRecord> {
     use super::clock_reference::identity::{IdentityError, PlaceIdentity};
-    PlaceIdentity::decode(text, quire_canonical::Limits::new(limits.input_bytes)).map_err(|error| {
-        match error {
-            IdentityError::Canonical(quire_canonical::Error::Limit(limit))
-            | IdentityError::Read(quire_canonical::ReadError::Limit(limit)) => {
+    PlaceIdentity::decode(text, filament_canonical::Limits::new(limits.input_bytes)).map_err(
+        |error| match error {
+            IdentityError::Canonical(filament_canonical::Error::Limit(limit))
+            | IdentityError::Read(filament_canonical::ReadError::Limit(limit)) => {
                 limit_record(&LimitExceeded::new(
                     Setting::IdentityInputBytes,
                     limit.bound,
                     u128::from(limit.required),
                 ))
             }
-            IdentityError::Canonical(quire_canonical::Error::Allocation { requested })
-            | IdentityError::Read(quire_canonical::ReadError::Allocation { requested }) => {
+            IdentityError::Canonical(filament_canonical::Error::Allocation { requested })
+            | IdentityError::Read(filament_canonical::ReadError::Allocation { requested }) => {
                 allocation_failed_record(requested)
             }
             IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
@@ -2449,7 +2449,7 @@ pub(crate) fn view_of(views: &[ModelView], effective: EffectiveId) -> Option<&Mo
 // ---------------------------------------------------------------------------
 
 /// FR-106 check 1.3, document validity: the one read of an observation
-/// document through `quire-canonical`'s shared reader. A document over the
+/// document through `filament-canonical`'s shared reader. A document over the
 /// byte limit, one whose read cannot reserve memory, and one holding a number
 /// with no exact RFC 8785 spelling (`inexact-integer` or `inexact-number`,
 /// with the `document_pointer` of the first such number) refuse here. A number
@@ -2459,7 +2459,7 @@ pub(crate) fn view_of(views: &[ModelView], effective: EffectiveId) -> Option<&Mo
 /// surrogate escape, non-UTF-8 bytes, a repeated name) refuses
 /// `invalid_runtime_input`/`invalid-value` at the root.
 fn check_document_valid(
-    read: &Result<quire_canonical::Document, quire_canonical::ReadError>,
+    read: &Result<filament_canonical::Document, filament_canonical::ReadError>,
     limits: ObservationLimits,
 ) -> Result<(), AdmissionFailure> {
     match read {
@@ -2484,19 +2484,21 @@ fn check_document_valid(
 /// [`check_document_valid`]'s refusal for a refusal of the shared reader,
 /// or `None` for a refusal this check does not own.
 fn read_error_refusal(
-    error: &quire_canonical::ReadError,
+    error: &filament_canonical::ReadError,
     limits: ObservationLimits,
 ) -> Option<AdmissionFailure> {
     match error {
-        quire_canonical::ReadError::Limit(limit) => Some(input_bytes_exceeded(
+        filament_canonical::ReadError::Limit(limit) => Some(input_bytes_exceeded(
             limits.document_bytes,
             u128::from(limit.required),
         )),
-        quire_canonical::ReadError::Allocation { requested } => Some(allocation_failed(*requested)),
+        filament_canonical::ReadError::Allocation { requested } => {
+            Some(allocation_failed(*requested))
+        }
         // A number with no finite double (`1e400`) is not malformed bytes:
         // it refuses like any other number with no exact RFC 8785 spelling,
         // classified from its lexeme.
-        quire_canonical::ReadError::NumberOutOfRange {
+        filament_canonical::ReadError::NumberOutOfRange {
             pointer, lexeme, ..
         } => {
             crate::model::intake::out_of_range_number(pointer, lexeme).map(|(pointer, inexact)| {
@@ -2508,8 +2510,8 @@ fn read_error_refusal(
         }
         // Any other refusal of the shared reader settles at the document
         // root before any member is read (FR-106 check 1.3, FR-106-AC-3, AC-32, AC-38).
-        quire_canonical::ReadError::Malformed { .. }
-        | quire_canonical::ReadError::DuplicateName { .. } => Some(refuse(
+        filament_canonical::ReadError::Malformed { .. }
+        | filament_canonical::ReadError::DuplicateName { .. } => Some(refuse(
             admission_record(Code::InvalidRuntimeInput, "invalid-value")
                 .with("document_pointer", ""),
         )),
@@ -4946,7 +4948,7 @@ mod tests {
     /// limits, as admission makes it.
     fn check(bytes: &[u8]) -> Result<(), AdmissionFailure> {
         let limits = ObservationLimits::default();
-        let read = quire_canonical::read(bytes, limits.document_bytes);
+        let read = filament_canonical::read(bytes, limits.document_bytes);
         check_document_valid(&read, limits)
     }
 
@@ -5044,7 +5046,7 @@ mod tests {
         );
         assert_eq!(
             read_error_refusal(
-                &quire_canonical::ReadError::Allocation { requested: 4096 },
+                &filament_canonical::ReadError::Allocation { requested: 4096 },
                 ObservationLimits::default()
             ),
             Some(expected)

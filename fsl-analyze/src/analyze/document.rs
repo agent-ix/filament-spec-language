@@ -664,8 +664,8 @@ impl SubjectSelection {
     /// # Errors
     /// Returns the canonical encoder's refusal or the caller's byte limit.
     #[implements("FR-620-AC-19")]
-    pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, quire_canonical::Error> {
-        quire_canonical::to_vec(&self.wire(), quire_canonical::Limits::new(max_bytes))
+    pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, filament_canonical::Error> {
+        filament_canonical::to_vec(&self.wire(), filament_canonical::Limits::new(max_bytes))
     }
 
     fn wire(&self) -> Value {
@@ -4588,8 +4588,9 @@ impl ClaimItem {
 fn fairness_wire(
     constraint: &filament_semantic_value::fairness::FairnessConstraint,
 ) -> Result<Value, serde_json::Error> {
-    let bytes = quire_canonical::to_vec(constraint, quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| <serde_json::Error as serde::ser::Error>::custom(error.to_string()))?;
+    let bytes =
+        filament_canonical::to_vec(constraint, filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| <serde_json::Error as serde::ser::Error>::custom(error.to_string()))?;
     serde_json::from_slice(&bytes)
 }
 

@@ -11,6 +11,7 @@
 
 use std::cell::Cell;
 
+use filament_canonical::{Document, FixedShape};
 use filament_exact::NodeKey;
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
@@ -25,7 +26,6 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind};
 use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::trace;
-use quire_canonical::{Document, FixedShape};
 use serde::Serialize;
 
 /// A `{"type":"transition","operation":"<qualified-name>",
@@ -70,7 +70,7 @@ fn op_int(name: &str, value: i64) -> Transition {
 
 /// The full RFC 8785 state key of a `String`-keyed `EdgeGraph` state.
 fn key(label: &str) -> fsl_eval::simulation::StateKey {
-    let bytes = quire_canonical::to_vec(label, quire_canonical::Limits::new(u64::MAX))
+    let bytes = filament_canonical::to_vec(label, filament_canonical::Limits::new(u64::MAX))
         .expect("a string encodes");
     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
 }
@@ -200,7 +200,7 @@ fn float64_envelope(bits: &str) -> Document {
         "bounds": {"type": "map", "entries": []},
     });
     let text = serde_json::to_vec(&envelope).expect("an envelope serializes");
-    quire_canonical::read(&text, u64::MAX).expect("an envelope reads")
+    filament_canonical::read(&text, u64::MAX).expect("an envelope reads")
 }
 
 /// A `TransitionSystem` over pre-built envelope states, addressed by index.

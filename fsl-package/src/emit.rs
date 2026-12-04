@@ -646,10 +646,10 @@ impl TemporalClockSelection {
     }
 }
 
-impl From<quire_canonical::Error> for EmitRefusal {
-    fn from(error: quire_canonical::Error) -> Self {
+impl From<filament_canonical::Error> for EmitRefusal {
+    fn from(error: filament_canonical::Error) -> Self {
         match error {
-            quire_canonical::Error::Limit(limit) => {
+            filament_canonical::Error::Limit(limit) => {
                 Self::OutputLimit(output_limit(limit.bound, u128::from(limit.required)))
             }
             other => encoding(other),
@@ -672,8 +672,8 @@ fn output_limit(bound: u64, actual: u128) -> fsl_foundation::diagnostic::LimitEx
 /// A sink that keeps no bytes: the writer counts them.
 struct Discard;
 
-impl quire_canonical::Sink for Discard {
-    fn write_bytes(&mut self, _bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+impl filament_canonical::Sink for Discard {
+    fn write_bytes(&mut self, _bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         Ok(())
     }
 }
@@ -695,12 +695,12 @@ struct OutputMeter {
 
 /// One section being charged: the writer that counts the rows pushed into it.
 struct Section<'w> {
-    writer: quire_canonical::Writer<'w, Discard>,
+    writer: filament_canonical::Writer<'w, Discard>,
 }
 
 impl Section<'_> {
     /// Count the canonical bytes of one row.
-    fn push<T: quire_canonical::Encode>(&mut self, row: &T) -> Result<(), EmitRefusal> {
+    fn push<T: filament_canonical::Encode>(&mut self, row: &T) -> Result<(), EmitRefusal> {
         row.encode_into(&mut self.writer)?;
         Ok(())
     }
@@ -737,9 +737,9 @@ impl OutputMeter {
         fill: impl FnOnce(&mut Section<'_>) -> Result<R, EmitRefusal>,
     ) -> Result<R, EmitRefusal> {
         let mut sink = Discard;
-        let writer = quire_canonical::Writer::new(
+        let writer = filament_canonical::Writer::new(
             &mut sink,
-            quire_canonical::Limits::new(self.bound - self.charged),
+            filament_canonical::Limits::new(self.bound - self.charged),
         );
         let mut section = Section { writer };
         let written = (|| {
@@ -759,7 +759,7 @@ impl OutputMeter {
     }
 
     /// Charge the canonical bytes of `rows`.
-    fn charge<T: quire_canonical::Encode>(&mut self, rows: &[T]) -> Result<(), EmitRefusal> {
+    fn charge<T: filament_canonical::Encode>(&mut self, rows: &[T]) -> Result<(), EmitRefusal> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -12977,7 +12977,7 @@ fn write_operand_slots_with_probe(
             probe.event(EmitProbeEvent::OperandNodeBuffer(0));
             entries
         } else {
-            let bytes = quire_canonical::to_vec(&*node, limits.canonical())?;
+            let bytes = filament_canonical::to_vec(&*node, limits.canonical())?;
             probe.event(EmitProbeEvent::OperandNodeBuffer(bytes.len()));
             let mut seen = HashSet::new();
             operand_entries(&bytes, limits)?

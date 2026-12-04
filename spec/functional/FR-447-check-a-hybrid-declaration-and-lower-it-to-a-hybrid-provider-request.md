@@ -468,7 +468,7 @@ FSpec FR-481's `hybrid` nodes and `temporal_clause` node.
 - S3 SHALL record each checked hybrid model and each checked hybrid claim on
   the checked package, and the checked package identity (FR-003, FR-259)
   SHALL take them into its preimage: each `CheckedHybridModel`, then each
-  `CheckedHybridClaim`, in source order, as one quire-canonical (FR-259) JSON
+  `CheckedHybridClaim`, in source order, as one filament-canonical (FR-259) JSON
   object of its members in the order this requirement declares them, each
   enum value an object whose `type` member is the variant name in
   kebab-case and whose other members are its fields. So two packages that

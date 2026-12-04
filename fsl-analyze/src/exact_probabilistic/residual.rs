@@ -1373,7 +1373,7 @@ impl<'r, T> Fold for TimeLock<'r, T> {
 
 /// The canonical JCS bytes of a key member.
 fn jcs(value: &Value) -> Vec<u8> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
         .expect("a residual member is a finite JSON array of strings")
 }
 
@@ -1381,7 +1381,7 @@ fn jcs(value: &Value) -> Vec<u8> {
 /// built from a heap stack. The `Value` itself is not stack-safe to drop,
 /// copy or compare when deep; a caller that holds a deep residual uses
 /// [`encode_bytes`], or hands the value on to a consumer that does not copy it
-/// and drops it with `quire_canonical::drop_value` (QSL-3996).
+/// and drops it with `filament_canonical::drop_value` (QSL-3996).
 /// [`monitor_key`] holds the same limits.
 pub(super) fn encode<T>(residual: &Residual<T>) -> Value {
     let Ok(member) = fold_tree(&mut EncodeMember(std::marker::PhantomData), residual);

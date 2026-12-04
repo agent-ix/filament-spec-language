@@ -561,17 +561,20 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let value = unique_json::read(&corpus_bytes).map_err(|reason| {
         Error::QualificationRefusal(format!("{}: {reason}", corpus_path.display()))
     })?;
-    let document = quire_canonical::read(
+    let document = filament_canonical::read(
         &corpus_bytes,
         u64::try_from(corpus_bytes.len()).unwrap_or(u64::MAX),
     )
     .map_err(|error| {
         Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
     })?;
-    let canonical = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| {
-            Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
-        })?;
+    let canonical = filament_canonical::to_vec(
+        &document,
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .map_err(|error| {
+        Error::QualificationRefusal(format!("{}: canonicalize: {error}", corpus_path.display()))
+    })?;
     if canonical != corpus_bytes {
         return Err(Error::QualificationRefusal(format!(
             "{} is not canonical JSON",
@@ -1599,9 +1602,10 @@ mod tests {
         });
         let bytes = Deep::text_of(&value).expect("existing scalar facts encode");
         assert_eq!(bytes, serde_json::to_vec(&value).unwrap());
-        let document = quire_canonical::read(&bytes, u64::MAX).unwrap();
+        let document = filament_canonical::read(&bytes, u64::MAX).unwrap();
         assert_eq!(
-            quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX)).unwrap(),
+            filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
+                .unwrap(),
             serde_json_canonicalizer::to_vec(&value).unwrap(),
         );
         let read = unique_json::read(&bytes).unwrap();
