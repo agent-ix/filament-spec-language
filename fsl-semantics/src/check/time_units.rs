@@ -791,9 +791,8 @@ mod stack_safe {
                 .collect();
             for roots in [vec!["a"], vec!["b", "a"], vec!["z", "c"]] {
                 let roots = || roots.iter().map(|name| key(name));
-                assert_eq!(
+                assert!(
                     nominal_closure(roots(), &nodes) == nominal_closure_recursive(roots(), &nodes),
-                    true,
                     "graph {code}"
                 );
             }
