@@ -517,7 +517,7 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-57")]
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
 #[implements("FR-620-AC-17")]
-#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
+#[implements("FR-1048-AC-4")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -578,6 +578,7 @@ pub fn with_admitted_package_prove<R>(
 
 #[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-1044-AC-16")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -666,6 +667,8 @@ fn with_package_settlement<R>(
     let mut input = runnable
         .then(|| {
             if source_object_probability {
+                // Defensive: a source-object probability request is all claims, so
+                // it never selects a composition today.
                 if composition_selected {
                     PackageModelInput::of_source_objects_with_native_budget(
                         package,
@@ -680,17 +683,15 @@ fn with_package_settlement<R>(
                         limits.normalization,
                     )
                 }
+            } else if composition_selected {
+                PackageModelInput::of_with_native_budget(
+                    package,
+                    binding.packages,
+                    limits.normalization,
+                    &mut budget,
+                )
             } else {
-                if composition_selected {
-                    PackageModelInput::of_with_native_budget(
-                        package,
-                        binding.packages,
-                        limits.normalization,
-                        &mut budget,
-                    )
-                } else {
-                    PackageModelInput::of(package, binding.packages, limits.normalization)
-                }
+                PackageModelInput::of(package, binding.packages, limits.normalization)
             }
         })
         .transpose()
@@ -1517,7 +1518,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
-#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
+#[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
@@ -1955,7 +1956,7 @@ fn protocol_member<'a>(
 }
 
 /// Resolve an admitted repeat with checker premises, independently of their value form.
-#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
+#[implements("FR-1048-AC-4")]
 fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
     let (protocol, path) = name.split_once("::")?;
     let form = view.protocol_execution_named(protocol).ok().flatten()?;
@@ -4787,7 +4788,7 @@ fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bo
 /// the published default of every setting.
 #[implements("FR-620-AC-5", "FR-620-AC-10", "FR-1044-AC-10")]
 #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
-#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
+#[implements("FR-1048-AC-4")]
 fn default_selections(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,
@@ -4898,7 +4899,7 @@ fn default_selections(
 }
 
 /// Derive protocol obligations from the admitted tree, after authored items.
-#[implements("FR-1048-AC-4", "FR-1044-AC-16")]
+#[implements("FR-1048-AC-4")]
 fn append_protocol_defaults(
     view: &BarePackage<'_>,
     binding: &SubjectBinding<'_>,

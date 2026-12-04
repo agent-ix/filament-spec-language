@@ -23,7 +23,7 @@ existing results. This verifies FR-1044-AC-16.
    `NativeJoinBudget`, then exercise zero allowance and the exact measured
    allowance.
 2. Start with a budget that has admitted prior composition-fact work, then
-   allow one unit less than the measured world work. Check that the first
+   spend one unit of the ledger first, then allow exactly the measured world work. Check that the first
    unpaid request refuses before semantic-value performs that work and that
    the denial reaches the command boundary.
 3. Run a composition package route with a root package and premise-component
