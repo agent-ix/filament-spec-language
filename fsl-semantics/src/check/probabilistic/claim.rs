@@ -930,6 +930,8 @@ pub struct PackageProbabilityClaimForm {
     pub time_unit: Option<NodeKey>,
     /// The admitted `on each` activation, absent for `on origin`.
     pub activation: Option<PackageEachActivation>,
+    /// The confidence parameters the claim states, absent when it states none.
+    pub confidence: Option<Confidence>,
     /// The admitted claim form and its already typed package predicates.
     pub form: PackageProbabilityClaimBody,
 }
@@ -1012,6 +1014,7 @@ impl CheckedProbabilisticClaim {
             over_node,
             time_unit,
             activation: package_activation,
+            confidence,
             form,
         } = form;
         let package_predicate =
@@ -1092,7 +1095,7 @@ impl CheckedProbabilisticClaim {
                 },
             },
             form,
-            confidence: None,
+            confidence,
             over: over.map(|(name, object)| OverBinding {
                 name,
                 value_type: ValueType::Reference(object),

@@ -14,9 +14,9 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
-    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
-    UnaryTemporal,
+    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, Confidence,
+    PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler,
+    TemporalProfile, UnaryTemporal,
 };
 use std::collections::BTreeMap;
 
@@ -208,7 +208,7 @@ impl BarePackage<'_> {
     ///
     /// A selection fault for inconsistent admitted facts, or a pending fact
     /// for a probability form outside this package projection.
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
@@ -279,7 +279,6 @@ impl BarePackage<'_> {
             || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
             || (!mean_time && !read.rewards.is_empty())
             || (!mean_time && !read.delays.is_empty())
-            || read.confidence.is_some()
         {
             return Err(pending("probabilistic-exact-eventual-form"));
         }
@@ -392,7 +391,7 @@ impl BarePackage<'_> {
         )
     }
 
-    #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
     fn complete_probability_form(
         &self,
         claim: &OccurrenceKey,
@@ -491,6 +490,24 @@ impl BarePackage<'_> {
                 Ok::<_, BareSelectionFailure>((name, object))
             })
             .transpose()?;
+        let confidence = read
+            .confidence
+            .as_ref()
+            .map(|stated| {
+                let rational = |value: &filament_contract_model::CheckedRational| {
+                    Rational::new(
+                        value.numerator.parse().map_err(|_| malformed())?,
+                        value.denominator.parse().map_err(|_| malformed())?,
+                    )
+                    .map_err(|_| malformed())
+                };
+                Ok::<_, BareSelectionFailure>(Confidence {
+                    alpha: rational(&stated.alpha)?,
+                    beta: rational(&stated.beta)?,
+                    indifference: rational(&stated.indifference)?,
+                })
+            })
+            .transpose()?;
         Ok(PackageProbabilityClaimForm {
             occurrence: claim.clone(),
             name: row.name.to_string(),
@@ -514,6 +531,7 @@ impl BarePackage<'_> {
                 .transpose()?,
             time_unit,
             activation,
+            confidence,
             form,
             declaration_index,
         })
