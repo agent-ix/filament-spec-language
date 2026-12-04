@@ -1320,20 +1320,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     }
 
     fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
-        let checked = source::temporal_aggregate(self.clause, atom.index())?;
-        let AggregateWindow::Duration(window) = &checked.window else {
-            return None;
-        };
-        let lower = &window.lower;
-        // A bound that does not convert reads as 0, the latest window end:
-        // the most conservative reading, never a window taken as complete.
-        let ceiling = || {
-            let denominator = filament_exact::NonZeroInteger::try_from(lower.denominator()).ok()?;
-            let (whole, rest) = lower.numerator().div_rem_truncating(denominator);
-            let whole = i128::from(whole.to_u64()?);
-            Some(if rest.is_zero() { whole } else { whole + 1 })
-        };
-        Some(ceiling().unwrap_or(0))
+        duration_lag(&source::temporal_aggregate(self.clause, atom.index())?.window)
     }
 
     fn valuation(
@@ -2799,12 +2786,36 @@ fn evaluate_package_finite_window_with_context(
     }
 }
 
+/// The ticks a duration window ends before its position: the ceiling of its
+/// lower bound (FR-194-AC-16). `None` for a positions window.
+#[implements("FR-194-AC-16")]
+fn duration_lag(window: &AggregateWindow) -> Option<i128> {
+    let AggregateWindow::Duration(window) = window else {
+        return None;
+    };
+    let lower = &window.lower;
+    // A bound that does not convert reads as 0, the latest window end:
+    // the most conservative reading, never a window taken as complete.
+    let ceiling = || {
+        let denominator = filament_exact::NonZeroInteger::try_from(lower.denominator()).ok()?;
+        let (whole, rest) = lower.numerator().div_rem_truncating(denominator);
+        let whole = i128::from(whole.to_u64()?);
+        Some(if rest.is_zero() { whole } else { whole + 1 })
+    };
+    Some(ceiling().unwrap_or(0))
+}
+
 struct PackageWindowLetters<'a> {
     inner: PackageLetters<'a>,
     valuations: WindowValuations<'a>,
 }
 
 impl TemporalLetters for PackageWindowLetters<'_> {
+    fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
+        let (aggregates, _) = self.inner.aggregates?;
+        duration_lag(&aggregates.get(&atom.index())?.window)
+    }
+
     #[implements("FR-531-AC-78")]
     fn valuation_with_window_visits(
         &mut self,
