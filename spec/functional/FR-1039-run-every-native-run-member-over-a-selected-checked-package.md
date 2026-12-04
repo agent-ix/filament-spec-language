@@ -162,7 +162,7 @@ request echo carrying `package` where a source request carries `program`.
   included. A state clause is selected by its `claim_names` row, the model
   world is the package's model world (FR-940), and a `{file}` selection
   refuses as above. An empty or loop-less trace refuses as the source route
-  refuses it (`empty_trace`); the package route SHALL NOT refuse it as unimplemented.
+  refuses it (`empty_trace`) with no source region, which a package does not carry; the package route SHALL NOT refuse it as unimplemented. A state clause that reads an operation the package holds no projection of (`reaches`) refuses `unknown_required_feature`/`unsupported-feature` naming the operation.
 - An `items` member over a package SHALL admit the package once for the whole
   request and run each selection (`call`, `clause`, `function`)
   as the same selection runs on its own over that package, in
@@ -397,7 +397,8 @@ reader refusal in the table.
 | FR-1039-AC-14 | the `Low` and `Origin` invariants over `Node` (a model unit with a rank field) compiled to a package with an FR-517 handoff and selected as `package` `{"directory": D}`, with the program source removed, run through the `clause` member as a `clause` selection and as a `clause` selection with an `anchor`, over a snapshot for the node keys `a`, `b` and `c`: each writes the report the source route writes for the same request (verdict, `basis`, `witness`, `state_clause_counterexample`, `consequent_source_events`, usage and exit), true and false verdicts both; the same request over `{"file": P}` refuses `invalid-request` with `details` `{"member": "clause", "requires": "directory"}`. | Test (TC-3019) |
 | FR-1039-AC-15 | A Boolean function of a unit compiled to a package, selected as `package` `{"directory": D}` with the program source removed, runs through the `clause` member as a `function` selection over a current snapshot with an object argument, and writes the report the source route writes for the same selection, for a true verdict, a false verdict and an undefined argument. | Test (TC-3019) |
 | FR-1039-AC-16 | An `items` request over a package whose `selections` hold a `call`, a `clause` and a `function` selection writes the `items` document the source route writes for the same selections, selection by selection and in selection order, with the source removed; the package is read once for the request. | Test (TC-3019) |
-| FR-1039-AC-17 | A `clause` run over a package of a `temporal` clause over a trace of record samples with no position, and of one over a lasso with no loop position, refuses as the source route refuses the same request (the FR-645 `empty_trace` and `empty_loop` trace refusals, exit 20; the package names the clause and holds no source region), and does not refuse as "not implemented yet". | Test (TC-3019) |
+| FR-1039-AC-17 | A `clause` run over a package of a `temporal` clause over a trace of record samples with no position, and of one over a lasso with no loop position, refuses as the source route refuses the same request (the FR-645 `empty_trace` and `empty_loop` trace refusals, exit 20; the target behaviour: a package holds no source, so its refusal carries the same code, cause, reason and pointer and names the clause but holds no source region), and does not refuse as "not implemented yet". | Test (TC-3019) |
+| FR-1039-AC-18 | A `clause` run over a package of a state clause whose body reads the `reaches` model operation, which the package carries no projection of, refuses `unknown_required_feature`/`unsupported-feature` at `/request/clause/selection`, with a message naming `filament.op.model.reaches`; the same request over the program source runs and settles. | Test (TC-3019) |
 
 ## Dependencies
 

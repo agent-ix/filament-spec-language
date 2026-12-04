@@ -99,7 +99,18 @@ pub fn run_package_state_clause(
     let clause = request
         .package
         .project_state_clause(&declaration.identity, &declaration.name)
-        .map_err(|failure| not_read(format!("the clause does not read: {failure:?}")))?;
+        .map_err(|failure| match &failure {
+            fsl_package::BareSelectionFailure::Unsupported(view) => match view.reason() {
+                fsl_package::UnsupportedReason::MissingOperationProjection { operation } => {
+                    PackageSelectionNotRead::UnsupportedOperation {
+                        operation: operation.clone(),
+                        reason: view.reason().name(),
+                    }
+                }
+                _ => not_read(format!("the clause does not read: {failure:?}")),
+            },
+            _ => not_read(format!("the clause does not read: {failure:?}")),
+        })?;
     let projection = clause.projection();
     let input = request.input.as_inner();
     let operation = declaration

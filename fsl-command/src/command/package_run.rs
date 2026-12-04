@@ -736,6 +736,16 @@ fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> Ru
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
         PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
+        PackageSelectionNotRead::UnsupportedOperation { operation, reason } => {
+            RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::UnknownRequiredFeature,
+                cause: Some("unsupported-feature".to_owned()),
+                pointer: Some("/request/clause/selection".to_owned()),
+                message: format!(
+                    "the package has no projection of the operation {operation}: {reason}"
+                ),
+            }
+        }
         PackageSelectionNotRead::Run(refusal) => RunCause::SpineRun(refusal),
         PackageSelectionNotRead::Attribution(failure) => {
             let code = failure.reason.catalog_code();
