@@ -2191,6 +2191,13 @@ fn function_target_protocol_replay_requires_caller_invocation_on_both_routes() {
             document["diagnostics"][0]["code"], "invalid-request",
             "{document}"
         );
+        assert!(
+            document["diagnostics"][0]["message"]
+                .as_str()
+                .is_some_and(|message| message
+                    .contains("function-target replay requires the caller-selected invocation")),
+            "{document}"
+        );
         assert_eq!(document["items"], json!([]), "{document}");
     }
 }
