@@ -100,6 +100,11 @@ name = "it_model_dispatch"
 path = "tests/it/model_dispatch.rs"
 required-features = ["allocation-counter-tests"]
 
+[[test]]
+name = "it_borrowed_owner"
+path = "tests/it/borrowed_owner.rs"
+required-features = ["allocation-counter-tests"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
