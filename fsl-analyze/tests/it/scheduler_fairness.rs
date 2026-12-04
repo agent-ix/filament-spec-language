@@ -1060,3 +1060,75 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
         "{outcome:?}"
     );
 }
+
+/// QSL-4214: the closure checker resolves the clause's fairness set with
+/// its authored protocol-node targets, as the producer does, so the honest
+/// component certificate of a clause with an authored attempt or branch
+/// target is accepted.
+fn component_checker_accepts_proof_under(fairness: &str) {
+    {
+        let chatter = Chatter::new("", &eventually_with(fairness), &IS_ONE);
+        assert_eq!(chatter.clause().protocol_fairness().count(), 1, "{fairness}");
+        let selections = tcb_01_event_position_selection(&chatter.checked);
+        let outcome = check_protocol(
+            ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                workers: 1,
+                temporal_clock_selections: &selections,
+                subject: chatter.subject(),
+                item: chatter.item(),
+                constraint: None,
+                max_depth: None,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+        )
+        .expect("the subject checks");
+        let ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(certificate),
+            ..
+        } = &outcome
+        else {
+            panic!("{fairness}: {outcome:?}");
+        };
+        let request = fsl_analyze::model_check::protocol_certificate_request(
+            chatter.subject(),
+            &selections,
+            chatter.item(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package");
+        let checked = fsl_replay::check_protocol_components(
+            &request,
+            certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(checked, Ok(fsl_replay::TemporalCertificateCheck::Accepted)),
+            "{fairness}: {checked:?}"
+        );
+    }
+}
+
+/// QSL-4214: an authored branch target, `fair weak whole Chatter::Both::s`.
+#[trace("FR-212-AC-3")]
+#[test]
+fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
+    component_checker_accepts_proof_under("fair weak whole Chatter::Both::s;");
+}
+
+/// QSL-4214: an authored attempt-node target, `fair weak each Chatter::Done`.
+#[trace("FR-212-AC-3")]
+#[test]
+fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
+    component_checker_accepts_proof_under("fair weak each Chatter::Done;");
+}

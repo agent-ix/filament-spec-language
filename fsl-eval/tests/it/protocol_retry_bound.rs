@@ -499,6 +499,99 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     );
 }
 
+/// QSL-4214: the package route has no source-to-package target map, so a
+/// clause's authored protocol-node target is refused with the typed
+/// `UnknownProtocolTarget` naming the protocol, rather than resolved against
+/// a package control by guess. Pin until the mapping lands.
+#[test]
+fn package_route_refuses_authored_protocol_targets_with_a_typed_error() {
+    use filament_checked::model::protocol::CheckedProtocolTarget;
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_eval::simulation::protocol::ProtocolFairnessError;
+    use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+
+    let fixture = fixture_for_template_with_event(2, None, "Refund", true);
+    let emission = fsl_package::emit_checked(&fixture.package, EmitLimits::fixture())
+        .expect("the checked protocol emits");
+    let read = fsl_package::read_evaluation_emission(
+        &fixture.package,
+        &emission,
+        fsl_semantics::library::LibraryName::new("qsl-1757").expect("library name"),
+        &fixture.packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the authentic package admits");
+    let budget = || V2ReadLimits::fixture().native_join_budget();
+    let identities = emission
+        .identity_rows(read.admitted(), &mut budget())
+        .expect("identity witness");
+    let equality = emission
+        .equality_witness(read.admitted(), &mut budget())
+        .expect("equality witness");
+    let bare = BarePackage::new(read.admitted())
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget(),
+        )
+        .expect("the selected witnesses admit");
+    let input = PackageModelInput::of(
+        &bare,
+        &fixture.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("package model input");
+    let mut native = subject(&fixture);
+    native.model.simulation.input = input.input();
+    native.memory = ResolvedMemory::resolve_package(
+        &bare
+            .protocol_execution_named("Refunds")
+            .expect("protocol projection")
+            .expect("Refunds"),
+        &[],
+    )
+    .expect("native memory selection");
+    let model = ModelSystem::new(native.model.simulation.clone()).expect("package model subject");
+    let package =
+        ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
+
+    package
+        .fairness_set_with_targets(&[], &[])
+        .expect("the package route builds the scheduler set without authored targets");
+    for target in [
+        CheckedProtocolTarget::Root,
+        CheckedProtocolTarget::AttemptNode {
+            node: filament_checked::construct::protocol_node_id(0),
+        },
+        CheckedProtocolTarget::Branch {
+            parallel: filament_checked::construct::protocol_node_id(0),
+            branch: "left".to_owned(),
+        },
+    ] {
+        let authored = filament_checked::construct::checked_protocol_fairness(
+            "Refunds".to_owned(),
+            target.clone(),
+            filament_semantic_value::fairness::FairnessKind::Weak,
+            filament_semantic_value::fairness::FairnessGranularity::Whole,
+        );
+        let refusal = package
+            .fairness_set_with_targets(&[], &[authored])
+            .expect_err("the package route has no source-to-package target map");
+        assert!(
+            matches!(
+                &refusal,
+                ProtocolFairnessError::UnknownProtocolTarget { name } if name == "Refunds"
+            ),
+            "{target:?}: {refusal:?}"
+        );
+    }
+}
+
+
 fn named_member<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
     match value {
         serde_json::Value::Object(object) => object
