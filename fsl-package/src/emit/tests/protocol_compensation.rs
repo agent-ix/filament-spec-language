@@ -249,12 +249,13 @@ fn the_missing_clock_message_names_the_template() {
            match event Seen by R as (seen: Boolean) { true }; \
            then sequence Continued { } timeout sequence TimedOut { }\n",
     );
-    let graph = checked_graph(&unit).expect("the timed unit checks");
-    let refusal = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
-        &[],
-        crate::EmitLimits::fixture(),
-    )
+    let (graph, owner) = checked_prepared(&unit).expect("the timed unit checks");
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the owner links");
+    let refusal = package
+        .original_source_operation()
+        .and_then(|mut operation| {
+            operation.emit_with_temporal_selections(&[], crate::EmitLimits::fixture())
+        })
     .expect_err("a timed unit requires clock selections");
     assert!(matches!(
         refusal,
@@ -287,7 +288,7 @@ fn a_missing_await_clock_names_the_await() {
            match event Seen by R as (seen: Boolean) { true }; \
            then sequence Continued { } timeout sequence TimedOut { }\n",
     );
-    let graph = checked_graph(&unit).expect("the timed unit checks");
+    let (graph, owner) = checked_prepared(&unit).expect("the timed unit checks");
     let clock = filament_contract_model::ClockConfiguration::EventPosition {
         sequence_authority: "compensation-events".into(),
     };
@@ -324,11 +325,12 @@ fn a_missing_await_clock_names_the_await() {
                 )
             }),
     );
-    let refusal = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the owner links");
+    let refusal = package
+        .original_source_operation()
+        .and_then(|mut operation| {
+            operation.emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
+        })
     .expect_err("the await has no selected clock");
     let message = refusal.to_string();
     assert!(message.contains("await Flow::Wait"), "{message}");

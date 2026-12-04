@@ -54,6 +54,32 @@ impl<'a> SourceEmissionOperation<'a> {
         self.budget().cancel()
     }
 
+    /// The typed document nodes of this operation's emission, for tests that
+    /// read the emitter's own nodes.
+    #[cfg(test)]
+    pub(crate) fn document_nodes(
+        &mut self,
+        regions: impl Fn(&Location) -> Option<SourceRegion>,
+        limits: EmitLimits,
+    ) -> Result<Vec<CheckedSemanticNodeV2>, EmitRefusal> {
+        let package = self.package;
+        let cancel = self.budget().cancel();
+        emit_package_nodes(
+            package,
+            regions,
+            |_| None,
+            &cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            true,
+            None,
+            &mut NoopEmitProbe,
+            Some(self.budget()),
+        )
+        .map(|(_, nodes)| nodes)
+    }
+
     /// Emit under this operation's original cancellation identity.
     /// # Errors
     /// Preserves source/metadata, output, cancellation and original budget refusals.

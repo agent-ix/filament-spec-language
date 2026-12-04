@@ -385,15 +385,7 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
         .profile_selections
         .retain(|selection| selection.selection.alias != "pp");
     declarations.protocol_profile = None;
-    let graph = declarations
-        .with_unwritten_refinements()
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-    CheckedPackage::link(graph)
+    linked(declarations.with_unwritten_refinements(), CheckMode::Linked, body)
 }
 
 /// The checked package of `body` that also selects the protocol profile,
@@ -522,14 +514,27 @@ fn package_with_provisions(
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
     };
-    let graph = declarations
-        .check(
+    linked(declarations, mode, body)
+}
+
+/// The checked package of `declarations`, linked with the original prepared
+/// source owner that checked it: a source emission is an explicit operation
+/// over that owner.
+fn linked(declarations: PackageDeclarations, mode: CheckMode, body: &str) -> CheckedPackage {
+    let mut owner = fsl_package::UseEmissionBudget::new(
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    );
+    let graph = owner
+        .check_source(
+            declarations,
             mode,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            false,
         )
-        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-    CheckedPackage::link(graph)
+        .unwrap_or_else(|refusal| panic!("{body}: the unit checks: {refusal:?}"));
+    CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
 }
 
 /// An attempt `node` by role `role` of `owner::operation` with `ordering`

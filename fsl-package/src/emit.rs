@@ -9351,6 +9351,11 @@ pub(crate) fn emitted_document_nodes(
     regions: impl Fn(&Location) -> Option<SourceRegion>,
     limits: EmitLimits,
 ) -> Result<Vec<CheckedSemanticNodeV2>, EmitRefusal> {
+    if package.has_original_source_operation() {
+        return package
+            .original_source_operation()?
+            .document_nodes(regions, limits);
+    }
     let mut probe = NoopEmitProbe;
     emit_package_nodes(
         package,
