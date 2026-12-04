@@ -13,7 +13,6 @@ use filament_eval::FamilyOutcome;
 use filament_exact::NodeKey;
 use filament_exact::Origin as BodyKey;
 use filament_exact::{Meter, Outcome, Value, ValueType};
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -23,6 +22,7 @@ use fsl_semantics::check::CheckedNode;
 use super::operator_parity::ScalarIdentityMismatch;
 use super::scalar_site::{equality_operator, in_body};
 use super::{callable_parameter_keys, lookup, Recompiled, ReplayRefusal};
+use crate::fault::fault;
 use crate::identity::QualifiedName;
 
 /// One operand of the claimed equality.
@@ -57,10 +57,6 @@ impl Operand {
 pub(super) struct Site {
     pub(super) occurrence: OccurrenceKey,
     pub(super) operands: [Operand; 2],
-}
-
-fn fault(invariant: &'static str) -> ReplayRefusal {
-    ReplayRefusal::Fault(InternalFault::new("replay", invariant))
 }
 
 /// Locate the equality `operator` at `node` in the body of `function`

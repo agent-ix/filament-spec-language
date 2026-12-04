@@ -46,6 +46,31 @@ impl FaultEnvelope {
         &self.identity
     }
 
+    /// The stage of the underlying SV identity.
+    pub const fn stage(&self) -> &'static str {
+        self.identity.stage()
+    }
+
+    /// The invariant of the underlying SV identity.
+    pub const fn invariant(&self) -> &'static str {
+        self.identity.invariant()
+    }
+
+    /// The catalog code of the underlying SV identity.
+    pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        self.identity.catalog_code()
+    }
+
+    /// The category of the underlying SV identity.
+    pub fn category(&self) -> filament_semantic_value::catalog::Category {
+        self.identity.category()
+    }
+
+    /// The optional kernel cause carried by the underlying SV identity.
+    pub const fn kernel_cause(&self) -> Option<filament_exact::CheckedInvariantCause> {
+        self.identity.kernel_cause()
+    }
+
     /// The retained source error, when the raising path had one.
     pub fn source_error(&self) -> Option<&(dyn core::error::Error + Send + Sync + 'static)> {
         self.source.as_deref()

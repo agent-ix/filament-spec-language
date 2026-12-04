@@ -37,13 +37,13 @@ filament-walk = { workspace = true }
 # FR-060 T12-G parses and tokenizes FSL source: `#[cfg(test)]`
 # exclusion, enclosing-function resolution, and token-level pattern matching.
 syn = { version = "2.0.119", features = ["full", "visit"] }
+quote = "1.0.47"
 # `span-locations` gives each token its real source line.
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
 # Prints parsed `syn::Meta`s to compare `meta_members` with syn's own parse.
-quote = "1.0.47"
 
 [lints.rust]
 unsafe_code = "forbid"

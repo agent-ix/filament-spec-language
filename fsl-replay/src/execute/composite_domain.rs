@@ -17,7 +17,6 @@ use std::rc::Rc;
 
 use filament_exact::{IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::diagnostic::Code;
@@ -26,6 +25,7 @@ use ix_trace_rs::implements;
 
 use super::argument::{declaration_of, enum_declarations};
 use super::ReplayRefusal;
+use crate::fault::fault;
 use crate::identity::DeclaredDomain;
 
 /// What a request, a claim or a derivation got wrong about a claim's
@@ -129,10 +129,6 @@ impl ParityBoundRefusal {
 
 fn refuse(refusal: ParityBoundRefusal) -> ReplayRefusal {
     ReplayRefusal::ParityBound(Box::new(refusal))
-}
-
-fn fault(invariant: &'static str) -> ReplayRefusal {
-    ReplayRefusal::Fault(InternalFault::new("replay", invariant))
 }
 
 /// A position's authored bound.
