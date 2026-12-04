@@ -230,6 +230,7 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             message: format!("stage_limit_exceeded at {location}: {limit}"),
             limit,
             pointer,
+            plan_request: false,
         };
     }
     let cause = refusal.reader_cause();
