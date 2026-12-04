@@ -7501,6 +7501,31 @@ impl<'c> Builder<'_, '_, 'c> {
         self.picked_edges_scaled(at, state, action, one(), rest, &choice, true, planned)
     }
 
+    /// The identities of `rest` still enabled at `state`, in order: a tie
+    /// decision state keeps only the tied identities not yet applied that
+    /// remain enabled there, as the checker's own tie expansion does.
+    fn still_enabled(
+        &mut self,
+        state: &DState,
+        rest: &[ScheduledIdentity],
+    ) -> Step<Vec<ScheduledIdentity>> {
+        if rest.is_empty() {
+            return Ok(self.source_buffer(0)?);
+        }
+        let local = self.local(&state.model)?;
+        let enabled = self.enabled(&local, &state.model, &state.clocks)?;
+        let mut kept = self.source_buffer(rest.len())?;
+        for identity in rest {
+            if enabled
+                .iter()
+                .any(|candidate| candidate.identity == *identity)
+            {
+                kept.push(self.copy_schedule(identity)?);
+            }
+        }
+        Ok(kept)
+    }
+
     #[implements("FR-922-AC-5")]
     fn mean_time_post_corner(&self, state: &DState, post: &EnabledPost) -> Step<Option<Vec<u64>>> {
         let Some(corner) = state.corner.as_ref() else {
@@ -7596,7 +7621,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     residual: state.residual.clone(),
                     window: state.window.clone(),
                 };
-                reached.tied = self.copy_source_schedules(rest)?;
+                reached.tied = self.still_enabled(&reached, rest)?;
                 if let Some(weight) = self.window_weight(&draw.rewards)? {
                     self.step_weights = Some(vec![weight]);
                 }
