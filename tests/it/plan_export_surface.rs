@@ -146,6 +146,10 @@ fn plan_in(
 
 /// Real authored enum/reference invocations reach the ordinary native-run
 /// adapter, retaining canonical typed wire values and deterministic results.
+/// The unit's constraint reads both arguments by equality: FR-800-AC-1 makes an
+/// argument every operation takes a required field, which `present(...)`
+/// refuses. The test asserts the typed reference receiver, the enum argument
+/// and the replay, not the constraint.
 #[test]
 #[trace("FSpec-FR-800-AC-1", "FSpec-FR-804-AC-3", "FSpec-FR-804-AC-4")]
 
@@ -869,7 +873,6 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 /// FR-1014-AC-1, FSpec FR-810-AC-1 to AC-6: each reference planning
 /// example plans with its stated result and exact objective.
 #[test]
-#[ignore = "QSL-2794: o3 with i2 absent needs 1000095 I2 reader work units, 95 over the published 1000000 default (FSpec FR-805-AC-13 says it plans); o1, o2, o4, o5, o6 pass"]
 #[trace("TC-2864", "FR-1014-AC-1")]
 #[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
 #[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
@@ -2060,8 +2063,13 @@ fn fixture_request(
     let mut member: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
+    // A `null` member removes the fixture's own member.
     for (key, value) in synthesis.as_object().into_iter().flatten() {
-        member[key] = value.clone();
+        if value.is_null() {
+            member.as_object_mut().expect("a plan object").remove(key);
+        } else {
+            member[key] = value.clone();
+        }
     }
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json")}],
@@ -5341,9 +5349,9 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
 }
 
 /// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
-/// reader work. With `i2.work_units` above it the package is read and the plan
-/// runs; below it the run names `i2.work_units`; absent, the published default
-/// applies unchanged.
+/// reader work, so its published request states `i2.work_units`. With a bound
+/// above the need the package is read and the plan runs; below it, or with
+/// `i2` absent, the read refuses `stage_limit_exceeded` at `package_read`.
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn the_i2_work_bound_governs_the_reader_of_o3() {
@@ -5369,17 +5377,16 @@ fn the_i2_work_bound_governs_the_reader_of_o3() {
     assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
     assert!(value["details"]["actual"].is_string(), "{value}");
     assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
-    // Absent member: the published default (1,000,000) applies unchanged, so
-    // the run matches one stating the default.
-    let accounting = json!({"accounting": {"work_units": 100_000_000_u64}});
-    let (absent_exit, absent) = fixture(o3, &|unit| unit, accounting);
-    let (stated_exit, stated) = fixture(
-        o3,
-        &|unit| unit,
-        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 1_000_000}}),
-    );
-    assert_eq!(absent_exit, stated_exit, "{absent}");
-    assert_eq!(absent["synthesis"]["status"], stated["synthesis"]["status"]);
+    // Absent member: the published default (1,000,000) bounds the read, which
+    // O3's package exceeds (FSpec TC-1955 step 13).
+    let (exit, value) = fixture(o3, &|unit| unit, json!({"i2": null}));
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
+    assert_eq!(value["cause"], "work-budget-exceeded", "{value}");
+    assert_eq!(value["stage"], "package_read", "{value}");
+    assert_eq!(value["details"]["bound"], "1000000", "{value}");
+    assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
+    assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
 }
 
 /// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
