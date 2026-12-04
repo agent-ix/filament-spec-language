@@ -222,9 +222,6 @@ fn read_policy_hints(
         let choice =
             filament_canonical::to_vec(choice, filament_canonical::Limits::new(limits.bytes))
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        let choice =
-            filament_canonical::to_vec(choice, filament_canonical::Limits::new(limits.bytes))
-                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         let choice = String::from_utf8(choice)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         output.push(ValueBoundsPolicyHint { state, choice });
