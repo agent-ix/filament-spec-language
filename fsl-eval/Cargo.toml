@@ -63,7 +63,7 @@ engine-probe = []
 allocation-counter-tests = []
 
 [dev-dependencies]
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2ad74523309f1d4b0dc4d174be9953636f5a23c3" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "547547e04ac445709030dfa9a976aae2131b68a3" }
 allocation-counter = "0.8.1"
 tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the
