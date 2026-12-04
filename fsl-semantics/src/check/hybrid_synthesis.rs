@@ -171,7 +171,7 @@ pub(crate) fn check_forms(
         })?;
         let goal_nodes = goal_node_count(&goal);
         let reached = u128::from(*nodes_used) + u128::from(goal_nodes);
-        if reached > u128::from(node_limit) {
+        if reached > u128::from(*node_limit) {
             return Err(vec![SemanticCheckRefusal {
                 location: super::lowering::synthesis_satisfies_location(
                     source_index,
@@ -180,7 +180,7 @@ pub(crate) fn check_forms(
                 cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
                     stage: CheckingStage::Typing,
                     kind: CheckingLimitKind::Nodes,
-                    limit: node_limit,
+                    limit: *node_limit,
                     actual: reached,
                     region: None,
                 }))),
