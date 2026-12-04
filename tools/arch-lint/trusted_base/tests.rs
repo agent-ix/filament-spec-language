@@ -428,7 +428,7 @@ impl HybridPlanAnswer {
 }
 pub struct HybridPlanSchedule;
 impl HybridPlanSchedule { pub fn elapsed() {} pub fn to_wire() {} }
-fn check_exact_plan_certificate() {}
+fn check_exact_hybrid_plan_certificate() {}
 fn exact_hybrid_plan_initial_state() {}
 fn certificate_refusal() {}
 fn point() {}
@@ -445,7 +445,7 @@ fn mode_at_boundary() {}
     };
     for name in [
         "HybridPlanAnswer::check_exact_certificate",
-        "check_exact_plan_certificate",
+        "check_exact_hybrid_plan_certificate",
         "exact_hybrid_plan_initial_state",
         "certificate_refusal",
         "point",
@@ -2370,10 +2370,15 @@ fn a_changed_table_is_named() {
 #[trace("FR-1051-AC-9")]
 #[test]
 fn a_selector_wider_than_its_concern_is_named() {
+    // S-4 was removed from FR-1051 (checker code owns the fairness derivation),
+    // so the widened row is S-6, which FR-1051 still records.
     const WIDENED: &[ExceptionRow] = &[ExceptionRow {
-        id: "S-4",
+        id: "S-6",
         rule: Rule::SharedSemantics,
-        concerns: &[("fsl_eval::fairness", &["fsl_eval"])],
+        concerns: &[
+            ("fsl_eval::temporal", &["fsl_eval"]),
+            ("fsl_eval::value", &["fsl_eval::value"]),
+        ],
         planned: false,
     }];
     let policy = Policy {
@@ -2382,7 +2387,7 @@ fn a_selector_wider_than_its_concern_is_named() {
     };
     let differences = spec::differences(&read(REQUIREMENT), &policy);
     let expected =
-        "exception row S-4: selector fsl_eval does not match the concern fsl_eval::fairness";
+        "exception row S-6: selector fsl_eval does not match the concern fsl_eval::temporal";
     assert!(has(&differences, expected), "{differences:#?}");
 }
 
