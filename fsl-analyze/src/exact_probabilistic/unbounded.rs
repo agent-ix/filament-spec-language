@@ -6055,7 +6055,7 @@ mod tests {
 
     /// Two bottom components keep the shared kernel's order (reverse finish
     /// of the first pass), not first-member order: {2, 3} precedes {1}.
-    #[trace("FR-199-AC-1")]
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
     #[test]
     fn long_run_components_keep_the_shared_kernel_order() {
         let product = graph(
@@ -6087,7 +6087,7 @@ mod tests {
     }
 
     /// Refused growth: a rational above the bit budget is refused, not kept.
-    #[trace("FR-199-AC-1")]
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
     #[test]
     fn long_run_refuses_rationals_above_the_bit_budget() {
         let product = graph(
@@ -6111,7 +6111,7 @@ mod tests {
 
     /// Consumed work: a zero working-storage allowance refuses the dense
     /// stationary solve of the shared decomposition's bottom component.
-    #[trace("FR-199-AC-1")]
+    #[trace("FR-203-AC-28")]
     #[test]
     fn long_run_refuses_a_zero_working_storage_allowance() {
         let product = graph(ProductKind::Dtmc, vec![edge(0, 0, one())]);
@@ -6125,7 +6125,7 @@ mod tests {
 
     /// Cancellation reports the first cause: a later deadline does not
     /// replace an earlier request.
-    #[trace("FR-199-AC-1")]
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
     #[test]
     fn long_run_cancellation_reports_the_first_cause() {
         let product = graph(ProductKind::Dtmc, vec![edge(0, 0, one())]);
