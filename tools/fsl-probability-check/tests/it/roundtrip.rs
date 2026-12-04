@@ -391,6 +391,11 @@ fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
     }
 }
 
+/// Swap the request's source and re-bind only the certificate's identity and the
+/// request's item. Kept apart from `bounded::replace_source` on purpose: this
+/// file's requests carry roundtrip certificates, whose formula and keys the
+/// bounded re-binding rewrites in a way these tests do not accept (routing the
+/// calls through it fails three of them). The guard lists it by name.
 fn replace_checked_source(request: &mut Value, source: &str) {
     let (checked, _) = compile_source(source);
     let claim = checked
