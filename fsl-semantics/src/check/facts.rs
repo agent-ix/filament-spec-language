@@ -25,6 +25,8 @@ use std::rc::Rc;
 
 mod conversions;
 mod persistent;
+#[cfg(kani)]
+mod proofs;
 
 use self::persistent::PersistentMap;
 use super::check::{holds_float, DispatchOperation};
@@ -136,15 +138,69 @@ pub(crate) struct CallSite {
     pub(crate) kind: EdgeKind,
 }
 
+/// Arithmetic used by the interval kernel, implemented with exact integers in
+/// production and bounded machine integers only in Kani proofs.
+trait IntervalInteger: Clone + Ord {
+    fn zero() -> Self;
+    fn one() -> Self;
+    fn add(&self, other: &Self) -> Self;
+    fn sub_one(&self) -> Self;
+    fn mul(&self, other: &Self) -> Self;
+    fn neg(&self) -> Self;
+}
+
+impl IntervalInteger for Integer {
+    fn zero() -> Self {
+        Integer::zero()
+    }
+    fn one() -> Self {
+        Integer::one()
+    }
+    fn add(&self, other: &Self) -> Self {
+        Integer::add(self, other)
+    }
+    fn sub_one(&self) -> Self {
+        Integer::sub(self, &Integer::one())
+    }
+    fn mul(&self, other: &Self) -> Self {
+        Integer::mul(self, other)
+    }
+    fn neg(&self) -> Self {
+        Integer::neg(self)
+    }
+}
+
+#[cfg(kani)]
+impl IntervalInteger for i64 {
+    fn zero() -> Self {
+        0
+    }
+    fn one() -> Self {
+        1
+    }
+    fn add(&self, other: &Self) -> Self {
+        self + other
+    }
+    fn sub_one(&self) -> Self {
+        self - 1
+    }
+    fn mul(&self, other: &Self) -> Self {
+        self * other
+    }
+    fn neg(&self) -> Self {
+        -*self
+    }
+}
+
 /// One end of an extended integer interval.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum End {
+enum End<W = Integer> {
     NegativeInfinity,
-    Finite(Integer),
+    Finite(W),
     PositiveInfinity,
 }
 
-impl End {
+impl<W: IntervalInteger> End<W> {
     fn negate(&self) -> Self {
         match self {
             Self::NegativeInfinity => Self::PositiveInfinity,
@@ -156,7 +212,7 @@ impl End {
     fn sign(&self) -> std::cmp::Ordering {
         match self {
             Self::NegativeInfinity => std::cmp::Ordering::Less,
-            Self::Finite(value) => value.cmp(&Integer::zero()),
+            Self::Finite(value) => value.cmp(&W::zero()),
             Self::PositiveInfinity => std::cmp::Ordering::Greater,
         }
     }
@@ -182,7 +238,7 @@ impl End {
         match (self, other) {
             (Self::Finite(left), Self::Finite(right)) => Self::Finite(left.mul(right)),
             _ => match (self.sign(), other.sign()) {
-                (Equal, _) | (_, Equal) => Self::Finite(Integer::zero()),
+                (Equal, _) | (_, Equal) => Self::Finite(W::zero()),
                 (Less, Less) | (Greater, Greater) => Self::PositiveInfinity,
                 (Less, Greater) | (Greater, Less) => Self::NegativeInfinity,
             },
@@ -192,12 +248,12 @@ impl End {
 
 /// An extended integer interval, `lower <= upper` unless empty.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Interval {
-    lower: End,
-    upper: End,
+struct Interval<W = Integer> {
+    lower: End<W>,
+    upper: End<W>,
 }
 
-impl Interval {
+impl<W: IntervalInteger> Interval<W> {
     fn unbounded() -> Self {
         Self {
             lower: End::NegativeInfinity,
@@ -205,41 +261,10 @@ impl Interval {
         }
     }
 
-    fn point(value: &Integer) -> Self {
+    fn point(value: &W) -> Self {
         Self {
             lower: End::Finite(value.clone()),
             upper: End::Finite(value.clone()),
-        }
-    }
-
-    fn of_domain(domain: &IntegerInterval) -> Self {
-        Self {
-            lower: End::Finite(domain.lower().clone()),
-            upper: End::Finite(domain.upper().clone()),
-        }
-    }
-
-    fn of_proved(proved: &ProvedInterval) -> Self {
-        Self {
-            lower: proved
-                .lower
-                .clone()
-                .map_or(End::NegativeInfinity, End::Finite),
-            upper: proved
-                .upper
-                .clone()
-                .map_or(End::PositiveInfinity, End::Finite),
-        }
-    }
-
-    fn proved(&self) -> ProvedInterval {
-        let finite = |end: &End| match end {
-            End::Finite(value) => Some(value.clone()),
-            End::NegativeInfinity | End::PositiveInfinity => None,
-        };
-        ProvedInterval {
-            lower: finite(&self.lower),
-            upper: finite(&self.upper),
         }
     }
 
@@ -295,13 +320,46 @@ impl Interval {
     }
 
     fn excludes_zero(&self) -> bool {
-        let zero = End::Finite(Integer::zero());
+        let zero = End::Finite(W::zero());
         self.lower > zero || self.upper < zero
     }
 
-    fn magnitude(&self) -> End {
+    fn magnitude(&self) -> End<W> {
         let lower = self.lower.negate();
         lower.max(self.upper.clone())
+    }
+}
+
+impl Interval<Integer> {
+    fn of_domain(domain: &IntegerInterval) -> Self {
+        Self {
+            lower: End::Finite(domain.lower().clone()),
+            upper: End::Finite(domain.upper().clone()),
+        }
+    }
+
+    fn of_proved(proved: &ProvedInterval) -> Self {
+        Self {
+            lower: proved
+                .lower
+                .clone()
+                .map_or(End::NegativeInfinity, End::Finite),
+            upper: proved
+                .upper
+                .clone()
+                .map_or(End::PositiveInfinity, End::Finite),
+        }
+    }
+
+    fn proved(&self) -> ProvedInterval {
+        let finite = |end: &End<Integer>| match end {
+            End::Finite(value) => Some(value.clone()),
+            End::NegativeInfinity | End::PositiveInfinity => None,
+        };
+        ProvedInterval {
+            lower: finite(&self.lower),
+            upper: finite(&self.upper),
+        }
     }
 }
 
@@ -810,6 +868,46 @@ enum Relation {
     NotEqual,
 }
 
+/// Refine one integer interval by a literal relation. Kept as the shared
+/// kernel so Kani exercises the exact relation branch used by guard facts.
+fn relate_interval<W: IntervalInteger>(
+    current: Interval<W>,
+    relation: Relation,
+    literal: &W,
+) -> Interval<W> {
+    let one = W::one();
+    match relation {
+        Relation::Less => current.intersect(&Interval {
+            lower: End::NegativeInfinity,
+            upper: End::Finite(literal.sub_one()),
+        }),
+        Relation::LessOrEqual => current.intersect(&Interval {
+            lower: End::NegativeInfinity,
+            upper: End::Finite(literal.clone()),
+        }),
+        Relation::Greater => current.intersect(&Interval {
+            lower: End::Finite(literal.add(&one)),
+            upper: End::PositiveInfinity,
+        }),
+        Relation::GreaterOrEqual => current.intersect(&Interval {
+            lower: End::Finite(literal.clone()),
+            upper: End::PositiveInfinity,
+        }),
+        Relation::Equal => current.intersect(&Interval::point(literal)),
+        Relation::NotEqual => {
+            let mut refined = current;
+            let point = End::Finite(literal.clone());
+            if refined.lower == point {
+                refined.lower = End::Finite(literal.add(&one));
+            }
+            if refined.upper == point {
+                refined.upper = End::Finite(literal.sub_one());
+            }
+            refined
+        }
+    }
+}
+
 impl Relation {
     fn negated(self) -> Self {
         match self {
@@ -1137,37 +1235,7 @@ impl<'a> Definedness<'a> {
             return Some(Rc::clone(facts));
         }
         let current = self.interval(subject, facts);
-        let one = Integer::one();
-        let refined = match relation {
-            Relation::Less => current.intersect(&Interval {
-                lower: End::NegativeInfinity,
-                upper: End::Finite(literal.sub(&one)),
-            }),
-            Relation::LessOrEqual => current.intersect(&Interval {
-                lower: End::NegativeInfinity,
-                upper: End::Finite(literal.clone()),
-            }),
-            Relation::Greater => current.intersect(&Interval {
-                lower: End::Finite(literal.add(&one)),
-                upper: End::PositiveInfinity,
-            }),
-            Relation::GreaterOrEqual => current.intersect(&Interval {
-                lower: End::Finite(literal.clone()),
-                upper: End::PositiveInfinity,
-            }),
-            Relation::Equal => current.intersect(&Interval::point(literal)),
-            Relation::NotEqual => {
-                let mut refined = current;
-                let point = End::Finite(literal.clone());
-                if refined.lower == point {
-                    refined.lower = End::Finite(literal.add(&one));
-                }
-                if refined.upper == point {
-                    refined.upper = End::Finite(literal.sub(&one));
-                }
-                refined
-            }
-        };
+        let refined = relate_interval(current, relation, literal);
         if refined.is_empty() {
             return None;
         }
@@ -2917,6 +2985,8 @@ fn conjoin(into: &mut Facts, other: &Facts) -> bool {
     true
 }
 
+#[cfg(test)]
+mod interval_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod kernel_mode_tests;
 #[cfg(test)]

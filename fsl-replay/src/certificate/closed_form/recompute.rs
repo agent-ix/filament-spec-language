@@ -229,6 +229,38 @@ fn from_big(value: BigInt) -> Rational {
     Rational::from_integer(Integer::from_big(value))
 }
 
+/// Integer division shared by exact production arithmetic and the bounded
+/// machine-integer Kani model.
+trait PositiveDivision: Sized {
+    fn floor_by_positive(&self, denominator: &Self) -> Self;
+    fn ceil_by_positive(&self, denominator: &Self) -> Self;
+}
+
+impl PositiveDivision for BigInt {
+    fn floor_by_positive(&self, denominator: &Self) -> Self {
+        self.div_floor(denominator)
+    }
+
+    fn ceil_by_positive(&self, denominator: &Self) -> Self {
+        self.div_ceil(denominator)
+    }
+}
+
+#[cfg(kani)]
+impl PositiveDivision for i64 {
+    fn floor_by_positive(&self, denominator: &Self) -> Self {
+        let quotient = self / denominator;
+        let remainder = self % denominator;
+        quotient - if remainder != 0 && *self < 0 { 1 } else { 0 }
+    }
+
+    fn ceil_by_positive(&self, denominator: &Self) -> Self {
+        let quotient = self / denominator;
+        let remainder = self % denominator;
+        quotient + if remainder != 0 && *self > 0 { 1 } else { 0 }
+    }
+}
+
 /// The least integer at or above `value`; a rational's denominator is
 /// positive.
 fn ceil(value: &Rational) -> Rational {
@@ -236,7 +268,7 @@ fn ceil(value: &Rational) -> Rational {
         value
             .numerator()
             .as_big()
-            .div_ceil(value.denominator().as_big()),
+            .ceil_by_positive(value.denominator().as_big()),
     )
 }
 
@@ -246,7 +278,7 @@ fn floor(value: &Rational) -> Rational {
         value
             .numerator()
             .as_big()
-            .div_floor(value.denominator().as_big()),
+            .floor_by_positive(value.denominator().as_big()),
     )
 }
 
@@ -281,8 +313,12 @@ struct Recurrence<'a> {
 impl Recurrence<'_> {
     fn step(&self, window: &Rational) -> Rational {
         self.varying.iter().fold(self.base.clone(), |sum, term| {
-            let count = ceil(&ratio_or_zero(&window.add(term.jitter), term.period));
-            sum.add(&count.mul(term.budget))
+            sum.add(&Rational::term(
+                window,
+                term.jitter,
+                term.period,
+                term.budget,
+            ))
         })
     }
 }
@@ -290,6 +326,24 @@ impl Recurrence<'_> {
 /// A period is positive by admission, so the division always has a value.
 fn ratio_or_zero(numerator: &Rational, denominator: &Rational) -> Rational {
     ratio(numerator, denominator).unwrap_or_else(|| int(0))
+}
+
+trait RecurrenceTerm: Clone {
+    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self;
+}
+
+impl RecurrenceTerm for Rational {
+    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self {
+        let count = ceil(&ratio_or_zero(&window.add(jitter), period));
+        count.mul(budget)
+    }
+}
+
+#[cfg(kani)]
+impl RecurrenceTerm for i64 {
+    fn term(window: &Self, jitter: &Self, period: &Self, budget: &Self) -> Self {
+        (window + jitter).ceil_by_positive(period) * budget
+    }
 }
 
 /// The recurrence for job `job` of `task`. `lows` holds each task's
@@ -728,5 +782,78 @@ fn demand(
             index: sequence.len(),
         }
         .into()),
+    }
+}
+
+#[cfg(kani)]
+mod division_proofs {
+    use super::PositiveDivision;
+
+    fn numerator() -> i64 {
+        kani::any_where(|value: &i64| (-64..=64).contains(value))
+    }
+
+    fn denominator() -> i64 {
+        kani::any_where(|value: &i64| (1..=16).contains(value))
+    }
+
+    #[kani::proof]
+    fn ceil_floor_bracket_the_value() {
+        let numerator = numerator();
+        let denominator = denominator();
+        let floor = numerator.floor_by_positive(&denominator);
+        let ceil = numerator.ceil_by_positive(&denominator);
+        assert!(floor * denominator <= numerator);
+        assert!(numerator < (floor + 1) * denominator);
+        assert!((ceil - 1) * denominator < numerator);
+        assert!(numerator <= ceil * denominator);
+    }
+
+    #[kani::proof]
+    fn ceil_minus_floor_is_zero_or_one() {
+        let numerator = numerator();
+        let denominator = denominator();
+        let floor = numerator.floor_by_positive(&denominator);
+        let ceil = numerator.ceil_by_positive(&denominator);
+        assert_eq!(
+            ceil - floor,
+            if numerator % denominator == 0 { 0 } else { 1 }
+        );
+    }
+
+    #[kani::proof]
+    fn division_kernel_is_total() {
+        let numerator: i64 = kani::any();
+        let denominator = kani::any_where(|value: &i64| *value > 0);
+        let floor = numerator.floor_by_positive(&denominator);
+        let ceil = numerator.ceil_by_positive(&denominator);
+        let difference = ceil.checked_sub(floor);
+        assert!(difference == Some(0) || difference == Some(1));
+    }
+
+    #[kani::proof]
+    fn recurrence_step_is_monotone_in_small_ranges() {
+        let earlier = kani::any_where(|value: &i64| (-32..=32).contains(value));
+        let later = kani::any_where(|value: &i64| *value >= earlier && *value <= 32);
+        let jitter = kani::any_where(|value: &i64| (-8..=8).contains(value));
+        let period = denominator();
+        let budget = kani::any_where(|value: &i64| (0..=8).contains(value));
+        let earlier_step =
+            <i64 as super::RecurrenceTerm>::term(&earlier, &jitter, &period, &budget);
+        let later_step = <i64 as super::RecurrenceTerm>::term(&later, &jitter, &period, &budget);
+        assert!(earlier_step <= later_step);
+    }
+}
+
+#[cfg(test)]
+mod arithmetic_tests {
+    use super::{int, ratio, ratio_or_zero};
+    use filament_exact::{Integer, Rational};
+
+    #[test]
+    fn zero_period_ratio_has_no_value_and_recurrence_uses_zero() {
+        let zero = Rational::from_integer(Integer::zero());
+        assert_eq!(ratio(&int(1), &zero), None);
+        assert_eq!(ratio_or_zero(&int(1), &zero), int(0));
     }
 }
