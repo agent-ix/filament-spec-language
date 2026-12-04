@@ -2867,20 +2867,17 @@ fn package_with_temporal_selections_impl(
             let protocol_emission = charged(cancel, &mut work.e4, || {
                 #[cfg(feature = "test-support")]
                 if let Some(probe) = probe {
-                    return fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe(
-                        &checked.package,
+                    return checked.package.original_source_operation()?.emit_protocol_results_with_probe(
                         &own,
                         cancel,
                         limits.emit(),
                         probe,
                     );
                 }
-                fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
-                    &checked.package,
-                    &own,
-                    cancel,
-                    limits.emit(),
-                )
+                checked
+                    .package
+                    .original_source_operation()?
+                    .emit_protocol_results(&own, cancel, limits.emit())
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
@@ -3781,13 +3778,10 @@ fn emit_unit(
     cancel: &Cancel,
     limits: PackageLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
-    let emission = fsl_package::emit_dependency_with_temporal_selections_and_cancel(
-        package,
-        selections,
-        cancel,
-        limits.emit(),
-    )
-    .map_err(emit_refusal)?;
+    let emission = package
+        .original_source_operation()
+        .and_then(|mut operation| operation.emit_dependency(selections, cancel, limits.emit()))
+        .map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
         return Err(Box::new(CompileRefusal::Omitted(
             emission.omitted().to_vec(),

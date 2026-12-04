@@ -672,7 +672,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
     ReplayRefusal,
 > {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,
@@ -888,7 +888,7 @@ fn retained_replay_envelope(
     payload: &TemporalCounterexample,
 ) -> Result<Option<WitnessEnvelope<TemporalCounterexample>>, ReplayRefusal> {
     let fsl_package::AnalysisEmission::GraphOnly { graph, .. } =
-        fsl_package::emit_checked_for_analysis(
+        crate::provider::emit_selected_for_analysis(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
             inputs.limits.emit,
@@ -945,7 +945,7 @@ pub(crate) fn replay_protocol_over(
         occurrence,
         transcript: text,
     } = shape;
-    let emission = fsl_package::emit_checked_with_temporal_selections(
+    let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,

@@ -1353,7 +1353,7 @@ pub(crate) fn read_package_with_graph<'p>(
     let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
         return (Err(NotAdmitted::Other(None)), None);
     };
-    let emission = match fsl_package::emit_checked_for_analysis(package, selections, emit) {
+    let emission = match emit_selected_for_analysis(package, selections, emit) {
         fsl_package::AnalysisEmission::Complete(emission) => emission,
         fsl_package::AnalysisEmission::GraphOnly { graph, refusal } => {
             return (
@@ -1900,4 +1900,44 @@ fn read_contract(
             EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
         }
     }
+}
+
+/// Emit `package`'s source with its clock selections. A package linked from a
+/// prepared source owner is an explicit independent operation: it supplies a
+/// new caller-owned E4 budget, borrows the paid source captures, and pays its
+/// own traversal. A completed remembered emission is still reused.
+pub(crate) fn emit_selected(
+    package: &CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: EmitLimits,
+) -> Result<fsl_package::Emission, fsl_package::EmitRefusal> {
+    if !package.has_original_source_operation() {
+        return fsl_package::emit_checked_with_temporal_selections(package, selections, limits);
+    }
+    if selections.is_empty() && package.remembered_emission().is_some() {
+        return fsl_package::emit_checked(package, limits);
+    }
+    let cancel = Cancel::new();
+    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+    let mut operation = package.source_emission_operation(&mut owner)?;
+    let emission = operation.emit_with_temporal_selections(selections, limits);
+    emission
+}
+
+/// The analysis pass of [`emit_selected`], over an explicit independent owner.
+pub(crate) fn emit_selected_for_analysis(
+    package: &CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: EmitLimits,
+) -> fsl_package::AnalysisEmission {
+    if !package.has_original_source_operation() {
+        return fsl_package::emit_checked_for_analysis(package, selections, limits);
+    }
+    let cancel = Cancel::new();
+    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+    let analysis = match package.source_emission_operation(&mut owner) {
+        Ok(mut operation) => operation.emit_for_analysis(selections, limits),
+        Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
+    };
+    analysis
 }
