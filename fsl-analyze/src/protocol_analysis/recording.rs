@@ -1834,7 +1834,39 @@ fn assess_obligations(
     closure_scope_complete: bool,
 ) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
     let mut obligations = Vec::new();
-    let closure_closed = document.closure.state == "closed";
+    let observed_nodes = observation_enabledness_obligations(protocol, document, &mut obligations)?;
+    correlation_obligations(protocol, document, &mut obligations)?;
+    compiled_edge_obligations(protocol, document, &mut obligations)?;
+    control_obligations(package, protocol, document, &mut obligations)?;
+    compensation_window_obligations(protocol, document, &mut obligations)?;
+    await_window_obligations(protocol, document, &mut obligations)?;
+    compensation_registration_obligations(protocol, document, &mut obligations)?;
+    requirement_obligations(package, protocol, document, &mut obligations)?;
+    channel_premise_obligations(package, protocol, document, &mut obligations)?;
+    constraint_obligations(
+        package,
+        protocol,
+        document,
+        &observed_nodes,
+        &mut obligations,
+    )?;
+    closure_obligations(
+        protocol,
+        document,
+        &observed_nodes,
+        closure_scope_complete,
+        &mut obligations,
+    )?;
+    Ok(obligations)
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-42")]
+fn observation_enabledness_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<BTreeMap<String, Vec<usize>>, RecordingRefusal> {
     let mut observed_nodes = BTreeMap::<String, Vec<usize>>::new();
     for (position, observation) in document.observations.iter().enumerate() {
         observed_nodes
@@ -1862,7 +1894,16 @@ fn assess_obligations(
             witness: vec![position],
         });
     }
+    Ok(observed_nodes)
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-12")]
+fn correlation_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     for correlation in &document.correlations {
         let send = &document.observations[correlation.send];
         let receive = &document.observations[correlation.receive];
@@ -1901,7 +1942,17 @@ fn assess_obligations(
             witness: vec![correlation.receive, correlation.send],
         });
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-12")]
+#[implements("FR-990-AC-13")]
+fn compiled_edge_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     // One obligation for every compiled FR-052 edge, independently of the
     // runtime message-correlation obligations above.
     for edge in &protocol.edges {
@@ -2038,7 +2089,17 @@ fn assess_obligations(
             }
         }
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-14")]
+fn control_obligations(
+    package: &CheckedPackage,
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     for control in &protocol.controls.controls {
         let is_decision = matches!(
             control.kind.label(),
@@ -2387,7 +2448,17 @@ fn assess_obligations(
             });
         }
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-13")]
+fn compensation_window_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
+    let closure_closed = document.closure.state == "closed";
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
         let effect_name = protocol_node_name(protocol, template.effect.0);
         let attempts: Vec<_> = document
@@ -2434,7 +2505,17 @@ fn assess_obligations(
             });
         }
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-13")]
+fn await_window_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
+    let closure_closed = document.closure.state == "closed";
     for await_clause in &protocol.awaits {
         let node = protocol_node_name(protocol, await_clause.node.0);
         for instance in recording_instances(document) {
@@ -2515,7 +2596,16 @@ fn assess_obligations(
             }
         }
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-13")]
+fn compensation_registration_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
         let effect_name = protocol_node_name(protocol, template.effect.0);
         let mut registrations = BTreeMap::<
@@ -2672,7 +2762,16 @@ fn assess_obligations(
             });
         }
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+fn requirement_obligations(
+    package: &CheckedPackage,
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     for (requirement_index, requirement) in protocol.requirements.iter().enumerate() {
         let source = match package {
             CheckedPackage::Source(source) => Some(*source),
@@ -2775,7 +2874,16 @@ fn assess_obligations(
             witness: Vec::new(),
         });
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+fn channel_premise_obligations(
+    package: &CheckedPackage,
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     for (channel_index, channel) in protocol.channels.iter().enumerate() {
         let mut sends = document
             .observations
@@ -3043,7 +3151,18 @@ fn assess_obligations(
             witness,
         });
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-13")]
+fn constraint_obligations(
+    package: &CheckedPackage,
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    observed_nodes: &BTreeMap<String, Vec<usize>>,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     let instances = recording_instances(document);
     for body in &protocol.slots.bodies {
         let node = protocol_node_name(protocol, body.node.0);
@@ -3117,7 +3236,17 @@ fn assess_obligations(
             }
         }
     }
+    Ok(())
+}
 
+#[ix_trace_rs::string_edge]
+fn closure_obligations(
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+    observed_nodes: &BTreeMap<String, Vec<usize>>,
+    closure_scope_complete: bool,
+    obligations: &mut Vec<RecordingObligation>,
+) -> Result<(), RecordingRefusal> {
     let instances = recording_instances(document);
     for instance in instances {
         let finish = protocol.finish.as_ref().and_then(|(_, name)| {
@@ -3163,7 +3292,7 @@ fn assess_obligations(
             witness,
         });
     }
-    Ok(obligations)
+    Ok(())
 }
 
 #[ix_trace_rs::string_edge]
