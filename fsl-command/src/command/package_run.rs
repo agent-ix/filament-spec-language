@@ -1007,6 +1007,7 @@ fn admit_cached(
 /// source route reads the observations of a `clause` request: each file once,
 /// counted against the same selected-file and byte ceilings.
 #[implements("FR-255-AC-51", "FR-1039-AC-16")]
+#[implements("FR-660-AC-10")]
 pub(super) fn admit_files(
     directory: &Path,
     request: &wire::Request,
@@ -1256,11 +1257,13 @@ fn admit_core<'d>(
             )
         }
         Selected::File(_) => {
-            let evidence = fsl_package::checked_package_evidence(
+            let mut evidence = fsl_package::checked_package_evidence(
                 &supplied,
                 &std::collections::BTreeMap::new(),
             )
             .map_err(package_refusal)?;
+            super::handoff::supply_extension_definitions(&mut evidence, &definition_catalog)
+                .map_err(super::handoff::AdmissionFailure::for_run)?;
             let mut budget = limits.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,

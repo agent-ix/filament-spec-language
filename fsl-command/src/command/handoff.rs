@@ -290,7 +290,7 @@ fn member<'document>(
 /// package that names it is refused `unheld_definition` by the reader exactly
 /// as before, and an unused entry changes nothing.
 #[implements("FR-660-AC-9")]
-fn supply_extension_definitions(
+pub(super) fn supply_extension_definitions(
     evidence: &mut filament_contract_model::CheckedPackageEvidence,
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
 ) -> std::result::Result<(), AdmissionFailure> {

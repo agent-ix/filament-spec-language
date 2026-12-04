@@ -1249,6 +1249,95 @@ fn a_state_clause_over_a_package_file_requires_a_directory() {
     );
 }
 
+const RETENTION_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
+    profile r = \"ext.retention\";\n\
+    retention Audit { subject: \"audit\", days: 30 }\n\
+    function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n";
+
+fn retention_entry() -> Value {
+    json!([{"authority": "agent-ix", "identity": "ext.retention", "file": "retention.json"}])
+}
+
+/// Writes the `ext.retention` definition and compiles `RETENTION_UNIT` with
+/// it to `package.json` and a handoff, as QSL-4212 does for generate.
+fn compile_retention(directory: &Path) {
+    std::fs::write(
+        directory.join("retention.json"),
+        json!({
+            "grammar_schema": {"productions": [
+                {"keyword": "retention", "clauses": ["subject", "days"]}]},
+            "typed_node_schema": {"nodes": [
+                {"keyword": "retention", "node_kind": "retention", "clauses": [
+                    {"name": "subject", "type": "Text"},
+                    {"name": "days", "type": "Int[1, 3650]"}]}]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(directory.join("unit.native"), RETENTION_UNIT).unwrap();
+    let request = json!({"models": [], "program": {"source": source("unit.native")},
+        "extensions": retention_entry(),
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "package-run-retention",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+    let path = directory.join("compile.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+    )
+    .unwrap();
+    fsl_command::command::compile(&path).expect("the retention unit compiles");
+}
+
+fn small_call() -> Value {
+    json!({"function": "Small", "arguments": [
+        {"parameter": "n", "value": {"type": "integer", "value": "4"}}]})
+}
+
+/// FR-660-AC-10: a `native-run/1` call over `package` `{file}` reads an
+/// extension-form package against the definition its `extensions` member
+/// supplies; an absent entry or an unreadable file refuses as before.
+#[test]
+#[trace("FR-660-AC-10")]
+fn a_package_call_reads_an_extension_form_against_the_supplied_definition() {
+    let directory = tempfile::tempdir().unwrap();
+    compile_retention(directory.path());
+    let package = json!({"file": "package.json"});
+
+    let (exit, absent) = run(
+        directory.path(),
+        json!({"models": [], "package": package, "call": small_call()}),
+    );
+    assert_eq!(exit, 20, "{absent}");
+    assert!(absent.to_string().contains("invalid_package"), "{absent}");
+
+    let (exit, gone) = run(
+        directory.path(),
+        json!({"models": [], "package": package, "call": small_call(),
+            "extensions": [{"authority": "agent-ix", "identity": "ext.retention",
+                "file": "gone.json"}]}),
+    );
+    assert_eq!(exit, 20, "{gone}");
+    let text = gone.to_string();
+    assert!(
+        text.contains("io-error") && text.contains("gone.json"),
+        "{gone}"
+    );
+
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [], "package": package, "call": small_call(),
+            "extensions": retention_entry()}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        value["outcome"]["value"],
+        json!({"type": "boolean", "value": true}),
+        "{value}"
+    );
+}
+
 /// FR-1039-AC-15: a Boolean function claim runs from the package and writes
 /// the source route's report.
 #[test]
@@ -1719,4 +1808,42 @@ fn a_frame_run_over_a_package_refuses_typed() {
     );
     assert_ne!(value["code"], "unknown_required_feature", "{value}");
     assert_eq!(exit, 20, "{value}");
+}
+
+/// FR-660-AC-10: a `native-run/1` export over `program` reads the package it
+/// emits against the definition the `extensions` member supplies.
+#[test]
+#[trace("FR-660-AC-10")]
+fn an_export_over_a_source_package_reads_an_extension_form_against_the_supplied_definition() {
+    let directory = tempfile::tempdir().unwrap();
+    compile_retention(directory.path());
+    let request = |extensions: Value| {
+        json!({"models": [], "program": {"source": source("unit.native")},
+            "extensions": extensions,
+            "export": {"profile": "filament.output.tla2/v1",
+                "obligations": ["Small"], "minimum_fidelity": "any"}})
+    };
+
+    let (exit, absent) = run(directory.path(), request(json!([])));
+    assert_eq!(exit, 20, "{absent}");
+    assert!(absent.to_string().contains("unknown_profile"), "{absent}");
+
+    let (exit, gone) = run(
+        directory.path(),
+        request(
+            json!([{"authority": "agent-ix", "identity": "ext.retention",
+            "file": "gone.json"}]),
+        ),
+    );
+    assert_eq!(exit, 20, "{gone}");
+    assert!(gone.to_string().contains("gone.json"), "{gone}");
+
+    let (exit, value) = run(directory.path(), request(retention_entry()));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["export"]["status"], "assembled", "{value}");
+    assert_eq!(
+        value["export"]["records"][0]["obligation"], "Small",
+        "{value}"
+    );
+    assert!(!value.to_string().contains("unheld_definition"), "{value}");
 }

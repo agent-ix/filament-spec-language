@@ -78,6 +78,36 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "-p",
         "fsl-cst",
     ],
+    &[
+        "clippy",
+        "--locked",
+        "-p",
+        "fsl-conformance",
+        "--lib",
+        "--",
+        "-D",
+        "warnings",
+    ],
+    &[
+        "clippy",
+        "--locked",
+        "-p",
+        "fsl-package",
+        "--lib",
+        "--",
+        "-D",
+        "warnings",
+    ],
+    &[
+        "clippy",
+        "--locked",
+        "-p",
+        "fsl-replay",
+        "--lib",
+        "--",
+        "-D",
+        "warnings",
+    ],
 ];
 const ALL_COMMANDS: &[&[&str]] = &[
     &[
