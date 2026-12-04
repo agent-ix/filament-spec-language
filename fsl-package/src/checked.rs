@@ -1072,6 +1072,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
     (0..length).fold(
         CheckedPackage {
             graph: Arc::clone(&graph),
+            source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             dependency_emissions: BTreeMap::new(),
@@ -1080,6 +1081,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
+            source_use_owner: None,
             dependencies: BTreeMap::from([(
                 LibraryName::new(format!("test/chain-{link}")).expect("a library identity"),
                 Arc::new(dependency),

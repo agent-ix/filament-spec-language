@@ -224,8 +224,8 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                     let expected = fixture.written[clause_index].iter().find(|(ordinal, _, _)| *ordinal == pair.source_ordinal).unwrap();
                     assert_eq!((pair.region.start, pair.region.end), (expected.1.start as u64, expected.1.end as u64));
                     assert_eq!((pair.operator_region.start, pair.operator_region.end), (expected.2.start as u64, expected.2.end as u64));
-                    assert_eq!(pair.region.source.authority, fixture.source.authority());
-                    assert_eq!(pair.region.source.identity, fixture.source.identity());
+                    assert_eq!(pair.region.source.authority.as_ref(), fixture.source.authority());
+                    assert_eq!(pair.region.source.identity.as_ref(), fixture.source.identity());
                     assert_ne!(pair.region, pair.operator_region);
                     let root = CheckedUseLocationRoot { declaration: name.declaration.clone(), occurrence: name.occurrence,
                         slot: CheckedUseLocationSlot::TemporalInterval { formula_ordinal: visit as u64 } };

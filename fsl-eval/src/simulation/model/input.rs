@@ -617,7 +617,7 @@ pub enum PendingClauseForm {
     /// Exact clause-use projection retains its original native or source refusal.
     #[error(transparent)]
     Use(fsl_package::BareClauseFormRefusal),
-    /// The retained invocation ledger cannot be borrowed after poisoning.
+    /// The original invocation ledger is absent or cannot be borrowed after poisoning.
     #[error("the original native join budget is unavailable")]
     BudgetUnavailable,
     /// The clause's facts were not read from the package.
@@ -1080,6 +1080,7 @@ impl<'p> PackageModelInput<'p> {
     /// Rebuild a package temporal clause as its FSL source record and the
     /// paired provider evaluator value.
     #[implements("FR-234-AC-1", "FR-337-AC-11", "FR-337-AC-14", "FR-940-AC-6")]
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn temporal_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -1092,6 +1093,29 @@ impl<'p> PackageModelInput<'p> {
         PendingClauseForm,
     > {
         let clause = claim.node();
+        if self.reference_budget.is_none() {
+            let id = self
+                .package
+                .temporal_clause_node(clause)
+                .map_err(PendingClauseForm::Read)?;
+            // Only the selected admitted profile law is inspected here. A
+            // timed model-class read must supply its original caller ledger
+            // before rebuilding a form or reading interval provenance.
+            if let Some(filament_contract_model::CheckedTerm::Application { operation, .. }) =
+                self.package.package().term(id)
+            {
+                if let Ok(operation) = operation.read() {
+                    if operation.laws.iter().any(|law| {
+                        law.role == filament_contract_model::LawRole::TemporalProfile
+                            && fsl_semantics::source::TemporalProfile::from_identity(
+                                &law.definition.identity,
+                            ) == Some(fsl_semantics::source::TemporalProfile::Timed)
+                    }) {
+                        return Err(PendingClauseForm::BudgetUnavailable);
+                    }
+                }
+            }
+        }
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared
                 .lock()

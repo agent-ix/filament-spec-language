@@ -2295,6 +2295,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                 | EmitRefusal::UseLocationEntryAllocation { .. }
                 | EmitRefusal::UseLocationKeyAllocation { .. }
                 | EmitRefusal::UseLocationSizeOverflow { .. }
+                | EmitRefusal::SourceUseOwnerRequired
+                | EmitRefusal::SourceUseContextChanged
+                | EmitRefusal::SourceUseOwnerPoisoned
                 | EmitRefusal::UseLocationInvariant { .. },
             ) => panic!("the fixture's consuming-use producer must remain available"),
             Err(EmitRefusal::Cancelled { .. }) => panic!("no handle was cancelled"),

@@ -21,6 +21,7 @@ fn unit(formula: &str) -> String {
 }
 
 #[trace("FR-234-AC-1", "FR-940-AC-6", "FR-245-AC-1", "FR-1051-AC-4")]
+#[trace("FSpec-FR-322-AC-666")]
 #[test]
 fn package_model_clause_retains_timed_binding_and_classification() {
     use fsl_eval::simulation::model::PackageModelInput;
@@ -82,6 +83,18 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         let (package, _) = input
             .temporal_clause_with_source(&claim, 1000)
             .expect("model clause");
+        let unfunded =
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
+                .expect("the same genuine admitted payload");
+        assert!(matches!(unfunded.temporal_clause_with_source(&claim, 1000),
+            Err(fsl_eval::simulation::model::PendingClauseForm::BudgetUnavailable)),
+            "timed model-class admission requires the original ledger before reading interval provenance");
+        assert!(
+            unfunded
+                .temporal_run_clause_with_source(&claim, 1000)
+                .is_ok(),
+            "the existing trace-run form keeps its distinct legacy contract"
+        );
         let source = world.package.graph().temporal_clauses()[0].clause();
         assert!(source.time_binding().is_some());
         assert!(package.timed());

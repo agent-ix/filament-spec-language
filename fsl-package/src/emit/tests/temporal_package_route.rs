@@ -358,12 +358,13 @@ fn consuming_native_corpus_covers_all_eleven_slots_with_original_source_oracles(
             S::AggregateValue { .. } => "value",
             S::AggregateFilter { .. } => "filter",
             S::AggregateThreshold { .. } => "threshold",
+            S::TemporalInterval { .. } => "interval",
         })
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
         kinds.len(),
         11,
-        "every closed slot has a nonempty native source oracle"
+        "all eleven term-consuming slots have a nonempty native source oracle; interval members are qualified separately"
     );
 }
 
