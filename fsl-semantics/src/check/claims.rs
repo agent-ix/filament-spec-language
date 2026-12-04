@@ -810,6 +810,7 @@ fn is_scalar_application(node: CheckedNode<'_>) -> bool {
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
         | NodeKind::ProtocolReference { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::PopulationObjects { .. }
         | NodeKind::NamedPopulation { .. }
         | NodeKind::Seq { .. }
