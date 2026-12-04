@@ -246,6 +246,27 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) checked_extension_forms:
+        Late<Vec<Option<extension::CheckedExtensionForm>>>,
+    pub(in crate::check) checked_finite_hyper: Late<Vec<hyper_clause::CheckedFiniteHyperClause>>,
+    pub(in crate::check) checked_hybrid_claim_list: Late<Vec<hybrid::CheckedHybridClaim>>,
+    pub(in crate::check) checked_hybrid_models: Late<Vec<hybrid::CheckedHybridModel>>,
+    pub(in crate::check) checked_hybrid_syntheses:
+        Late<Vec<hybrid_synthesis::CheckedHybridSynthesis>>,
+    pub(in crate::check) checked_hyper: Late<Vec<hyper_clause::CheckedHyperClause>>,
+    pub(in crate::check) checked_relations: Late<Vec<hyper_clause::CheckedModelRelation>>,
+    pub(in crate::check) checked_state_graph_claims: Late<Vec<CheckedStateGraphClaim>>,
+    pub(in crate::check) checked_temporal: Late<
+        Vec<(
+            usize,
+            temporal_clause::CheckedTemporalClause,
+            temporal_clause::condition::TypedConditions,
+        )>,
+    >,
+    pub(in crate::check) probabilistic_formed_units:
+        Late<filament_semantic_value::quantity::UnitTable>,
+    pub(in crate::check) probabilistic_model: Late<probabilistic::CheckedProbabilisticModel>,
+    pub(in crate::check) time_units: Late<TimeUnits>,
     pub(in crate::check) access_views: Late<Option<Vec<crate::model::normalize::EffectiveView>>>,
     pub(in crate::check) checked_protocols: Late<Vec<CheckedProtocol>>,
     pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,

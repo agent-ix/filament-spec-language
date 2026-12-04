@@ -2854,3 +2854,552 @@ pub(super) fn original_protocol_index(
         .position(|place| *place == Some(checked_index))
         .unwrap_or(checked_index)
 }
+
+pub(super) fn stage_temporal_and_claims(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
+    let cancel = &cx.cancel.get().clone();
+    checkout!(cx; checked_protocols,checked_task_sets,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,embedding,hybrid_bodies,limits,model_objects,models,nodes_used,object_types,package_name,pending_types,precondition_reads,refusals,scope,self_clock_reading,self_clock_units,self_dimension_equivalences,self_extension_forms,self_held_extensions,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_nominal_spans,self_probabilistic,self_profile_selections,self_source_owners,self_state_graph_claims,self_synthesis_forms,self_task_set_forms,self_temporal_clauses,self_temporal_selections,self_time_sources,self_units,signatures,source,state_clause_names,task_sets_admitted);
+    // FR-326: each `temporal` clause, checked through the `TemporalTrace`
+    // family's contract under the unit's one temporal profile, then
+    // FR-337: its `holds` conditions and `on each` guard typed over its
+    // `over` parameter, now that every function signature is known.
+    let time_units = time_units::TimeUnits::new(
+        &self_units,
+        &self_nominal_spans,
+        &models,
+        &self_dimension_equivalences,
+        &source,
+        &package_name,
+    );
+    let temporal_declarations = temporal_clause::TemporalDeclarations {
+        scope: &scope,
+        selections: &self_temporal_selections,
+        source: &source,
+        package_name: &package_name,
+        embedding: embedding.as_deref(),
+        position_limit: limits.nodes(),
+        models: &models,
+        protocols: &checked_protocols,
+        timed: temporal_clause::TimedContext {
+            units: &time_units,
+            time_sources: &self_time_sources,
+            rational_bits: limits.rational_bits(),
+            clock_units: &self_clock_units,
+        },
+    };
+    let mut checked_temporal = Vec::with_capacity(self_temporal_clauses.len());
+    for (index, clause) in self_temporal_clauses.iter().enumerate() {
+        let mut contract_cx = crate::family::CheckContext::new(
+            &temporal_declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        )
+        .with_source_owner(self_source_owners.get(&clause.form.name.name).cloned());
+        let outcome = temporal_clause::TemporalTraceFamily::check(clause, &mut contract_cx);
+        // FR-337: the activation precedes the body in source, so a defect
+        // of an `on each` guard refuses ahead of a refusal of the body.
+        let body_refused = match &outcome {
+            Err(StageFailure::Refused(refusal)) => {
+                temporal_clause::refuses_after_activation(&clause.form, refusal)
+            }
+            Err(StageFailure::RefusedWithPayload(refusal, _)) => {
+                temporal_clause::refuses_after_activation(&clause.form, refusal)
+            }
+            Ok(_) | Err(_) => false,
+        };
+        if body_refused {
+            let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
+            let condition_declarations = state_clause::ClauseDeclarations {
+                unit: self_source_owners.get(&clause.form.name.name),
+                scope: &scope,
+                signatures: &signatures,
+                dispatch_tables: &dispatch_tables,
+                models: &models,
+                checking_limits: limits,
+                location: &location,
+                nodes_used,
+                cancel: Some(cancel),
+                staged: None,
+                preconditions: &[],
+            };
+            let mut condition_cx = crate::family::CheckContext::new(
+                &condition_declarations,
+                contract_limits,
+                &mut contract_meter,
+                &mut contract_diagnostics,
+                &mut contract_scopes,
+            );
+            if let Some(refusal) = temporal_clause::condition::guard_refusal(
+                index,
+                &clause.form,
+                &condition_declarations,
+                &mut condition_cx.reborrow(&scope),
+            ) {
+                refusals.push(refusal);
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+                continue;
+            }
+        }
+        match outcome {
+            Ok(staged) => {
+                let checked = staged.into_value();
+                let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
+                let condition_declarations = state_clause::ClauseDeclarations {
+                    unit: self_source_owners.get(&clause.form.name.name),
+                    scope: &scope,
+                    signatures: &signatures,
+                    dispatch_tables: &dispatch_tables,
+                    models: &models,
+                    checking_limits: limits,
+                    location: &location,
+                    nodes_used,
+                    cancel: Some(cancel),
+                    staged: None,
+                    preconditions: &[],
+                };
+                let mut condition_cx = crate::family::CheckContext::new(
+                    &condition_declarations,
+                    contract_limits,
+                    &mut contract_meter,
+                    &mut contract_diagnostics,
+                    &mut contract_scopes,
+                );
+                match temporal_clause::condition::check_conditions(
+                    index,
+                    &clause.form,
+                    &checked,
+                    &condition_declarations,
+                    &mut condition_cx.reborrow(&scope),
+                ) {
+                    Ok((conditions, used)) => {
+                        nodes_used = used;
+                        checked_temporal.push((index, checked, conditions));
+                    }
+                    Err(failed) => {
+                        refusals.extend(failed);
+                        if cancel.tripped().is_some() {
+                            return Err(refusals);
+                        }
+                    }
+                }
+            }
+            Err(StageFailure::Limit(limit)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::LimitWithPayload(limit, _)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::Cancelled(_)) => return Err(refusals),
+            Err(StageFailure::Fault(fault)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        fault,
+                    )))),
+                });
+                return Err(refusals);
+            }
+            Err(StageFailure::Refused(refusal)) => refusals.push(refusal),
+            Err(StageFailure::RefusedWithPayload(refusal, _)) => refusals.push(*refusal),
+        }
+    }
+    // FR-185: the `random`, `reward` and `workload` declarations,
+    // resolved, typed and recorded; FR-186: a `probabilistic` claim,
+    // resolved, typed and recorded with its obligation identity.
+    let task_set_owners: Vec<_> = (0..self_task_set_forms.len())
+        .map(|index| {
+            self_source_owners
+                .get(&format!("task_set {index}"))
+                .cloned()
+        })
+        .collect();
+    let declaration_owners: Vec<_> = (0..self_probabilistic.len())
+        .map(|index| {
+            self_source_owners
+                .get(&format!("probabilistic {index}"))
+                .cloned()
+        })
+        .collect();
+    let probabilistic_input = probabilistic::ProbabilisticInput {
+        scope: &scope,
+        signatures: &signatures,
+        dispatch_tables: &dispatch_tables,
+        models: &models,
+        clock_reading: &self_clock_reading,
+        model_objects: &model_objects,
+        object_types: &object_types,
+        time_sources: &self_time_sources,
+        time_units: &time_units,
+        preconditions: &precondition_reads,
+        profiles: &self_profile_selections,
+        limits,
+        declaration_owners: &declaration_owners,
+        task_set_owners: &task_set_owners,
+        cancel,
+    };
+    let mut probabilistic_cx = crate::family::CheckContext::new(
+        &scope,
+        contract_limits,
+        &mut contract_meter,
+        &mut contract_diagnostics,
+        &mut contract_scopes,
+    );
+    let checked_probabilistic = probabilistic::check(
+        &self_probabilistic,
+        &probabilistic_input,
+        &mut probabilistic_cx,
+        &mut nodes_used,
+    );
+    refusals.extend(checked_probabilistic.refusals);
+    let probabilistic_formed_units = checked_probabilistic.formed_units;
+    let probabilistic_model = checked_probabilistic.model;
+    // FR-354: each declaration form of a selected extension, checked
+    // against the typed-node schema entry of its production.
+    let parser_context = fsl_forms::cst::ParserContext::new();
+    let extension_input = extension::ExtensionInput {
+        parser: &parser_context,
+        scope: &scope,
+        signatures: &signatures,
+        held: &self_held_extensions,
+        limits,
+        cancel,
+    };
+    let checked_extensions = extension::check_forms(
+        &self_extension_forms,
+        &extension_input,
+        &mut probabilistic_cx,
+        &mut nodes_used,
+    );
+    refusals.extend(checked_extensions.refusals);
+    let checked_extension_forms = checked_extensions.forms;
+    // FSL FR-249: the `release` and `mode` switch declarations, resolved
+    // against the task sets and the operations of the admitted models.
+    if task_sets_admitted {
+        let mut causes = task_set::check_releases(
+            &self_task_set_forms,
+            &probabilistic_input,
+            &mut checked_task_sets,
+        );
+        causes.extend(task_set::check_mode_switches(
+            &self_task_set_forms,
+            &probabilistic_input,
+            &mut checked_task_sets,
+        ));
+        refusals.extend(causes.into_iter().map(|cause| SemanticCheckRefusal {
+            location: root(Origin::Expression),
+            cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
+        }));
+    }
+    // FR-165: each state-graph claim, checked through the `StateGraph`
+    // family's contract once every function signature is known, against
+    // the same package-wide node total and contract meter.
+    let mut checked_state_graph_claims = Vec::with_capacity(self_state_graph_claims.len());
+    // FR-940 "Claim names": a claim name names one declaration of any
+    // kind, so the later of two declarations that share a name, one of
+    // them a state-graph claim, is refused at its name, naming both; the
+    // later is the one that follows in source order.
+    let mut named: Vec<(&str, fsl_foundation::Span, Option<usize>)> = Vec::new();
+    named.extend(self_temporal_clauses.iter().map(|temporal| {
+        (
+            temporal.form.name.name.as_str(),
+            temporal.form.name.span,
+            None,
+        )
+    }));
+    named.extend(
+        state_clause_names
+            .iter()
+            .map(|(name, span)| (name.as_str(), *span, None)),
+    );
+    named.extend(
+        self_probabilistic
+            .iter()
+            .filter_map(|declaration| match declaration {
+                ProbabilisticDeclaration::Claim(claim) => {
+                    Some((claim.name.name.as_str(), claim.name.span, None))
+                }
+                _ => None,
+            }),
+    );
+    named.extend(
+        self_state_graph_claims
+            .iter()
+            .enumerate()
+            .map(|(position, claim)| {
+                (
+                    claim.form.name.name.as_str(),
+                    claim.form.name.span,
+                    Some(position),
+                )
+            }),
+    );
+    named.sort_by_key(|(_, span, _)| span.start);
+    let mut collided = BTreeSet::new();
+    for (index, (name, span, graph)) in named.iter().enumerate() {
+        let earlier = named[..index].iter().find(|(earlier, _, earlier_graph)| {
+            earlier == name && (graph.is_some() || earlier_graph.is_some())
+        });
+        if let Some((_, earlier_span, _)) = earlier {
+            refusals.push(SemanticCheckRefusal {
+                location: root(Origin::Expression),
+                cause: Box::new(CheckCause::StateGraph(Edge::new(
+                    StateGraphCause::AmbiguousName {
+                        name: (*name).to_owned(),
+                        earlier: *earlier_span,
+                        span: *span,
+                    },
+                ))),
+            });
+            if let Some(position) = graph {
+                collided.insert(*position);
+            }
+        }
+    }
+    for (position, claim) in self_state_graph_claims.iter().enumerate() {
+        let location = root(Origin::Expression);
+        if collided.contains(&position) {
+            continue;
+        }
+        let declarations = state_clause::ClauseDeclarations {
+            unit: self_source_owners.get(&claim.form.name.name),
+            scope: &scope,
+            signatures: &signatures,
+            dispatch_tables: &dispatch_tables,
+            models: &models,
+            checking_limits: limits,
+            location: &location,
+            nodes_used,
+            cancel: Some(cancel),
+            staged: pending_types.as_ref(),
+            preconditions: &[],
+        };
+        let mut contract_cx = crate::family::CheckContext::new(
+            &declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        )
+        .with_source_owner(self_source_owners.get(&claim.form.name.name).cloned());
+        match state_graph_claim::StateGraphFamily::check(claim, &mut contract_cx) {
+            Ok(staged) => {
+                let checked = staged.into_value();
+                nodes_used = checked.nodes_used;
+                checked_state_graph_claims.push(checked);
+            }
+            Err(StageFailure::Limit(limit)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location,
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::LimitWithPayload(limit, _)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::Cancelled(_)) => return Err(refusals),
+            Err(StageFailure::Fault(fault)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        fault,
+                    )))),
+                });
+                return Err(refusals);
+            }
+            Err(StageFailure::Refused(refusal)) => {
+                let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                refusals.push(refusal);
+                if exhausted {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::RefusedWithPayload(refusal, _)) => {
+                let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                refusals.push(*refusal);
+                if exhausted {
+                    return Err(refusals);
+                }
+            }
+        }
+    }
+    // FR-447: each `hybrid` declaration and each claim over one, checked
+    // against the same package-wide node total.
+    let hybrid_callees = hybrid::Callees {
+        signatures: &signatures,
+        bodies: &hybrid_bodies,
+    };
+    let checked_hybrid = hybrid::check_models(
+        &self_hybrids,
+        &hybrid_callees,
+        limits.nodes(),
+        &mut nodes_used,
+    );
+    let checked_hybrid_claims = hybrid::check_claims(
+        &self_hybrid_claims,
+        &hybrid::ClaimInputs {
+            models: &checked_hybrid.models,
+            index: &checked_hybrid.index,
+            scope: &scope,
+            units: &time_units,
+            rational_bits: limits.rational_bits(),
+            callees: &hybrid_callees,
+            node_limit: limits.nodes(),
+        },
+        &mut nodes_used,
+    );
+    let hybrid_exhausted = checked_hybrid
+        .refusals
+        .iter()
+        .chain(&checked_hybrid_claims.refusals)
+        .any(|refusal| matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_)));
+    refusals.extend(checked_hybrid.refusals);
+    refusals.extend(checked_hybrid_claims.refusals);
+    if hybrid_exhausted {
+        return Err(refusals);
+    }
+    let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
+        &self_synthesis_forms,
+        &hybrid_synthesis::SynthesisInputs {
+            declarations: &self_hybrids,
+            models: &checked_hybrid.models,
+            index: &checked_hybrid.index,
+            scope: &scope,
+            source_owners: &self_source_owners,
+            node_limit: limits.nodes(),
+        },
+        &mut nodes_used,
+    )?;
+    let checked_hybrid_models = checked_hybrid.models;
+    let checked_hybrid_claim_list = checked_hybrid_claims.claims;
+    // FR-172: each `hyper` clause and `relation`, checked through the
+    // `TemporalTrace` family under the unit's one temporal profile. A
+    // clause that checks is refused as not emitted, as a `temporal`
+    // clause is.
+    let hyper_declarations = hyper_clause::HyperDeclarations {
+        temporal: temporal_clause::TemporalDeclarations {
+            scope: &scope,
+            selections: &self_temporal_selections,
+            source: &source,
+            package_name: &package_name,
+            embedding: embedding.as_deref(),
+            position_limit: limits.nodes(),
+            models: &models,
+            protocols: &checked_protocols,
+            timed: temporal_clause::TimedContext {
+                units: &time_units,
+                time_sources: &self_time_sources,
+                rational_bits: limits.rational_bits(),
+                clock_units: &self_clock_units,
+            },
+        },
+        models: &models,
+        signatures: &signatures,
+        dispatch_tables: &dispatch_tables,
+        checking_limits: limits,
+        cancel: Some(cancel),
+        nodes_used: std::cell::Cell::new(nodes_used),
+        behaviours_checked: std::cell::Cell::new(0),
+        clause_source: std::cell::RefCell::new(None),
+    };
+    let mut checked_hyper: Vec<hyper_clause::CheckedHyperClause> = Vec::new();
+    let mut checked_finite_hyper: Vec<hyper_clause::CheckedFiniteHyperClause> = Vec::new();
+    let mut checked_relations: Vec<hyper_clause::CheckedModelRelation> = Vec::new();
+    for clause in &self_hyper_clauses {
+        let mut contract_cx = crate::family::CheckContext::new(
+            &hyper_declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        )
+        .with_source_owner(self_source_owners.get(clause.name()).cloned());
+        match hyper_clause::HyperTraceFamily::check(clause, &mut contract_cx) {
+            Ok(staged) => match staged.into_value() {
+                // FR-488: a clause over `behaviours` is emitted unless
+                // it is one of the constructs S4 refuses.
+                hyper_clause::CheckedHyper::Behaviours(checked) => {
+                    match hyper_clause::emission::unemitted(&checked, &models, &scope) {
+                        Some(refusal) => refusals.push(refusal),
+                        None => checked_hyper.push(*checked),
+                    }
+                }
+                hyper_clause::CheckedHyper::Finite(checked) => {
+                    checked_finite_hyper.push(*checked);
+                }
+                hyper_clause::CheckedHyper::Relation(relation) => {
+                    checked_relations.push(*relation);
+                }
+            },
+            Err(StageFailure::Limit(limit)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::LimitWithPayload(limit, _)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(limit_cause(&limit)),
+                });
+                if cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+            Err(StageFailure::Cancelled(_)) => return Err(refusals),
+            Err(StageFailure::Fault(fault)) => {
+                refusals.push(SemanticCheckRefusal {
+                    location: root(Origin::Expression),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                        fault,
+                    )))),
+                });
+                return Err(refusals);
+            }
+            Err(StageFailure::Refused(refusal)) => refusals.push(refusal),
+            Err(StageFailure::RefusedWithPayload(refusal, _)) => refusals.push(*refusal),
+        }
+    }
+    // The nodes the hyper conditions checked count against the package's
+    // ceiling beside every other declaration's.
+    nodes_used = hyper_declarations.nodes_used.get();
+    if !refusals.is_empty() {
+        return Err(refusals);
+    }
+    // Static definedness is checked per declaration now, inside
+    // `family::check_declaration_body`, immediately after that same
+    // declaration's typing -- `calls` (one entry per admitted function,
+    // in the same order as `functions`) is collected there, not by a
+    // separate pass over `&functions` here. Termination is unchanged: it
+    // is still a whole-package call-graph analysis over every
+    // declaration's own `calls` at once (see `check_declaration_body`'s
+    // own doc for why it cannot move alongside typing/definedness).
+    checkin!(cx; checked_protocols,checked_task_sets,contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,embedding,hybrid_bodies,limits,model_objects,models,nodes_used,object_types,package_name,pending_types,precondition_reads,refusals,scope,self_clock_reading,self_clock_units,self_dimension_equivalences,self_extension_forms,self_held_extensions,self_hybrid_claims,self_hybrids,self_hyper_clauses,self_nominal_spans,self_probabilistic,self_profile_selections,self_source_owners,self_state_graph_claims,self_synthesis_forms,self_task_set_forms,self_temporal_clauses,self_temporal_selections,self_time_sources,self_units,signatures,source,state_clause_names,task_sets_admitted,checked_extension_forms,checked_finite_hyper,checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_hyper,checked_relations,checked_state_graph_claims,checked_temporal,probabilistic_formed_units,probabilistic_model,time_units);
+    Ok(())
+}
