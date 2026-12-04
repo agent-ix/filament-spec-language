@@ -12,7 +12,7 @@ use crate::analyze_cli_support::{
     analyze, label, litmus_request, order_protocol, package_selection, request_over, Run,
     Workspace, HANDOFF,
 };
-use crate::protocol_composition::{order_steps, trace_document};
+use crate::protocol_composition::{order_steps, order_steps_with_roles, trace_document};
 
 /// The source run of `items` over the order protocol with `documents`
 /// provisioned, then the package run of the same request once the authored
@@ -653,7 +653,12 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
     let protocol = order_protocol(true)
         .replace("role Buyer on M::Cell;", "role Buyer on M;")
         .replace("role Seller on M::Cell;", "role Seller on M;");
-    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let package = crate::litmus::package_called("analyze-unit", &protocol);
+    let steps = order_steps_with_roles(
+        &package,
+        &[],
+        &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+    );
     let mut trace = trace_document("whole-model-replay", &steps);
     trace["initial_state"] = json!(0);
     let (source, package) = both_routes_with_protocol(
