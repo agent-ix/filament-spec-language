@@ -221,6 +221,9 @@ impl Reader<'_, '_> {
             .temporal_profile
             .as_ref()
             .ok_or_else(|| self.pending("probabilistic-measure-profile"))?;
+        if !is_long_run_profile(selected.authority.as_ref(), selected.identity.as_ref()) {
+            return Err(self.pending("probabilistic-measure-profile"));
+        }
         DefinitionRef::new(selected.authority.as_ref(), selected.identity.as_ref())
             .map_err(|_| self.pending("probabilistic-measure-profile"))
     }
@@ -519,5 +522,44 @@ impl Reader<'_, '_> {
                 }
             }
         }
+    }
+}
+
+/// Whether a retained claim selection names a profile a `long_run_fraction`
+/// claim is checked under: an `agent-ix` event-position or infinite-trace
+/// definition. Anything else is not a profile the evaluator can run.
+#[implements("FR-531-AC-79")]
+fn is_long_run_profile(authority: &str, identity: &str) -> bool {
+    authority == "agent-ix"
+        && matches!(
+            TemporalProfile::from_identity(identity),
+            Some(TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace)
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_long_run_profile;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-531-AC-79")]
+    #[test]
+    fn a_long_run_selection_must_be_a_known_agent_ix_profile() {
+        assert!(is_long_run_profile(
+            "agent-ix",
+            "filament.temporal.infinite-trace/v1"
+        ));
+        assert!(is_long_run_profile(
+            "agent-ix",
+            "filament.temporal.event-position.false-extension/v1"
+        ));
+        assert!(!is_long_run_profile(
+            "agent-ix",
+            "filament.temporal.unknown/v1"
+        ));
+        assert!(!is_long_run_profile(
+            "other",
+            "filament.temporal.infinite-trace/v1"
+        ));
     }
 }

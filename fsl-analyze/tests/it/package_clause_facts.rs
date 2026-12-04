@@ -258,42 +258,92 @@ fn clause_fact_inventory_on_each_probability() {
     }
 }
 
-/// STD-768 and IR-1649 own the missing per-claim provenance. This preserves
-/// the observed source-success/package-refusal pair without guessing a row.
-#[trace("FR-531-AC-75")]
+/// `package_run` over a package whose lock lists its temporal-profile
+/// selections in reverse order.
+fn package_run_with_reversed_lock(ws: &Workspace, path: &std::path::Path) -> Run {
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("request")).expect("request JSON");
+    let (members, _) = package_selection(ws, &request["request"]);
+    let package = ws.path(&format!("{HANDOFF}/checked-package.json"));
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&package).expect("package")).expect("package JSON");
+    document["lock"]["profile_selections"]
+        .as_array_mut()
+        .expect("profile selections")
+        .reverse();
+    std::fs::write(
+        &package,
+        serde_json::to_vec(&document).expect("package bytes"),
+    )
+    .expect("rewrite package");
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("remove retained sources");
+    analyze(
+        &ws.write(
+            "package.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    )
+}
+
+/// FSpec FR-640-AC-16: `Claim` selects the infinite-trace definition and
+/// `Other` the event-position definition in one package. The source-free
+/// package route returns the same complete items and exit as the source route
+/// in either declaration order and either lock order.
+#[trace("FR-531-AC-79", "FR-640-AC-16", "FR-322-AC-661")]
 #[test]
-fn mixed_long_run_profiles_require_the_shared_contract() {
+fn mixed_long_run_profiles_pair_the_source_and_package_routes() {
     const UNIT: &str =
         include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
     const MODEL: &[u8] =
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
     const START: &[u8] =
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-    let ws = Workspace::new("clause-fact-probability-MixedLongRunProfiles");
-    let base = UNIT.replace(
-        "model M =",
-        "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
-    );
-    let unit = format!("{base}\nprobabilistic Other using ev on M over (m: M::Msg) under Even on origin {{ mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }} probabilistic Claim using inf on M over (m: M::Msg) under Even on origin {{ long_run_fraction holds(m.delivered) >= rational(9,10) }}");
-    let path = request_over(
-        &ws,
-        &unit,
-        MODEL,
-        &[START.to_vec()],
-        json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
-    );
-    let source = analyze(&path);
-    assert_eq!(source.exit, 0, "{}", source.document());
-    assert_eq!(source.item(0)["record"]["result"], "proved");
-    let package = package_run(&ws, &path);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    assert!(
-        package.document()["diagnostics"]
-            .to_string()
-            .contains("probabilistic-measure-profile"),
-        "{}",
-        package.document()
-    );
+    let other = "probabilistic Other using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }";
+    let claim = "probabilistic Claim using inf on M over (m: M::Msg) under Even on origin { long_run_fraction holds(m.delivered) >= rational(9,10) }";
+    for (order, declarations) in [
+        ("other-first", format!("{other} {claim}")),
+        ("claim-first", format!("{claim} {other}")),
+    ] {
+        for reversed in [false, true] {
+            let name = format!("{order}-reversed-{reversed}");
+            let ws = Workspace::new(&format!("clause-fact-probability-MixedLongRun-{name}"));
+            let base = UNIT.replace(
+                "model M =",
+                "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
+            );
+            let path = request_over(
+                &ws,
+                &format!("{base}\n{declarations}"),
+                MODEL,
+                &[START.to_vec()],
+                json!({"items": [
+                    {"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}},
+                    {"claim": "Other", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}},
+                ]}),
+            );
+            let source = analyze(&path);
+            assert_eq!(source.exit, 0, "{name}: {}", source.document());
+            assert_eq!(source.item(0)["record"]["result"], "proved", "{name}");
+            let package = if reversed {
+                package_run_with_reversed_lock(&ws, &path)
+            } else {
+                package_run(&ws, &path)
+            };
+            assert_pair(&name, &source, &package);
+            assert!(
+                !package
+                    .document()
+                    .to_string()
+                    .contains("probabilistic-measure-profile"),
+                "{name}: {}",
+                package.document()
+            );
+        }
+    }
 }
 
 #[trace("FR-940-AC-39", "FR-201-AC-81", "FR-204-AC-22")]
