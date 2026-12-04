@@ -48,7 +48,8 @@ pub(crate) use bare::post_targets as bare_post_targets;
 pub use bare::{
     evaluate_bare_expression, evaluate_bare_refinement_row,
     evaluate_bare_refinement_row_with_types, evaluate_bare_source_operation_clause,
-    BareSourceOperationEvaluationFailure,
+    evaluate_bare_value_invariant_selection, BareSourceOperationEvaluationFailure,
+    BareValueInvariantFailure,
 };
 pub use bare::{evaluate_frame as bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub(crate) use bare::{

@@ -228,6 +228,76 @@ pub fn evaluate_bare_source_operation_clause(
         .map_err(|fault| BareSourceOperationEvaluationFailure::Call(CallFailure::Fault(fault)))
 }
 
+/// The package's invariants for an entry that carries no native ledger: read
+/// under a ledger that grants everything, which the funded companion replaces
+/// with the caller's own.
+fn read_unfunded_invariants(
+    package: &BarePackage<'_>,
+) -> Result<Vec<fsl_package::BareTypeInvariant>, CallFailure> {
+    use fsl_package::BareTypeInvariantFailure as Read;
+    let mut ledger = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
+    package
+        .type_invariants(&mut ledger, &filament_exact::Cancel::new())
+        .map_err(|failure| match failure {
+            Read::Funding(_) => CallFailure::Fault(InternalFault::new(
+                "FR-366",
+                "type-invariant-table-exceeds-an-unbounded-ledger",
+            )),
+            Read::Unavailable => unmet(package, "type-invariants-unavailable"),
+            Read::Selection(failure) => refusal(package, failure),
+        })
+}
+
+/// Why the package form of a value-invariant selection stopped. The caller's
+/// original native allowance and cancellation stay distinct from evaluator
+/// and selection failures.
+#[derive(Debug)]
+pub enum BareValueInvariantFailure {
+    /// The provider's funded table read was denied or cancelled by the
+    /// caller's original ledger and handle.
+    Funding(fsl_package::BareFundingFailure),
+    /// The invariants were unavailable or did not read, or the evaluator
+    /// failed.
+    Call(CallFailure),
+}
+
+/// FR-652, FR-940: the no-clause value-invariant selection over the admitted
+/// package's own invariant table and nodes, under the caller's original
+/// native ledger `budget` and `cancel` for the funded table read and the
+/// semantic `meter` for evaluation.
+///
+/// # Errors
+///
+/// [`BareValueInvariantFailure::Funding`] for the original denial or
+/// cancellation of the table read; otherwise the typed unavailable, unread or
+/// evaluator failure as [`BareValueInvariantFailure::Call`].
+#[implements("FR-366-AC-4", "FR-940-AC-65")]
+pub fn evaluate_bare_value_invariant_selection(
+    package: &BarePackage<'_>,
+    observations: &fsl_semantics::model::observation::ValueInvariantObservations,
+    meter: &mut Meter,
+    budget: &mut fsl_package::NativeJoinBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
+    use fsl_package::BareTypeInvariantFailure as Read;
+    let invariants = package
+        .type_invariants(budget, cancel)
+        .map_err(|failure| match failure {
+            Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
+            Read::Unavailable => {
+                BareValueInvariantFailure::Call(unmet(package, "type-invariants-unavailable"))
+            }
+            Read::Selection(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
+        })?;
+    super::value_invariants::evaluate_selection_over_package(
+        package,
+        &invariants,
+        observations,
+        meter,
+    )
+    .map_err(BareValueInvariantFailure::Call)
+}
+
 /// Refusal from the bytes-only source-operation entry. Native join exhaustion
 /// remains separate from evaluator call failures and retains its typed limit.
 #[derive(Debug)]
@@ -242,7 +312,7 @@ pub enum BareSourceOperationEvaluationFailure {
 /// "Refusals and loci of the bare slot call"): a witness refusal at the
 /// `Package` locus, an unsupported projection at its `Node` locus, a missing
 /// node or member at theirs.
-fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
+pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
         Err(failure) => resolve::selection_failure(failure),
@@ -1982,26 +2052,44 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_value_invariants(
         &self,
-        _observations: &fsl_semantics::model::observation::AdmittedObservations,
-        _meter: &mut Meter,
+        observations: &fsl_semantics::model::observation::AdmittedObservations,
+        meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        let invariants = read_unfunded_invariants(self)?;
+        super::value_invariants::evaluate_over_package(self, &invariants, observations, meter)
     }
 
     fn evaluate_current_value_invariants(
         &self,
-        _current: &fsl_semantics::model::observation::Observation,
-        _meter: &mut Meter,
+        current: &fsl_semantics::model::observation::Observation,
+        meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        let invariants = read_unfunded_invariants(self)?;
+        super::value_invariants::evaluate_current_over_package(self, &invariants, current, meter)
     }
 
     fn evaluate_value_invariant_selection(
         &self,
-        _observations: &fsl_semantics::model::observation::ValueInvariantObservations,
-        _meter: &mut Meter,
+        observations: &fsl_semantics::model::observation::ValueInvariantObservations,
+        meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        // This entry carries no native ledger; the funded companion
+        // `evaluate_bare_value_invariant_selection` takes the caller's own.
+        let mut ledger = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
+        evaluate_bare_value_invariant_selection(
+            self,
+            observations,
+            meter,
+            &mut ledger,
+            &filament_exact::Cancel::new(),
+        )
+        .map_err(|failure| match failure {
+            BareValueInvariantFailure::Call(failure) => failure,
+            BareValueInvariantFailure::Funding(_) => CallFailure::Fault(InternalFault::new(
+                "FR-366",
+                "type-invariant-table-exceeds-an-unbounded-ledger",
+            )),
+        })
     }
 
     fn check_separation(

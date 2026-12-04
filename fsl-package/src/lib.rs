@@ -106,6 +106,8 @@ mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
 #[cfg(feature = "std")]
+mod bare_type_invariant;
+#[cfg(feature = "std")]
 pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 mod bare_terminal;
@@ -193,6 +195,8 @@ pub use bare_term::{
 };
 #[cfg(feature = "std")]
 pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
+#[cfg(feature = "std")]
+pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
 pub use bare_world::BareWorld;
 pub use checked::{CheckedPackage, ResolvedDependency};

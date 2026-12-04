@@ -14,12 +14,14 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Incomplete, Meter, ObjectReference, Outcome, Presence, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
-use fsl_package::CheckedPackage;
+use fsl_package::{BarePackage, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmittedObservations, Observation, SelfKind, ValueInvariantObservations,
 };
+use ix_trace_rs::implements;
 
+use super::evaluate::reader_source::ReaderNode;
 use super::evaluate::Machine;
 use super::s6a::separation::{
     observation_identity, InvocationBinding, RuntimeValuePath, ValuePathStep, ValuePathSubject,
@@ -404,6 +406,35 @@ fn walk(
     Ok(())
 }
 
+/// An invariant the walker orders and matches by its clause and applicable
+/// types. Which evaluator runs its body is the caller's choice.
+trait ValueInvariant {
+    /// The clause's original declaration key.
+    fn clause(&self) -> &DeclarationKey;
+    /// Whether the clause is an effective invariant of the type `slot`.
+    fn applies_to(&self, slot: &TypeSlot) -> bool;
+}
+
+impl ValueInvariant for CheckedTypeInvariant {
+    fn clause(&self) -> &DeclarationKey {
+        CheckedTypeInvariant::clause(self)
+    }
+
+    fn applies_to(&self, slot: &TypeSlot) -> bool {
+        CheckedTypeInvariant::applies_to(self, slot.clone())
+    }
+}
+
+impl ValueInvariant for fsl_package::BareTypeInvariant {
+    fn clause(&self) -> &DeclarationKey {
+        fsl_package::BareTypeInvariant::clause(self)
+    }
+
+    fn applies_to(&self, slot: &TypeSlot) -> bool {
+        fsl_package::BareTypeInvariant::applies_to(self, slot)
+    }
+}
+
 /// FR-366: evaluate every checked type invariant of `package` over every
 /// value `observations` reach, under the one `meter`.
 pub(super) fn evaluate(
@@ -411,7 +442,7 @@ pub(super) fn evaluate(
     observations: &AdmittedObservations,
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
-    evaluate_values(
+    evaluate_checked(
         package,
         collect(package.graph().evaluator_scope().types(), observations)?,
         meter,
@@ -425,7 +456,7 @@ pub(crate) fn evaluate_current(
     current: &Observation,
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
-    evaluate_values(
+    evaluate_checked(
         package,
         collect_current(package.graph().evaluator_scope().types(), current)?,
         meter,
@@ -439,25 +470,127 @@ pub(crate) fn evaluate_selection(
     observations: &ValueInvariantObservations,
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
-    evaluate_values(
+    evaluate_checked(
         package,
         collect_selection(package.graph().evaluator_scope().types(), observations)?,
         meter,
     )
 }
 
-fn evaluate_values(
+/// FR-366, FR-940: the clause-bearing observations over an admitted package's
+/// own invariant table, walked as the checked-source form walks them.
+#[implements("FR-366-AC-4", "FR-940-AC-65")]
+pub(super) fn evaluate_over_package(
+    package: &BarePackage<'_>,
+    invariants: &[fsl_package::BareTypeInvariant],
+    observations: &AdmittedObservations,
+    meter: &mut Meter,
+) -> Result<ValueInvariantEvaluation, CallFailure> {
+    over_package(package, invariants, meter, |types| {
+        collect(types, observations)
+    })
+}
+
+/// FR-652: the current snapshot's reachable values over an admitted package's
+/// own invariant table.
+#[implements("FR-366-AC-4", "FR-940-AC-65")]
+pub(super) fn evaluate_current_over_package(
+    package: &BarePackage<'_>,
+    invariants: &[fsl_package::BareTypeInvariant],
+    current: &Observation,
+    meter: &mut Meter,
+) -> Result<ValueInvariantEvaluation, CallFailure> {
+    over_package(package, invariants, meter, |types| {
+        collect_current(types, current)
+    })
+}
+
+/// FR-652, FR-940: the no-clause selection over an admitted package's own
+/// invariant table and nodes, the reachable values walked exactly as the
+/// checked-source form walks them. `invariants` were read under the caller's
+/// original native ledger and cancellation.
+#[implements("FR-366-AC-4", "FR-940-AC-65")]
+pub(super) fn evaluate_selection_over_package(
+    package: &BarePackage<'_>,
+    invariants: &[fsl_package::BareTypeInvariant],
+    observations: &ValueInvariantObservations,
+    meter: &mut Meter,
+) -> Result<ValueInvariantEvaluation, CallFailure> {
+    over_package(package, invariants, meter, |types| {
+        collect_selection(types, observations)
+    })
+}
+
+fn over_package<'o>(
+    package: &BarePackage<'_>,
+    invariants: &[fsl_package::BareTypeInvariant],
+    meter: &mut Meter,
+    collect: impl FnOnce(&TypeEnvironment) -> Result<Vec<Pending<'o>>, CallFailure>,
+) -> Result<ValueInvariantEvaluation, CallFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| super::bare::refusal(package, failure))?;
+    let values = collect(world.types())?;
+    evaluate_values(invariants, values, meter, |invariant, task, meter| {
+        let bindings = if invariant.reads_self() {
+            vec![task.value.clone()]
+        } else {
+            Vec::new()
+        };
+        let empty = ObjectEnvironment::default();
+        Machine::from_bare_package(&world, task.environment.unwrap_or(&empty), meter).run(
+            ReaderNode::root(invariant.projection()),
+            invariant.projection().frame_slots(),
+            bindings,
+        )
+    })
+}
+
+fn evaluate_checked(
     package: &CheckedPackage,
     values: Vec<Pending<'_>>,
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     let graph = package.graph();
-    let invariants = graph.evaluator_type_invariants();
-    let mut tasks: Vec<(&CheckedTypeInvariant, Pending<'_>)> = Vec::new();
+    let no_reads = std::collections::BTreeMap::new();
+    evaluate_values(
+        graph.evaluator_type_invariants(),
+        values,
+        meter,
+        |invariant, task, meter| {
+            let empty = ObjectEnvironment::default();
+            Machine::with_pre(
+                graph.evaluator_scope(),
+                graph,
+                task.environment.unwrap_or(&empty),
+                None,
+                Some(&no_reads),
+                meter,
+                graph.evaluator_dispatch_tables(),
+            )
+            .run(
+                invariant.body(),
+                invariant.slots(),
+                vec![task.value.clone()],
+            )
+        },
+    )
+}
+
+/// The one walker: pair every value with each invariant that applies to its
+/// type, order the pairs by path and clause key, and run each body through
+/// `run` under the one `meter`, stopping at the first denied charge.
+fn evaluate_values<I: ValueInvariant>(
+    invariants: &[I],
+    values: Vec<Pending<'_>>,
+    meter: &mut Meter,
+    mut run: impl FnMut(&I, &Pending<'_>, &mut Meter) -> Result<Evaluation, InternalFault>,
+) -> Result<ValueInvariantEvaluation, CallFailure> {
+    let mut tasks: Vec<(&I, Pending<'_>)> = Vec::new();
     for value in values {
         for invariant in invariants
             .iter()
-            .filter(|candidate| candidate.applies_to(value.slot.clone()))
+            .filter(|candidate| candidate.applies_to(&value.slot))
         {
             tasks.push((
                 invariant,
@@ -473,23 +606,10 @@ fn evaluate_values(
     tasks.sort_by(|(left_clause, left), (right_clause, right)| {
         (&left.path, left_clause.clause()).cmp(&(&right.path, right_clause.clause()))
     });
-    let empty = ObjectEnvironment::default();
-    let no_reads = std::collections::BTreeMap::new();
     let mut results = Vec::with_capacity(tasks.len());
     let mut violated = false;
     for (invariant, task) in tasks {
-        let objects = task.environment.unwrap_or(&empty);
-        let evaluation = Machine::with_pre(
-            graph.evaluator_scope(),
-            graph,
-            objects,
-            None,
-            Some(&no_reads),
-            meter,
-            graph.evaluator_dispatch_tables(),
-        )
-        .run(invariant.body(), invariant.slots(), vec![task.value])
-        .map_err(CallFailure::Fault)?;
+        let evaluation = run(invariant, &task, meter).map_err(CallFailure::Fault)?;
         match &evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(holds))) => {
                 violated |= !holds;
