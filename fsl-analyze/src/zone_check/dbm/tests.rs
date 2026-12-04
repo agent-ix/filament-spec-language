@@ -889,3 +889,281 @@ fn reindex_preserves_relations_and_can_split_a_clock_block() {
     assert_eq!(appended.bound(3, 0).expect("in range"), &le(0));
     assert_eq!(appended.bound(4, 0).expect("in range"), &le(0));
 }
+
+/// Exhaustive enumeration over every small raw matrix, and the properties
+/// closure and inclusion must hold on all of them.
+mod exhaustive {
+    use std::collections::BTreeSet;
+
+    use super::super::{Bound, Dbm};
+    use super::{le, lt};
+    use ix_trace_rs::trace;
+
+    /// `{-2..2} x {strict, non-strict}` and the absent bound.
+    fn full_alphabet() -> Vec<Bound> {
+        let mut bounds = vec![Bound::Infinite];
+        for value in -2..=2 {
+            bounds.push(lt(value));
+            bounds.push(le(value));
+        }
+        bounds
+    }
+
+    /// `{0, 1} x {strict, non-strict}` and the absent bound.
+    fn small_alphabet() -> Vec<Bound> {
+        let mut bounds = vec![Bound::Infinite];
+        for value in 0..=1 {
+            bounds.push(lt(value));
+            bounds.push(le(value));
+        }
+        bounds
+    }
+
+    fn off_diagonal(dim: usize) -> Vec<(usize, usize)> {
+        (0..dim)
+            .flat_map(|i| (0..dim).map(move |j| (i, j)))
+            .filter(|(i, j)| i != j)
+            .collect()
+    }
+
+    fn diagonal(dim: usize) -> Vec<(usize, usize)> {
+        (0..dim).map(|i| (i, i)).collect()
+    }
+
+    /// The raw matrices that vary exactly `cells` over `alphabet`: every
+    /// other off-diagonal entry is `∞` and every other diagonal entry is
+    /// `(0, <=)`. Returns the first one `bad` accepts.
+    fn first_matrix(
+        dim: usize,
+        cells: &[(usize, usize)],
+        alphabet: &[Bound],
+        mut bad: impl FnMut(&Dbm) -> bool,
+    ) -> Option<Dbm> {
+        let mut raw = Dbm::zero(dim);
+        for (i, j) in off_diagonal(dim) {
+            raw.set(i, j, Bound::Infinite);
+        }
+        let mut digits = vec![0_usize; cells.len()];
+        loop {
+            for (&(i, j), &digit) in cells.iter().zip(&digits) {
+                raw.set(i, j, alphabet[digit].clone());
+            }
+            if bad(&raw) {
+                return Some(raw);
+            }
+            let mut place = 0;
+            loop {
+                if place == digits.len() {
+                    return None;
+                }
+                digits[place] += 1;
+                if digits[place] < alphabet.len() {
+                    break;
+                }
+                digits[place] = 0;
+                place += 1;
+            }
+        }
+    }
+
+    /// The shapes enumerated for closure: every dimension-2 matrix, every
+    /// dimension-3 matrix with unit diagonal entries, and every dimension-3
+    /// diagonal over otherwise absent bounds.
+    fn closure_shapes() -> Vec<(usize, Vec<(usize, usize)>)> {
+        let all2: Vec<_> = (0..2).flat_map(|i| (0..2).map(move |j| (i, j))).collect();
+        vec![(2, all2), (3, off_diagonal(3)), (3, diagonal(3))]
+    }
+
+    /// The first raw matrix on which `close` is not idempotent.
+    fn first_not_idempotent(close: fn(&mut Dbm)) -> Option<Dbm> {
+        let alphabet = full_alphabet();
+        closure_shapes().into_iter().find_map(|(dim, cells)| {
+            first_matrix(dim, &cells, &alphabet, |raw| {
+                let mut once = raw.clone();
+                close(&mut once);
+                let mut twice = once.clone();
+                close(&mut twice);
+                once != twice
+            })
+        })
+    }
+
+    /// `close` with the relax step of the diagonal skipped, so a negative
+    /// cycle is never seen on the way and keeps shortening later entries.
+    fn close_without_the_diagonal_relax(dbm: &mut Dbm) {
+        let zero = Bound::zero_le();
+        for k in 0..dbm.dim {
+            if *dbm.at(k, k) > zero {
+                dbm.set(k, k, zero.clone());
+            }
+        }
+        for k in 0..dbm.dim {
+            for i in 0..dbm.dim {
+                for j in (0..dbm.dim).filter(|&j| j != i) {
+                    dbm.relax(i, k, j);
+                }
+                if *dbm.at(i, i) < zero {
+                    dbm.set_empty();
+                    return;
+                }
+            }
+        }
+    }
+
+    /// FR-238-AC-3: `close(close(m)) == close(m)` for every raw matrix of
+    /// dimension 2 over bounds `{-2..2, ∞} x {<, <=}`, and of dimension 3
+    /// over every off-diagonal entry and over every diagonal.
+    #[trace("TC-693", "FR-238-AC-3")]
+    #[test]
+    fn closure_is_idempotent_over_every_small_matrix() {
+        if let Some(raw) = first_not_idempotent(Dbm::close) {
+            panic!("close is not idempotent on {raw:?}");
+        }
+    }
+
+    /// FR-238-AC-3: the idempotence check has teeth. A copy of `close` that
+    /// skips the diagonal relax step is caught by it.
+    #[trace("TC-693", "FR-238-AC-3")]
+    #[test]
+    fn a_close_that_skips_a_relax_step_fails_the_idempotence_check() {
+        let caught = first_not_idempotent(close_without_the_diagonal_relax);
+        assert!(caught.is_some(), "the broken close passed the check");
+    }
+
+    /// A bound as a pair `(value, strict)`; `None` is `∞`.
+    fn plain(bound: &Bound) -> Option<(i64, bool)> {
+        match bound {
+            Bound::Infinite => None,
+            Bound::Finite { value, strict } => {
+                Some((i64::try_from(value).expect("a small bound"), *strict))
+            }
+        }
+    }
+
+    /// Whether the cycle `nodes[0] -> nodes[1] -> ... -> nodes[0]` of raw
+    /// bounds sums below `(0, <=)`: a negative total, or a zero total with
+    /// a strict step.
+    fn cycle_is_negative(raw: &Dbm, nodes: &[usize]) -> bool {
+        let mut total = 0_i64;
+        let mut any_strict = false;
+        for (index, &from) in nodes.iter().enumerate() {
+            let to = nodes[(index + 1) % nodes.len()];
+            let Some((value, strict)) = plain(raw.at(from, to)) else {
+                return false;
+            };
+            total += value;
+            any_strict |= strict;
+        }
+        total < 0 || (total == 0 && any_strict)
+    }
+
+    /// Every simple cycle of the complete graph on `dim` nodes, once per
+    /// starting node and direction; a negative closed walk contains a
+    /// negative simple cycle, so these decide emptiness.
+    fn simple_cycles(dim: usize) -> Vec<Vec<usize>> {
+        let mut cycles: Vec<Vec<usize>> = (0..dim).map(|i| vec![i]).collect();
+        for a in 0..dim {
+            for b in 0..dim {
+                if a != b {
+                    cycles.push(vec![a, b]);
+                    for c in 0..dim {
+                        if c != a && c != b {
+                            cycles.push(vec![a, b, c]);
+                        }
+                    }
+                }
+            }
+        }
+        cycles
+    }
+
+    /// FR-238-AC-3: after `close`, a matrix is empty exactly when some
+    /// simple cycle of its raw bounds sums below `(0, <=)`. The reference
+    /// walks the cycles and never relaxes a path.
+    #[trace("TC-693", "FR-238-AC-3")]
+    #[test]
+    fn emptiness_matches_the_negative_cycle_reference() {
+        let alphabet = full_alphabet();
+        let mut empty = 0_u32;
+        for (dim, cells) in closure_shapes() {
+            let cycles = simple_cycles(dim);
+            let mismatch = first_matrix(dim, &cells, &alphabet, |raw| {
+                let mut closed = raw.clone();
+                closed.close();
+                let expected = cycles.iter().any(|cycle| cycle_is_negative(raw, cycle));
+                empty += u32::from(expected);
+                closed.is_empty() != expected
+            });
+            assert!(mismatch.is_none(), "emptiness disagrees on {mismatch:?}");
+        }
+        assert!(empty > 1_000, "{empty} empty matrices");
+    }
+
+    /// The distinct closed matrices of the raw matrices that vary `cells`
+    /// over `alphabet`, the empty form among them.
+    fn closed_matrices(dim: usize, cells: &[(usize, usize)], alphabet: &[Bound]) -> Vec<Dbm> {
+        let mut seen: BTreeSet<Vec<Bound>> = BTreeSet::new();
+        first_matrix(dim, cells, alphabet, |raw| {
+            let mut closed = raw.clone();
+            closed.close();
+            seen.insert(closed.bounds);
+            false
+        });
+        seen.into_iter().map(|bounds| Dbm { dim, bounds }).collect()
+    }
+
+    /// `rows[a][b]`: whether `zones[a]` includes `zones[b]`.
+    fn inclusion_table(zones: &[Dbm]) -> Vec<Vec<bool>> {
+        zones
+            .iter()
+            .map(|a| {
+                zones
+                    .iter()
+                    .map(|b| a.includes(b).expect("equal dimensions"))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Reflexivity, antisymmetry and transitivity of the table over `zones`.
+    fn assert_partial_order(zones: &[Dbm]) {
+        let table = inclusion_table(zones);
+        for (a, row) in table.iter().enumerate() {
+            assert!(row[a], "{:?} does not include itself", zones[a]);
+            for (b, &a_over_b) in row.iter().enumerate() {
+                if a_over_b && table[b][a] {
+                    assert_eq!(zones[a], zones[b], "inclusion both ways, unequal");
+                }
+                if a_over_b {
+                    for (c, &b_over_c) in table[b].iter().enumerate() {
+                        assert!(
+                            !b_over_c || row[c],
+                            "{:?} over {:?} over {:?}, not {:?} over {:?}",
+                            zones[a],
+                            zones[b],
+                            zones[c],
+                            zones[a],
+                            zones[c]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// FR-238-AC-3: `includes` is a partial order on closed matrices, the
+    /// empty form included: every dimension-2 matrix over the full alphabet,
+    /// and every dimension-3 matrix over the small alphabet.
+    #[trace("TC-693", "FR-238-AC-3")]
+    #[test]
+    fn inclusion_is_a_partial_order_over_closed_small_matrices() {
+        let all2: Vec<_> = (0..2).flat_map(|i| (0..2).map(move |j| (i, j))).collect();
+        let dim2 = closed_matrices(2, &all2, &full_alphabet());
+        assert!(dim2.len() > 50, "{} closed matrices", dim2.len());
+        assert_partial_order(&dim2);
+
+        let dim3 = closed_matrices(3, &off_diagonal(3), &small_alphabet());
+        assert!(dim3.len() > 1_000, "{} closed matrices", dim3.len());
+        assert_partial_order(&dim3);
+    }
+}
