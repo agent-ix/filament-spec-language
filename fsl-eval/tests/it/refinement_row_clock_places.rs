@@ -395,10 +395,10 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                     &mut meter,
                 )
                 .expect("row returns a typed outcome");
-                let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) =
-                    evaluation.outcome
+                let outcome = evaluation.outcome;
+                let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &outcome
                 else {
-                    panic!("the unseeded row has a typed clock-origin refusal")
+                    panic!("DBG {outcome:?}")
                 };
                 assert_eq!(
                     cause.catalog_code(),
