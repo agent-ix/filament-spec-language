@@ -603,7 +603,6 @@ fn aggregate_reaches_default_then_all_features_without_changing_recipe_order() {
         "arch-lint-api-surface-fsl",
         "arch-lint-qualified-core",
         "arch-lint-trusted-base",
-        "arch-lint-replay-split",
         "build-no-std",
         "examples-check",
         "termination-scaling",

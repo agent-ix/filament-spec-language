@@ -500,7 +500,7 @@ fuzz-protocol_source:
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
 # retain their existing behavior; this ordering belongs to the aggregate gate.
-CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base arch-lint-replay-split build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
+CI_CHECKS := conformance check-no-committed-binaries ci-default-features ci-all-features test-deep-format test-deep-measurements ci-clean-build seam-probe string-edge route-lint limit-literals checked-input canonical-types refinement-versioning facade-tests refinement-layering cargo-deny-bans ci-docs arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base build-no-std examples-check termination-scaling parser-nesting-probes string-edge-install
 CI_TARGETS := $(CI_CHECKS)
 # The public aggregate validates the native documents before the xtask wrapper
 # runs the focused conformance lanes.
@@ -658,7 +658,8 @@ arch-lint-trusted-base:
 # must not rise above the ratchet in spec/architecture/replay-split.toml, the
 # root surface must equal spec/architecture/replay-root-surface.txt, and the
 # path consumers listed in spec/architecture/replay-path-consumers.txt must
-# still name the crate. Needs only this repository.
+# still name the crate. Needs only this repository. Run by hand; it is not in
+# CI_CHECKS or `arch-lint` until the split lands (QSL-4182 PR B).
 arch-lint-replay-split:
 	cargo run --locked -p arch-lint -- replay-split --fsl .
 
@@ -670,7 +671,7 @@ recursion-scan:
 # Runs the checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.
-arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base arch-lint-replay-split
+arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
 
 
 # The committed performance benchmarks (`fsl-bench/`), one
