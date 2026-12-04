@@ -842,26 +842,18 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
     .remove(0)
 }
 
-/// FR-922-AC-10: the checker's window walk holds `WINDOW_CLOCKS` = 10 live
-/// clocks and refuses a state with more distinct fractions, so with
-/// `exact_prob.max_clocks` raised past it a window claim the producer builds
-/// over ten clocks, each reset at a time of its own (ten fractions and the
-/// claim's obligation), settles without a verdict; over nine clocks the same
-/// claim settles `proved`, value 0.
+/// FR-922-AC-10: the checker has no clock bound of its own, so with
+/// `exact_prob.max_clocks` raised a window claim over more model clocks than
+/// the retired grid walk held (ten, each reset at a time of its own, plus the
+/// claim's obligation clock) settles `proved`, value 0, and the independent
+/// checker accepts the document, as over fewer clocks.
 #[trace("TC-2491", "FR-922-AC-10")]
 #[test]
-fn a_window_claim_over_more_clocks_than_the_walk_holds_settles_without_a_verdict() {
-    let few = settle_chain(9);
-    assert_eq!(proved_value(&few), ratio(0, 1), "{few:#?}");
-    let many = settle_chain(10);
-    let value = many.terminal().map(|terminal| terminal.value());
-    assert!(
-        !matches!(
-            value,
-            Some(TerminalValue::Proved { .. } | TerminalValue::Refuted)
-        ),
-        "no verdict above the walk's capacity: {value:?}"
-    );
+fn a_window_claim_over_many_clocks_settles_with_its_value() {
+    for count in [9, 10, 12] {
+        let record = settle_chain(count);
+        assert_eq!(proved_value(&record), ratio(0, 1), "{count} clocks: {record:#?}");
+    }
 }
 
 /// A drawn delay of 3 ms passes the window in one race edge, under every
