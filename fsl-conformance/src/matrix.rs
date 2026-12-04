@@ -138,6 +138,12 @@ pub enum FrontEndLimit {
     S3Nodes(u64),
     /// `emit.output_bytes` set to the value (the `package` limit).
     OutputBytes(u64),
+    /// `emit.output_bytes` set one below the size of the canonical package
+    /// the unit emits: the runner emits once without a byte limit, measures the
+    /// package by reading it back and re-encoding it with the canonical encoder
+    /// whose byte meter `emit.output_bytes` bounds, and limits to that less one.
+    /// No byte count is committed.
+    OutputBytesOneBelowEmitted,
 }
 
 /// The inputs of a `check` or `package` case.

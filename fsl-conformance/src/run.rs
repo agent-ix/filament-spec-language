@@ -375,7 +375,9 @@ fn front_end(
                     .with_work_budget(defaults.checking.work_budget()),
                 ..defaults
             },
-            FrontEndLimit::Default | FrontEndLimit::OutputBytes(_) => defaults,
+            FrontEndLimit::Default
+            | FrontEndLimit::OutputBytes(_)
+            | FrontEndLimit::OutputBytesOneBelowEmitted => defaults,
         };
         let checked = prepared.check(limits, cancel);
         return Ok(Report::Document(Box::new(OutcomeDocument::from_check(
@@ -392,12 +394,35 @@ fn front_end(
     };
     let limits = match input.limit {
         FrontEndLimit::OutputBytes(bytes) => PackageLimits::default().with_output_bytes(bytes),
+        FrontEndLimit::OutputBytesOneBelowEmitted => one_below_emitted(&checked),
         FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageLimits::default(),
     };
     let emitted = package(&checked, limits, cancel);
     Ok(Report::Document(Box::new(OutcomeDocument::from_package(
         &emitted,
     ))))
+}
+
+/// The package limits whose `emit.output_bytes` is one below the canonical size
+/// of the package `checked` emits: emitted once without a byte limit, read back
+/// and re-encoded by `quire_canonical`, the encoder whose byte meter the limit
+/// bounds (FR-255, FR-277-AC-1). When the unlimited emission or the read-back
+/// fails the limits stay at their defaults, so the case reports that failure.
+#[implements("FR-564-AC-2")]
+fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
+    let Ok(emitted) = package(checked, PackageLimits::default(), &Cancel::new()) else {
+        return PackageLimits::default();
+    };
+    let emitted = emitted.into_value();
+    let Ok(document) = quire_canonical::read(emitted.package().bytes(), u64::MAX) else {
+        return PackageLimits::default();
+    };
+    let Ok(encoded) = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+    else {
+        return PackageLimits::default();
+    };
+    let canonical = u64::try_from(encoded.len()).unwrap_or(u64::MAX);
+    PackageLimits::default().with_output_bytes(canonical.saturating_sub(1))
 }
 
 /// `execute` over the case's unit: the typed result of

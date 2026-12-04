@@ -67,9 +67,7 @@ fn accepted(request: &Value, n: &str, d: &str) {
     assert_eq!(output["value"], json!({"numerator": n, "denominator": d}));
 }
 
-fn replace_source(request: &mut Value, source: &str) {
-    super::bounded::replace_source_and_rebind(request, source);
-}
+use super::bounded::replace_source;
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-24", "FR-282-AC-18")]
 #[test]

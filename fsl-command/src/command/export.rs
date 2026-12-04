@@ -966,7 +966,7 @@ struct Assembled {
 /// What re-deriving the export of an evidence request made of it.
 enum Rederived {
     /// The export assembled.
-    Assembled(Assembled),
+    Assembled(Box<Assembled>),
     /// The export did not assemble: its own outcome, unchanged in code, cause
     /// and exit (a construct refusal, an `incomplete` export).
     Outcome(Box<RunResult>),
@@ -1003,11 +1003,11 @@ fn assemble_for_evidence(
     };
     match &mapped {
         Mapped::Assembled { records, .. } if result.exit_code == Category::Success.exit_code() => {
-            Ok(Rederived::Assembled(Assembled {
+            Ok(Rederived::Assembled(Box::new(Assembled {
                 export: result.value.as_value()["export"].clone(),
                 records: records.clone(),
                 replay,
-            }))
+            })))
         }
         _ => Ok(Rederived::Outcome(Box::new(result))),
     }
