@@ -37,35 +37,15 @@ fn loop_request(ws: &Workspace, invariant: &str, kind: &str) -> std::path::PathB
     )
 }
 
-/// A protocol whose repeat applies the same effect in both iterations, asked
-/// for deadlock-freedom.
-fn deadlock_request(ws: &Workspace) -> std::path::PathBuf {
-    let run = format!(
-        "sequence Main {{ repeat Retry by w visible () max 2 while {{ true }}
-         sequence Body {{ {} effect Applied of Main::Retry::Body::T as (applied: Boolean) {{ applied }};
-         event Seen by w as (seen: Boolean) {{ applied and seen }};
-         commit Committed by w as (committed: Boolean) {{ seen and committed }};
-         fence Barrier ordering seq_cst; }} exhausted sequence End {{ }} }}",
-        crate::fill::attempt("T", "touch", "TouchPre", "t", "true")
-    );
-    let body = crate::fill::contracts("false") + &crate::fill::protocol("P", "", &run, "false");
-    let path = crate::package_protocol_forms::request(ws, &body, "P", &["w"]);
-    let mut request: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-    request["request"]["invocation"] = json!({"authority": "test", "identity": "loop-analysis",
-        "revision_namespace": "test", "revision": "1"});
-    ws.write("deadlock-request.json", request.to_string().as_bytes())
-}
-
 /// Each case settles over the program's read-back when its emission is
 /// complete and over the checked source when only its graph survives; the two
 /// items are equal in every published member, and only the complete emission
 /// starts the one strict read.
 #[trace("FR-940-AC-65", "FR-940-AC-66")]
 #[test]
-fn protocol_and_loop_proof_items_settle_over_the_program_read_back() {
+fn loop_proof_items_settle_over_the_program_read_back() {
     type Prepare = Box<dyn Fn(&Workspace) -> std::path::PathBuf>;
-    let cases: [(&str, &str, Prepare); 3] = [
+    let cases: [(&str, &str, Prepare); 2] = [
         (
             "loop-invariant-true",
             "proved",
@@ -75,11 +55,6 @@ fn protocol_and_loop_proof_items_settle_over_the_program_read_back() {
             "loop-invariant-false",
             "refuted",
             Box::new(|ws| loop_request(ws, "false", "loop-invariant")),
-        ),
-        (
-            "deadlock-freedom",
-            "refuted",
-            Box::new(|ws| deadlock_request(ws)),
         ),
     ];
     for (case, expected, prepare) in &cases {

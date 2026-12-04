@@ -2082,7 +2082,7 @@ pub(super) fn settle_items<'u>(
 /// package route reads differently: the families whose admitted forms qualify
 /// the program route for the package settlement (FR-940-AC-65).
 ///
-/// A protocol or loop-proof item qualifies only with a caller-selected named
+/// A loop-proof item qualifies only with a caller-selected named
 /// invocation: the admitted package settlement refuses every protocol freedom
 /// and loop-proof item without one, where the source settlement runs those
 /// without it, so routing them would narrow the source capability.
@@ -2152,12 +2152,10 @@ fn relation_refinement_or_hyper_item(
         && item.simulation.is_none()
 }
 
-/// Whether `item` selects a protocol analysis, a protocol's derived freedom
-/// item or one of its repeat's loop proofs: the claim names a declared
-/// protocol (or a control path inside one, `Protocol::path`) and the item
-/// kind is one the admitted protocol forms read. A supplied trace or
-/// recording stays with these items: the independent evidence checker reads
-/// it after either intake. A request the admitted forms do not cover settles
+/// Whether `item` selects a repeat loop proof (invariant or termination) of a
+/// declared protocol (`Protocol::path`). Protocol analysis, freedom and
+/// supplied-replay items keep the source settlement until their package forms
+/// settle as the source route does. A request the admitted forms do not cover settles
 /// as a pending package form and falls back to the source settlement
 /// ([`admitted_forms_do_not_cover`]), so no source capability narrows.
 fn protocol_or_loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
@@ -2172,18 +2170,10 @@ fn protocol_or_loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemS
         return false;
     }
     let names_kind = matches!(
-        item.kind.as_deref(),
-        Some("local-projection" | "realizability" | "finite-replay" | "global-conformance")
-    ) || matches!(
         item.temporal
             .as_ref()
             .and_then(|temporal| temporal.item_kind),
-        Some(
-            ItemKindSelection::DeadlockFreedom
-                | ItemKindSelection::RaceFreedom
-                | ItemKindSelection::LoopInvariant
-                | ItemKindSelection::LoopTermination
-        )
+        Some(ItemKindSelection::LoopInvariant | ItemKindSelection::LoopTermination)
     );
     names_kind
         && item.probabilistic.is_none()
