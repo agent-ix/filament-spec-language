@@ -49,7 +49,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _reward: &Reward,
         _arguments: Vec<KernelValue>,
         _meter: &mut Meter,
-    ) -> Result<KernelValue, Box<RewardEvaluationFailure>> {
+    ) -> Result<KernelValue, RewardEvaluationFailure> {
         Ok(KernelValue::Integer(Integer::from(0_i64)))
     }
 }
@@ -63,7 +63,7 @@ impl RewardEvaluator for NegativeRewardEvaluator {
         reward: &Reward,
         arguments: Vec<KernelValue>,
         _meter: &mut Meter,
-    ) -> Result<KernelValue, Box<RewardEvaluationFailure>> {
+    ) -> Result<KernelValue, RewardEvaluationFailure> {
         let value = arguments[0].clone();
         self.0
             .borrow_mut()
@@ -3921,14 +3921,14 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
         reward: &Reward,
         _arguments: Vec<KernelValue>,
         _meter: &mut Meter,
-    ) -> Result<KernelValue, Box<RewardEvaluationFailure>> {
+    ) -> Result<KernelValue, RewardEvaluationFailure> {
         self.0.borrow_mut().push(reward.name().to_owned());
-        Err(Box::new(RewardEvaluationFailure {
+        Err(RewardEvaluationFailure {
             diagnostic_code: Code::UndefinedExpression,
             catalog: CatalogCode::new("undefined_expression", "unproved-nonzero"),
             fields: vec![("reason", "division-by-zero".to_owned())],
             semantic_incomplete: None,
-        }))
+        })
     }
 }
 

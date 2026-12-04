@@ -14,7 +14,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _reward: &Reward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
-    ) -> Result<Value, Box<RewardEvaluationFailure>> {
+    ) -> Result<Value, RewardEvaluationFailure> {
         Ok(Value::Integer(Integer::from(0_i64)))
     }
 }

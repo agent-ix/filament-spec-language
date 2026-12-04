@@ -148,7 +148,7 @@ fn check_reward(
             Err(failure) => {
                 return Err(vec![SemanticCheckRefusal {
                     location: reward.evaluation_location(),
-                    cause: Box::new(CheckCause::RewardEvaluation(failure)),
+                    cause: Box::new(CheckCause::RewardEvaluation(Box::new(failure))),
                 }]);
             }
         }

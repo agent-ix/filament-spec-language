@@ -25,7 +25,7 @@ pub struct RewardEvaluationFailure {
     pub fields: Vec<(&'static str, String)>,
     /// Shared semantic-incomplete details, when evaluation was incomplete for
     /// a family reason rather than a kernel meter denial.
-    pub semantic_incomplete: Option<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    pub semantic_incomplete: Option<Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>>,
 }
 
 /// The S6a evaluator S3 uses to check a reward over its finite arguments.
@@ -42,5 +42,5 @@ pub trait RewardEvaluator {
         reward: &Reward,
         arguments: Vec<Value>,
         meter: &mut Meter,
-    ) -> Result<Value, Box<RewardEvaluationFailure>>;
+    ) -> Result<Value, RewardEvaluationFailure>;
 }
