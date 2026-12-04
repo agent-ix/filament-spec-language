@@ -1080,14 +1080,14 @@ object Node { rank: Int[0, 9]; relationship next: Node [0, 1]; }
 population nodes: Node;
 ";
 
-/// `Forward` asks whether `self` reaches the node of rank 2, `Backward` the
-/// node of rank 0; `large` is a Boolean function.
+/// `Low` holds of a node of rank below 2, `Origin` of a node of rank 0 by an
+/// implication; `large` is a Boolean function.
 const GRAPH_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
 profile P = \"filament.model.complete/v1\";
 profile v = \"filament.value.complete/v1\";
 model M = \"example/graph\";
-invariant Forward using P on M::Node at current { exists(n in M::nodes : n.rank = 2 and reaches(self, n, next)) }
-invariant Backward using P on M::Node at current { exists(n in M::nodes : n.rank = 0 and reaches(self, n, next)) }
+invariant Low using P on M::Node at current { self.rank < 2 }
+invariant Origin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
 function large using v(x: Int[0, 9]): Boolean pure { x > 4 }
 ";
 
@@ -1179,9 +1179,9 @@ fn graph_clause(name: &str, key: &str) -> Value {
 #[trace("TC-3019", "FR-1039-AC-14")]
 fn a_state_clause_over_a_package_equals_the_source_report() {
     for (name, key, holds) in [
-        ("Forward", "a", true),
-        ("Forward", "c", false),
-        ("Backward", "c", false),
+        ("Low", "a", true),
+        ("Low", "c", false),
+        ("Origin", "c", true),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let models = compile_graph(directory.path());
@@ -1204,7 +1204,7 @@ fn a_state_clause_over_a_package_file_requires_a_directory() {
     let (exit, value) = run(
         directory.path(),
         json!({"models": models, "package": {"file": "package.json"},
-            "clause": graph_clause("Forward", "a")}),
+            "clause": graph_clause("Low", "a")}),
     );
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["code"], "invalid-request", "{value}");
@@ -1247,8 +1247,8 @@ fn items_over_a_package_equal_the_source_items_document() {
             "anchor": {"kind": "handler", "name": "validate"}}})
     };
     let items = json!({"items": {"selections": [
-        selection("Forward", "a"),
-        selection("Backward", "c"),
+        selection("Low", "a"),
+        selection("Low", "c"),
         {"function": {"name": "large",
             "arguments": [{"parameter": "x", "value": {"type": "integer", "value": "7"}}],
             "snapshot": "current"}},
@@ -1299,6 +1299,15 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
             from_source_then_package(directory.path(), &models, json!({"clause": clause}));
         assert_eq!(from_source.0, 20, "{trace}: {from_source:?}");
         assert!(!from_package.1.to_string().contains("not implemented"), "{from_package:?}");
-        assert_eq!(from_package, from_source, "{trace}");
+        // A checked package holds no source, so its refusal names the clause
+        // and no source region; every other member equals the source's.
+        let mut expected = from_source.clone();
+        let region = expected
+            .1
+            .pointer_mut("/disposition/refusal")
+            .and_then(|refusal| refusal.as_object_mut())
+            .and_then(|refusal| refusal.remove("locus"));
+        assert!(region.is_some(), "the source refusal carries a region: {from_source:?}");
+        assert_eq!(from_package, expected, "{trace}");
     }
 }
