@@ -4780,7 +4780,7 @@ struct Settling<'s, 'a> {
 /// The proved settlement of a fair eventual claim whose bound holds over the
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
-#[implements("FR-1041-AC-1", "FR-1041-AC-9")]
+#[implements("FR-1041-AC-1")]
 fn settle_fair_proved(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
@@ -5343,7 +5343,7 @@ fn settle_certificate(
         (Some(_), Some(monitor)) => bounded_certificate_of(
             product,
             reference,
-            &values,
+            values,
             monitor,
             accounting::io(
                 accounting,
@@ -5357,8 +5357,8 @@ fn settle_certificate(
         ),
         (None, _) if candidate_budget.is_some() => candidate::values(
             product,
-            &bindings,
-            &values,
+            bindings,
+            values,
             candidate_budget
                 .as_mut()
                 .expect("quantitative candidate budget"),
@@ -5366,7 +5366,7 @@ fn settle_certificate(
         (None, _) => certificate_of(
             product,
             reference,
-            &values,
+            values,
             if state_predicate || expected_reward {
                 accounting::io(
                     accounting,
@@ -5393,7 +5393,7 @@ fn settle_certificate(
         let Some(budget) = candidate_budget.as_mut() else {
             return broken();
         };
-        match candidate::positive_infinity_values(&product, &bindings, &values, budget) {
+        match candidate::positive_infinity_values(product, bindings, values, budget) {
             Ok(values) => values,
             Err(error) => return document_failure_at_claim(error, subject, claim),
         }
