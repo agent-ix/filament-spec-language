@@ -478,6 +478,7 @@ impl<'de> Deserialize<'de> for TransitionIdentity<'_> {
 /// arguments: the one definition, read by every format that checks a source
 /// transition's members, whichever side of the checker boundary it is on.
 mod typed {
+    use filament_exact::Integer;
     use ix_trace_rs::implements;
     use serde_json::{Map, Value};
 
@@ -543,7 +544,7 @@ mod typed {
     fn array<'v>(value: &'v Value, pointer: &str) -> Result<&'v [Value], WireDefect> {
         value.as_array().map(Vec::as_slice).ok_or(WireDefect {
             pointer: pointer.to_owned(),
-            reason: WireDefectKind::WrongKind,
+            kind: WireDefectKind::WrongKind,
         })
     }
 
