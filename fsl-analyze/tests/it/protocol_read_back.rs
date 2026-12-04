@@ -92,7 +92,7 @@ fn predicate_join_then_repeat() -> String {
 #[test]
 fn loop_proof_items_settle_over_the_program_read_back() {
     // (case, run, claim, kind, result); an empty result is only compared with the source route
-    let cases: [(&str, String, &str, &str, &str); 6] = [
+    let cases: [(&str, String, &str, &str, &str); 7] = [
         (
             "invariant-true",
             bounded_repeat("true"),

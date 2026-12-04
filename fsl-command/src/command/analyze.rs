@@ -2338,8 +2338,10 @@ fn settle_over_admitted_package<R>(
     };
     // The package program refuses a loop proof it cannot project as a finished
     // item, where the source settlement runs it: that request keeps the source.
-    if package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
-        return AdmittedAttempt::Fallback;
+    match package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
+        Ok(true) => return AdmittedAttempt::Fallback,
+        Ok(false) => {}
+        Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
     }
     let subject = routed.subject.clone();
     let binding = subject.binding(packages, &routed.documents);
@@ -3410,7 +3412,7 @@ pub(super) fn native_construction_cause(
 fn package_loop_proofs_unreadable(
     bare: &fsl_package::BarePackage<'_>,
     items: Option<&[ItemSelection]>,
-) -> bool {
+) -> Result<bool, RunCause> {
     use fsl_analyze::analyze::document::ItemKindSelection;
     use fsl_package::protocol_view::ControlOperation;
     use fsl_package::{AnalysisView, CheckedTerm, ProtocolProofKind};
@@ -3427,7 +3429,8 @@ fn package_loop_proofs_unreadable(
         })
     }
 
-    items.into_iter().flatten().any(|item| {
+    let mut unreadable = false;
+    for item in items.into_iter().flatten() {
         let loop_item = item
             .temporal
             .as_ref()
@@ -3444,29 +3447,92 @@ fn package_loop_proofs_unreadable(
             .and_then(|claim| claim.split("::").next())
             .filter(|_| loop_item)
         else {
-            return false;
+            continue;
         };
-        let Ok(Some(form)) = bare.protocol_execution_named(owner) else {
-            return true;
+        let form = match bare.protocol_execution_named(owner) {
+            Ok(Some(form)) => form,
+            Ok(None) => return Ok(true),
+            Err(refusal) => {
+                return Err(RunCause::AnalyzePackage {
+                    code: fsl_foundation::Code::InvalidPackage,
+                    cause: Some("established-invariant-broken".to_owned()),
+                    pointer: None,
+                    message: refusal.to_string(),
+                })
+            }
         };
-        form.controls
+        for control in form
+            .controls
             .iter()
             .filter(|control| control.operation == ControlOperation::Repeat)
-            .any(|control| {
-                let Some(CheckedTerm::Aggregate { members, .. }) =
-                    member(&control.node.body, "proof")
-                else {
-                    return false;
-                };
-                if members.is_empty() {
-                    return false;
+        {
+            let Some(CheckedTerm::Aggregate { members, .. }) =
+                member(&control.node.body, "proof")
+            else {
+                continue;
+            };
+            if members.is_empty() {
+                continue;
+            }
+            let Some(key) = bare.node_key(&control.node.node_id) else {
+                return Err(RunCause::AnalyzePackage {
+                    code: fsl_foundation::Code::InvalidPackage,
+                    cause: Some("established-invariant-broken".to_owned()),
+                    pointer: None,
+                    message: "selected repeat has an admitted node identity".to_owned(),
+                });
+            };
+            for kind in [ProtocolProofKind::Invariant, ProtocolProofKind::Variant] {
+                if let Err(failure) = bare.select_protocol_proof(&key, kind) {
+                    match loop_proof_projection_requires_fallback(failure) {
+                        Ok(()) => unreadable = true,
+                        Err(failure) => {
+                            let refusal =
+                                fsl_eval::simulation::model::PendingPackageForm::World(failure);
+                            return Err(package_input_refusal(refusal, bare.package().name()));
+                        }
+                    }
                 }
-                let Some(key) = bare.node_key(&control.node.node_id) else {
-                    return true;
-                };
-                [ProtocolProofKind::Invariant, ProtocolProofKind::Variant]
-                    .into_iter()
-                    .any(|kind| bare.select_protocol_proof(&key, kind).is_err())
-            })
-    })
+            }
+        }
+    }
+    Ok(unreadable)
+}
+
+/// Only a typed projection refusal or an absent proof member keeps this item
+/// with the source route; faults and all other selection failures are errors.
+#[implements("FR-940-AC-65")]
+fn loop_proof_projection_requires_fallback(
+    failure: fsl_package::BareSelectionFailure,
+) -> Result<(), fsl_package::BareSelectionFailure> {
+    match failure {
+        fsl_package::BareSelectionFailure::Unsupported(_)
+        | fsl_package::BareSelectionFailure::Slot(
+            fsl_package::SlotSelectionFailure::MissingMember { .. },
+        ) => Ok(()),
+        failure => Err(failure),
+    }
+}
+
+#[cfg(test)]
+mod loop_proof_projection_fallback_tests {
+    use super::loop_proof_projection_requires_fallback;
+    use fsl_package::{BareSelectionFailure, SlotSelectionFailure};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-940-AC-65")]
+    #[test]
+    fn slot_selection_fault_does_not_request_source_fallback() {
+        let failure = BareSelectionFailure::Slot(SlotSelectionFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "loop-proof-selection-invariant",
+            ),
+        ));
+
+        assert!(matches!(
+            loop_proof_projection_requires_fallback(failure),
+            Err(BareSelectionFailure::Slot(SlotSelectionFailure::Fault(_)))
+        ));
+    }
 }
