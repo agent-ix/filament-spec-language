@@ -892,7 +892,7 @@ fn s2_builds_a_declaration_for_every_control_kind() {
     let form = protocol_form(unit.forms()[0].form());
 
     // Top level: the `run` control itself, the `finish` node and the
- // `compensate` template -- Inputs: "the top level declares the
+    // `compensate` template -- Inputs: "the top level declares the
     // protocol's `run` control, its `finish` node and its `compensate`
     // templates".
     assert_eq!(

@@ -6154,6 +6154,7 @@ fn equality_unit_identity_for_type<'a>(
 /// its regions name.
 #[implements("FSpec-FR-322-AC-137")]
 fn source_map(
+    graph: &CheckedGraph,
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<(Vec<CheckedSourceMapEntry>, BTreeSet<CheckedSourceRef>), EmitRefusal> {
@@ -6180,15 +6181,45 @@ fn source_map(
             })?;
             let source = source_artifact(region.source());
             sources.insert(source.clone());
+            let operator_region = CheckedSourceRegion {
+                source,
+                start: region.start(),
+                end: region.end(),
+            };
+            // FSpec FR-322 "Authored temporal interval members": the written
+            // interval site of this operator occurrence, captured at lowering.
+            let temporal_intervals = match location {
+                RecordedLocation::Expression(operator) => graph
+                    .authored_temporal_interval(operator)
+                    .map(|(site, source_ordinal)| {
+                        let interval = regions(site)
+                            .filter(|interval| interval.start() < interval.end())
+                            .ok_or_else(|| EmitRefusal::UnlocatedOccurrence {
+                                node: candidate.node.key(),
+                                role: occurrence.role.clone(),
+                                ordinal: occurrence.ordinal,
+                            })?;
+                        Ok::<_, EmitRefusal>(vec![
+                            filament_contract_model::CheckedTemporalIntervalSource {
+                                operator_region: operator_region.clone(),
+                                region: CheckedSourceRegion {
+                                    source: source_artifact(interval.source()),
+                                    start: interval.start(),
+                                    end: interval.end(),
+                                },
+                                source_ordinal,
+                            },
+                        ])
+                    })
+                    .transpose()?,
+                _ => None,
+            };
             entries.push(CheckedSourceMapEntry {
                 node_id: candidate.id.clone(),
                 role: occurrence.role.clone(),
                 ordinal: occurrence.ordinal,
-                regions: vec![CheckedSourceRegion {
-                    source,
-                    start: region.start(),
-                    end: region.end(),
-                }],
+                regions: vec![operator_region],
+                temporal_intervals,
             });
         }
     }
@@ -6340,6 +6371,7 @@ fn refinement_node(
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![region.clone()],
+            temporal_intervals: None,
         })
         .collect();
     Ok((
@@ -7072,6 +7104,7 @@ fn append_schedulability_claims(
                 start: region.start(),
                 end: region.end(),
             }],
+            temporal_intervals: None,
         });
         let body = nominal
             .nominal_payload()
@@ -7174,6 +7207,7 @@ fn append_schedulability_claims(
                     start: region.start(),
                     end: region.end(),
                 }],
+                temporal_intervals: None,
             });
             rows.push(filament_contract_model::CheckedSchedulabilityClaimRow {
                 declaration: id.clone(),
@@ -7629,6 +7663,7 @@ fn push_scalar_type_unchecked(
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
         regions: vec![region.clone()],
+        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,
@@ -8216,6 +8251,7 @@ fn append_model_roots<'a>(
                 start: region.start(),
                 end: region.end(),
             }],
+            temporal_intervals: None,
         });
         nodes.push(root);
     }
@@ -8338,6 +8374,7 @@ fn normalize_model_declaration_occurrences(
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
                 regions,
+                temporal_intervals: None,
             });
         }
     }
@@ -9416,7 +9453,7 @@ fn emit_package_nodes(
             )
         })
         .collect();
-    let (mut source_map, mut sources) = source_map(&order, &regions)?;
+    let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
         order
@@ -9778,6 +9815,7 @@ fn emit_package_nodes(
                             start,
                             end,
                         }],
+                        temporal_intervals: None,
                     });
                 }
                 existing_node_ids.insert(node.node_id.clone());
@@ -11912,6 +11950,7 @@ fn write_time_nominal(
             start: region.start(),
             end: region.end(),
         }],
+        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,

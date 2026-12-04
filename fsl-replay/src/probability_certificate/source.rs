@@ -313,8 +313,9 @@ fn check_recompiled(
             });
         }
     }
-    let packages = fsl_semantics::model::intake::package_input_shared(request.provision.package_documents())
-        .map_err(|refusal| ProbabilitySourceError::Packages(Box::new(refusal)))?;
+    let packages =
+        fsl_semantics::model::intake::package_input_shared(request.provision.package_documents())
+            .map_err(|refusal| ProbabilitySourceError::Packages(Box::new(refusal)))?;
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,

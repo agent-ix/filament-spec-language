@@ -1586,7 +1586,6 @@ fn a_bounded_spawn_projects_to_one_local_role_class() {
     "FR-570-AC-6",
     "FR-890-AC-5"
 )]
-
 #[test]
 fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
     use filament_exact::Cancel;

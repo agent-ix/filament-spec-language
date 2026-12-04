@@ -297,12 +297,7 @@ fn derived_global_conformance_requires_the_caller_invocation_before_running_item
 }
 
 #[test]
-#[trace(
-    "FR-1046-AC-1",
-    "FR-1046-AC-7",
-    "FR-1046-AC-9",
-    "FR-1046-AC-12"
-)]
+#[trace("FR-1046-AC-1", "FR-1046-AC-7", "FR-1046-AC-9", "FR-1046-AC-12")]
 
 fn a_deep_opaque_grant_uses_the_shared_arena_on_a_small_stack() {
     let mut fixture = Fixture::new();

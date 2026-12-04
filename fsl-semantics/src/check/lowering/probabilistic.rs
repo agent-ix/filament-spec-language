@@ -941,6 +941,7 @@ impl Lowering<'_> {
                 aggregates: &aggregates,
                 root_site: cx.at,
                 tick_intervals: false,
+                interval_site: None,
             },
             cx.boolean.clone(),
             cx.scope,

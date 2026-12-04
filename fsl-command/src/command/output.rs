@@ -531,7 +531,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }),
         ),
         RunCause::PackageReadLimit { limit, pointer, .. } => (
-            types::Stage::Request,
+            types::Stage::PackageRead,
             types::Details::Object(super::package_read_limit_details(limit, pointer.as_deref())),
         ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),

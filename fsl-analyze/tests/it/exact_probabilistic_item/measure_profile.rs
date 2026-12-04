@@ -495,9 +495,7 @@ fn reordered_random_support_vector_refuses_before_membership() {
         "quantile 0.4 of (steps from holds(true) until holds(m.delivered) within 2) >= 1",
     );
     let mut model = retry(&claim);
-    model.body = model
-        .body
-        .replace("self.delivered = (lost = 1)", "true");
+    model.body = model.body.replace("self.delivered = (lost = 1)", "true");
     model.integers.push(("Extra", 2, 3));
     model.operations[0]
         .parameters

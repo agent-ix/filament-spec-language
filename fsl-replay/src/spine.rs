@@ -261,12 +261,12 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
+pub use run_value::{
+    admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
+};
 pub(crate) use run_value::{
     catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
     reference_error_code, reference_error_pointer,
-};
-pub use run_value::{
-    admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
 };
 
 pub(crate) mod clause;

@@ -381,6 +381,8 @@ impl<'g> Graph<'g> {
                     work.extend(body.members.iter().rev().map(Step::Term));
                 }
                 CheckedTerm::DependencyReference { .. }
+                | CheckedTerm::StepRead { .. }
+                | CheckedTerm::StepIdentityType { .. }
                 | CheckedTerm::Frame { .. }
                 | CheckedTerm::AbstractionRelation { .. }
                 | CheckedTerm::Refinement { .. }

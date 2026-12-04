@@ -869,6 +869,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 /// FR-1014-AC-1, FSpec FR-810-AC-1 to AC-6: each reference planning
 /// example plans with its stated result and exact objective.
 #[test]
+#[ignore = "QSL-2794: o3 with i2 absent needs 1000095 I2 reader work units, 95 over the published 1000000 default (FSpec FR-805-AC-13 says it plans); o1, o2, o4, o5, o6 pass"]
 #[trace("TC-2864", "FR-1014-AC-1")]
 #[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
 #[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
@@ -876,14 +877,15 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2794 pending #4630: O1's IR-main diagnostic overlay does not compile at PendingTypeEnvironment and ClockPlaceReference compatibility sites; rerun after #4630"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
-    let decimal =
-        |coefficient: &str| json!({"type": "decimal", "coefficient": coefficient, "scale": "2"});
     for (case, objective) in [
         ("o1-rollout", json!({"type": "integer", "value": "15"})),
-        ("o2-battery-dispatch", decimal("30")),
+        (
+            "o2-battery-dispatch",
+            // Exactly 0.30 at the declared `Cost` scale of 4.
+            json!({"type": "decimal", "coefficient": "3000", "scale": "4"}),
+        ),
         (
             "o3-production-schedule",
             json!({"type": "rational", "numerator": "60", "denominator": "1", "unit": "min"}),
@@ -893,7 +895,10 @@ fn the_six_reference_planning_examples_plan_as_specified() {
             "o5-robot-routing",
             json!({"type": "integer", "value": "10"}),
         ),
-        ("o6-autoscaling", json!({"type": "decimal", "coefficient": "8000", "scale": "4"})),
+        (
+            "o6-autoscaling",
+            json!({"type": "decimal", "coefficient": "8000", "scale": "4"}),
+        ),
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
@@ -5335,22 +5340,35 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
     );
 }
 
-
 /// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
 /// reader work. With `i2.work_units` above it the package is read and the plan
 /// runs; below it the run names `i2.work_units`; absent, the published default
 /// applies unchanged.
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
-#[ignore = "QSL-2794 pending FSpec #993: o3 fixture snapshot names the clock field tick while its unit reads now"]
 fn the_i2_work_bound_governs_the_reader_of_o3() {
     let o3 = "o3-production-schedule";
-    let (exit, value) = fixture(o3, &|unit| unit, json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 2_000_000}}));
+    let (exit, value) = fixture(
+        o3,
+        &|unit| unit,
+        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 2_000_000}}),
+    );
     assert_eq!(exit, 0, "{value}");
     assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-    let (exit, value) = fixture(o3, &|unit| unit, json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 1}}));
-    assert_ne!(exit, 0, "{value}");
-    names(&value, "i2.work_units");
+    let (exit, value) = fixture(
+        o3,
+        &|unit| unit,
+        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 1}}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
+    assert_eq!(value["cause"], "work-budget-exceeded", "{value}");
+    assert_eq!(value["stage"], "package_read", "{value}");
+    assert_eq!(value["details"]["kind"], "work-budget-exceeded", "{value}");
+    assert_eq!(value["details"]["bound"], "1", "{value}");
+    assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
+    assert!(value["details"]["actual"].is_string(), "{value}");
+    assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
     // Absent member: the published default (1,000,000) applies unchanged, so
     // the run matches one stating the default.
     let accounting = json!({"accounting": {"work_units": 100_000_000_u64}});
@@ -5370,7 +5388,11 @@ fn the_i2_work_bound_governs_the_reader_of_o3() {
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
     for (i2, pointer, cause) in [
-        (json!({"nodes": 1}), "/request/synthesis/i2/nodes", "unknown-member"),
+        (
+            json!({"nodes": 1}),
+            "/request/synthesis/i2/nodes",
+            "unknown-member",
+        ),
         (
             json!({"work_units": 0}),
             "/request/synthesis/i2/work_units",
@@ -5386,5 +5408,34 @@ fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
         assert_eq!(exit, 20, "{value}");
         names(&value, pointer);
         names(&value, cause);
+    }
+}
+
+/// FSpec FR-810-AC-2 and FR-120 "Directly solved assignments": an operation
+/// that assigns a decimal field (`self.soc = pre(self.soc) + 0.25`) has its
+/// successor under plan search, so O2 plans `charge, idle, discharge,
+/// discharge` at exactly 0.30 instead of idling through every hour; a charge
+/// past the field's own type (`soc` above 1) has no successor.
+#[test]
+#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
+fn plan_search_solves_a_decimal_assignment_to_a_field() {
+    let (exit, value) = fixture("o2-battery-dispatch", &|unit| unit, json!({}));
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        operations(outcome),
+        ["charge", "idle", "discharge", "discharge"],
+        "{value}"
+    );
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type": "decimal", "coefficient": "3000", "scale": "4"}),
+        "{value}"
+    );
+    for state in outcome["plan"]["states"].as_array().unwrap() {
+        let soc = &state["populations"][0]["objects"][0]["fields"]["soc"];
+        let coefficient: i64 = soc["coefficient"].as_str().unwrap().parse().unwrap();
+        assert!(coefficient >= 25, "soc below 0.25 in {soc}");
     }
 }

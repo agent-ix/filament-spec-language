@@ -2205,12 +2205,14 @@ fn analyze_document_routed_with_conformance(
                 Some(output) => item.with_protocol_conformance(output.clone()),
                 None => item,
             };
-            Ok::<_, OutcomeItemError>(item.with_outcome_diagnostics(
-                item_diagnostics
-                    .get(&record.request_index())
-                    .cloned()
-                    .unwrap_or_default(),
-            ))
+            Ok::<_, OutcomeItemError>(
+                item.with_outcome_diagnostics(
+                    item_diagnostics
+                        .get(&record.request_index())
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
     // FR-286: a cancelled request names no stage.

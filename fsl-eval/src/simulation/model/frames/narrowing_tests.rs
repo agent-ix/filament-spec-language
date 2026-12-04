@@ -36,6 +36,7 @@ fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let targets = FieldTargets {
         equations: vec![Some(equal.clone())],
         bounds: Vec::new(),
+        outside_domain: false,
     };
 
     let Allowed::Listed(positions) = Allowed::of(&domain, &targets).expect("one equation") else {
@@ -52,6 +53,7 @@ fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let outside = FieldTargets {
         equations: vec![Some(Value::Integer(Integer::from(1_i64 << 24)))],
         bounds: Vec::new(),
+        outside_domain: false,
     };
     assert!(matches!(
         Allowed::of(&domain, &outside),

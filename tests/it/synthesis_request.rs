@@ -1038,7 +1038,7 @@ fn a_value_synthesis_refuses_an_observation_override_before_admission() {
             ..Default::default()
         },
     );
-    names(&control, "package admission failed");
+    names(&control, "i2.nodes");
     let both = std::collections::BTreeMap::from([
         (Setting::I2Nodes, 1),
         (Setting::ObservationInputBytes, 1_048_576),
@@ -1096,4 +1096,21 @@ fn synthesis_claim_bodies_share_the_packages_s3_nodes_bound() {
     assert!(together > single, "{together} > {single}");
     let (_, found) = run_at(&two, together - 1);
     assert_eq!(found["code"], "stage_limit_exceeded", "{found}");
+}
+
+/// FSpec FR-823-AC-4, FR-805-AC-13: a value synthesis request carrying `i2`
+/// refuses `unknown-member` at `/i2` once the kind is known.
+#[test]
+#[ix_trace_rs::trace("FSpec-TC-2038", "FSpec-FR-823-AC-4")]
+#[ix_trace_rs::trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
+fn a_value_synthesis_request_with_i2_refuses_unknown_member() {
+    let (exit, found) = run_overridden(
+        &pick("Pick = 7", ""),
+        false,
+        json!({"synthesis": {"declaration": "Pick", "i2": {"work_units": 1_000_000}}}),
+        &RequestOverrides::default(),
+    );
+    assert_eq!(exit, 20, "{found}");
+    names(&found, "unknown-member");
+    names(&found, "/request/synthesis/i2");
 }

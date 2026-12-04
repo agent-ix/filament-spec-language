@@ -1226,7 +1226,8 @@ impl Emitter<'_, '_, '_> {
             if !frame.prepared.contains(&child) {
                 frame.prepared.push(child);
             }
-        }    }
+        }
+    }
 
     #[implements("FR-1056-AC-2")]
     fn is_recursive_call(&self, function: usize) -> bool {

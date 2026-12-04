@@ -1826,7 +1826,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut() -> Meter,
+        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
     ) -> Result<PostTargets, CallFailure>;
 
     /// FR-487 "Evaluating an atom".
@@ -2775,7 +2775,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut() -> Meter,
+        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
     ) -> Result<PostTargets, CallFailure> {
         crate::value::source_post_targets(self, clause, observations, meter)
     }
@@ -3568,7 +3568,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut() -> Meter,
+        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
     ) -> Result<PostTargets, CallFailure> {
         crate::value::bare_post_targets(self, clause, observations, meter)
     }

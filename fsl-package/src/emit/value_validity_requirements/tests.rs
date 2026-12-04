@@ -652,6 +652,7 @@ fn reordering_frames_remaps_every_record_citation() {
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
             regions: Vec::new(),
+            temporal_intervals: None,
         })
         .collect::<Vec<_>>();
     let row = |node: &CheckedSemanticNodeV2, cited: usize| RequirementItemRow {
@@ -1328,6 +1329,7 @@ fn rename_moved_records_updates_the_node_body_and_source_map() {
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
         regions: Vec::new(),
+        temporal_intervals: None,
     }];
     let moved = [super::MovedRecord {
         old: id("old"),

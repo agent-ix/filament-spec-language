@@ -543,6 +543,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         role: occurrence.role,
         ordinal: occurrence.ordinal,
         regions: vec![region],
+        temporal_intervals: None,
     });
     if records
         .insert(
@@ -870,6 +871,7 @@ pub(super) fn append(
             role: occurrence.role,
             ordinal: occurrence.ordinal,
             regions: vec![region],
+            temporal_intervals: None,
         });
         if records
             .insert(
