@@ -2081,9 +2081,15 @@ pub(super) fn settle_items<'u>(
 /// protocol and loop-proof claims of `package` and name nothing the admitted
 /// package route reads differently: the families whose admitted forms qualify
 /// the program route for the package settlement (FR-940-AC-65).
+///
+/// A protocol or loop-proof item qualifies only with a caller-selected named
+/// invocation: the admitted package settlement refuses every protocol freedom
+/// and loop-proof item without one, where the source settlement runs those
+/// without it, so routing them would narrow the source capability.
 fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
+    invocation_named: bool,
 ) -> bool {
     let graph = package.graph();
     let Some(items) = items.filter(|items| !items.is_empty()) else {
@@ -2092,7 +2098,7 @@ fn selects_only_admitted_families(
     graph.source_packages().is_empty()
         && items.iter().all(|item| {
             relation_refinement_or_hyper_item(graph, item)
-                || protocol_or_loop_proof_item(graph, item)
+                || (invocation_named && protocol_or_loop_proof_item(graph, item))
         })
 }
 
@@ -2154,10 +2160,7 @@ fn relation_refinement_or_hyper_item(
 /// it after either intake. A request the admitted forms do not cover settles
 /// as a pending package form and falls back to the source settlement
 /// ([`admitted_forms_do_not_cover`]), so no source capability narrows.
-fn protocol_or_loop_proof_item(
-    graph: &fsl_semantics::CheckedGraph,
-    item: &ItemSelection,
-) -> bool {
+fn protocol_or_loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
     use fsl_analyze::analyze::document::ItemKindSelection;
     let Some(claim) = item.claim.as_deref() else {
         return false;
@@ -2336,7 +2339,14 @@ fn with_settled_items<'u, R>(
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
-        if selects_only_admitted_families(package, routed.items.as_deref()) {
+        if selects_only_admitted_families(
+            package,
+            routed.items.as_deref(),
+            routed
+                .invocation
+                .as_ref()
+                .is_some_and(fsl_foundation::witness::InvocationDocumentRef::is_named),
+        ) {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
                 settle_over_admitted_package(
                     package, packages, selections, catalog, routed, settle, &mut visit,
