@@ -329,7 +329,11 @@ fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
     })
     .expect("the checkout corpus is valid");
     let report: Value = serde_json::from_str(&execution.outcome.stdout).unwrap();
-    for capability in report["capabilities"].as_array().unwrap() {
-        assert_eq!(capability["outcome"], "passed", "{capability:#}");
-    }
+    let failing: Vec<&Value> = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|capability| capability["outcome"] != "passed")
+        .collect();
+    assert!(failing.is_empty(), "{}", serde_json::to_string(&failing).unwrap());
 }
