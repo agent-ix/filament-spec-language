@@ -1132,7 +1132,8 @@ fn profile_dispatch(
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        })?;
+        },
+    )?;
     Ok(
         match parsed
             .root()
@@ -1669,14 +1670,8 @@ fn read_document_profile_in_role(
                 if let Some(cause) = cancel.cause() {
                     return Err(ProbabilityDocumentError::Cancelled(cause));
                 }
-                return Err(exceeded(
-                    ProbabilityDocumentLimit::StorageBytes,
-                    limits.storage_bytes,
-                    reservation.refused.unwrap_or(u64::MAX),
-                ));
-            }
-            Err(_) => return Err(ProbabilityDocumentError::Malformed),
-        };
+                Err(_) => return Err(ProbabilityDocumentError::Malformed),
+            };
         parsed
     };
     // Catch cancellation requested after the reader's final growth charge

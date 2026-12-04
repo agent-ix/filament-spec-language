@@ -281,8 +281,7 @@ impl PlanRoot {
             ModelStepOrderRefusal {
                 code: ModelStepOrderRefusalCode::Encoding,
                 encoding: Some(encoding),
-            }
-        })?;
+            })?;
         Ok(ModelStepOrder { bytes })
     }
 }

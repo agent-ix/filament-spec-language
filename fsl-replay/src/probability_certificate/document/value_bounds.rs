@@ -546,7 +546,8 @@ pub(super) fn unwrap(
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        })?;
+        },
+    )?;
     // An exact document is read by its own profile; only a bound is rewritten.
     let Some(side) = parsed
         .root()

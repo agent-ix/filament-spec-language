@@ -2317,8 +2317,7 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
 #[trace("FR-350-AC-25")]
 fn listed_keys_are_among_the_filed_set() {
     const FILED: &[&str] = &[
-        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053",
-        "QSL-3054", "STD-654",
+        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054", "STD-654",
     ];
     let outside: Vec<_> = UNPRODUCED
         .iter()
