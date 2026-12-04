@@ -125,9 +125,167 @@ impl<'de> Deserialize<'de> for ModelTransitionRead {
                 .map(|task| Self::Task(Box::new(task)))
                 .map_err(serde::de::Error::custom);
         }
-        TransitionIdentity::read_within(&value, quire_canonical::Limits::new(1 << 20))
-            .map(|identity| Self::Transition(identity.into_model()))
+        read_source_transition(&value)
+            .map(Self::Transition)
             .map_err(serde::de::Error::custom)
+    }
+}
+
+/// A source transition read by the native-result reader: the shared transition
+/// identity, whose receiver and arguments must each be one of FSpec FR-181's
+/// `TypedValue` shapes. The reader owns this shape check; it does not call the
+/// task-product certificate's.
+fn read_source_transition(value: &serde_json::Value) -> Result<ModelTransition, String> {
+    let identity = TransitionIdentity::read_within(value, quire_canonical::Limits::new(1 << 20))
+        .map_err(|defect| defect.to_string())?;
+    if let Some(receiver) = value.get("receiver").filter(|receiver| !receiver.is_null()) {
+        typed_shape(receiver).map_err(|why| format!("receiver: {why}"))?;
+    }
+    for (index, argument) in value
+        .get("arguments")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        typed_shape(argument).map_err(|why| format!("arguments/{index}: {why}"))?;
+    }
+    Ok(identity.into_model())
+}
+
+/// Whether `value` is a closed object of FR-181's `TypedValue` shapes, nested
+/// values included.
+fn typed_shape(value: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    let Some(map) = value.as_object() else {
+        return Err("not an object".to_owned());
+    };
+    let kind = map.get("type").and_then(Value::as_str).ok_or("no `type`")?;
+    let members: &[&str] = match kind {
+        "null" => &["type"],
+        "integer" | "boolean" | "text" | "option" => &["type", "value"],
+        "float32" | "float64" => &["type", "bits"],
+        "rational" => &["type", "numerator", "denominator", "unit"],
+        "decimal" => &["type", "coefficient", "scale", "unit"],
+        "set" | "bag" | "sequence" | "ordered-set" => &["type", "elements"],
+        "record" => &["type", "name", "fields"],
+        "tuple" => &["type", "name", "components"],
+        "enum" => &["type", "name", "member"],
+        "union" => &["type", "name", "member", "components"],
+        "reference" => {
+            return serde_json::from_value::<ModelBindingRead>(value.clone())
+                .map(drop)
+                .map_err(|error| error.to_string())
+        }
+        other => return Err(format!("unknown type `{other}`")),
+    };
+    if let Some(unknown) = map.keys().find(|name| !members.contains(&name.as_str())) {
+        return Err(format!("unknown member `{unknown}`"));
+    }
+    let optional = ["unit"];
+    if let Some(missing) = members
+        .iter()
+        .find(|name| !optional.contains(name) && !map.contains_key(**name))
+    {
+        return Err(format!("missing member `{missing}`"));
+    }
+    let text = |name: &str| match map.get(name) {
+        Some(Value::String(text)) if !text.is_empty() => Ok(()),
+        _ => Err(format!("`{name}` is not a non-empty string")),
+    };
+    let integer = |name: &str| match map.get(name).and_then(Value::as_str) {
+        Some(spelling) if spelling.parse::<filament_exact::Integer>().is_ok() => Ok(()),
+        _ => Err(format!("`{name}` is not a canonical integer")),
+    };
+    let unit = || map.get("unit").map_or(Ok(()), |_| text("unit"));
+    let bits = |width: usize| match map.get("bits").and_then(Value::as_str) {
+        Some(bits)
+            if bits.len() == width
+                && bits
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            Ok(())
+        }
+        _ => Err("`bits` is not lowercase hexadecimal of its width".to_owned()),
+    };
+    let nested = |name: &str| {
+        map.get(name)
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("`{name}` is not an array"))?
+            .iter()
+            .try_for_each(typed_shape)
+    };
+    match kind {
+        "null" => Ok(()),
+        "integer" => integer("value"),
+        "boolean" => match map.get("value") {
+            Some(Value::Bool(_)) => Ok(()),
+            _ => Err("`value` is not a boolean".to_owned()),
+        },
+        "text" => match map.get("value") {
+            Some(Value::String(_)) => Ok(()),
+            _ => Err("`value` is not a string".to_owned()),
+        },
+        "option" => match map.get("value") {
+            Some(Value::Null) => Ok(()),
+            Some(inner) => typed_shape(inner),
+            None => Err("no `value`".to_owned()),
+        },
+        "float32" => bits(8),
+        "float64" => bits(16),
+        "rational" => {
+            integer("numerator")?;
+            integer("denominator")?;
+            match map["denominator"]
+                .as_str()
+                .and_then(|text| text.parse::<filament_exact::Integer>().ok())
+            {
+                Some(denominator) if !denominator.is_zero() && !denominator.is_negative() => {}
+                _ => return Err("`denominator` is not positive".to_owned()),
+            }
+            unit()
+        }
+        "decimal" => {
+            integer("coefficient")?;
+            integer("scale")?;
+            unit()
+        }
+        "set" | "bag" | "sequence" | "ordered-set" => nested("elements"),
+        "record" => {
+            text("name")?;
+            for field in map
+                .get("fields")
+                .and_then(Value::as_array)
+                .ok_or("`fields` is not an array")?
+            {
+                let row = field.as_object().ok_or("a field is not an object")?;
+                if row.len() != 2
+                    || !matches!(row.get("name"), Some(Value::String(name)) if !name.is_empty())
+                {
+                    return Err("a field is not a closed name and value".to_owned());
+                }
+                match row.get("value") {
+                    Some(Value::Null) => {}
+                    Some(inner) => typed_shape(inner)?,
+                    None => return Err("a field has no value".to_owned()),
+                }
+            }
+            Ok(())
+        }
+        "tuple" => {
+            text("name")?;
+            nested("components")
+        }
+        "enum" => {
+            text("name")?;
+            text("member")
+        }
+        _ => {
+            text("name")?;
+            text("member")?;
+            nested("components")
+        }
     }
 }
 
