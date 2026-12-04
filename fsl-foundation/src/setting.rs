@@ -95,7 +95,7 @@ settings! {
     S1InputBytes => "s1.input_bytes", "S1", InputBytes, Some(1_048_576);
     S1Tokens => "s1.tokens", "S1", TokenCount, Some(100_000);
     S1Nodes => "s1.nodes", "S1", NodeCount, Some(50_000);
-    S1WorkUnits => "s1.work_units", "S1", WorkBudget, Some(288);
+    S1WorkUnits => "s1.work_units", "S1", WorkBudget, Some(300);
     S1Diagnostics => "s1.diagnostics", "S1", DiagnosticCount, Some(100);
     S3Nodes => "s3.nodes", "S3", NodeCount, Some(100_000);
     S3InputBytes => "s3.input_bytes", "S3", InputBytes, Some(16_777_216);
@@ -659,7 +659,7 @@ mod tests {
             ("s1.input_bytes", Some(1048576)),
             ("s1.tokens", Some(100000)),
             ("s1.nodes", Some(50000)),
-            ("s1.work_units", Some(288)),
+            ("s1.work_units", Some(300)),
             ("s1.diagnostics", Some(100)),
             ("s3.nodes", Some(100000)),
             ("s3.input_bytes", Some(16777216)),
