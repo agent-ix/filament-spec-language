@@ -440,13 +440,17 @@ the shared storage does not grant a caller's readers or systems authority.
   derives a member value is in no codec class. A codec function may be
   named by both checker code and producer code: the one-type rule keeps it
   shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
-  The exact C-1 `product_action::Schedule::read_canonical` reads a supplied
-  schedule triple and checks its canonical bytes and member shapes only. It
-  derives no operation, receiver, arguments, enabled choice or reset policy.
+  The exact C-1 functions `product_action::Schedule::read_canonical` and
+  `product_action::Schedule::read_canonical_with_budget` read a supplied
+  schedule triple and check its canonical bytes and member shapes only. They
+  derive no operation, receiver, arguments, enabled choice or reset policy.
   A checker of a reset policy SHALL independently admit its Reset/Identity
   action form and retain the decoded native action; this codec grants no
   `Schedule::of`, general action parser or source-key derivation permission.
-  Its classification does not qualify physical allocation or change the
+  The budgeted reader borrows the caller's original identity policy,
+  reservation/work admission and cancellation handle; it creates no meter,
+  policy default or ledger. Its listing supplies no caller-funding or
+  first-denial qualification. This classification does not qualify physical allocation or change the
   enclosing operation's byte bounds, original accounting or cancellation.
 - A check entry is a public function of checker code that returns a
   checker's verdict on a certificate, witness or counterexample, and SHALL
