@@ -106,10 +106,11 @@ use use_capture::{CapturedLeaf, CapturedMember};
 pub(crate) use extension::ExtensionFormInput;
 pub(crate) use hybrid::{
     hybrid_location, hybrid_site, HybridClaimInput, HybridModelInput, HybridSite,
+    LoweredHybridClaim,
 };
 pub(crate) use hyper::{
-    finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredStepRelation,
-    StepRelationInput,
+    finish_step_relation, FiniteHyperClauseInput, HyperClauseInput, LoweredFiniteHyperClause,
+    LoweredHyperClause, LoweredStepRelation, StepRelationInput,
 };
 pub(crate) use model::ParentSlotFailure;
 pub(crate) use model::{
@@ -135,7 +136,7 @@ pub(crate) use state::{
     state_operation_site, AnchorInput, AttemptInput, LoweredAttempt, LoweredClause,
     OperationBinding, StateClauseInput,
 };
-pub(crate) use state_graph::StateGraphClaimInput;
+pub(crate) use state_graph::{LoweredStateGraphClaim, StateGraphClaimInput};
 pub(crate) use state_transition::TransitionClause;
 pub(crate) use synthesis::{
     synthesis_location, synthesis_objective_location, synthesis_satisfies_location,
