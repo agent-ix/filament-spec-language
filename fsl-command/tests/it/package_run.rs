@@ -172,11 +172,12 @@ fn assert_read_storage_bound_results(
     minimum: u64,
     expect_admitted: impl Fn(u8, &Value),
 ) {
-    // An I2 reader limit is a refusal, exit 20: `RunCause::PackageReadLimit` has
-    // category Refusal (#4901). No FSL criterion states this exit.
+    // A package run and package synthesis keep the catalog category of
+    // `stage_limit_exceeded`, exit 22 (FSpec FR-255-AC-51, FR-286-AC-42); only a
+    // plan request's reader limit refuses at exit 20 (FSpec FR-805-AC-13).
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
-        assert_eq!(exit, 20, "{value}");
+        assert_eq!(exit, 22, "{value}");
         let details = read_storage_details(&value);
         assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
         assert_eq!(details["bound"], bound.to_string(), "{value}");
