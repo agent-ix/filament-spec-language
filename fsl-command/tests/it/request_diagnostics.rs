@@ -750,6 +750,8 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
                 "native-run/1",
                 "native-compile/1",
                 "native-analyze/1",
+                "native-prove/1",
+                "native-generate/1",
                 "native-monitor/1",
                 "native-replay/1"
             ],
@@ -757,7 +759,7 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
     );
     assert_eq!(
         unknown.to_string(),
-        "unknown request format native-export/1; request formats are native-run/1, native-compile/1, native-analyze/1, native-monitor/1, native-replay/1"
+        "unknown request format native-export/1; request formats are native-run/1, native-compile/1, native-analyze/1, native-prove/1, native-generate/1, native-monitor/1, native-replay/1"
     );
     let misplaced =
         command::request_example("native-compile/1", Some(ExportSelection::Ordinary)).unwrap_err();

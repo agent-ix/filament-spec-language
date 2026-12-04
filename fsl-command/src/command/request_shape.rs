@@ -421,7 +421,9 @@ const REPLAY: &[Entry] = &[
     ),
     required(
         crate::replay_request::MEMBERS[4],
-        Shape::Leaf("{\"assignments\":[],\"kind\":\"input\"}"),
+        Shape::Leaf(
+            "{\"assignments\":[],\"invocation\":{\"authority\":\"example\",\"identity\":\"entry\",\"revision\":\"1\",\"revision_namespace\":\"example\"},\"kind\":\"input\"}",
+        ),
     ),
     required(
         crate::replay_request::MEMBERS[5],
@@ -440,6 +442,8 @@ const REPLAY: &[Entry] = &[
             "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"}]",
         ),
     ),
+    // A function target replayed from an input names the invocation it replays.
+    required("invocation", Shape::Leaf(REPLAY_INVOCATION)),
 ];
 
 fn export_shape(selection: ExportSelection) -> &'static [Entry] {
@@ -1063,6 +1067,7 @@ pub fn request_example(
 /// names it.
 const NODE_PACKAGE: &str = "{\"lock\":{\"sources\":[{\"authority\":\"example\",\"identity\":\"entry\"}]},\"name\":\"example\",\"semantic_graph\":{\"nodes\":[{\"check_mode\":\"linked\",\"declaration\":{\"qualified_name\":[\"entry\"]},\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"node_tag\":\"function\"}]}}";
 const REPLAY_TARGET: &str = "{\"arguments\":false,\"members\":{\"function\":\"entry\"},\"occurrence_key\":{\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":\"0\",\"role\":\"declaration\"},\"over\":null}";
+const REPLAY_INVOCATION: &str = "{\"authority\":\"example\",\"identity\":\"entry\",\"revision\":\"1\",\"revision_namespace\":\"example\"}";
 const NODE_OBLIGATION: &str = "{\"model\":null,\"node_id\":{\"ordinal\":0,\"package\":\"example\",\"path\":[\"entry\"]},\"ordinal\":0}";
 
 #[cfg(test)]

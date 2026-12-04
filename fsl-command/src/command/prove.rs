@@ -203,7 +203,8 @@ mod tests {
             "items": [{
                 "request_index": 0,
                 "category": "refusal",
-                "record": {"settled_by": "disposition"}
+                "record": {"settled_by": "disposition"},
+                "accounting": {"request_index": 0, "settled_by": "disposition"}
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -253,7 +254,8 @@ mod tests {
                 "request_index": 0,
                 "category": "success",
                 "result": "proved",
-                "record": {"settled_by": "result", "result": "proved"}
+                "record": {"settled_by": "result", "result": "proved"},
+                "accounting": {"request_index": 0, "settled_by": "result"}
             }],
             "diagnostics": [],
             "artifacts": [],

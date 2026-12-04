@@ -107,6 +107,8 @@ pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorMaxActivations
             | Setting::MonitorPreparationWorkUnits
             | Setting::MonitorPreparationStorage
+            | Setting::GenerateOutputBytes
+            | Setting::GenerateWorkUnits
     ) && !setting.is_item_engine_setting()
 }
 
@@ -162,6 +164,8 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "monitor.max_activations",
     "monitor.preparation_work_units",
     "monitor.preparation_storage",
+    "generate.output_bytes",
+    "generate.work_units",
     "exact_prob.max_states",
     "exact_prob.max_transitions",
     "exact_prob.max_automaton_states",
