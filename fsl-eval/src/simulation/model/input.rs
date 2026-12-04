@@ -1093,28 +1093,14 @@ impl<'p> PackageModelInput<'p> {
         PendingClauseForm,
     > {
         let clause = claim.node();
-        if self.reference_budget.is_none() {
-            let id = self
+        if self.reference_budget.is_none()
+            && self
                 .package
-                .temporal_clause_node(clause)
-                .map_err(PendingClauseForm::Read)?;
-            // Only the selected admitted profile law is inspected here. A
-            // timed model-class read must supply its original caller ledger
-            // before rebuilding a form or reading interval provenance.
-            if let Some(filament_contract_model::CheckedTerm::Application { operation, .. }) =
-                self.package.package().term(id)
-            {
-                if let Ok(operation) = operation.read() {
-                    if operation.laws.iter().any(|law| {
-                        law.role == filament_contract_model::LawRole::TemporalProfile
-                            && fsl_semantics::source::TemporalProfile::from_identity(
-                                &law.definition.identity,
-                            ) == Some(fsl_semantics::source::TemporalProfile::Timed)
-                    }) {
-                        return Err(PendingClauseForm::BudgetUnavailable);
-                    }
-                }
-            }
+                .temporal_clause_profile(clause)
+                .map_err(PendingClauseForm::Read)?
+                == fsl_semantics::source::TemporalProfile::Timed
+        {
+            return Err(PendingClauseForm::BudgetUnavailable);
         }
         let mut form = if let Some((shared, _)) = self.reference_budget.as_ref() {
             let mut budget = shared

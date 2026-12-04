@@ -1533,6 +1533,35 @@ impl<'p> BarePackage<'p> {
             .map(|node| &node.node_id)
     }
 
+    /// Inspect only the admitted temporal profile law, without rebuilding a
+    /// formula or reading its interval provenance. Legacy callers use this
+    /// metadata gate to require the original ledger for a timed model class.
+    ///
+    /// # Errors
+    /// Preserves clause selection or malformed admitted-profile refusals.
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn temporal_clause_profile(
+        &self,
+        clause: &NodeKey,
+    ) -> Result<fsl_semantics::check::TemporalProfile, BareClauseRefusal> {
+        let node = self.temporal_clause_semantic_node(clause)?;
+        let CheckedTerm::Application { operation, .. } = &node.body else {
+            return Err(fault("clause-profile-is-admitted").into());
+        };
+        let operation = operation
+            .read()
+            .map_err(|_| fault("clause-profile-is-admitted"))?;
+        let profile = operation
+            .laws
+            .iter()
+            .find(|law| law.role == filament_contract_model::LawRole::TemporalProfile)
+            .and_then(|law| {
+                fsl_semantics::check::TemporalProfile::from_identity(&law.definition.identity)
+            })
+            .ok_or_else(|| fault("clause-profile-is-admitted"))?;
+        Ok(profile)
+    }
+
     #[ix_trace_rs::string_edge]
     fn temporal_clause_semantic_node(
         &self,
