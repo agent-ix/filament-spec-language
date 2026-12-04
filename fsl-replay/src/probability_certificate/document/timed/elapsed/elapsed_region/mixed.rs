@@ -1294,7 +1294,7 @@ pub(super) fn replay_paths(
     let mut value = zero();
     let mut activation = zero();
     let mut violating = zero();
-    let maximum = matches!(ctx.query.bound, Bound::AtLeast(_));
+    let maximum = matches!(ctx.query()?.bound, Bound::AtLeast(_));
     while let Some((at, paths, mass)) = pending.pop() {
         ctx.work(paths.len())?;
         if let Some((reward, within)) = &graph.rewards[at] {
@@ -1472,7 +1472,7 @@ mod tests {
             let mut ctx = Context {
                 system: &system,
                 timed: &timed,
-                query: super::super::super::query(claim).expect("query"),
+                query: Some(super::super::super::query(claim).expect("query")),
                 claim,
                 binding: claim_binding(&system, claim)
                     .expect("binding")
@@ -1481,6 +1481,7 @@ mod tests {
                 route: TimedProbabilityRoute::Region,
                 delays,
                 caps: place_caps(&timed, scale).expect("caps"),
+                source_clock_identities: Vec::new(),
                 window: 4 * scale,
                 threshold: 3 * scale,
                 threshold_negative: false,

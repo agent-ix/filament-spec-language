@@ -34,11 +34,13 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_forms::{
     ComponentClauseForm, CompositionDeclarationForm, CompositionMemberForm, CompositionRuleForm,
     GuaranteeSuppliesForm, NameForm,
 };
 use fsl_foundation::{Code, Span};
+use ix_trace_rs::implements;
 
 use super::abstraction::name_parts;
 use super::capability::{Capability, DeclarationFamily};
@@ -53,6 +55,10 @@ use super::node_key::{
 };
 use super::FslCheckedGraph;
 
+/// The profile that authorizes native assume-guarantee fixed-point settlement.
+pub const GUARANTEE_POWERSET_COMPOSITION_PROFILE: &str =
+    "filament.composition.guarantee-powerset/v1";
+
 /// What a refused name was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CompositionName {
@@ -60,6 +66,8 @@ pub enum CompositionName {
     Import,
     /// The `using M` model alias, or a subject a node names.
     Model,
+    /// The `using P` header profile alias.
+    Profile,
     /// The component `C` of a `C::G`.
     Component,
     /// The clause `G` of a `C::G`.
@@ -345,6 +353,7 @@ pub struct CheckedComposition {
     key: NodeKey,
     package: String,
     rule: CompositionRule,
+    composition_profile: Option<DefinitionRef>,
     spans: CompositionSpans,
     components: Vec<CheckedComponent>,
     guarantees: Vec<CompositionGuarantee>,
@@ -454,6 +463,23 @@ impl CheckedComposition {
     /// The selected rule.
     pub fn rule(&self) -> CompositionRule {
         self.rule
+    }
+
+    /// The exact profile selected by the declaration's `using` alias.
+    #[implements("FR-530-AC-11")]
+    pub fn composition_profile(&self) -> Option<&DefinitionRef> {
+        self.composition_profile.as_ref()
+    }
+
+    /// Whether this declaration selects the profile for one or more cycles.
+    #[implements("FR-530-AC-11", "FR-530-AC-13")]
+    pub fn has_selected_fixed_point_profile(&self) -> bool {
+        self.rule == CompositionRule::AssumeGuarantee
+            && !self.cycles.is_empty()
+            && self.composition_profile.as_ref().is_some_and(|profile| {
+                profile.authority() == "agent-ix"
+                    && profile.identity() == GUARANTEE_POWERSET_COMPOSITION_PROFILE
+            })
     }
 
     /// The spans of the declaration's members.
@@ -767,6 +793,7 @@ impl CheckedComposition {
         self.term_and_member_spans().1
     }
 
+    #[implements("FR-530-AC-11")]
     fn term_and_member_spans(&self) -> (CompositionTerm, Vec<Span>) {
         let clause = |reference: &ClauseRef| {
             ClauseEntry::new(reference.component.clone(), reference.node.clone())
@@ -866,12 +893,15 @@ impl CheckedComposition {
         }
         let term = CompositionTerm::from_wire(
             self.rule,
-            entries(components, &mut spans),
-            entries(guarantees, &mut spans),
-            entries(relies, &mut spans),
-            entries(liveness_dependencies, &mut spans),
-            entries(supplies, &mut spans),
-            entries(environment, &mut spans),
+            self.composition_profile.clone(),
+            super::node_key::CompositionEntries {
+                components: entries(components, &mut spans),
+                guarantees: entries(guarantees, &mut spans),
+                relies: entries(relies, &mut spans),
+                liveness_dependencies: entries(liveness_dependencies, &mut spans),
+                supplies: entries(supplies, &mut spans),
+                environment: entries(environment, &mut spans),
+            },
         );
         (term, spans)
     }
@@ -1624,6 +1654,7 @@ impl FslCheckedGraph {
         super::declared_node_key(self.package_name().to_owned(), vec![name.to_owned()], 0).ok()
     }
 
+    #[implements("FR-530-AC-11")]
     fn check_composition(
         &self,
         form: &CompositionDeclarationForm,
@@ -1636,6 +1667,27 @@ impl FslCheckedGraph {
             name: name.to_owned(),
             span,
         };
+        let composition_profile = form
+            .using
+            .as_ref()
+            .map(|using| {
+                let selection = self
+                    .profile_selections
+                    .iter()
+                    .find(|profile| profile.selection.alias == using.name)
+                    .ok_or_else(|| CompositionRefusal::MissingName {
+                        what: CompositionName::Profile,
+                        name: using.name.clone(),
+                        span: using.span,
+                    })?;
+                DefinitionRef::new("agent-ix", &selection.selection.identity).map_err(|_| {
+                    CompositionRefusal::Internal(InternalFault::new(
+                        "check.composition",
+                        "selected-profile-identity-is-a-definition-reference",
+                    ))
+                })
+            })
+            .transpose()?;
         // Check 2: the components.
         let mut components: Vec<Component<'_>> = Vec::new();
         for member in &form.components {
@@ -1816,6 +1868,7 @@ impl FslCheckedGraph {
             form.name.name.clone(),
             key,
             rule_of(form.rule),
+            composition_profile,
             CompositionSpans {
                 declaration: form.span,
                 rule: form.rule_span,
@@ -1840,11 +1893,13 @@ impl FslCheckedGraph {
         clippy::too_many_arguments,
         reason = "the checked composition's members"
     )]
+    #[implements("FR-530-AC-11")]
     fn finish_composition(
         &self,
         name: String,
         key: NodeKey,
         rule: CompositionRule,
+        composition_profile: Option<DefinitionRef>,
         spans: CompositionSpans,
         components: Vec<CheckedComponent>,
         mut members: Members,
@@ -1867,6 +1922,7 @@ impl FslCheckedGraph {
             key,
             package: self.package_name().to_owned(),
             rule,
+            composition_profile,
             spans,
             components,
             guarantees: members.guarantees,
@@ -2030,6 +2086,8 @@ pub struct ReadComposition {
     pub name: String,
     /// The rule.
     pub rule: CompositionRule,
+    /// The exact profile reference retained by the admitted body.
+    pub composition_profile: Option<DefinitionRef>,
     /// The `components` entries in the node's order.
     pub components: Vec<ReadComponent>,
     /// The `guarantees` entries in the node's order.
@@ -2056,6 +2114,7 @@ impl FslCheckedGraph {
     /// # Errors
     ///
     /// The first defect, in the reader's order.
+    #[implements("FR-530-AC-11")]
     pub fn read_composition<'g>(
         &self,
         dependency: &dyn Fn(&str) -> Option<&'g FslCheckedGraph>,
@@ -2281,6 +2340,7 @@ impl FslCheckedGraph {
             read.name.clone(),
             key,
             read.rule,
+            read.composition_profile.clone(),
             read.spans,
             {
                 let mut checked: Vec<CheckedComponent> = components

@@ -886,7 +886,6 @@ impl From<CompileRefusal> for CallSiteRefusal {
             | CompileRefusal::Extension(_)
             | CompileRefusal::Assembly { .. }
             | CompileRefusal::Check { .. }
-            | CompileRefusal::CheckDiagnostics { .. }
             | CompileRefusal::Link(_)
             | CompileRefusal::Emit(..)
             | CompileRefusal::Limit(_)

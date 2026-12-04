@@ -388,6 +388,7 @@ fn package_timed_clause_selects_en6_and_settles_complete_controls() {
 
 /// Both timed forms run over one required direct Clock and a quiescent model.
 #[trace("FR-234-AC-1", "FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
 fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
     let mut mismatches = Vec::new();
@@ -420,6 +421,37 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
         let item = source.item(0);
         assert_eq!(label(&item), expected, "{case}: {}", source.document());
         assert_eq!(item["record"]["backend"], "en-6", "{case}: {item}");
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], 0);
+        assert_eq!(accounting["settled_by"], "result");
+        let zone = fsl_analyze::zone_check::ZoneCheckLimits::default();
+        assert_eq!(
+            accounting["limits"]["max_symbolic_states"],
+            zone.max_symbolic_states
+        );
+        assert_eq!(accounting["limits"]["max_zone_bytes"], zone.max_zone_bytes);
+        for absent in [
+            "method",
+            "seed",
+            "witness_samples",
+            "load_buffering_diagnostics",
+        ] {
+            assert!(
+                accounting.get(absent).is_none(),
+                "the dense zone route did not use {absent}: {item}"
+            );
+        }
+        let source_read = fsl_replay::read_outcome_document(
+            &serde_json::to_vec(&source.document()).expect("native source result bytes"),
+        )
+        .expect("strict reader admits actual zone accounting");
+        assert_eq!(
+            source_read
+                .accounting(0)
+                .expect("typed source accounting")
+                .request_index(),
+            0
+        );
         if expected == "proved" {
             assert_eq!(item["record"]["basis"]["type"], "zone-certified", "{item}");
             assert_eq!(item["record"]["certification"], "certified", "{item}");
@@ -442,6 +474,29 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
                     .to_string()
                     .as_bytes(),
             ),
+        );
+        assert_eq!(package.exit, source.exit, "{case}: {}", package.document());
+        assert_eq!(
+            package.item(0)["record"]["result"],
+            expected,
+            "{case}: {}",
+            package.document()
+        );
+        let package_read = fsl_replay::read_outcome_document(
+            &serde_json::to_vec(&package.document()).expect("native package result bytes"),
+        )
+        .expect("strict reader admits the source-free package accounting");
+        assert_eq!(
+            package_read
+                .accounting(0)
+                .expect("typed package accounting")
+                .request_index(),
+            0
+        );
+        assert_eq!(
+            package.item(0)["accounting"],
+            item["accounting"],
+            "same native owners without source: {case}"
         );
         if package.exit != source.exit || package.stdout != source.stdout {
             mismatches.push(format!(

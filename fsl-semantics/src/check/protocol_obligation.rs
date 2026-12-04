@@ -1458,6 +1458,8 @@ pub(super) fn wraps(cause: &CheckCause) -> bool {
             | CheckCause::UnanchoredResult { .. }
             | CheckCause::IntegerOutsideI128(_)
             | CheckCause::MalformedUuidLiteral { .. }
+            | CheckCause::MalformedBytesLiteral { .. }
+            | CheckCause::MalformedJsonObjectLiteral { .. }
             | CheckCause::TextLiteralOutsideBounds { .. }
             | CheckCause::UnsupportedNavigation(_)
             | CheckCause::ProfileProhibitedOperator(_)

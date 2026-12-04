@@ -877,7 +877,7 @@ fn compact_source_monitor_kinds_are_not_interchangeable() {
     for formula in ["always[0,2] holds(true)", "eventually[0,2] holds(true)"] {
         let bounded = fixture(INFINITE, "c: Counter", "on origin", formula);
         let bounded = StepPolicy::new(&bounded.clause).unwrap();
-        assert!(!bounded.uses_compact_source_monitor());
+        assert!(bounded.uses_compact_source_monitor());
         assert!(matches!(
             bounded.admit_source_monitor(1, &safety_bytes, &mut meter),
             Err(PolicyStateError::Invalid)
@@ -969,4 +969,61 @@ fn compact_source_monitor_budgets_preserve_exact_limits_and_cancellation() {
             }
         }
     }
+}
+
+/// A bounded source monitor is one byte per instance, resumes its counted
+/// distance in instance order and rejects a tampered tag or distance; it is
+/// far smaller than the canonical per-instance key.
+#[test]
+#[trace("FR-1012-AC-1", "FSpec-FR-803-AC-2")]
+fn compact_bounded_source_monitors_preserve_distance_and_reject_tampering() {
+    use filament_exact::Meter;
+    use fsl_eval::automaton::{PolicyState, PolicyStateError, StepPolicy};
+    use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+
+    let fixture = fixture(
+        INFINITE,
+        "c: Counter",
+        "on origin",
+        "eventually[0,2] holds(true)",
+    );
+    let policy = StepPolicy::new(&fixture.clause).unwrap();
+    assert!(policy.uses_compact_source_monitor());
+    let states = [
+        PolicyState::Bounded(BoundedState::Open { remaining: 2 }),
+        PolicyState::Bounded(BoundedState::Accept),
+        PolicyState::Bounded(BoundedState::Reject),
+        PolicyState::Bounded(BoundedState::Open { remaining: 0 }),
+    ];
+    let bytes = policy
+        .encode_source_monitor(4, &states, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+        .unwrap();
+    let header = b"fsl-bounded-monitor/v1";
+    let mut expected = header.to_vec();
+    expected.extend_from_slice(&4_u64.to_le_bytes());
+    expected.extend_from_slice(&[4, 0, 1, 2]);
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        policy
+            .admit_source_monitor(4, &bytes, &mut Meter::new(SCALAR_LIMITS_UNLIMITED))
+            .unwrap(),
+        states
+    );
+    // A distance past the horizon and an unknown tag are refused.
+    for tag in [5_u8, 255] {
+        let mut malformed = bytes.clone();
+        *malformed.last_mut().unwrap() = tag;
+        assert!(matches!(
+            policy.admit_source_monitor(4, &malformed, &mut Meter::new(SCALAR_LIMITS_UNLIMITED)),
+            Err(PolicyStateError::Invalid)
+        ));
+    }
+    assert!(matches!(
+        policy.encode_source_monitor(
+            1,
+            &[PolicyState::Bounded(BoundedState::Open { remaining: 3 })],
+            &mut Meter::new(SCALAR_LIMITS_UNLIMITED)
+        ),
+        Err(PolicyStateError::Invalid)
+    ));
 }

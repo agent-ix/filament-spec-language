@@ -1037,7 +1037,7 @@ fn validate_selection(domain_package: &DomainPackage) -> Result<(), ModelRefusal
 /// `normalize.record` charge, so a refusal retains the meter for the exact
 /// records already processed.
 #[ix_trace_rs::string_edge]
-#[implements("FSpec-FR-208-AC-5", "FR-208-AC-12")]
+#[implements("FSpec-FR-208-AC-5", "FSpec-FR-208-AC-12")]
 fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRefusal> {
     let mut record_types: Vec<_> = domain_package
         .records

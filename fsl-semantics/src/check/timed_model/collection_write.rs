@@ -455,6 +455,7 @@ impl<'f> Fold for WrittenWalk<'_, '_, 'f, '_> {
                 Some(field) => Ok(Entered::Done(Written::Field { field, pre: true })),
                 None => Err(refused()),
             },
+            Some(ExprNode::Map { .. }) => Err(refused()),
             Some(ExprNode::Record { .. }) => {
                 let mut components = Vec::new();
                 self.writing
@@ -806,7 +807,8 @@ mod tests {
         let reading = Reading::new();
         // Each case builds a tree and names the nodes whose body reads a
         // clock.
-        let cases: Vec<(&str, Box<dyn Fn(&mut Tree) -> (ExprId, Vec<ExprId>)>)> = vec![
+        type CaseBuilder = Box<dyn Fn(&mut Tree) -> (ExprId, Vec<ExprId>)>;
+        let cases: Vec<(&str, CaseBuilder)> = vec![
             ("post-state read", Box::new(|t| (t.self_field("g"), vec![]))),
             (
                 "pre-state read",

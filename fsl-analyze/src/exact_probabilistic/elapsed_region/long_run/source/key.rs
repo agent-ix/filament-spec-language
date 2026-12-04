@@ -18,6 +18,7 @@ pub(super) struct NativeKeys<'a> {
     scale: u64,
     identities: Vec<Vec<u8>>,
     binding: Option<&'a ObjectReference>,
+    activation: Option<&'a ObjectReference>,
     identity_limits: IdentityLimits,
 }
 
@@ -28,6 +29,7 @@ impl<'a> NativeKeys<'a> {
         caps: &'a [u64],
         scale: u64,
         binding: Option<&'a ObjectReference>,
+        activation: Option<&'a ObjectReference>,
         identity_limits: IdentityLimits,
         budget: &mut ProbabilityKeyAdmission<'_>,
         cancel: &Cancel,
@@ -55,6 +57,7 @@ impl<'a> NativeKeys<'a> {
             scale,
             identities,
             binding,
+            activation,
             identity_limits,
         })
     }
@@ -148,17 +151,25 @@ impl<'a> NativeKeys<'a> {
             .system()
             .state_key_bytes_with_budget(&position.model, self.identity_limits, budget, cancel)
             .map_err(|error| budget.refusal(error))?;
-        key.encode_general_from_canonical_with_budget(
-            &position.control,
-            position.pending.as_ref().map(|(_, bytes)| bytes.as_slice()),
-            &model,
-            &self.identities,
-            self.binding,
-            &timed.source().unit_node,
-            self.identity_limits,
-            budget,
-            cancel,
-        )
-        .map_err(|error| budget.refusal(error))
+        let key = key
+            .encode_general_from_canonical_with_budget(
+                &position.control,
+                position.pending.as_ref().map(|(_, bytes)| bytes.as_slice()),
+                &model,
+                &self.identities,
+                self.binding,
+                &timed.source().unit_node,
+                self.identity_limits,
+                budget,
+                cancel,
+            )
+            .map_err(|error| budget.refusal(error))?;
+        match (self.activation, position.phase) {
+            (Some(instance), Some(phase)) => key
+                .with_activation_with_budget(instance, phase, self.identity_limits, budget, cancel)
+                .map_err(|error| budget.refusal(error)),
+            (None, None) => Ok(key),
+            _ => Err(ProbabilityDocumentError::ObjectiveMismatch),
+        }
     }
 }

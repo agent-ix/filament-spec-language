@@ -844,11 +844,11 @@ impl Rekey<'_> {
 
     fn entry(&self, entry: &mut CheckedSourceMapEntry) {
         let CheckedSourceMapEntry {
-            temporal_intervals: _,
             node_id,
             role: _,
             ordinal: _,
             regions: _,
+            temporal_intervals: _,
         } = entry;
         self.id(node_id);
     }

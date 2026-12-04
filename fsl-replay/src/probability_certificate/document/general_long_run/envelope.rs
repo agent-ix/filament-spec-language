@@ -18,6 +18,13 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+mod reset;
+pub(in super::super) use reset::read_reset_with_budget;
+pub use reset::{
+    read_general_long_run_reset_probability_certificate,
+    write_general_long_run_reset_probability_certificate,
+};
+
 /// The original comparison's directional pathwise limit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProbabilityLimitReading {
@@ -185,6 +192,8 @@ pub(in super::super) fn identity_with_budget(
         cancel,
         meter,
         storage,
+        reset_roots: None,
+        reset_fair: false,
     };
     cx.work(bytes.len())?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -218,6 +227,8 @@ struct Context<'a> {
     cancel: &'a Cancel,
     meter: &'a mut Meter,
     storage: &'a mut u64,
+    reset_roots: Option<usize>,
+    reset_fair: bool,
 }
 
 impl Context<'_> {
@@ -269,8 +280,51 @@ impl Context<'_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        GeneralLongRunControl::read_key_with_budget(text, identity, &mut admission, self.cancel)
-            .map_err(|error| wire_key_error(&mut admission, error))
+        let result = if let Some(root_count) = self.reset_roots {
+            let scope =
+                super::super::key::ModelKeyScope::new(identity, &mut admission, self.cancel);
+            let staged = (|| {
+                scope.reserve(text.len())?;
+                let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| {
+                    fsl_eval::simulation::model::ModelKeyError::Unsupported("reset KeyText")
+                })?;
+                if URL_SAFE_NO_PAD.encode(&bytes) != text {
+                    return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                        "canonical reset KeyText",
+                    ));
+                }
+                let key = ProbabilityProductKey::from_canonical_bytes(bytes);
+                let (source, _) =
+                    super::super::key::reset_source_key_with_scope(&key, root_count, &scope)?;
+                let parsed = scope.read(source.as_bytes())?;
+                let quire_canonical::Node::Array(parts) = parsed.root().node() else {
+                    return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                        "reset waiting key",
+                    ));
+                };
+                if !matches!(
+                    parts.clone().nth(3).map(|part| part.node()),
+                    Some(quire_canonical::Node::String("waiting"))
+                ) {
+                    return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                        "reset waiting key",
+                    ));
+                }
+                Ok((key, source))
+            })();
+            drop(scope);
+            let (key, source) = staged.map_err(|error| wire_key_error(&mut admission, error))?;
+            GeneralLongRunControl::read_key_with_budget(
+                &URL_SAFE_NO_PAD.encode(source.as_bytes()),
+                identity,
+                &mut admission,
+                self.cancel,
+            )
+            .map(|_| key)
+        } else {
+            GeneralLongRunControl::read_key_with_budget(text, identity, &mut admission, self.cancel)
+        };
+        result.map_err(|error| wire_key_error(&mut admission, error))
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
@@ -300,7 +354,9 @@ impl Context<'_> {
         self.rows(rows.len())?;
         let mut result: Vec<ExactProbabilityValue> = Vec::with_capacity(rows.len());
         for row in rows {
-            let state = self.key(&row.state)?;
+            let state = self
+                .key(&row.state)
+                .map_err(|error| reset::at_member(error, member))?;
             if result.last().is_some_and(|last| last.state >= state) {
                 return Err(ProbabilityDocumentError::MalformedMember(member));
             }
@@ -317,24 +373,31 @@ impl Context<'_> {
         self.rows(rows.len())?;
         let mut result: Vec<LongRunPolicyRow> = Vec::with_capacity(rows.len());
         for row in rows {
-            let state = self.key(&row.state)?;
+            let state = self
+                .key(&row.state)
+                .map_err(|error| reset::at_member(error, "policy"))?;
             if result.last().is_some_and(|last| last.state >= state) {
                 return Err(ProbabilityDocumentError::MalformedMember("policy"));
             }
-            let choice = crate::ProbabilisticSchedulerChoice::from_bytes(
-                row.choice.get().as_bytes(),
-                self.limits,
-                self.cancel,
-                (self.meter, self.storage),
-            )?;
-            let choice = match choice {
-                crate::ProbabilisticSchedulerChoice::Deterministic(action) => {
-                    admit_action(&action, self)?;
-                    LongRunPolicyChoice::Deterministic(action)
-                }
-                crate::ProbabilisticSchedulerChoice::Randomized(_) => {
-                    return Err(ProbabilityDocumentError::MalformedMember("policy"));
-                }
+            let choice = if self.reset_roots.is_some() {
+                reset::read_choice(row.choice.get().as_bytes(), self)?
+            } else {
+                let choice = crate::ProbabilisticSchedulerChoice::from_bytes(
+                    row.choice.get().as_bytes(),
+                    self.limits,
+                    self.cancel,
+                    (self.meter, self.storage),
+                )?;
+                let choice = match choice {
+                    crate::ProbabilisticSchedulerChoice::Deterministic(action) => {
+                        admit_action(&action, self)?;
+                        LongRunPolicyChoice::Deterministic(action)
+                    }
+                    crate::ProbabilisticSchedulerChoice::Randomized(_) => {
+                        return Err(ProbabilityDocumentError::MalformedMember("policy"));
+                    }
+                };
+                choice
             };
             result.push(LongRunPolicyRow { state, choice });
         }
@@ -369,7 +432,9 @@ fn admit_action(
                 .map_err(|error| wire_key_error(&mut admission, error))?;
             Ok(())
         }
-        _ => Err(ProbabilityDocumentError::MalformedMember("policy")),
+        ProductAction::Reset
+        | ProductAction::WorkloadResolve { .. }
+        | ProductAction::FreeDelays(_) => Err(ProbabilityDocumentError::MalformedMember("policy")),
     }
 }
 
@@ -397,8 +462,17 @@ fn optimization(text: &str) -> Result<LongRunOptimization, ProbabilityDocumentEr
     }
 }
 
-#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
-fn check_metadata(wire: &Envelope) -> Result<(LongRunOptimization, u64), ProbabilityDocumentError> {
+#[derive(Clone, Copy)]
+enum Role {
+    General,
+    Reset,
+}
+
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13", "FSpec-FR-725-AC-15")]
+fn check_metadata(
+    wire: &Envelope,
+    role: Role,
+) -> Result<(LongRunOptimization, u64), ProbabilityDocumentError> {
     let timed = &wire.objective.timed;
     let optimization = optimization(&wire.objective.optimization)?;
     let scale = timed
@@ -410,7 +484,10 @@ fn check_metadata(wire: &Envelope) -> Result<(LongRunOptimization, u64), Probabi
     for (valid, member) in [
         (wire.objective.profile == TIMED_PROFILE, "profile"),
         (
-            matches!(wire.kind.as_str(), "long-run" | "conditional"),
+            match role {
+                Role::General => matches!(wire.kind.as_str(), "long-run" | "conditional"),
+                Role::Reset => wire.kind == "exact",
+            },
             "kind",
         ),
         (timed.route == "region", "route"),
@@ -495,11 +572,31 @@ pub(in super::super) fn read_with_metadata(
         ProbabilityLimitReading,
     ) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
+    read_role(bytes, limits, cancel, meter, storage, None, compare)
+}
+
+fn read_role(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    storage: &mut u64,
+    reset_roots: Option<usize>,
+    compare: impl FnOnce(
+        &ObligationIdentity,
+        &NodeKey,
+        u64,
+        LongRunOptimization,
+        ProbabilityLimitReading,
+    ) -> Result<(), ProbabilityDocumentError>,
+) -> Result<GeneralLongRunDocument, ProbabilityDocumentError> {
     let mut cx = Context {
         limits,
         cancel,
         meter,
         storage,
+        reset_roots,
+        reset_fair: false,
     };
     cx.work(bytes.len())?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -515,8 +612,16 @@ pub(in super::super) fn read_with_metadata(
     if canonical(&wire, limits.bytes)? != bytes {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
-    let (optimization, scale) = check_metadata(&wire)?;
-    wire.check_members()?;
+    let role = match reset_roots {
+        Some(_) => Role::Reset,
+        None => Role::General,
+    };
+    let (optimization, scale) = check_metadata(&wire, role)?;
+    if reset_roots.is_some() {
+        reset::check_members(&wire)?;
+    } else {
+        wire.check_members()?;
+    }
     let identity = ObligationIdentity::new(
         cx.node(wire.identity.node_id.get())?,
         wire.identity.model.map(crate::ModelIdentity::new),
@@ -547,6 +652,7 @@ pub(in super::super) fn read_with_metadata(
         cx.meter,
         cx.storage,
     )?;
+    cx.reset_fair = !fairness.is_empty();
     cx.rows(wire.objective.predicate_states.len())?;
     let mut predicate_states = Vec::with_capacity(wire.objective.predicate_states.len());
     for text in wire.objective.predicate_states {
@@ -600,7 +706,9 @@ pub(in super::super) fn read_with_metadata(
     cx.rows(rank_rows.len())?;
     let mut ranking: Vec<(ProbabilityProductKey, u64)> = Vec::with_capacity(rank_rows.len());
     for row in rank_rows {
-        let state = cx.key(&row.state)?;
+        let state = cx
+            .key(&row.state)
+            .map_err(|error| reset::at_member(error, "ranking"))?;
         if row.rank == 0
             || row.rank > MAX_COUNT
             || ranking.last().is_some_and(|last| last.0 >= state)
@@ -691,6 +799,7 @@ fn wire_values(rows: &[ExactProbabilityValue]) -> Vec<WireValue> {
         .collect()
 }
 
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn wire_policy(
     rows: &[LongRunPolicyRow],
     cx: &mut Context<'_>,
@@ -700,9 +809,13 @@ fn wire_policy(
     for row in rows {
         let choice = match &row.choice {
             LongRunPolicyChoice::Deterministic(action) => {
+                admit_action(action, cx)?;
                 crate::ProbabilisticSchedulerChoice::Deterministic(action.clone())
             }
             LongRunPolicyChoice::Randomized(distribution) => {
+                for (action, _) in distribution {
+                    admit_action(action, cx)?;
+                }
                 crate::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
             }
         };
@@ -726,6 +839,15 @@ pub fn write_general_long_run_probability_certificate(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    write_role(document, limits, cancel, None)
+}
+
+fn write_role(
+    document: &GeneralLongRunDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    reset_roots: Option<usize>,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter(cancel);
     let mut storage = 0;
     let mut cx = Context {
@@ -733,8 +855,15 @@ pub fn write_general_long_run_probability_certificate(
         cancel,
         meter: &mut meter,
         storage: &mut storage,
+        reset_roots,
+        reset_fair: !document.certificate.fairness.is_empty(),
     };
     let certificate = &document.certificate;
+    if reset_roots.is_some()
+        && (!certificate.components.is_empty() || document.conditional.is_some())
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("components"));
+    }
     if let Some(conditional) = &document.conditional {
         for (nonempty, member) in [
             (!certificate.components.is_empty(), "components"),
@@ -840,7 +969,7 @@ pub fn write_general_long_run_probability_certificate(
             })
         })
         .transpose()?;
-    let flat = conditional.is_none();
+    let flat = conditional.is_none() && reset_roots.is_none();
     let wire = Envelope {
         identity: WireIdentity {
             node_id: RawValue::from_string(
@@ -874,9 +1003,16 @@ pub fn write_general_long_run_probability_certificate(
                 projection: "region-corner-envelope/v1".into(),
             },
         },
-        kind: if flat { "long-run" } else { "conditional" }.into(),
+        kind: if reset_roots.is_some() {
+            "exact"
+        } else if flat {
+            "long-run"
+        } else {
+            "conditional"
+        }
+        .into(),
         values: wire_values(&certificate.values),
-        ranking: flat.then(|| {
+        ranking: (flat || reset_roots.is_some()).then(|| {
             document
                 .ranking
                 .iter()
@@ -886,7 +1022,9 @@ pub fn write_general_long_run_probability_certificate(
                 })
                 .collect()
         }),
-        policy: if flat {
+        policy: if reset_roots.is_some() {
+            Some(reset::wire_policy(&document.policy, &mut cx)?)
+        } else if flat {
             Some(wire_policy(&document.policy, &mut cx)?)
         } else {
             None
@@ -896,6 +1034,14 @@ pub fn write_general_long_run_probability_certificate(
         conditional,
     };
     let bytes = canonical(&wire, limits.bytes)?;
-    read_with_budget(&bytes, limits, cancel, cx.meter, cx.storage)?;
+    read_role(
+        &bytes,
+        limits,
+        cancel,
+        cx.meter,
+        cx.storage,
+        reset_roots,
+        |_, _, _, _, _| Ok(()),
+    )?;
     Ok(bytes)
 }

@@ -178,7 +178,7 @@ impl CompileRefusal {
                     })
                     .collect(),
             ),
-            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => or_invariant(
+            Self::Check { refusals } => or_invariant(
                 refusals
                     .iter()
                     .map(|refusal| {
@@ -317,6 +317,7 @@ fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
         CheckCause::TypeAdmission { limit, .. } => limit.as_deref().map(ReachedLimit::of),
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,
+        CheckCause::DuplicateMapKey => None,
         CheckCause::AmbiguousClockDeclaration(_) => None,
         // `check_limit` unwraps these before it calls this.
         CheckCause::TypeInvariant(_) | CheckCause::Terminal(_) | CheckCause::Refinement(_) => None,
@@ -365,6 +366,8 @@ fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
         | CheckCause::IntegerOutsideI128(_)
         | CheckCause::TextLiteralOutsideBounds { .. }
         | CheckCause::MalformedUuidLiteral { .. }
+        | CheckCause::MalformedBytesLiteral { .. }
+        | CheckCause::MalformedJsonObjectLiteral { .. }
         | CheckCause::UnanchoredResult { .. }
         | CheckCause::Unproved(_)
         | CheckCause::SumCase(_)
@@ -458,7 +461,6 @@ fn group(refusal: &CompileRefusal) -> Group {
         | CompileRefusal::TypeInvariant { .. }
         | CompileRefusal::Assembly { .. }
         | CompileRefusal::Check { .. } => Group::Content,
-        CompileRefusal::CheckDiagnostics { .. } => Group::Content,
         CompileRefusal::Intake { refusal, .. } => match refusal.cause {
             UnitIntakeCause::Limit(_) => Group::IntakeBudget,
             UnitIntakeCause::Refused(_) | UnitIntakeCause::Invariant => Group::Setup,

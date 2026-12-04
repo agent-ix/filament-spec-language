@@ -166,7 +166,7 @@ impl World {
     ) -> fsl_analyze::analyze::NegotiatedItem {
         use fsl_analyze::analyze::{ClaimItem, NegotiatedItem};
         use fsl_route::routing::Disposition;
-        use fsl_route::NegotiationSettlement;
+        use fsl_route::{CandidateOutcome, NegotiationCause};
         let checked = self
             .package
             .graph()
@@ -194,18 +194,30 @@ impl World {
             },
         )
         .expect("a checked schedulability claim");
-        let (disposition, diagnostic) = match fsl_route::settle_candidates(candidates, kind, None) {
-            NegotiationSettlement::Single(backend) => {
-                let candidate = fsl_route::Candidate::new(backend);
-                item.candidates = vec![candidate.clone()];
-                (Disposition::Supported(candidate), None)
-            }
-            NegotiationSettlement::Cause(cause) => (
-                Disposition::Unsupported,
-                Some(fsl_analyze::analyze::Diagnostic::new(cause.code())),
-            ),
-            NegotiationSettlement::Inconsistent => (Disposition::InvalidRequest, None),
+        // This helper stands in for Codegen's `negotiate_*` (FR-281, AD-016);
+        // FSL owns no candidate table.
+        let cause = match candidates {
+            CandidateOutcome::Candidates(set) => match set.candidates() {
+                [one] => {
+                    let candidate = one.clone();
+                    item.candidates = vec![candidate.clone()];
+                    return NegotiatedItem {
+                        item,
+                        disposition: Disposition::Supported(candidate),
+                        diagnostic: None,
+                    };
+                }
+                [] => NegotiationCause::UnsupportedRequestedCapability(kind, None),
+                many => NegotiationCause::AmbiguousBackend(
+                    many.iter().map(|c| c.id().clone()).collect(),
+                ),
+            },
+            CandidateOutcome::UnknownBackend(id) => NegotiationCause::UnknownBackend(id.clone()),
         };
+        let (disposition, diagnostic) = (
+            Disposition::Unsupported,
+            Some(fsl_analyze::analyze::Diagnostic::new(cause.code())),
+        );
         NegotiatedItem {
             item,
             disposition,

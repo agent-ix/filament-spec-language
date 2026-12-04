@@ -35,6 +35,9 @@ use serde_json::{json, Value as Json};
 const PACKAGE: &str = "test/rpc";
 
 mod clock_wire_resources;
+mod paid_initial;
+mod paid_local_loops;
+mod paid_step_copy;
 mod stack_safe_collection_write;
 mod stack_safe_post_routes;
 mod stack_safe_step_value;

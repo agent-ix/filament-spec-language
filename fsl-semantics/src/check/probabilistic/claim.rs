@@ -1183,10 +1183,15 @@ impl CheckedProbabilisticClaim {
         site_location(self.declared, Site::Over)
     }
 
-    /// The location of the operator at arena index `node` of the claim's
-    /// temporal event: where its authored interval is captured.
-    pub(crate) fn operator_location(&self, node: usize) -> Location {
-        site_location(self.declared, Site::Operator(node))
+    /// The whole application of the interval-bearing operator at arena
+    /// `node` of the claim's temporal event.
+    pub(crate) fn application_location(&self, node: usize) -> Location {
+        site_location(self.declared, Site::Application(node))
+    }
+
+    /// The written interval of the operator at arena `node`.
+    pub(crate) fn interval_location(&self, node: usize) -> Location {
+        site_location(self.declared, Site::Interval(node))
     }
 
     /// Every state predicate of the claim's form, in no order.

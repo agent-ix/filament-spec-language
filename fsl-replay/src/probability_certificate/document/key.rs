@@ -11,6 +11,178 @@ pub use delay::digital_probability_product_key_with_delay;
 
 const WINDOW_DELAY_WEIGHT: &str = "delay";
 
+/// Replace only the original pending slot; all other native slots are borrowed.
+struct PendingMember<'a> {
+    key: NodeRef<'a>,
+    pending: NodeRef<'a>,
+}
+
+impl Encode for PendingMember<'_> {
+    #[implements("FR-196-AC-25", "FR-196-AC-28")]
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let Node::Array(parts) = self.key.node() else {
+            return Err(quire_canonical::Error::Serialize(
+                "a key is an array".into(),
+            ));
+        };
+        writer.begin_array()?;
+        for (index, part) in parts.enumerate() {
+            if index == 7 {
+                self.pending.encode_into(writer)?;
+            } else {
+                part.encode_into(writer)?;
+            }
+        }
+        writer.end_array()
+    }
+}
+
+/// Attach the original complete drawn payload through the native key owner.
+#[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(crate) fn pending_product_key_with_budget(
+    key: &ProbabilityProductKey,
+    pending: &[u8],
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    // The original Schedule reader validates the complete drawn alternative,
+    // including an empty public draw and opaque nonrandom arguments.
+    crate::Schedule::read_pending_with_budget(pending, identity, budget, cancel)?;
+    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let parsed = scope.read(key.as_bytes())?;
+    let Node::Array(parts) = parsed.root().node() else {
+        return Err(ModelKeyError::Unsupported("complete pending source key"));
+    };
+    if (parts.len() != 8 && parts.len() != 9)
+        || !matches!(
+            parts.clone().next().map(|part| part.node()),
+            Some(Node::String("filament.probability-product-key/v1"))
+        )
+    {
+        return Err(ModelKeyError::Unsupported("complete pending source key"));
+    }
+    let mut original = scope.vector(parts.len())?;
+    original.extend(parts);
+    admit_parts(&original, true)
+        .map_err(|_| ModelKeyError::Unsupported("ordinary pending source key"))?;
+    let drawn = scope.read(pending)?;
+    scope
+        .encode(&PendingMember {
+            key: parsed.root(),
+            pending: drawn.root(),
+        })
+        .map(ProbabilityProductKey::from_canonical_bytes)
+}
+
+/// Encode the reset owner’s root component without widening source-key admission.
+struct ResetRoot<'a> {
+    key: NodeRef<'a>,
+    root: Option<u32>,
+}
+
+impl Encode for ResetRoot<'_> {
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let Node::Array(parts) = self.key.node() else {
+            return Err(quire_canonical::Error::Serialize(
+                "a key is an array".into(),
+            ));
+        };
+        writer.begin_array()?;
+        for part in parts.take(8) {
+            part.encode_into(writer)?;
+        }
+        if let Some(root) = self.root {
+            u64::from(root).encode_into(writer)?;
+        }
+        writer.end_array()
+    }
+}
+
+#[implements("FR-196-AC-18", "FR-196-AC-28", "FSpec-FR-412-AC-41")]
+pub(crate) fn reset_product_key_with_budget(
+    key: &ProbabilityProductKey,
+    root: u32,
+    root_count: usize,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    if root_count == 0 || usize::try_from(root).map_or(true, |root| root >= root_count) {
+        return Err(ModelKeyError::Unsupported("reset initial root"));
+    }
+    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let parsed = scope.read(key.as_bytes())?;
+    let Node::Array(parts) = parsed.root().node() else {
+        return Err(ModelKeyError::Unsupported("complete reset source key"));
+    };
+    if parts.len() != 8
+        || !matches!(
+            parts.clone().next().map(|part| part.node()),
+            Some(Node::String("filament.probability-product-key/v1"))
+        )
+    {
+        return Err(ModelKeyError::Unsupported("complete reset source key"));
+    }
+    scope
+        .encode(&ResetRoot {
+            key: parsed.root(),
+            root: (root_count > 1).then_some(root),
+        })
+        .map(ProbabilityProductKey::from_canonical_bytes)
+}
+
+/// Read a reset-role key and return its original ordinary key and root.
+/// Validation of the ordinary source representation stays with its owner.
+#[implements(
+    "FR-196-AC-18",
+    "FR-196-AC-28",
+    "FSpec-FR-412-AC-40",
+    "FSpec-FR-412-AC-41"
+)]
+pub(in crate::probability_certificate) fn reset_source_key_with_scope(
+    key: &ProbabilityProductKey,
+    root_count: usize,
+    scope: &ModelKeyScope<'_>,
+) -> Result<(ProbabilityProductKey, u32), fsl_eval::simulation::model::ModelKeyError> {
+    use fsl_eval::simulation::model::ModelKeyError;
+    let bad = || ModelKeyError::Unsupported("complete reset root key");
+    if root_count == 0 {
+        return Err(bad());
+    }
+    let parsed = scope.read(key.as_bytes())?;
+    let Node::Array(parts) = parsed.root().node() else {
+        return Err(bad());
+    };
+    if parts.len() != if root_count > 1 { 9 } else { 8 } {
+        return Err(bad());
+    }
+    let root = if root_count > 1 {
+        let part = parts.clone().nth(8).ok_or_else(bad)?;
+        let bytes = scope.encode(&part)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| bad())?;
+        text.parse::<u32>().map_err(|_| bad())?
+    } else {
+        0
+    };
+    if usize::try_from(root).map_or(true, |root| root >= root_count) {
+        return Err(bad());
+    }
+    let bytes = scope.encode(&ResetRoot {
+        key: parsed.root(),
+        root: None,
+    })?;
+    Ok((ProbabilityProductKey::from_canonical_bytes(bytes), root))
+}
+
 /// Borrowed model-key admission, shared by region, activation and control owners.
 /// It owns no work or storage counter; refusals remain with the supplied caller.
 pub(crate) struct ModelKeyScope<'a> {
@@ -55,6 +227,19 @@ impl<'a> ModelKeyScope<'a> {
         result.map_err(|_| ModelKeyError::Denied)
     }
 
+    /// Apply the same caller's original integer representation policy before
+    /// inspecting or normalizing a constructed exact scalar.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn integer(
+        &self,
+        value: &filament_exact::Integer,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.poll()?;
+        let result = self.budget.borrow_mut().integer(value);
+        self.poll()?;
+        result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+    }
+
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     pub(crate) fn reserve(
         &self,
@@ -64,6 +249,13 @@ impl<'a> ModelKeyScope<'a> {
         let result = self.budget.borrow_mut().reserve(bytes);
         self.poll()?;
         result.map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+    }
+
+    /// Native Exact allocations use the same original reservation. Callers
+    /// poll after the operation so cancellation retains its original cause.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn exact_reservation(&self) -> impl filament_exact::Reservation + '_ + use<'_, 'a> {
+        ModelKeyReserve(self)
     }
 
     pub(crate) fn vector<T>(
@@ -164,6 +356,13 @@ impl<'a> ModelKeyScope<'a> {
 }
 
 struct ModelKeyReserve<'a, 'b>(&'a ModelKeyScope<'b>);
+impl filament_exact::Reservation for ModelKeyReserve<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .reserve(bytes)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
 impl quire_canonical::Reservation for ModelKeyReserve<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
         self.0
@@ -1603,5 +1802,116 @@ mod tests {
         let mut changed = honest;
         changed.as_array_mut().unwrap().push(Value::Null);
         assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+    }
+    fn pending_funded<T>(
+        bound: u64,
+        cancel: &Cancel,
+        operation: impl FnOnce(
+            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        ) -> Result<T, fsl_eval::simulation::model::ModelKeyError>,
+    ) -> (Result<T, ProbabilityDocumentError>, u64) {
+        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+            .with_cancel(cancel.clone());
+        let mut used = 0;
+        let result = {
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, bound, cancel);
+            operation(&mut admission).map_err(|error| admission.refusal(error))
+        };
+        (result, used)
+    }
+
+    #[trace("FR-196-AC-25", "FR-196-AC-28")]
+    #[test]
+    fn native_pending_substitution_preserves_root_and_all_other_slots_and_distinguishes_full_draws()
+    {
+        let cancel = Cancel::new();
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let key = ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
+            .unwrap();
+        let (rooted, _) = pending_funded(u64::MAX, &cancel, |budget| {
+            key.with_reset_root_with_budget(1, 2, identity, budget, &cancel)
+        });
+        let rooted = rooted.unwrap();
+        let before: Value = serde_json::from_slice(rooted.as_bytes()).unwrap();
+        let mut outputs = Vec::new();
+        for pending in [
+            br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#.as_slice(),
+            br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"y","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#.as_slice(),
+            br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[true]]"#.as_slice(),
+        ] {
+            let (attached, _) = pending_funded(u64::MAX, &cancel, |budget| {
+                rooted.with_pending_with_budget(pending, identity, budget, &cancel)
+            });
+            let attached = attached.unwrap();
+            let after: Value = serde_json::from_slice(attached.as_bytes()).unwrap();
+            for index in [0, 1, 2, 3, 4, 5, 6, 8] {
+                assert_eq!(after[index], before[index], "only pending changes");
+            }
+            assert_eq!(after[7], serde_json::from_slice::<Value>(pending).unwrap());
+            assert_eq!(after[8], 1);
+            outputs.push(attached);
+        }
+        assert!(outputs[0] != outputs[1] && outputs[0] != outputs[2]);
+        assert_eq!(
+            key.as_bytes(),
+            ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
+                .unwrap()
+                .as_bytes(),
+            "no-Pending construction remains byte identical"
+        );
+        for pending in [
+            br#"["tied",[]]"#.as_slice(),
+            br#"["drawn",[],[]]"#.as_slice(),
+        ] {
+            assert!(pending_funded(u64::MAX, &cancel, |budget| {
+                key.with_pending_with_budget(pending, identity, budget, &cancel)
+            })
+            .0
+            .is_err());
+        }
+    }
+
+    #[trace("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[test]
+    fn native_pending_substitution_retains_spent_prefix_and_original_cancellation() {
+        let cancel = Cancel::new();
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let key = ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
+            .unwrap();
+        let pending =
+            br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[]],[]]"#;
+        let (first, required) = pending_funded(u64::MAX, &cancel, |budget| {
+            key.with_pending_with_budget(pending, identity, budget, &cancel)
+        });
+        assert!(first.is_ok() && required > 0);
+        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
+        let mut used = 0;
+        {
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, required, &cancel);
+            key.with_pending_with_budget(pending, identity, &mut admission, &cancel)
+                .unwrap();
+            assert!(matches!(
+                key.with_pending_with_budget(pending, identity, &mut admission, &cancel),
+                Err(fsl_eval::simulation::model::ModelKeyError::Denied)
+            ));
+        }
+        assert_eq!(
+            used, required,
+            "the failed second call cannot reset or refund the first call"
+        );
+        let cancelled = Cancel::new();
+        cancelled.cancel(filament_exact::CancelCause::Deadline);
+        let (result, spent) = pending_funded(u64::MAX, &cancelled, |budget| {
+            key.with_pending_with_budget(pending, identity, budget, &cancelled)
+        });
+        assert!(matches!(
+            result,
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+        assert_eq!(spent, 0);
     }
 }

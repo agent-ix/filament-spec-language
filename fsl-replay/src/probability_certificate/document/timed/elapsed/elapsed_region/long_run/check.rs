@@ -10,9 +10,18 @@ use crate::probability_certificate::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::check::Bound;
 
+#[path = "conditional.rs"]
+pub(super) mod conditional;
+
 /// A decoded document remains untrusted until every reconstructed premise and
 /// numerical row has passed. This helper also serves strict refutation replay.
-#[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+#[implements(
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-20"
+)]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -50,30 +59,21 @@ fn checked_subject(
     else {
         return Err(Error::ObjectiveMismatch);
     };
-    // The remaining source lanes retain their native route-unavailable result.
-    // Their claims are never replaced by Origin/Every claims.
-    if !matches!(original.activation, ClaimActivation::Origin)
-        || !matches!(original.scheduler, ProbScheduler::Every)
-    {
-        return Err(unavailable());
-    }
     let timed = TimedSystem::for_subject(&worker, &original.subject).map_err(|_| unavailable())?;
-    if timed::admission::delays_of(&worker, original)?
-        != fsl_eval::simulation::model::DelayClass::Free
-    {
-        return Err(unavailable());
-    }
     let grid = grid::reconstruct(&timed, original, budget)?;
     let minimum = matches!(bound, Bound::AtLeast(_));
-    let expected_optimization = if minimum {
-        crate::LongRunOptimization::Minimum
-    } else {
-        crate::LongRunOptimization::Maximum
-    };
     let expected_reading = if minimum {
         crate::ProbabilityLimitReading::Liminf
     } else {
         crate::ProbabilityLimitReading::Limsup
+    };
+    let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, budget)?;
+    let expected_optimization = match (&original.scheduler, graph.residual_choice, minimum) {
+        (ProbScheduler::Every, _, true) => crate::LongRunOptimization::Minimum,
+        (ProbScheduler::Every, _, false) => crate::LongRunOptimization::Maximum,
+        (ProbScheduler::Workload(_), false, _) => crate::LongRunOptimization::Workload,
+        (ProbScheduler::Workload(_), true, true) => crate::LongRunOptimization::WorkloadMinimum,
+        (ProbScheduler::Workload(_), true, false) => crate::LongRunOptimization::WorkloadMaximum,
     };
     let offered = document::general_long_run::read_with_metadata(
         bytes,
@@ -97,7 +97,7 @@ fn checked_subject(
             Ok(())
         },
     )?;
-    if offered.conditional.is_some() {
+    if matches!(original.activation, ClaimActivation::Origin) && offered.conditional.is_some() {
         return Err(unavailable());
     }
     let fair = fairness::records(
@@ -119,7 +119,6 @@ fn checked_subject(
     )? {
         return Err(Error::ObjectiveMismatch);
     }
-    let graph = enumerate_every_free(&timed, original, grid.scale, &grid.caps, budget)?;
     for (key, node) in &graph.nodes {
         budget.work(1)?;
         if matches!(node.control, GeneralLongRunControl::Fire { .. })
@@ -128,19 +127,77 @@ fn checked_subject(
             return Err(unavailable());
         }
     }
+    let rejection = if matches!(original.activation, ClaimActivation::Each { .. }) {
+        conditional::check(&graph, &timed, original, &offered, budget)?
+    } else {
+        check_graph(&graph, &timed, original, &offered, minimum, budget)?
+    };
+    if let Some(rejection) = rejection {
+        return Ok(Err(ExactProbabilityCertificateCheck::Rejected(rejection)));
+    }
+    Ok(Ok((offered, graph, bound.clone())))
+}
+
+/// The post role keeps the same original active-history keys and source laws.
+#[implements("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn check_graph(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    original: &CheckedProbabilisticClaim,
+    offered: &crate::GeneralLongRunDocument,
+    minimum: bool,
+    budget: &mut Budget<'_>,
+) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+    continuation_domain(graph, timed, offered.scale, budget)?;
+    check_graph_rows(graph, timed, original, offered, minimum, budget)
+}
+
+/// Prove original positive-support continuation existence before any vacuity
+/// decision. Neither the offered value nor a selected fair policy supplies it.
+#[implements(
+    "FR-196-AC-16",
+    "FR-921-AC-33",
+    "FR-924-AC-10",
+    "FSpec-FR-725-AC-15",
+    "FSpec-FR-725-AC-16"
+)]
+fn continuation_domain(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
     // An unknown continuation is not a physical lock or a payoff. Whole
     // support existence is independent of fairness and selected routing.
-    let continuation = continuation::classify(&graph, budget)?;
-    let locks = graph.physical_lock_keys(&timed, grid.scale, budget)?;
+    let continuation = continuation::classify(graph, budget)?;
+    let locks = graph.physical_lock_keys(timed, scale, budget)?;
+    // A finite original continuation may end in an independently proven lock.
+    // Its ancestors are not locks and still need the numerical proper policy.
+    let can_reach_lock = conditional::predecessors(graph, locks, budget)?;
     if graph.nodes.keys().any(|key| {
-        !locks.contains(key) && !continuation.can_reach_divergent_observations.contains(key)
+        !can_reach_lock.contains(key)
+            && !continuation.can_reach_divergent_observations.contains(key)
     }) {
         return Err(unavailable());
     }
-    if let Some(rejection) = graph.check_routing(&timed, original, &offered, budget)? {
-        return Ok(Err(ExactProbabilityCertificateCheck::Rejected(rejection)));
+    Ok(())
+}
+
+/// Numerical roles on an immutable graph whose original continuation domain
+/// was independently established in this same checker call.
+#[implements("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn check_graph_rows(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    original: &CheckedProbabilisticClaim,
+    offered: &crate::GeneralLongRunDocument,
+    minimum: bool,
+    budget: &mut Budget<'_>,
+) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+    if let Some(rejection) = graph.check_routing(timed, original, offered, budget)? {
+        return Ok(Some(rejection));
     }
-    let components = graph.accepting_components(&timed, original, grid.scale, budget)?;
+    let components = graph.accepting_components(timed, original, offered.scale, budget)?;
     // The family fixes the entire positive full-support cover recipe. Its
     // independently derived c_delta precedes every geometric error choice;
     // optimal cores may omit original fairness and observations.
@@ -148,7 +205,7 @@ fn checked_subject(
         Rational::new(Integer::from(1_u64), Integer::from(2_u64)).map_err(|_| unavailable())?;
     for (component, core) in components.iter().zip(&offered.certificate.components) {
         if realization::controller(
-            &graph,
+            graph,
             component,
             core,
             minimum,
@@ -156,7 +213,7 @@ fn checked_subject(
                 delta: &half,
                 epsilon: &half,
             },
-            grid.scale,
+            offered.scale,
             budget,
         )?
         .is_none()
@@ -164,7 +221,152 @@ fn checked_subject(
             return Err(unavailable());
         }
     }
-    Ok(Ok((offered, graph, bound.clone())))
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_finite_flow_to_proven_lock_checks_zero_at_original_ancestors() {
+        let source = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
+        let body = format!(
+            "{}\
+            pre Never using v on M::Call::tick {{ self.x > 3 ms }}\n\
+            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
+            time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n\
+            probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
+            {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&source, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = document::tests::limits();
+        limits.states = 16384;
+        limits.edges = 65536;
+        limits.storage_bytes = 512_000_000;
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        // Exercise the independently sufficient narrow endpoint route before
+        // deriving any whole-source exact-zero suffix facts.
+        let mut graph =
+            enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+        let locks = graph
+            .physical_lock_keys(&timed, grid.scale, &mut budget)
+            .unwrap();
+        assert!(!locks.is_empty());
+        assert!(
+            graph.roots.iter().all(|(_, key, _)| !locks.contains(key)),
+            "original Ready ancestors are not themselves physical lock endpoints"
+        );
+        assert!(continuation::classify(&graph, &mut budget)
+            .unwrap()
+            .can_reach_divergent_observations
+            .is_empty());
+        let mut ranks = locks
+            .iter()
+            .map(|key| (key.clone(), 0_u64))
+            .collect::<BTreeMap<_, _>>();
+        loop {
+            let mut additions = Vec::new();
+            for (key, node) in &graph.nodes {
+                if ranks.contains_key(key) {
+                    continue;
+                }
+                if let Some(rank) = node
+                    .actions
+                    .iter()
+                    .flat_map(|action| action.successors.iter())
+                    .filter(|(_, probability)| {
+                        probability > &Rational::from_integer(Integer::from(0_u64))
+                    })
+                    .filter_map(|(target, _)| ranks.get(target))
+                    .min()
+                {
+                    additions.push((key.clone(), rank + 1));
+                }
+            }
+            if additions.is_empty() {
+                break;
+            }
+            ranks.extend(additions);
+        }
+        assert_eq!(ranks.len(), graph.nodes.len());
+        let mut policy = Vec::new();
+        let mut ranking = Vec::new();
+        for (key, node) in &graph.nodes {
+            if locks.contains(key) {
+                continue;
+            }
+            let selected = node
+                .actions
+                .iter()
+                .find(|action| {
+                    action.successors.iter().any(|(target, probability)| {
+                        probability > &Rational::from_integer(Integer::from(0_u64))
+                            && ranks[target] < ranks[key]
+                    })
+                })
+                .unwrap();
+            policy.push(crate::LongRunPolicyRow {
+                state: key.clone(),
+                choice: LongRunPolicyChoice::Deterministic(selected.choice.clone()),
+            });
+            ranking.push((key.clone(), ranks[key]));
+        }
+        let offered = crate::GeneralLongRunDocument {
+            certificate: crate::LongRunProbabilityDocument {
+                identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
+                optimization: crate::LongRunOptimization::Minimum,
+                fairness: Vec::new(),
+                predicate_states: graph
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| node.control.held())
+                    .map(|(key, _)| key.clone())
+                    .collect(),
+                values: graph
+                    .nodes
+                    .keys()
+                    .map(|key| crate::ExactProbabilityValue {
+                        state: key.clone(),
+                        value: Rational::from_integer(Integer::from(0_u64)),
+                    })
+                    .collect(),
+                components: Vec::new(),
+            },
+            unit: timed.source().unit_node.clone(),
+            scale: grid.scale,
+            reading: crate::ProbabilityLimitReading::Liminf,
+            ranking,
+            policy,
+            conditional: None,
+        };
+        assert_eq!(check_graph(&graph, &timed, original, &offered, true, &mut budget).unwrap(), None,
+            "the proper finite route to a proven lock establishes zero without an infinite observation continuation");
+    }
 }
 
 #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
@@ -195,6 +397,20 @@ pub(in crate::probability_certificate) fn check(
             Ok(Err(outcome)) => return Ok(outcome),
             Err(error) => return document::document_admission_error(error),
         };
+    if matches!(
+        offered.conditional,
+        Some(crate::ProbabilityConditional::Vacuous)
+    ) {
+        return Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(
+            crate::probability_certificate::ProbabilityValueFreeAcceptance {
+                document: bytes.into(),
+                side: match bound {
+                    Bound::AtLeast(_) => crate::ProbabilityBoundSide::AtLeast,
+                    Bound::AtMost(_) => crate::ProbabilityBoundSide::AtMost,
+                },
+            },
+        ));
+    }
     let values = offered
         .certificate
         .values
@@ -203,10 +419,27 @@ pub(in crate::probability_certificate) fn check(
         .collect::<BTreeMap<_, _>>();
     let mut coverage = Vec::new();
     let mut bindings = Vec::new();
+    let mut instances = Vec::new();
     let mut value: Option<Rational> = None;
     for (position, key, binding) in &graph.roots {
         budget.work(1)?;
-        let own = *values.get(key).ok_or(Error::MalformedMember("values"))?;
+        let instance = graph
+            .nodes
+            .get(key)
+            .ok_or_else(unavailable)?
+            .activation
+            .as_ref()
+            .map(|(instance, _)| instance.clone());
+        let Some(own) = values.get(key).copied() else {
+            if offered.conditional.is_none() {
+                return Err(Error::MalformedMember("values"));
+            }
+            budget.retain(key.as_bytes().len().saturating_add(256))?;
+            coverage.push((*position, None));
+            bindings.push(binding.clone());
+            instances.push(instance);
+            continue;
+        };
         if !match &bound {
             Bound::AtLeast(threshold) => own >= threshold,
             Bound::AtMost(threshold) => own <= threshold,
@@ -221,6 +454,7 @@ pub(in crate::probability_certificate) fn check(
         budget.retain(key.as_bytes().len().saturating_add(256))?;
         coverage.push((*position, Some(own.clone())));
         bindings.push(binding.clone());
+        instances.push(instance);
         value = Some(match value {
             Some(old) => match &bound {
                 Bound::AtLeast(_) => old.min(own.clone()),
@@ -233,7 +467,7 @@ pub(in crate::probability_certificate) fn check(
     Ok(ExactProbabilityCertificateCheck::Accepted(
         ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
-                instances: vec![None; coverage.len()],
+                instances,
                 values: coverage,
                 bindings,
             }),
@@ -261,7 +495,7 @@ pub(in crate::probability_certificate) fn replay(
     cancel: &crate::Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<crate::ProbabilityWitnessReplay, crate::ProbabilityWitnessError> {
-    if !witness.paths.is_empty() || !witness.scheduler.is_empty() || witness.instance.is_some() {
+    if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
         return Err(crate::ProbabilityWitnessError::CertificateRejected(
             ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::Malformed,
@@ -306,13 +540,24 @@ pub(in crate::probability_certificate) fn replay(
     document::refutation::replay_exact_initial_value(
         system,
         witness,
-        graph.roots.iter().map(|(_, key, binding)| {
-            (
-                key,
-                binding,
-                graph.nodes.get(key).map(|node| &node.frame.state),
-            )
-        }),
+        graph
+            .roots
+            .iter()
+            .filter(|(_, key, _)| {
+                graph
+                    .nodes
+                    .get(key)
+                    .and_then(|node| node.activation.as_ref())
+                    .map(|(instance, _)| instance)
+                    == witness.instance.as_ref()
+            })
+            .map(|(_, key, binding)| {
+                (
+                    key,
+                    binding,
+                    graph.nodes.get(key).map(|node| &node.frame.state),
+                )
+            }),
         &offered.certificate.values,
         &bound,
         &mut document::reset_long_run::ScaleAdmission {

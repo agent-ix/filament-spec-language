@@ -6,7 +6,7 @@
 
 use ix_trace_rs::trace;
 
-use super::reference::{self, RawZone, RefBound};
+use super::reference::{self, RawZone, RefBound, Update};
 use super::{Integer, Zone, ZoneError};
 
 #[test]
@@ -527,4 +527,444 @@ fn down_and_minus_agree_with_point_membership() {
         Zone::<Integer>::from_matrix(2, [None]),
         Err(ZoneError::MatrixShape { cells: 1, dim: 2 })
     );
+}
+
+/// A large stored bound copies only its actual owned limb payload, while all
+/// attempts retain the same caller's consumed prefix and cancellation cause.
+#[trace("FR-204-AC-45")]
+#[test]
+fn checker_zone_copy_preserves_actual_limb_storage_and_spent_prefix() {
+    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut zone = Zone::universe(2);
+    let large: Integer = "1361129467683753853853498429727072845824".parse().unwrap();
+    let payload = large.copy_footprint().bytes;
+    assert!(payload > 0);
+    zone.cells[2] = Some(large);
+    let original = zone.clone();
+    let array = zone.cells.len() * std::mem::size_of::<Option<Integer>>();
+    let copy_bytes = u64::try_from(array + payload).unwrap();
+    let mut storage = 17;
+    let bound = storage + copy_bytes - 1;
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+    let error = zone.clone_with_budget(&mut admission, &cancel).unwrap_err();
+    assert!(matches!(admission.refusal(error),
+        ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound: actual_bound, actual }
+        if actual_bound == bound && actual == bound + 1));
+    drop(admission);
+    assert_eq!(storage, 17 + u64::try_from(array).unwrap());
+    assert_eq!(
+        zone, original,
+        "a denied copy never mutates the original matrix"
+    );
+    let exact = storage + copy_bytes;
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    assert_eq!(
+        zone.clone_with_budget(&mut admission, &cancel).unwrap(),
+        original
+    );
+    drop(admission);
+    assert_eq!(
+        storage, exact,
+        "continue from the denied prefix without refunding it"
+    );
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    let error = zone.clone_with_budget(&mut admission, &cancel).unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    drop(admission);
+    assert_eq!(storage, exact);
+}
+
+/// The existing independently closed matrix reader is the oracle for forgetting
+/// strictness, including empty cells whose relaxed atoms alone would be feasible.
+#[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[test]
+fn checker_zone_closed_hull_matches_independent_matrix_closure() {
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut storage = 0;
+    let mut rng = Seeded(0x725_c105_ed);
+    let mut nonempty = 0;
+    for _ in 0..400 {
+        let dim = usize::try_from(rng.below(3) + 1).unwrap();
+        let mut zone: Zone = rng.raw(dim, 4).to_zone();
+        zone.close();
+        let before = storage;
+        let actual = {
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+            zone.nonempty_closed_hull(&mut admission, &cancel).unwrap()
+        };
+        if zone.is_empty() {
+            assert_eq!(actual, None);
+            assert_eq!(
+                storage, before,
+                "empty strict cells have no closed hull allocation"
+            );
+            continue;
+        }
+        nonempty += 1;
+        let bounds = (0..dim).flat_map(|left| {
+            let zone = &zone;
+            (0..dim).map(move |right| {
+                zone.bound(left, right)
+                    .unwrap()
+                    .map(|(value, _)| (value, false))
+            })
+        });
+        let expected = Zone::from_matrix(dim, bounds).unwrap();
+        let actual = actual.unwrap();
+        assert_eq!(
+            actual, expected,
+            "forgetting strictness preserves canonical triangle bounds"
+        );
+        let mut closed_again = actual.clone();
+        closed_again.close();
+        assert_eq!(actual, closed_again);
+    }
+    assert!(nonempty > 0);
+    let mut strict = Zone::universe(2);
+    strict.constrain(1, 0, &Integer::from(2_i64), true).unwrap();
+    strict
+        .constrain(0, 1, &Integer::from(-1_i64), true)
+        .unwrap();
+    let mut admission =
+        crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+    let hull = strict
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap()
+        .unwrap();
+    for boundary in [1, 2] {
+        assert!(!reference::zone_contains(&strict, &[0, boundary], 1));
+        assert!(reference::zone_contains(&hull, &[0, boundary], 1));
+    }
+}
+
+#[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+#[test]
+fn checker_zone_universe_and_reindex_keep_actual_storage_and_spent_prefix() {
+    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut storage = 17;
+    let bytes = u64::try_from(4 * std::mem::size_of::<Option<Integer>>()).unwrap();
+    let mut admission =
+        ProbabilityKeyAdmission::new(&mut meter, &mut storage, 17 + bytes - 1, &cancel);
+    let error = Zone::universe_with_budget(2, &mut admission, &cancel).unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes,
+            ..
+        }
+    ));
+    drop(admission);
+    assert_eq!(storage, 17);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 17 + bytes, &cancel);
+    assert_eq!(
+        Zone::universe_with_budget(2, &mut admission, &cancel).unwrap(),
+        Zone::universe(2)
+    );
+    drop(admission);
+    assert_eq!(
+        storage,
+        17 + bytes,
+        "universe has only its actual cell buffer"
+    );
+
+    let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
+    let mut zone = Zone::universe(2);
+    zone.constrain(0, 1, &large.neg(), true).unwrap();
+    let clocks = [0, 1, 1];
+    let expected = zone.reindex(&clocks).unwrap();
+    let copy_bytes = expected
+        .cells
+        .iter()
+        .flatten()
+        .map(|value| value.copy_footprint().bytes)
+        .sum::<usize>()
+        + expected.cells.len() * std::mem::size_of::<Option<Integer>>();
+    let copy_bytes = u64::try_from(copy_bytes).unwrap();
+    let bound = storage + copy_bytes - 1;
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+    let error = zone
+        .reindex_with_budget(&clocks, &mut admission, &cancel)
+        .unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes,
+            ..
+        }
+    ));
+    drop(admission);
+    assert!(
+        storage > 17 + bytes,
+        "the failed copy retains its admitted cell buffer prefix"
+    );
+    let exact = storage + copy_bytes;
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    assert_eq!(
+        zone.reindex_with_budget(&clocks, &mut admission, &cancel)
+            .unwrap()
+            .unwrap(),
+        expected
+    );
+    drop(admission);
+    assert_eq!(storage, exact);
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, exact, &cancel);
+    let error = zone
+        .reindex_with_budget(&clocks, &mut admission, &cancel)
+        .unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    drop(admission);
+    assert_eq!(storage, exact);
+}
+
+#[trace("FR-204-AC-45")]
+#[test]
+fn checker_zone_universe_preserves_original_work_and_integer_denials() {
+    use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+    for work in [true, false] {
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::AccountingLimits::default().0;
+        if work {
+            limits.work_units = 0;
+        } else {
+            limits.integer_bits = 0;
+        }
+        let mut meter = filament_exact::Meter::new(limits).with_cancel(cancel.clone());
+        let mut storage = 29;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+        let error = Zone::universe_with_budget(2, &mut admission, &cancel).unwrap_err();
+        assert!(
+            matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
+            if issue.limit_kind == if work { filament_exact::LimitKind::WorkUnits } else { filament_exact::LimitKind::IntegerBits })
+        );
+        drop(admission);
+        assert_eq!(
+            storage, 29,
+            "original policy denial precedes the cell buffer allocation"
+        );
+    }
+}
+
+/// A strict large bound needs a real native Exact output allocation. The
+/// caller's cell-buffer prefix remains consumed when that next request fails.
+#[trace("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+#[test]
+fn checker_zone_closed_hull_preserves_native_denial_and_cancellation() {
+    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+    let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
+    let mut zone = Zone::universe(2);
+    zone.constrain(0, 1, &large.neg(), true).unwrap();
+    let original = zone.clone();
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+        .with_cancel(cancel.clone());
+    let mut storage = 31;
+    let buffer = u64::try_from(zone.cells.len() * std::mem::size_of::<Option<Integer>>()).unwrap();
+    let bound = storage + buffer;
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+    let error = zone
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap_err();
+    assert!(
+        matches!(admission.refusal(error), ProbabilityDocumentError::Limit {
+        limit: ProbabilityDocumentLimit::StorageBytes, bound: actual, actual: requested
+    } if actual == bound && requested > bound)
+    );
+    drop(admission);
+    assert_eq!(
+        storage, bound,
+        "the cell buffer is retained before native limb denial"
+    );
+    assert_eq!(zone, original);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 8_000_000, &cancel);
+    let hull = zone
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap()
+        .unwrap();
+    drop(admission);
+    assert!(
+        storage > bound + buffer,
+        "the strict bound reserves its native result limbs"
+    );
+    assert_eq!(hull.bound(0, 1).unwrap(), Some((large.neg(), false)));
+    let spent = storage;
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+    let error = zone
+        .nonempty_closed_hull(&mut admission, &cancel)
+        .unwrap_err();
+    assert!(matches!(
+        admission.refusal(error),
+        ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
+    ));
+    drop(admission);
+    assert_eq!(storage, spent);
+    assert_eq!(zone, original);
+}
+
+/// The scale and extent of the points the assertion functions below are
+/// tried at.
+const ASSERTION_SCALE: i64 = 2;
+const ASSERTION_TOP: i64 = 6 * ASSERTION_SCALE;
+
+/// The preimage assertion accepts the checker's preimage at every grid point
+/// and rejects a preimage one tighter, one looser, or refused.
+#[test]
+fn the_preimage_assertion_rejects_an_off_by_one_preimage() {
+    let mut zone = Zone::universe(3);
+    zone.constrain(1, 0, &Integer::from(4_i64), false)
+        .expect("x is a clock");
+    zone.constrain(2, 0, &Integer::from(2_i64), false)
+        .expect("y is a clock");
+    let updates = [Update::Carry(2), Update::Reset(1)];
+    let carries = [(1, 2)];
+    let resets = [(2, Integer::from(1_i64))];
+    let exact = zone.preimage_clocks(&carries, &resets);
+    let points = grid(3, ASSERTION_TOP);
+    let agrees = |result: &Result<Zone, ZoneError>, p: &[i64]| {
+        reference::preimage_agrees(&zone, &updates, result, p, ASSERTION_SCALE)
+    };
+    assert!(points.iter().all(|p| agrees(&exact, p)));
+
+    let shifted = |limit: i64| {
+        let mut moved = exact.clone().expect("a valid assignment");
+        moved
+            .constrain(2, 0, &Integer::from(limit), false)
+            .expect("y is a clock");
+        Ok(moved)
+    };
+    assert!(
+        points.iter().any(|p| !agrees(&shifted(3), p)),
+        "a preimage that is tighter by one must fail the assertion"
+    );
+    let mut looser = Zone::universe(3);
+    looser
+        .constrain(2, 0, &Integer::from(5_i64), false)
+        .expect("y is a clock");
+    assert!(
+        points.iter().any(|p| !agrees(&Ok(looser.clone()), p)),
+        "a preimage that is looser by one must fail the assertion"
+    );
+    let refused = Err(ZoneError::ReassignReferenceClock);
+    assert!(!agrees(&refused, &points[0]));
+}
+
+/// The `from_matrix` assertion accepts the checker's zone and the shape
+/// refusal, and rejects a zone built from one bound off by one and an
+/// acceptance of a matrix with a missing cell.
+#[test]
+fn the_from_matrix_assertion_rejects_an_off_by_one_zone() {
+    let matrix = |upper: i64| -> Vec<Option<(i64, bool)>> {
+        vec![
+            Some((0, false)),
+            Some((0, false)),
+            Some((upper, false)),
+            Some((0, false)),
+        ]
+    };
+    let build = |cells: &[Option<(i64, bool)>]| {
+        Zone::from_matrix(
+            2,
+            cells
+                .iter()
+                .map(|bound| bound.map(|(c, strict)| (Integer::from(c), strict))),
+        )
+    };
+    let points = grid(2, ASSERTION_TOP);
+    let exact = matrix(4);
+    let agrees = |cells: &[Option<(i64, bool)>], result: &Result<Zone, ZoneError>, p: &[i64]| {
+        reference::from_matrix_agrees(2, cells, result, p, ASSERTION_SCALE)
+    };
+    assert!(points.iter().all(|p| agrees(&exact, &build(&exact), p)));
+    assert!(
+        points
+            .iter()
+            .any(|p| !agrees(&exact, &build(&matrix(5)), p)),
+        "a zone one looser must fail the assertion"
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| !agrees(&exact, &build(&matrix(3)), p)),
+        "a zone one tighter must fail the assertion"
+    );
+    let short = &exact[..3];
+    assert_eq!(
+        build(short),
+        Err(ZoneError::MatrixShape { cells: 3, dim: 2 })
+    );
+    assert!(agrees(short, &build(short), &points[0]));
+    assert!(
+        !agrees(short, &build(&exact), &points[0]),
+        "accepting a matrix with a missing cell must fail the assertion"
+    );
+    assert!(!agrees(&exact, &build(short), &points[0]));
+}
+
+/// The `bound` assertion accepts the checker's decoding and its range
+/// refusal, and rejects a decoded constant or strictness off by one and a
+/// refusal naming the wrong clock.
+#[test]
+fn the_bound_assertion_rejects_an_off_by_one_decoding() {
+    let mut zone = Zone::universe(2);
+    zone.constrain(1, 0, &Integer::from(4_i64), true)
+        .expect("x is a clock");
+    let agrees = |i: usize, j: usize, result: &Result<Option<(Integer, bool)>, ZoneError>| {
+        reference::bound_agrees(&zone, i, j, result)
+    };
+    for i in 0..4 {
+        for j in 0..4 {
+            assert!(agrees(i, j, &zone.bound(i, j)), "({i}, {j})");
+        }
+    }
+    let four = |constant: i64, strict: bool| Ok(Some((Integer::from(constant), strict)));
+    assert!(agrees(1, 0, &four(4, true)));
+    assert!(!agrees(1, 0, &four(5, true)), "the constant is off by one");
+    assert!(!agrees(1, 0, &four(3, true)), "the constant is off by one");
+    assert!(!agrees(1, 0, &four(4, false)), "the strictness is flipped");
+    assert!(!agrees(1, 0, &Ok(None)), "a bounded cell is not infinite");
+    assert!(!agrees(
+        1,
+        0,
+        &Err(ZoneError::ClockOutOfRange { clock: 1, dim: 2 })
+    ));
+    assert!(agrees(
+        2,
+        0,
+        &Err(ZoneError::ClockOutOfRange { clock: 2, dim: 2 })
+    ));
+    assert!(!agrees(
+        2,
+        0,
+        &Err(ZoneError::ClockOutOfRange { clock: 3, dim: 2 })
+    ));
+    assert!(
+        !agrees(0, 2, &four(0, false)),
+        "an index past the dimension is refused"
+    );
+    assert!(agrees(
+        3,
+        2,
+        &Err(ZoneError::ClockOutOfRange { clock: 3, dim: 2 })
+    ));
 }

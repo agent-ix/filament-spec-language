@@ -676,18 +676,76 @@ impl RegionKey {
         budget: &mut dyn ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        if self.monitor.is_some() || self.pending.is_some() {
+            return Err(bad_region());
+        }
+        self.encode_canonical_in_scope(
+            Some(control),
+            pending,
+            model_bytes,
+            clock_identities,
+            binding,
+            unit,
+            &ModelKeyScope::new(identity, budget, cancel),
+        )
+    }
+
+    /// Encode an ordinary region key from original canonical model and clock
+    /// identities using the same event owner as its legacy representation.
+    /// The geometry, monitor and tail retain their ordinary meanings.
+    ///
+    /// # Errors
+    /// Original caller admission, cancellation and canonical-key refusals.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The existing region owner combines original metadata and caller admission."
+    )]
+    #[implements("FR-196-AC-6", "FR-204-AC-45")]
+    pub fn encode_from_canonical_with_budget(
+        &self,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
+        self.encode_canonical_in_scope(
+            None,
+            None,
+            model_bytes,
+            clock_identities,
+            binding,
+            unit,
+            &ModelKeyScope::new(identity, budget, cancel),
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Shared ordinary and General canonical metadata admission."
+    )]
+    #[implements("FR-196-AC-6", "FR-196-AC-28", "FR-204-AC-45")]
+    fn encode_canonical_in_scope(
+        &self,
+        control: Option<&GeneralLongRunControl>,
+        pending: Option<&[u8]>,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        scope: &ModelKeyScope<'_>,
+    ) -> Result<ProbabilityProductKey, ModelKeyError> {
         if self.binding.is_some()
             || !self.discrete.is_null()
             || !self.unit.is_null()
-            || self.monitor.is_some()
-            || self.pending.is_some()
             || self.accumulator.is_some()
             || self.clocks.iter().any(|clock| !clock.identity.is_null())
             || self.clocks.len() != clock_identities.len()
         {
             return Err(bad_region());
         }
-        let scope = ModelKeyScope::new(identity, budget, cancel);
         let model = scope.read(model_bytes)?;
         let mut clocks = scope.vector(clock_identities.len())?;
         for bytes in clock_identities {
@@ -701,10 +759,10 @@ impl RegionKey {
         };
         let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
         self.encode_in_scope(
-            Some(control),
+            control,
             pending.as_ref().map(|doc| doc.root()),
             Some(&metadata),
-            &scope,
+            scope,
         )
     }
 

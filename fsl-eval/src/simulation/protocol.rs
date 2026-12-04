@@ -1411,7 +1411,7 @@ pub fn explore_protocol<M: MemoryModel>(
 
 /// The `over` parameter's value: the reference to `over`'s key in its
 /// declared type's universe.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-205-AC-18")]
 pub(crate) fn over_value(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1430,7 +1430,7 @@ pub(crate) fn over_value(
     let ValueType::Reference(object_type) = &input.value_type else {
         return Err(ProtocolRefusal::fault("over-value-request-is-reference"));
     };
-    let instances = model.instances(&input.value_type).map_err(|_| refused())?;
+    let instances = model.hyper_bindable(object_type).map_err(|_| refused())?;
     if !instances.contains(over) {
         return Err(refused());
     }
@@ -1661,6 +1661,8 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     delivery_reads: Option<BTreeSet<String>>,
     /// An explicit message identity read set for cycle exploration.
     message_reads: Option<BTreeSet<String>>,
+    /// Explicit business-effect identity reads for cycle-key construction.
+    effect_reads: BTreeSet<fsl_semantics::source::ProtocolNodeId>,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
     governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, MemoryModelName>,
@@ -1685,6 +1687,8 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     over_values: BoundedDomain,
     /// Each static role's binding: role name, then model identity.
     roles: Vec<(String, String)>,
+    /// Static roles bound to a whole model, retained in terminal keys.
+    whole_model_roles: Vec<(String, String)>,
     /// The objects of each replicated role's population in the subject's
     /// universe (ADR-027 RR-1), by the role's index in the program.
     universes: Vec<Vec<ObjectReference>>,
@@ -1951,7 +1955,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// FR-730: build a proof-product protocol system for one repeat item.
     /// The target is installed before initial states settle, so decisions at
     /// the first reachable state participate in the obligation.
-    #[implements("FR-205-AC-1")]
+    #[implements("FR-205-AC-1", "FR-205-AC-18")]
     pub fn new_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
@@ -1965,6 +1969,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
         })?;
         let mut roles = Vec::new();
+        let mut whole_model_roles = Vec::new();
         for role in protocol.roles.iter().filter(|role| !role.replicated) {
             if role.context.is_none() {
                 if subject
@@ -1981,7 +1986,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         role: role.name.clone(),
                     });
                 };
-                roles.push((role.name.clone(), model.clone()));
+                let binding = (role.name.clone(), model.clone());
+                roles.push(binding.clone());
+                whole_model_roles.push(binding);
                 continue;
             }
             let binding = subject
@@ -2094,6 +2101,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            effect_reads: BTreeSet::new(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2103,6 +2111,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             initial_enabled: enabled,
             over_values,
             roles,
+            whole_model_roles,
             universes: Vec::new(),
             max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
             model_footprints: std::sync::Mutex::default(),
@@ -2142,7 +2151,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Refuses an unsupported proof form or a target without an admitted proof.
     #[implements("FR-125-AC-9", "FR-896-AC-7")]
     #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-8")]
-    #[implements("FR-205-AC-1")]
+    #[implements("FR-205-AC-1", "FR-205-AC-18")]
     pub fn new_package_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -2163,6 +2172,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
             .map_err(PackageProgramRefusal::into_protocol)?;
         let mut roles = Vec::new();
+        let mut whole_model_roles = Vec::new();
         for role in package.roles.iter().filter(|role| !role.replicated) {
             if role.whole_model {
                 if subject
@@ -2174,7 +2184,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         role: role.name.clone(),
                     });
                 }
-                roles.push((role.name.clone(), role.model_package.clone()));
+                let binding = (role.name.clone(), role.model_package.clone());
+                roles.push(binding.clone());
+                whole_model_roles.push(binding);
                 continue;
             }
             let binding = subject
@@ -2207,7 +2219,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         }
         let over_values = match &package.over_type {
             ValueType::Reference(object_type) => {
-                let instances = model.instances(&package.over_type).map_err(|_| {
+                let instances = model.hyper_bindable(object_type).map_err(|_| {
                     ProtocolRefusal::OverBinding {
                         parameter: "over".to_owned(),
                         object: subject.over.key.clone(),
@@ -2313,6 +2325,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            effect_reads: BTreeSet::new(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2322,6 +2335,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             initial_enabled: enabled,
             over_values,
             roles,
+            whole_model_roles,
             universes: Vec::new(),
             max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
             model_footprints: std::sync::Mutex::default(),
@@ -2797,6 +2811,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// successors, and PS-8 lists no member for that mapping either. A
     /// compensation thread's attempt record is an `observations` entry
     /// `{"type":"attempt-record","thread"}`.
+    #[implements("FR-205-AC-9")]
     fn key_members(&self, state: &ProtocolState<M>) -> Vec<(&'static str, Enc)> {
         let text = |value: &str| Enc::tagged("text", vec![("value", Enc::text(value))]);
         let mut control = Vec::new();
@@ -3286,7 +3301,30 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             ("role", Enc::text(role.clone())),
                         ],
                     ),
-                    text(model),
+                    Enc::tagged(
+                        "model-binding",
+                        vec![("selection", Enc::text(model.clone()))],
+                    ),
+                ));
+            }
+        }
+        // Static whole-model role selections belong to the checked protocol
+        // subject, not to a live instance. Keep their typed identities in a
+        // terminal state's key after the last instance has been removed.
+        if state.instances.is_empty() {
+            for (role, model) in &self.whole_model_roles {
+                roles.push((
+                    Enc::tagged(
+                        "role",
+                        vec![
+                            ("instance", Enc::text("0")),
+                            ("role", Enc::text(role.clone())),
+                        ],
+                    ),
+                    Enc::tagged(
+                        "model-binding",
+                        vec![("selection", Enc::text(model.clone()))],
+                    ),
                 ));
             }
         }

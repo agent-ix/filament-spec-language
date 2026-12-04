@@ -16,7 +16,7 @@ mod false_claim;
 
 use crate::protocol_bounded_support::{echo_body, ECHO_RUN};
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Meter;
@@ -34,7 +34,8 @@ use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
     CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep, ModelTraceRefusal,
     ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, StepSite, TemporalCounterexample,
+    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
+    TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
@@ -52,6 +53,11 @@ const FORK_JOIN: &str = "repeat Loop by w visible () while { true } \
 fn fork_join(formula: &str) -> Case {
     let unit = contracts("self.v <= 1") + &protocol("P", "", FORK_JOIN, "d");
     Case::new(&(unit + &claim(formula)))
+}
+
+fn fork_join_tp4(formula: &str) -> Case {
+    let unit = contracts("self.v <= 1") + &protocol("P", "", FORK_JOIN, "d");
+    Case::new(&(unit + &tp3("on origin", formula)))
 }
 
 fn is_one(value: i64) -> bool {
@@ -307,6 +313,21 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
             at: TemporalPosition::new(0)
         })
     );
+}
+
+/// A fair fork/join cycle has no counted transition. The interval in this
+/// TP-4 obligation therefore never reaches distance one, even though its
+/// atom holds at every protocol position.
+#[trace("FR-126-AC-35")]
+#[test]
+fn tp4_interval_proof_uses_protocol_counted_transitions() {
+    let case = fork_join_tp4("always eventually[1,1] holds(k.v = 0)");
+    let outcome = case.check("P", &CellV(is_zero));
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Violated { .. }),
+        "a fair zero-counted loop never reaches interval distance one: {outcome:?}"
+    );
+    assert_eq!(case.label("P", &CellV(is_zero), &outcome), ResultLabel::Refuted);
 }
 
 /// The body of a protocol whose loop takes one counted step per pass.
@@ -933,6 +954,198 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     );
 }
 
+/// FR-205-AC-14: a sent message's ordinal remains part of the concrete state
+/// after delivery and thread completion while the protocol instance lives.
+#[trace("TC-650", "FR-205-AC-14")]
+#[test]
+fn completed_sender_keeps_message_ordinal_after_delivery() {
+    let original = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
+    let concurrent = "parallel Main { \
+        branch a sequence Sending { \
+            send Snd via ch as (s: Boolean) { s }; \
+            attempt A by w on M::Cell::touch contracts [TouchPre] as (a: Boolean) { true }; \
+        } \
+        branch b sequence Receiving { \
+            receive Rcv via ch of a::Sending::Snd as (r: Boolean) { r }; \
+            attempt B by w on M::Cell::touch contracts [TouchPre] as (b: Boolean) { true }; \
+        } \
+    } join all [a, b];";
+    let case = Case::new(
+        &original
+            .body
+            .replace(ECHO_RUN, concurrent)
+            .replace("delivery unknown", "delivery [1,1]"),
+    );
+    let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let mut state = system
+        .try_initial()
+        .expect("initial states settle")
+        .remove(0);
+    for kind in [StepKind::Fork, StepKind::Send, StepKind::Receive] {
+        let (_, next) = system
+            .successors(&state)
+            .expect("protocol expands")
+            .successors
+            .into_iter()
+            .find(|(step, _)| step.kind() == kind)
+            .unwrap_or_else(|| panic!("enabled {kind:?} step"));
+        state = next;
+    }
+    let (_, after_attempt) = system
+        .successors(&state)
+        .expect("protocol expands")
+        .successors
+        .into_iter()
+        .find(|(step, _)| {
+            step.kind() == StepKind::Attempt && step.node().is_some_and(|node| node.ends_with("/A"))
+        })
+        .expect("sender's attempt is enabled");
+    // A is the final statement in the sending branch; normalization removes
+    // that completed path while the receiving branch's B remains active.
+    let completed_sender = after_attempt;
+    let key = system
+        .canonical_state_key(&completed_sender)
+        .expect("concrete key");
+    assert!(contains_state_tag(&key, "message-ordinal"));
+    assert!(!contains_state_tag(&key, "queue-entry"));
+}
+
+/// FR-205-AC-14: a completed parallel instance can reuse its branch path,
+/// but the next send and receive retain a distinct message occurrence.
+#[trace("TC-650", "FR-205-AC-14")]
+#[test]
+fn fr205_ac14_reused_branch_path_advances_message_ordinal() {
+    let original = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
+    let run = "sequence Main { repeat Loop by w visible () max 2 while { true } \
+                sequence Body { parallel Pa { \
+                branch a sequence Sending { send Snd via ch as (s: Boolean) { s }; } \
+                branch b sequence Receiving { receive Rcv via ch of a::Sending::Snd as (r: Boolean) { r }; } \
+                } join all [a, b]; } exhausted sequence Out { } }";
+    let case = Case::new(
+        &original
+            .body
+            .replace(ECHO_RUN, run)
+            .replace("delivery unknown", "delivery [1,1]"),
+    );
+    let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let mut pending = VecDeque::from([system
+        .try_initial()
+        .expect("initial state settles")
+        .remove(0)]);
+    let mut seen = BTreeSet::new();
+    let mut sends = Vec::new();
+    let mut receives = Vec::new();
+    while let Some(state) = pending.pop_front() {
+        let key = system.canonical_state_key(&state).expect("concrete key");
+        if !seen.insert(key) {
+            continue;
+        }
+        for (step, next) in system
+            .successors(&state)
+            .expect("the bounded protocol expands")
+            .successors
+        {
+            if step.kind() == StepKind::Send {
+                sends.push(step.message().expect("send message").clone());
+            } else if step.kind() == StepKind::Receive {
+                receives.push(step.delivery().expect("receive delivery").clone());
+            }
+            pending.push_back(next);
+        }
+    }
+    sends.sort_by_key(|message| message.ordinal());
+    receives.sort_by_key(|delivery| delivery.message().ordinal());
+    assert_eq!(sends.len(), 2);
+    assert_eq!(receives.len(), 2);
+    assert_eq!(
+        sends
+            .iter()
+            .map(|message| message.ordinal())
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(sends[0].path(), sends[1].path());
+    assert_ne!(sends[0], sends[1]);
+    for (ordinal, delivery) in receives.iter().enumerate() {
+        assert_eq!(delivery.index(), 0);
+        assert_eq!(delivery.message(), &sends[ordinal]);
+    }
+}
+
+/// FR-205-AC-14: a count-two interval send stores one message identity,
+/// deliveries 0 and 1, and exactly the specified queue-entry fields.
+#[trace("TC-650", "FR-205-AC-14")]
+#[test]
+fn fr205_ac14_count_two_send_has_exact_queue_identity_and_bounds() {
+    let original = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
+    let run = "sequence Main { send Snd via ch as (s: Boolean) { s }; \
+                receive Rcv via ch of Snd as (r: Boolean) { r }; }";
+    let case = Case::new(
+        &original
+            .body
+            .replace(ECHO_RUN, run)
+            .replace("delivery unknown", "delivery [2,2]"),
+    );
+    let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
+    let initial = system
+        .try_initial()
+        .expect("initial state settles")
+        .remove(0);
+    let (send, sent) = system
+        .successors(&initial)
+        .expect("the protocol expands")
+        .successors
+        .into_iter()
+        .find(|(step, _)| step.kind() == StepKind::Send)
+        .expect("count-two send is enabled");
+    let message = send.message().expect("the send has one message identity");
+    assert_eq!(message.ordinal(), 0);
+
+    let key = system.canonical_state_key(&sent).expect("the key encodes");
+    let entries = tagged_key_members(&key, "queue-entry");
+    assert_eq!(entries.len(), 2);
+    for entry in &entries {
+        let members: Vec<_> = entry
+            .as_object()
+            .expect("queue entry object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(members, ["delivery", "message", "payload", "type"]);
+        assert_eq!(entry["message"]["ordinal"], "0");
+        assert_eq!(entry["message"]["node"], message.node());
+    }
+    let mut deliveries: Vec<_> = entries
+        .iter()
+        .map(|entry| entry["delivery"].as_str().expect("delivery index"))
+        .collect();
+    deliveries.sort_unstable();
+    assert_eq!(deliveries, ["0", "1"]);
+    assert_eq!(entries[0]["message"], entries[1]["message"]);
+    assert_eq!(
+        map_value_for_tag(&key, "bounds", "next-delivery"),
+        Some("2".into())
+    );
+    assert_eq!(
+        map_value_for_tag(&key, "bounds", "message-ordinal"),
+        Some("1".into())
+    );
+}
+
+fn contains_state_tag(key: &fsl_eval::simulation::StateKey, tag: &str) -> bool {
+    fn contains(value: &serde_json::Value, tag: &str) -> bool {
+        match value {
+            serde_json::Value::Object(members) => {
+                members.get("type").and_then(|value| value.as_str()) == Some(tag)
+                    || members.values().any(|value| contains(value, tag))
+            }
+            serde_json::Value::Array(values) => values.iter().any(|value| contains(value, tag)),
+            _ => false,
+        }
+    }
+    contains(&serde_json::from_slice(key.as_bytes()).unwrap(), tag)
+}
+
 /// FR-205-AC-15: received-message bounds and unread message ordinals disappear
 /// from cycle keys, while the concrete send transitions retain distinct
 /// occurrence ordinals. EN-1 proves the unchanged model claim by closure.
@@ -1267,9 +1480,9 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
     );
 }
 
-#[trace("TC-650", "FR-205-AC-10")]
+#[trace("TC-650", "FR-205-AC-14")]
 #[test]
-fn echo_pending_interval_send_keeps_its_delivery_labels_and_bound() {
+fn fr205_ac14_blocked_count_three_send_continues_same_message() {
     let original = echo_infinite("scheduling adversarial;", "always holds(k.v = 0)");
     // The interval-send rule needs a concurrent receiver to free capacity.
     // This is the same pending-send shape as protocol_delivery_interval.
@@ -1291,18 +1504,35 @@ fn echo_pending_interval_send_keeps_its_delivery_labels_and_bound() {
         .into_iter()
         .find(|(step, _)| step.kind() == StepKind::Fork)
         .expect("fork sender and receiver");
-    let (_, pending) = system
+    let (partial_send, pending) = system
         .successors(&forked)
         .unwrap()
         .successors
         .into_iter()
         .find(|(step, _)| step.kind() == StepKind::Send)
         .expect("partial send fills capacity 2");
+    let message = partial_send.message().expect("the partial send message");
+    assert_eq!(message.ordinal(), 0);
     assert_eq!(
         queue_delivery_indices(&system.canonical_state_key(&pending).unwrap()),
         [0, 1]
     );
-    let (_, received) = system
+    let pending_key = system.canonical_state_key(&pending).unwrap();
+    let pending_entries = tagged_key_members(&pending_key, "queue-entry");
+    assert_eq!(pending_entries.len(), 2);
+    assert!(pending_entries
+        .iter()
+        .all(|entry| entry["message"]["ordinal"] == "0"));
+    assert_eq!(
+        map_value_for_tag(&pending_key, "bounds", "next-delivery"),
+        Some("2".into())
+    );
+    assert_eq!(
+        map_value_for_tag(&pending_key, "bounds", "message-ordinal"),
+        None
+    );
+
+    let (receive, received) = system
         .successors(&pending)
         .unwrap()
         .successors
@@ -1312,6 +1542,9 @@ fn echo_pending_interval_send_keeps_its_delivery_labels_and_bound() {
                 && queue_delivery_indices(&system.canonical_state_key(next).unwrap()) == [1]
         })
         .expect("receive original while the interval send is pending");
+    let received_message = receive.delivery().expect("receive delivery");
+    assert_eq!(received_message.message(), message);
+    assert_eq!(received_message.index(), 0);
     for state in [&pending, &received] {
         assert_eq!(
             system.cycle_key(state, &BTreeSet::new()).unwrap(),
@@ -1319,6 +1552,29 @@ fn echo_pending_interval_send_keeps_its_delivery_labels_and_bound() {
             "pending sends retain labels and their next-delivery counter"
         );
     }
+
+    let (continuation, completed_send) = system
+        .successors(&received)
+        .expect("the remaining count is now enabled")
+        .successors
+        .into_iter()
+        .find(|(step, _)| step.kind() == StepKind::Send)
+        .expect("the count-one continuation dispatches");
+    assert_eq!(continuation.message(), Some(message));
+    let completed_key = system.canonical_state_key(&completed_send).unwrap();
+    let completed_entries = tagged_key_members(&completed_key, "queue-entry");
+    assert_eq!(queue_delivery_indices(&completed_key), [1, 2]);
+    assert!(completed_entries
+        .iter()
+        .all(|entry| entry["message"] == pending_entries[0]["message"]));
+    assert_eq!(
+        map_value_for_tag(&completed_key, "bounds", "next-delivery"),
+        Some("3".into())
+    );
+    assert_eq!(
+        map_value_for_tag(&completed_key, "bounds", "message-ordinal"),
+        Some("1".into())
+    );
 }
 
 fn queue_delivery_indices(key: &fsl_eval::simulation::StateKey) -> Vec<u64> {
@@ -1347,6 +1603,43 @@ fn queue_delivery_indices(key: &fsl_eval::simulation::StateKey) -> Vec<u64> {
         &mut indices,
     );
     indices
+}
+
+fn tagged_key_members(key: &fsl_eval::simulation::StateKey, tag: &str) -> Vec<serde_json::Value> {
+    fn collect(value: &serde_json::Value, tag: &str, members: &mut Vec<serde_json::Value>) {
+        match value {
+            serde_json::Value::Object(object) => {
+                if object.get("type").and_then(serde_json::Value::as_str) == Some(tag) {
+                    members.push(value.clone());
+                }
+                for child in object.values() {
+                    collect(child, tag, members);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for child in values {
+                    collect(child, tag, members);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let value: serde_json::Value = serde_json::from_slice(key.as_bytes()).expect("canonical key");
+    let mut members = Vec::new();
+    collect(&value, tag, &mut members);
+    members
+}
+
+fn map_value_for_tag(key: &fsl_eval::simulation::StateKey, map: &str, tag: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(key.as_bytes()).ok()?;
+    value[map]["entries"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["key"]["type"].as_str() == Some(tag))?
+        .get("value")?["value"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// FR-128-AC-11: a protocol subject has no closure alphabet, so a listed

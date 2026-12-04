@@ -8,10 +8,10 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinBudget, NativeJoinLocus,
     TemporalClauseName,
 };
+use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeRowError};
 use crate::occurrence_source::{self, OccurrenceSource, OccurrenceSourceRefusal};
-use ix_trace_rs::implements;
 
 /// Why an admitted node cannot supply the requested composition fact.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -194,6 +194,7 @@ pub struct CompositionView<'p> {
     name: &'p ClaimNameRow,
     source: OccurrenceSource,
     rule: &'p str,
+    composition_profile: &'p Option<filament_contract_model::CheckedArtifactRef>,
     components: &'p [CheckedCompositionComponent],
     guarantees: &'p [CheckedComponentClause],
     relies: &'p [CheckedCompositionPremise],
@@ -226,6 +227,12 @@ impl<'p> CompositionView<'p> {
     /// The admitted composition rule spelling.
     pub fn rule(&self) -> &'p str {
         self.rule
+    }
+
+    /// The exact profile reference retained by the admitted composition body.
+    #[implements("FR-530-AC-11")]
+    pub fn composition_profile(&self) -> Option<&'p filament_contract_model::CheckedArtifactRef> {
+        self.composition_profile.as_ref()
     }
 
     /// The number of admitted members across the six canonical channels.
@@ -619,7 +626,7 @@ pub(crate) fn composition_view_with_budget<'p>(
     composition_view_with_work(package, selected, &mut ProjectionWork::metered(budget)?)
 }
 
-#[implements("FR-530-AC-1")]
+#[implements("FR-530-AC-1", "FR-530-AC-11")]
 fn composition_view_with_work<'p>(
     package: &'p CheckedPackageV2,
     selected: &CheckedNodeId,
@@ -636,6 +643,7 @@ fn composition_view_with_work<'p>(
     let (holder, node) = found.ok_or(CompositionViewRefusal::NotComposition)?;
     let CheckedTerm::ComponentComposition {
         rule,
+        composition_profile,
         components,
         guarantees,
         relies,
@@ -707,6 +715,7 @@ fn composition_view_with_work<'p>(
         name,
         source,
         rule,
+        composition_profile,
         components,
         guarantees,
         relies,

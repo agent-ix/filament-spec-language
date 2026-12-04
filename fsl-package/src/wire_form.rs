@@ -9,6 +9,7 @@
 
 #[cfg(feature = "std")]
 use filament_contract_model::CheckedSemanticNodeV2;
+use ix_trace_rs::implements;
 
 /// A checked node's `node_tag`, for the kinds the package readers select by.
 #[cfg(feature = "std")]
@@ -50,6 +51,8 @@ pub(crate) enum WireForm {
     Integer,
     Rational,
     Text,
+    Bytes,
+    JsonObject,
     Query,
     Unit,
     CompoundUnit,
@@ -65,6 +68,7 @@ pub(crate) enum WireForm {
     TupleValue,
     UnionValue,
     CollectionValue,
+    MapValue,
     OptionValue,
     EnumValue,
     PureFunction,
@@ -76,12 +80,15 @@ pub(crate) enum WireForm {
 
 impl WireForm {
     /// The form a wire word names, `None` for a form no reader selects by.
+    #[implements("FSpec-FR-322-AC-659")]
     #[ix_trace_rs::string_edge]
     pub(crate) fn from_wire(word: &str) -> Option<Self> {
         Some(match word {
             "integer" => Self::Integer,
             "rational" => Self::Rational,
             "text" => Self::Text,
+            "bytes" => Self::Bytes,
+            "json_object" => Self::JsonObject,
             "query" => Self::Query,
             "unit" => Self::Unit,
             "compound_unit" => Self::CompoundUnit,
@@ -97,6 +104,7 @@ impl WireForm {
             "tuple_value" => Self::TupleValue,
             "union_value" => Self::UnionValue,
             "collection_value" => Self::CollectionValue,
+            "map_value" => Self::MapValue,
             "option_value" => Self::OptionValue,
             "enum_value" => Self::EnumValue,
             "pure_function" => Self::PureFunction,

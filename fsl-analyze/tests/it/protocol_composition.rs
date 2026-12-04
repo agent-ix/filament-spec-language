@@ -30,7 +30,7 @@ pub(crate) fn order_steps_over(
 }
 
 /// [`order_steps_over`] with the static roles `roles` bound.
-fn order_steps_with_roles(
+pub(crate) fn order_steps_with_roles(
     package: &fsl_package::CheckedPackage,
     roles: &[&str],
     kinds: &[StepKind],

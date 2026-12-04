@@ -7,7 +7,7 @@ use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Presence, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
-use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_forms::{ClauseKind, TypeForm};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
@@ -17,10 +17,9 @@ use super::check::Scope;
 use super::check::UntypedKind;
 use super::ir::{Node, NodeId};
 use super::navigation::Navigable;
-use super::refusal::{
-    AmbiguousMember, CheckCause, KeyFault, MemberCandidate, SemanticCheckRefusal,
-};
+use super::refusal::{AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal};
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
+pub(crate) use crate::fault::state_model as fault;
 
 /// A located refusal attributed to the model form that produced it.
 pub struct StateModelRefusal {
@@ -173,15 +172,6 @@ fn untyped_cause(untyped: &super::check::UntypedMember) -> CheckCause {
         member: untyped.name.clone(),
         locus: untyped.locus.clone(),
     }))
-}
-
-pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
-    SemanticCheckRefusal {
-        location: location.clone(),
-        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-            InternalFault::new("S3", "state-model-check-result-shape"),
-        )))),
-    }
 }
 
 /// FR-363: the `Navigate` node `r.name` over `end` checks to, and its static

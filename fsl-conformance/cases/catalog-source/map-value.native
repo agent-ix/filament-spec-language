@@ -1,0 +1,5 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+function map_value using v(): Map<Integer, Integer> pure {
+    map[1 -> 2, 3 -> 4]
+}

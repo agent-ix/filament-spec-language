@@ -28,8 +28,13 @@ impl Builder<'_, '_, '_> {
 
     #[implements("FR-204-AC-9", "FR-204-AC-11", "FR-877-AC-22")]
     fn admit_class_bytes(&self, retained: u64) -> Step<()> {
+        if self.caller_admission.is_some() {
+            return self.check_working_bytes(retained);
+        }
         if self
             .working_bytes
+            .as_ref()
+            .ok_or_else(|| fault("legacy-working-storage-exists"))?
             .get()
             .checked_add(retained)
             .is_none_or(|bytes| bytes > self.max_working_bytes)
@@ -50,6 +55,7 @@ impl Builder<'_, '_, '_> {
         "FR-877-AC-20",
         "FR-877-AC-21"
     )]
+    #[implements("FR-204-AC-20", "FR-196-AC-13", "FR-202-AC-25")]
     pub(super) fn class_race(
         &mut self,
         at: usize,
@@ -157,7 +163,7 @@ impl Builder<'_, '_, '_> {
                     .saturating_add(1)
                     .saturating_mul(region_bytes),
             )?;
-            let reached = self.state_in(&region.without_timer(), state);
+            let reached = self.state_in(&region.without_timer(), state)?;
             let clocks = self.valuation(&reached.clocks)?;
             Ok(local.invariants.iter().all(|bound| bound.holds(&clocks)))
         })?;
@@ -170,7 +176,7 @@ impl Builder<'_, '_, '_> {
             self.poll()?;
             let region = chain.region(step).ok_or_else(|| fault("class-in-chain"))?;
             let projected = region.without_timer();
-            let mut reached = self.state_in(&projected, state);
+            let mut reached = self.state_in(&projected, state)?;
             if let Some(source) = &state.residual {
                 let (places, delayed) = residual::at_region(
                     self.formula()?,
@@ -250,6 +256,21 @@ impl Builder<'_, '_, '_> {
         }
         // Empty given windows leave one empty draw vector, as in an all-free
         // workload race; the row still chooses finite free delays.
+        let mut original_ready = Vec::new();
+        if self.workload.is_some() {
+            original_ready = self.source_buffer(
+                given
+                    .len()
+                    .checked_add(free.len())
+                    .ok_or_else(|| fault("original-ready-inventory-fits"))?,
+            )?;
+            for (identity, _) in &given {
+                original_ready.push(self.copy_schedule(identity)?);
+            }
+            for (_, identity, _) in &free {
+                original_ready.push(self.copy_schedule(identity)?);
+            }
+        }
         let sets: Vec<_> = free.iter().map(|(_, _, set)| set.clone()).collect();
         let row_bytes = u64::try_from(free.len())
             .unwrap_or(u64::MAX)
@@ -357,6 +378,22 @@ impl Builder<'_, '_, '_> {
                         .saturating_add(u64::from(class)),
                     ClockPlace::Saturated => cap.saturating_mul(self.subdivisions),
                 };
+                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
+                    given: drawn.clone(),
+                    free: free
+                        .iter()
+                        .zip(row)
+                        .map(|((_, identity, _), class)| {
+                            (
+                                identity.clone(),
+                                FreeDelay::Class(ClassDelta {
+                                    steps: class.steps,
+                                    rank: class.rank,
+                                }),
+                            )
+                        })
+                        .collect(),
+                }]);
                 let first = planned.len();
                 let censored = matches!(self.form, Form::Elapsed { .. })
                     && state.deadline.is_some()
@@ -368,6 +405,8 @@ impl Builder<'_, '_, '_> {
                     // A winning draw after the objective's horizon is no
                     // completing observation of that elapsed objective.
                     let delayed = TraceStep {
+                        choice_source: self.scheduler_choice_source(at)?,
+                        choice: Some(self.copy_source_action(&choice)?),
                         action: None,
                         draw: None,
                         probability: probability.clone(),
@@ -395,55 +434,39 @@ impl Builder<'_, '_, '_> {
                         step: Some(delayed),
                         zero_delay: ticks == 0,
                     });
-                } else if let Some(workload) = self.workload {
-                    let weighted = tied
-                        .iter()
-                        .map(|identity| {
-                            Ok((
-                                identity.clone(),
-                                self.weight_of(workload, &identity.operation)?,
-                            ))
-                        })
-                        .collect::<Step<Vec<_>>>()?;
-                    each_ordering(
-                        &weighted,
-                        probability.clone(),
-                        &mut Vec::new(),
-                        &mut Vec::new(),
-                        &mut |mass, identities, factors| {
-                            self.chain_edges(
-                                at,
-                                &reached,
-                                TieOrder {
-                                    identities,
-                                    factors,
-                                },
-                                &probability,
-                                (mass, ticks == 0, ticks, &representative),
-                                Edges {
-                                    planned: &mut planned,
-                                    scope: first,
-                                },
-                            )
+                } else if self.workload.is_some() {
+                    let mass = self.copy_rational(&probability)?;
+                    self.chain_edges(
+                        at,
+                        &reached,
+                        &original_ready,
+                        TieOrder {
+                            identities: &tied,
+                            factors: &[],
                         },
+                        &probability,
+                        (mass, ticks == 0, ticks, &representative),
+                        Some(&choice),
+                        &mut planned,
                     )?;
                 } else if let [identity] = tied.as_slice() {
                     self.chain_edges(
                         at,
                         &reached,
+                        &[],
                         TieOrder {
                             identities: std::slice::from_ref(identity),
                             factors: &[one()],
                         },
                         &probability,
                         (probability.clone(), ticks == 0, ticks, &representative),
-                        Edges {
-                            planned: &mut planned,
-                            scope: first,
-                        },
+                        Some(&choice),
+                        &mut planned,
                     )?;
                 } else {
                     let delayed = TraceStep {
+                        choice_source: self.scheduler_choice_source(at)?,
+                        choice: Some(self.copy_source_action(&choice)?),
                         action: None,
                         draw: None,
                         probability: probability.clone(),
@@ -468,22 +491,6 @@ impl Builder<'_, '_, '_> {
                         zero_delay: ticks == 0,
                     });
                 }
-                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
-                    given: drawn.clone(),
-                    free: free
-                        .iter()
-                        .zip(row)
-                        .map(|((_, identity, _), class)| {
-                            (
-                                identity.clone(),
-                                FreeDelay::Class(ClassDelta {
-                                    steps: class.steps,
-                                    rank: class.rank,
-                                }),
-                            )
-                        })
-                        .collect(),
-                }]);
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
                 }

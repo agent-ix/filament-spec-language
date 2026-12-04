@@ -39,8 +39,15 @@ pub(super) enum Verdict {
     Broken(#[expect(dead_code, reason = "read through Debug in failures")] String),
 }
 
-/// The name of the variant a `Debug` rendering starts with.
+/// A cause as its `Debug` rendering, payload included: a limit stop names
+/// which limit it hit and at what value, so a row cannot pass on another one.
 fn variant(value: &impl std::fmt::Debug) -> String {
+    format!("{value:?}")
+}
+
+/// The name of the variant a `Debug` rendering starts with, for a cause whose
+/// payload is an opaque state key.
+fn name(value: &impl std::fmt::Debug) -> String {
     format!("{value:?}")
         .chars()
         .take_while(char::is_ascii_alphanumeric)
@@ -141,7 +148,12 @@ fn exact_item<'a>(
                 Verdict::Declined(format!("unsupported:{}", variant(cause)))
             }
             TerminalValue::Incomplete(cause) => {
-                Verdict::Declined(format!("incomplete:{}", variant(cause)))
+                // A region stop names the reason the table gave
+                // (`RegionCause`), so a row cannot pass on another one.
+                let region = record
+                    .region_cause
+                    .map_or_else(String::new, |reason| format!("/{}", reason.as_str()));
+                Verdict::Declined(format!("incomplete:{}{region}", variant(cause)))
             }
             value @ TerminalValue::Declined { .. } => {
                 Verdict::Declined(format!("declined:{}", variant(value)))
@@ -196,12 +208,10 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
         Ok(StatisticalOutcome::Completed(verdict)) => match verdict.decision {
             Decision::Accepted => Verdict::Proved(verdict.estimate.clone()),
             Decision::Rejected => Verdict::Refuted(verdict.estimate.clone()),
-            Decision::Undecided(cause) => {
-                Verdict::Declined(format!("undecided:{}", variant(&cause)))
-            }
+            Decision::Undecided(cause) => Verdict::Declined(format!("undecided:{}", name(&cause))),
         },
         Ok(StatisticalOutcome::Unsupported { cause, .. }) => {
-            Verdict::Declined(format!("unsupported:{}", variant(&cause)))
+            Verdict::Declined(format!("unsupported:{}", name(&cause)))
         }
         // No row expects a stopped run or a refused request.
         other => Verdict::Broken(format!("{other:?}").chars().take(300).collect()),

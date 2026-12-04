@@ -43,10 +43,10 @@ here.
 A verification operator asks whether a vault can settle into a public
 output of 1 for good, from every start. The engine finds, per initial
 state, a lasso of `step(1)` steps on which the claim holds, and the result
-is `proved` with those lassos. Asked whether the output can reach 2, which
-its type never allows, the engine examines each start's whole product and
-returns `refuted` with basis `closed-scope`, since no single trace can show
-that no trace exists.
+is `proved` with those lassos. Asked whether the output can differ from itself, a value no trace reaches,
+the engine examines each start's whole product and returns `refuted` with
+basis `closed-scope`, since no single trace can show that no trace exists.
+A claim of 2 is refused statically by the checker as `BodyUnproved`.
 
 ## Inputs
 
@@ -206,7 +206,7 @@ that no trace exists.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-181-AC-1 | Over ADR-023 §8's secure vault, `exists trace b of V { eventually always holds(v.l @ b = 1) }` with `witness_samples` 0 returns `Witnessed` with one lasso per initial state, each ending in a loop of `step(1)` steps, source `Explored`; each replays to `reproduced-with-evaluated-witness`, and the item settles `proved`, `decisive-witness`. With the default `witness_samples` it settles `proved` too, and its record names each witness's source. | Test (TC-606) |
-| FR-181-AC-2 | `exists trace b of V { eventually holds(v.l @ b = 2) }` returns `Trapped` for initial state 0 with an empty stem; replay re-explores its part of the product, finds no accepting cycle, and the item settles `refuted`, `closed-scope`. | Test (TC-606) |
+| FR-181-AC-2 | `exists trace b of V { eventually holds(v.l @ b != v.l @ b) }` returns `Trapped` for initial state 0 with an empty stem; replay re-explores its part of the product, finds no accepting cycle, and the item settles `refuted`, `closed-scope`. | Test (TC-606) |
 | FR-181-AC-3 | Over the secure vault with FR-176-AC-3's `reset` operation, `exists trace b of V fair weak V::Vault::reset; { eventually always holds(v.l @ b = 1) }` settles `refuted`, `closed-scope`, and the same clause with no fairness set settles `proved`. | Test (TC-606) |
 | FR-181-AC-4 | AC-1's claim with `max_depth` 1 and `witness_samples` 0 returns `NoDecision` and settles `inconclusive`, `BoundReached{depth: 1}`. AC-1's witness with its loop's last step removed refuses as FR-128 refuses a loop that does not close. | Test (TC-606) |
 | FR-181-AC-5 | Over the secure vault, with `function remainder using v(x: Integer): Integer pure { 1 mod x }`, its body checked under `CheckMode::Kernel` and called by the Linked claim (FR-495-AC-3, FR-952), `exists trace b of V { eventually always holds(remainder(1 - v.l @ b) = 0 and v.l @ b = 0) }`, whose division is evaluated first and has no value at `l = 1`, returns `Undefined` at the first product state with `l = 1`, with the default `witness_samples` as with `witness_samples` 0, while phase 0 finds a sampled witness lasso looping `step(0)` at `(h, 0)` for each initial state; cause `division-by-zero`. It settles `refuted`, `decisive-counterexample`, cause `UndefinedEvaluation`. AC-1's claim with the default `witness_samples` settles `proved` only from a product exploration that completed with no open node. | Test (TC-615) |

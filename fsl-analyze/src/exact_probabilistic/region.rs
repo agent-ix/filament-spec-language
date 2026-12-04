@@ -12,11 +12,6 @@
 //! representation (`fsl-replay`, `document/timed/region.rs`); the two share
 //! nothing but the wire type [`fsl_replay::ClockPlace`] (FR-921).
 
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the region route is wired in QSL-3495 step 6.3")
-)]
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_replay::ClockPlace;
@@ -38,6 +33,22 @@ pub(super) struct Region {
 }
 
 impl Region {
+    /// Storage bound for one construction, clone or time successor. As in
+    /// the shared model's retained map owner, charge a complete branching
+    /// node per entry, including vacant slots, links and allocator overhead.
+    /// There are at most n class-map entries and n entries in each temporary
+    /// or resulting clock partition; no clock occurs in two final classes.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn construction_storage_bound(dimensions: usize) -> usize {
+        let tree_node = |pair: usize| pair.saturating_mul(16).saturating_add(256);
+        std::mem::size_of::<Self>().saturating_add(dimensions.saturating_mul(
+            2 * std::mem::size_of::<u64>()
+                + 4 * std::mem::size_of::<BTreeSet<usize>>()
+                + tree_node(std::mem::size_of::<(u32, BTreeSet<usize>)>())
+                + 3 * tree_node(std::mem::size_of::<usize>()),
+        ))
+    }
+
     /// Append the race timer, initially zero, with its greatest support plus one.
     #[implements("FR-204-AC-9", "FR-204-AC-11")]
     pub(super) fn with_timer(&self, cap: u64) -> Option<Self> {
@@ -114,19 +125,41 @@ impl Region {
 
     /// The places of the clocks, in clock order.
     pub(super) fn places(&self) -> Vec<ClockPlace> {
-        let mut places = vec![ClockPlace::Saturated; self.caps.len()];
+        match self.places_with(
+            &mut (),
+            |_, count, seed| Ok::<_, std::convert::Infallible>(vec![seed; count]),
+            |_| Ok(()),
+        ) {
+            Ok(places) => places,
+            Err(never) => match never {},
+        }
+    }
+
+    /// The initializer supplies exactly `caps.len()` Saturated slots. Visits
+    /// precede each partition body and each clock access or output overwrite.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn places_with<C, E>(
+        &self,
+        context: &mut C,
+        initialize: impl FnOnce(&mut C, usize, ClockPlace) -> Result<Vec<ClockPlace>, E>,
+        mut visit: impl FnMut(&mut C) -> Result<(), E>,
+    ) -> Result<Vec<ClockPlace>, E> {
+        let mut places = initialize(context, self.caps.len(), ClockPlace::Saturated)?;
         for clock in &self.zero {
+            visit(context)?;
             places[*clock] = ClockPlace::Integer(self.integer[*clock]);
         }
         for (position, class) in self.open.iter().enumerate() {
+            visit(context)?;
             for clock in class {
+                visit(context)?;
                 places[*clock] = ClockPlace::Open {
                     integer: self.integer[*clock],
                     class: u32::try_from(position + 1).unwrap_or(u32::MAX),
                 };
             }
         }
-        places
+        Ok(places)
     }
 
     /// Whether a delay reaching this region lands on one instant (some clock
@@ -136,6 +169,7 @@ impl Region {
     }
 
     /// Whether every clock is saturated: time passes and the region stays.
+    #[cfg(test)]
     pub(super) fn is_unbounded(&self) -> bool {
         self.zero.is_empty() && self.open.is_empty()
     }
@@ -670,5 +704,61 @@ mod tests {
         )
         .is_none());
         assert!(Region::of(&[3], &[ClockPlace::Integer(3)]).is_none());
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn caller_initialized_projection_preserves_literal_whole_region_shapes() {
+        use ClockPlace::{Integer, Open, Saturated};
+        let cases = [
+            (vec![], vec![]),
+            (vec![2, 3], vec![Saturated, Saturated]),
+            (vec![2, 3], vec![Integer(0), Integer(2)]),
+            (
+                vec![4, 4, 4, 4, 4],
+                vec![
+                    Open {
+                        integer: 1,
+                        class: 2,
+                    },
+                    Integer(3),
+                    Open {
+                        integer: 0,
+                        class: 1,
+                    },
+                    Saturated,
+                    Open {
+                        integer: 2,
+                        class: 2,
+                    },
+                ],
+            ),
+        ];
+        for (caps, expected) in cases {
+            let region = Region::of(&caps, &expected).expect("literal native region");
+            let before = region.clone();
+            let projected = region
+                .places_with(
+                    &mut (),
+                    |_, count, seed| {
+                        assert_eq!(count, expected.len());
+                        assert_eq!(seed, Saturated);
+                        Ok::<_, std::convert::Infallible>(vec![seed; count])
+                    },
+                    |_| Ok(()),
+                )
+                .unwrap();
+            assert_eq!(projected, expected);
+            assert_eq!(
+                region.places(),
+                expected,
+                "legacy delegates the same projection"
+            );
+            assert_eq!(region, before);
+            let with_timer = region.with_timer(2).expect("native appended COMMIT");
+            let mut complete = expected;
+            complete.push(Integer(0));
+            assert_eq!(with_timer.places(), complete);
+        }
     }
 }

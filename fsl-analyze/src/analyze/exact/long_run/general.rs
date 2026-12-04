@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Original Every/free delay-ratio production, independently checked on the public path.
+//! Original Every delay-ratio production, independently checked on the public path.
 
+use super::accounting;
 use crate::analyze::exact::candidate::CandidateBudget;
 use crate::analyze::exact::*;
 use crate::exact_probabilistic::elapsed_region::long_run as kernel;
 use crate::exact_probabilistic::{
-    decide_general_delay_long_run_mdp, ExtRational, Graph, LongRunResult, UnboundedObjective,
+    decide_general_delay_long_run_mdp, ExactProbLimits, ExtRational, Graph, LongRunResult,
+    UnboundedObjective,
 };
 use crate::exact_probabilistic::{ProbProduct, ProductAction};
 use fsl_eval::simulation::model::RegionCause;
@@ -13,8 +15,14 @@ use fsl_replay::{write_general_long_run_probability_certificate, ProbabilitySubs
 use fsl_semantics::check::{ClaimActivation, TemporalProfile};
 use ix_trace_rs::implements;
 
+#[path = "general/conditional.rs"]
+mod conditional;
 #[path = "general/document.rs"]
 mod document;
+
+#[path = "general/solve.rs"]
+mod solve;
+use conditional::Failure;
 
 struct Part {
     source: kernel::Source,
@@ -22,10 +30,109 @@ struct Part {
     reference: Option<ObjectReference>,
 }
 
-/// Preserve the existing scope on the staged reset-route fallback. Only a
-/// completely reconstructed Every/free/origin source reaches candidate
-/// solving; other premises retain the native explicit region-unavailable cause.
-#[implements("FR-204-AC-45", "FR-920-AC-11", "FR-921-AC-33")]
+/// Bridge the existing candidate owners after its temporary admission borrow
+/// has ended. The WorkScope clone is the same paid prefix, and retained storage
+/// remains the candidate's original counter.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass existing source and caller owners without a second budget context."
+)]
+#[implements("FR-204-AC-44", "FR-204-AC-45")]
+fn refine_source_locks(
+    source: &mut kernel::Source,
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    grid: &kernel::Grid,
+    needed: &[bool],
+    limits: &ExactProbLimits,
+    storage_bound: u64,
+    candidate: &mut CandidateBudget<'_>,
+    cancel: &Cancel,
+) -> Result<bool, kernel::SourceError> {
+    let work = candidate.work_scope().clone();
+    source.mark_ready_source_locks(
+        timed,
+        claim,
+        grid,
+        needed,
+        limits,
+        &work,
+        &mut candidate.retained,
+        storage_bound,
+        cancel,
+    )
+}
+
+/// Finite routing to an already proved zero suffix does not make earlier
+/// physical source locks disappear. Select their original proof work before
+/// numerical routing, using only positive observation covers as reachability
+/// seeds. The complement selects queries; it never establishes a lock.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Borrow the existing original source, cover and candidate owners."
+)]
+#[implements("FR-204-AC-44", "FR-204-AC-45", "FR-921-AC-33")]
+fn complete_source_locks(
+    source: &mut kernel::Source,
+    accepting: &[Vec<usize>],
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    grid: &kernel::Grid,
+    limits: &ExactProbLimits,
+    storage_bound: u64,
+    candidate: &mut CandidateBudget<'_>,
+    cancel: &Cancel,
+) -> Result<(), Failure> {
+    let count = source.product.states.len();
+    let mut observed = Vec::new();
+    {
+        let mut admission = candidate.admission();
+        kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
+        kernel::source_collection_work(&mut admission, Some(count))?;
+    }
+    observed.resize(count, false);
+    for component in accepting {
+        for state in component {
+            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;
+            *observed
+                .get_mut(*state)
+                .ok_or(ProbabilityDocumentError::Malformed)? = true;
+        }
+    }
+    let mut needed = kernel::support_predecessors(
+        &source.product,
+        observed,
+        |_| true,
+        &mut candidate.admission(),
+    )?;
+    for reached in &mut needed {
+        crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;
+        *reached = !*reached;
+    }
+    refine_source_locks(
+        source,
+        timed,
+        claim,
+        grid,
+        &needed,
+        limits,
+        storage_bound,
+        candidate,
+        cancel,
+    )?;
+    Ok(())
+}
+
+/// Reconstruct the original Every source before candidate solving. Each uses
+/// its original conditional history; an unestablished source premise retains
+/// the native explicit region-unavailable cause.
+#[implements(
+    "FR-204-AC-45",
+    "FR-204-AC-46",
+    "FR-920-AC-11",
+    "FR-921-AC-33",
+    "FR-621-AC-37"
+)]
 #[implements("FR-204-AC-49")]
 pub(in crate::analyze::exact) fn run_in_scope(
     request: ProductRequest<'_>,
@@ -33,7 +140,18 @@ pub(in crate::analyze::exact) fn run_in_scope(
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
+    if matches!(request.claim.activation, ClaimActivation::Each { .. }) {
+        return conditional::run_in_scope(
+            request,
+            cancel,
+            tamper,
+            tamper_witness,
+            work,
+            accounting,
+        );
+    }
     let claim = request.claim;
     let ProbForm::LongRunFraction {
         predicate: _,
@@ -55,7 +173,6 @@ pub(in crate::analyze::exact) fn run_in_scope(
         )
     };
     if !matches!(claim.activation, ClaimActivation::Origin)
-        || !matches!(claim.scheduler, ProbScheduler::Every)
         || !matches!(
             TemporalProfile::from_identity(claim.profile.identity()),
             Some(
@@ -78,16 +195,16 @@ pub(in crate::analyze::exact) fn run_in_scope(
     if !matches!(
         timed.source().source,
         fsl_semantics::source::TimeSourceKind::Dense
-    ) || system.input().probabilistic.delays().iter().any(|delay| {
-        claim
-            .subject
-            .owns_operation(delay.operation().model(), delay.operation().key())
-    }) {
+    ) {
         return unavailable();
     }
     let limits = request.limits;
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, simulation.meter);
-    let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
+    let mut candidate = CandidateBudget::new(
+        accounting::candidate(accounting, document_limits),
+        &work,
+        cancel,
+    );
     let grid = match kernel::derive_grid(&timed, claim, &limits, cancel, &mut candidate.admission())
     {
         Ok(grid) => grid,
@@ -110,12 +227,13 @@ pub(in crate::analyze::exact) fn run_in_scope(
     };
     let mut parts = Vec::new();
     for (instance, reference) in bindings {
-        let source = match kernel::every_free_native(
+        let mut source = match kernel::every_free_native(
             kernel::SourceSubject {
                 timed: &timed,
                 claim,
                 instance,
                 binding: reference.as_ref(),
+                activation: None,
                 grid: &grid,
             },
             document_limits,
@@ -131,7 +249,14 @@ pub(in crate::analyze::exact) fn run_in_scope(
             | Err(kernel::SourceError::Kernel(
                 crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay,
             )) => {
-                return super::run_in_scope(request, cancel, tamper, tamper_witness, work.clone());
+                return super::run_in_scope(
+                    request,
+                    cancel,
+                    tamper,
+                    tamper_witness,
+                    work.clone(),
+                    accounting,
+                );
             }
             Err(kernel::SourceError::Document(error)) => return document_failure(error, subject),
             Err(kernel::SourceError::Product(error)) => return build_refusal(error, subject),
@@ -148,60 +273,37 @@ pub(in crate::analyze::exact) fn run_in_scope(
         if source.product.initial.is_empty() {
             return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
         }
-        // Absence of a finite accounting continuation is not a source-lock
-        // proof. This public subset does not assign an invented terminal value.
-        if !source.dead.is_empty() {
-            return unavailable();
-        }
-        let accepting = match source.accepting_components(&mut candidate.meter, cancel) {
-            Ok(accepting) => accepting,
-            Err(crate::exact_probabilistic::FairProductError::Product(error)) => {
-                return unbounded_failure(error, &limits, subject)
-            }
-            Err(
-                crate::exact_probabilistic::FairProductError::MissingOperation
-                | crate::exact_probabilistic::FairProductError::InvalidForm
-                | crate::exact_probabilistic::FairProductError::UnfairWitness,
-            ) => return broken(),
-        };
-        if let Err(error) = candidate.reserve(source.product.states.len()) {
-            return document_failure(error, subject);
-        }
-        let mut target = vec![false; source.product.states.len()];
-        for component in &accepting {
-            for state in component {
-                target[*state] = true;
-            }
-        }
-        let graph = match Graph::new(&source.product) {
-            Ok(graph) => graph,
-            Err(error) => return unbounded_failure(error, &limits, subject),
-        };
-        let domain = graph.almost_sure_reach_with_work(&target, &mut || {
-            crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)
-        });
-        match domain {
-            Ok(domain) if domain.iter().all(|covered| *covered) => {}
-            Ok(_) => return unavailable(),
-            Err(error) => return unbounded_failure(error, &limits, subject),
-        }
-        let predicate = source
-            .product
-            .labels
-            .iter()
-            .map(|labels| labels[0])
-            .collect::<Vec<_>>();
-        let solution = match decide_general_delay_long_run_mdp(
-            &source.product,
-            &predicate,
-            &accepting,
-            objective,
+        let solution = match solve::original(
+            &mut source,
+            &timed,
+            claim,
+            &grid,
             &limits,
+            document_limits,
+            &mut candidate,
             cancel,
-            &mut candidate.meter,
+            objective,
+            accounting,
         ) {
             Ok(solution) => solution,
-            Err(error) => return unbounded_failure(error, &limits, subject),
+            Err(Failure::Unavailable) => return unavailable(),
+            Err(Failure::Document(error))
+            | Err(Failure::Source(kernel::SourceError::Document(error))) => {
+                return document_failure(error, subject)
+            }
+            Err(Failure::Numerical(error)) => return unbounded_failure(error, &limits, subject),
+            Err(Failure::Source(kernel::SourceError::Product(error))) => {
+                return build_refusal(error, subject)
+            }
+            Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
+                return reset_long_run::build_error(error, subject)
+            }
+            Err(Failure::Source(kernel::SourceError::Timed(error))) => {
+                return reset_long_run::build_error(
+                    crate::exact_probabilistic::reset_long_run::timed_error(error),
+                    subject,
+                )
+            }
         };
         if let Err(error) = candidate.reserve(std::mem::size_of::<Part>()) {
             return document_failure(error, subject);
@@ -240,6 +342,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
             claim,
             unit: timed.source().unit_node.clone(),
             scale: grid.scale,
+            residual_choice: parts.iter().any(|part| part.source.residual_choice),
         },
         &borrowed,
         fairness,
@@ -272,17 +375,20 @@ pub(in crate::analyze::exact) fn run_in_scope(
     if let Some((part, state)) = failing {
         let bytes = match write_general_long_run_probability_certificate(
             &document,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
         ) {
             Ok(bytes) => bytes,
             Err(error) => return document_failure(error, subject),
         };
-        let subsystem =
-            match ProbabilitySubsystemCertificate::from_bytes(&bytes, document_limits, cancel) {
-                Ok(subsystem) => subsystem,
-                Err(error) => return document_failure(error, subject),
-            };
+        let subsystem = match ProbabilitySubsystemCertificate::from_bytes(
+            &bytes,
+            accounting::document(accounting, document_limits),
+            cancel,
+        ) {
+            Ok(subsystem) => subsystem,
+            Err(error) => return document_failure(error, subject),
+        };
         let data = &parts[part];
         let Some(initial) = data.source.model_at(state) else {
             return broken();
@@ -309,7 +415,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         let replayed = checker.replay_witness_with_work_scope(
             &identity,
             &witness,
-            &limits,
+            accounting::replay(accounting, &limits),
             cancel,
             Some(&work),
         );
@@ -333,11 +439,14 @@ pub(in crate::analyze::exact) fn run_in_scope(
         tamper(&mut certificate);
         document.certificate.values = certificate.values.clone();
     }
-    let bytes =
-        match write_general_long_run_probability_certificate(&document, document_limits, cancel) {
-            Ok(bytes) => bytes,
-            Err(error) => return document_failure(error, subject),
-        };
+    let bytes = match write_general_long_run_probability_certificate(
+        &document,
+        accounting::document(accounting, document_limits),
+        cancel,
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => return document_failure(error, subject),
+    };
     let claims = match simulation.source_package() {
         Some(package) => package.graph().probabilistic_model().claims(),
         None => return broken(),
@@ -347,7 +456,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         &identity,
         &bytes,
         fsl_replay::CertificateRole::Claim,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
         &work,
     );

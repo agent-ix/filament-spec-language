@@ -115,6 +115,7 @@ stays incomplete, because FSpec FR-191 forbids comparing unrelated positions.
 | FR-898-AC-5 | A body that reads `a` at position 2 when trace `a` has two records leaves that tuple incomplete: the clause settles `inconclusive`, unless another tuple refutes it. | Test (TC-2535) |
 | FR-898-AC-6 | `fsl-replay` reproduces AC-3's refutation from the population and the counterexample. The counterexample with one trace identity swapped, or the joint position changed, does not reproduce. | Test (TC-2535) |
 | FR-898-AC-7 | `Det` of AC-1 under event-position, compiled with `clocks` `{"t": {"kind": "event_position", "sequence_authority": "obs"}}`, emits two `temporal_bindings` rows at its `hyperproperty` node and `claim` occurrence, `trace` `a` then `b`, each with `clock_name` `t` and that configuration, and the package is admitted; the same compile with no `clocks` member, with an extra unused role, or with a `fixed_sample` configuration for `t` refuses with no package. | Test (TC-3001) |
+| FR-898-AC-8 | A finite population admits states only as canonical tagged values of the declared record type `Q`. It refuses a record with a wrong type, missing/extra fields, wrong field types or values outside their declared bounds at the offending state/field JSON Pointer. Any repeated trace identity, including an identical repetition, is refused at the repeated identity's pointer; an empty trace is refused at its `states` pointer. | Test (FSpec TC-1786) |
 
 ## Dependencies
 

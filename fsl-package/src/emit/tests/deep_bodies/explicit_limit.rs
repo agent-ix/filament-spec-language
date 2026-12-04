@@ -34,7 +34,7 @@ const READ_STAGES: [(PackageReadStage, &str); 18] = [
 ];
 
 thread_local! {
-    static READ_STAGE_CHARGES: Cell<[u64; 18]> = const { Cell::new([0; 18]) };
+    static READ_STAGE_CHARGES: Cell<[u64; READ_STAGES.len()]> = const { Cell::new([0; READ_STAGES.len()]) };
 }
 
 /// The observer records admitted heap-storage requests without allocating.
@@ -511,7 +511,7 @@ struct EmitHeap {
 struct ReadHeap {
     peak: u64,
     wire: u64,
-    stage_charges: [u64; 18],
+    stage_charges: [u64; READ_STAGES.len()],
 }
 
 fn emit_heap(family: Family, count: usize) -> EmitHeap {
@@ -581,7 +581,7 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
                 .with_read_storage_limit(limits.storage);
             let mut admitted = None;
-            READ_STAGE_CHARGES.with(|charges| charges.set([0; 18]));
+            READ_STAGE_CHARGES.with(|charges| charges.set([0; READ_STAGES.len()]));
             let measured = allocation_counter::measure(|| {
                 std::hint::black_box((&text, &package, &emission, &wire, &evidence));
                 admitted = Some(with_native_budget_observer(observe_read_storage, || {

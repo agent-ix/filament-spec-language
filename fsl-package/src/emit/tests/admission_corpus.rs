@@ -885,6 +885,14 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
             "FSL does not emit monitor-plan IR nodes yet",
         ),
         (K::Protocol(ProtocolForm::Compensation), NO_TAG),
+        (
+            K::Protocol(ProtocolForm::StepRead),
+            "FSL emits no FR-828 step-identity read node yet",
+        ),
+        (
+            K::Protocol(ProtocolForm::StepIdentityType),
+            "FSL emits no FR-828 step-identity read node yet",
+        ),
         (K::Claim(ClaimForm::VerificationClaim), NO_TAG),
         (K::Claim(ClaimForm::AnalysisClaim), NO_TAG),
         (K::Claim(ClaimForm::SynthesisRequest), NO_TAG),

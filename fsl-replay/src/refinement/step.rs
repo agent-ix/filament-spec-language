@@ -124,10 +124,6 @@ pub struct ConcreteStep<'s> {
     pub post: &'s ModelSimState,
 }
 
-fn fault(invariant: &'static str) -> StepVerdict {
-    StepVerdict::Fault(InternalFault::new("refinement-step", invariant))
-}
-
 fn fails(failure: RefinementFailure) -> StepVerdict {
     StepVerdict::Fails(Box::new(failure))
 }
@@ -172,7 +168,7 @@ fn sorted(
     for state in states {
         let (key, _) = system
             .state_key_of(&state)
-            .map_err(|_| fault("abstract-state-encodes"))?;
+            .map_err(|_| crate::fault::refinement_step("abstract-state-encodes"))?;
         keyed.push((key, state));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -199,7 +195,7 @@ fn sorted_with_duplicate_candidates(
     for state in states {
         let (key, _) = system
             .state_key_of(&state)
-            .map_err(|_| fault("abstract-state-encodes"))?;
+            .map_err(|_| crate::fault::refinement_step("abstract-state-encodes"))?;
         keyed.push((key, state));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -231,14 +227,14 @@ fn sorted_merged_candidates(
     for (ordinal, candidate) in candidates.iter().enumerate() {
         let key = system
             .state_key_of(candidate)
-            .map_err(|_| fault("candidate-state-encodes"))?
+            .map_err(|_| crate::fault::refinement_step("candidate-state-encodes"))?
             .0;
         ordinals.insert(key, ordinal);
     }
     for row in rows {
         row.post_candidate = *ordinals
             .get(&row.post_state)
-            .ok_or_else(|| fault("candidate-post-ordinal"))?;
+            .ok_or_else(|| crate::fault::refinement_step("candidate-post-ordinal"))?;
     }
     Ok(candidates)
 }
@@ -253,7 +249,7 @@ fn assign_post_candidates(
         keys.push(
             system
                 .state_key_of(candidate)
-                .map_err(|_| fault("candidate-state-encodes"))?
+                .map_err(|_| crate::fault::refinement_step("candidate-state-encodes"))?
                 .0,
         );
     }
@@ -274,14 +270,14 @@ fn assign_post_candidates(
                 .filter(|(_, candidate_key)| *candidate_key == key)
                 .nth(occurrence)
                 .map(|(index, _)| index)
-                .ok_or_else(|| fault("candidate-post-ordinal"))?;
+                .ok_or_else(|| crate::fault::refinement_step("candidate-post-ordinal"))?;
             ordinals.insert((key.clone(), *source), ordinal);
         }
     }
     for row in rows {
         row.post_candidate = *ordinals
             .get(&(row.post_state.clone(), row.pre_candidate))
-            .ok_or_else(|| fault("candidate-post-ordinal"))?;
+            .ok_or_else(|| crate::fault::refinement_step("candidate-post-ordinal"))?;
     }
     Ok(())
 }
@@ -313,7 +309,7 @@ pub fn check_initial(
         }
     };
     let Ok((mapped_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
-        return fault("mapped-state-encodes");
+        return crate::fault::refinement_step("mapped-state-encodes");
     };
     let mut matching = Vec::new();
     let initial = match abstract_system.initial_states() {
@@ -323,7 +319,7 @@ pub fn check_initial(
     for initial in initial {
         let visible = visible_part(refinement, initial.state());
         let Ok((key, _)) = abstract_system.state_key_of(&visible) else {
-            return fault("initial-state-encodes");
+            return crate::fault::refinement_step("initial-state-encodes");
         };
         if key == mapped_key {
             matching.push(initial.state().clone());
@@ -497,7 +493,7 @@ pub fn check_protocol_initial_with_transition_limit(
             Ok((key, _)) => key,
             Err(_) => {
                 return Ok(StepResult {
-                    verdict: fault("mapped-state-encodes"),
+                    verdict: crate::fault::refinement_step("mapped-state-encodes"),
                     abstract_successors: 0,
                 })
             }
@@ -507,14 +503,14 @@ pub fn check_protocol_initial_with_transition_limit(
         let candidate = candidate?;
         let Some(state) = protocol.model_state(&candidate) else {
             return Ok(StepResult {
-                verdict: fault("candidate-belongs-to-admitted-system"),
+                verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: 0,
             });
         };
         let Ok((key, _)) = abstract_system.state_key_of(&visible_part(refinement, state.state()))
         else {
             return Ok(StepResult {
-                verdict: fault("initial-state-encodes"),
+                verdict: crate::fault::refinement_step("initial-state-encodes"),
                 abstract_successors: 0,
             });
         };
@@ -548,7 +544,7 @@ pub fn check_protocol_initial_with_transition_limit(
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
             return Ok(StepResult {
-                verdict: fault("candidate-belongs-to-admitted-system"),
+                verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors,
             });
         };
@@ -695,7 +691,9 @@ pub fn check_protocol_step_with_transition_limit(
             .collect(),
         _ => {
             return StepResult {
-                verdict: fault("a-model-operation-row-yields-model-transitions"),
+                verdict: crate::fault::refinement_step(
+                    "a-model-operation-row-yields-model-transitions",
+                ),
                 abstract_successors: model_result.abstract_successors,
             };
         }
@@ -705,7 +703,7 @@ pub fn check_protocol_step_with_transition_limit(
             Ok((key, _)) => key,
             Err(_) => {
                 return StepResult {
-                    verdict: fault("mapped-state-encodes"),
+                    verdict: crate::fault::refinement_step("mapped-state-encodes"),
                     abstract_successors: model_result.abstract_successors,
                 };
             }
@@ -717,7 +715,7 @@ pub fn check_protocol_step_with_transition_limit(
             Ok(expansion) => expansion,
             Err(_) => {
                 return StepResult {
-                    verdict: fault("protocol-expansion"),
+                    verdict: crate::fault::refinement_step("protocol-expansion"),
                     abstract_successors: count,
                 };
             }
@@ -733,7 +731,7 @@ pub fn check_protocol_step_with_transition_limit(
             }
             let Some(state) = protocol.model_state(&candidate) else {
                 return StepResult {
-                    verdict: fault("candidate-belongs-to-admitted-system"),
+                    verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
                 };
             };
@@ -741,7 +739,7 @@ pub fn check_protocol_step_with_transition_limit(
                 abstract_system.state_key_of(&visible_part(refinement, state.state()))
             else {
                 return StepResult {
-                    verdict: fault("protocol-model-state-encodes"),
+                    verdict: crate::fault::refinement_step("protocol-model-state-encodes"),
                     abstract_successors: count,
                 };
             };
@@ -804,7 +802,7 @@ pub fn check_protocol_step_with_transition_limit(
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
             return StepResult {
-                verdict: fault("candidate-belongs-to-admitted-system"),
+                verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
             };
         };
@@ -839,7 +837,7 @@ fn check_protocol_any_step(
         Some(state) => state,
         None => {
             return StepResult {
-                verdict: fault("a-mapped-post-state-exists"),
+                verdict: crate::fault::refinement_step("a-mapped-post-state-exists"),
                 abstract_successors: count,
             };
         }
@@ -847,7 +845,7 @@ fn check_protocol_any_step(
     let visible = visible_part(refinement, mapped);
     let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
         return StepResult {
-            verdict: fault("mapped-state-encodes"),
+            verdict: crate::fault::refinement_step("mapped-state-encodes"),
             abstract_successors: count,
         };
     };
@@ -879,7 +877,9 @@ fn check_protocol_any_step(
         Taken::Abstract(_) | Taken::CandidateSteps(_) | Taken::Stutter | Taken::Failing => {}
         Taken::Protocol(_) | Taken::ProtocolTraces(_) | Taken::ProtocolPathRefs(_) => {
             return StepResult {
-                verdict: fault("any-row-is-decided-before-protocol-matching"),
+                verdict: crate::fault::refinement_step(
+                    "any-row-is-decided-before-protocol-matching",
+                ),
                 abstract_successors: count,
             };
         }
@@ -894,7 +894,7 @@ fn check_protocol_any_step(
             Ok(expansion) => expansion,
             Err(_) => {
                 return StepResult {
-                    verdict: fault("protocol-expansion"),
+                    verdict: crate::fault::refinement_step("protocol-expansion"),
                     abstract_successors: count,
                 };
             }
@@ -909,7 +909,7 @@ fn check_protocol_any_step(
             }
             let Some(state) = protocol.model_state(&candidate) else {
                 return StepResult {
-                    verdict: fault("candidate-belongs-to-admitted-system"),
+                    verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
                 };
             };
@@ -917,7 +917,7 @@ fn check_protocol_any_step(
                 abstract_system.state_key_of(&visible_part(refinement, state.state()))
             else {
                 return StepResult {
-                    verdict: fault("protocol-model-state-encodes"),
+                    verdict: crate::fault::refinement_step("protocol-model-state-encodes"),
                     abstract_successors: count,
                 };
             };
@@ -980,7 +980,7 @@ fn check_protocol_any_step(
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
             return StepResult {
-                verdict: fault("candidate-belongs-to-admitted-system"),
+                verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
             };
         };
@@ -1023,13 +1023,13 @@ fn check_protocol_node_step(
 ) -> StepResult {
     let Some(transition) = step.transition else {
         return StepResult {
-            verdict: fault("a-protocol-node-row-has-a-concrete-transition"),
+            verdict: crate::fault::refinement_step("a-protocol-node-row-has-a-concrete-transition"),
             abstract_successors: count,
         };
     };
     let Some(row) = step_row(refinement, transition) else {
         return StepResult {
-            verdict: fault("a-protocol-node-row-has-a-concrete-transition"),
+            verdict: crate::fault::refinement_step("a-protocol-node-row-has-a-concrete-transition"),
             abstract_successors: count,
         };
     };
@@ -1040,20 +1040,22 @@ fn check_protocol_node_step(
     } = row.target()
     else {
         return StepResult {
-            verdict: fault("a-protocol-node-row-names-a-node"),
+            verdict: crate::fault::refinement_step("a-protocol-node-row-names-a-node"),
             abstract_successors: count,
         };
     };
     if target_protocol.rsplit("::").next() != Some(protocol.protocol().name.as_str()) {
         return StepResult {
-            verdict: fault("a-node-row-names-the-selected-protocol"),
+            verdict: crate::fault::refinement_step("a-node-row-names-the-selected-protocol"),
             abstract_successors: count,
         };
     }
     let Ok(Some(resolved)) = concrete_system.resolve_step(&pre.concrete, transition, step.post)
     else {
         return StepResult {
-            verdict: fault("a-protocol-node-row-resolves-its-concrete-step"),
+            verdict: crate::fault::refinement_step(
+                "a-protocol-node-row-resolves-its-concrete-step",
+            ),
             abstract_successors: count,
         };
     };
@@ -1082,7 +1084,7 @@ fn check_protocol_node_step(
     }
     let Some(evaluated) = evaluated else {
         return StepResult {
-            verdict: fault("a-protocol-node-row-arguments-resolve"),
+            verdict: crate::fault::refinement_step("a-protocol-node-row-arguments-resolve"),
             abstract_successors: count,
         };
     };
@@ -1092,13 +1094,13 @@ fn check_protocol_node_step(
         .map(|state| visible_part(refinement, state));
     let Some(visible) = visible else {
         return StepResult {
-            verdict: fault("a-mapped-post-state-exists"),
+            verdict: crate::fault::refinement_step("a-mapped-post-state-exists"),
             abstract_successors: count,
         };
     };
     let Ok((visible_key, _)) = abstract_system.state_key_of(&visible) else {
         return StepResult {
-            verdict: fault("mapped-state-encodes"),
+            verdict: crate::fault::refinement_step("mapped-state-encodes"),
             abstract_successors: count,
         };
     };
@@ -1108,7 +1110,7 @@ fn check_protocol_node_step(
             Ok(expansion) => expansion,
             Err(_) => {
                 return StepResult {
-                    verdict: fault("protocol-expansion"),
+                    verdict: crate::fault::refinement_step("protocol-expansion"),
                     abstract_successors: count,
                 };
             }
@@ -1127,7 +1129,7 @@ fn check_protocol_node_step(
             }
             let Some(state) = protocol.model_state(&candidate) else {
                 return StepResult {
-                    verdict: fault("candidate-belongs-to-admitted-system"),
+                    verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
                 };
             };
@@ -1135,7 +1137,7 @@ fn check_protocol_node_step(
                 abstract_system.state_key_of(&visible_part(refinement, state.state()))
             else {
                 return StepResult {
-                    verdict: fault("protocol-model-state-encodes"),
+                    verdict: crate::fault::refinement_step("protocol-model-state-encodes"),
                     abstract_successors: count,
                 };
             };
@@ -1198,7 +1200,7 @@ fn check_protocol_node_step(
     for candidate in &candidates {
         let Some(state) = protocol.model_state(candidate) else {
             return StepResult {
-                verdict: fault("candidate-belongs-to-admitted-system"),
+                verdict: crate::fault::refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
             };
         };
@@ -1296,7 +1298,7 @@ fn protocol_closure(
         let candidate = trace.endpoint().clone();
         let (key, _) = system
             .state_key(&candidate)
-            .map_err(|_| fault("protocol-state-encodes"))?;
+            .map_err(|_| crate::fault::refinement_step("protocol-state-encodes"))?;
         keyed.push((key, candidate));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1315,7 +1317,7 @@ fn make_protocol_trace(
 ) -> Result<ProtocolTrace, Box<StepVerdict>> {
     let start_key = system
         .state_key(&start)
-        .map_err(|_| Box::new(fault("protocol-state-encodes")))?
+        .map_err(|_| Box::new(crate::fault::refinement_step("protocol-state-encodes")))?
         .0;
     let candidate_keys = candidates
         .iter()
@@ -1323,7 +1325,7 @@ fn make_protocol_trace(
             system
                 .state_key(candidate)
                 .map(|(key, _)| key)
-                .map_err(|_| Box::new(fault("protocol-state-encodes")))
+                .map_err(|_| Box::new(crate::fault::refinement_step("protocol-state-encodes")))
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(ProtocolTrace {
@@ -1378,7 +1380,9 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_)) => Err(Box::new(fault("a-byte-charge-is-no-kernel-charge"))),
+        Err(BudgetStop::Accounting(_)) => Err(Box::new(crate::fault::refinement_step(
+            "a-byte-charge-is-no-kernel-charge",
+        ))),
     }
 }
 
@@ -1422,7 +1426,7 @@ fn protocol_closure_traces(
         let seed_candidate = seed.candidates.last().unwrap_or(&seed.start);
         let seed_key = system
             .state_key(seed_candidate)
-            .map_err(|_| Box::new(fault("protocol-state-encodes")))?
+            .map_err(|_| Box::new(crate::fault::refinement_step("protocol-state-encodes")))?
             .0;
         closure_states
             .entry(seed_key.clone())
@@ -1431,14 +1435,20 @@ fn protocol_closure_traces(
         queue.push_back(seed_key.clone());
         while let Some(key) = queue.pop_front() {
             if !known.contains_key(&key) {
-                return Err(Box::new(fault("protocol-closure-queue-has-candidate")));
+                return Err(Box::new(crate::fault::refinement_step(
+                    "protocol-closure-queue-has-candidate",
+                )));
             }
             let state = known
                 .get(&key)
                 .and_then(Option::as_ref)
                 .map(|predecessor| &predecessor.candidate)
                 .or_else(|| closure_states.get(&key))
-                .ok_or_else(|| Box::new(fault("protocol-closure-queue-has-candidate")))?
+                .ok_or_else(|| {
+                    Box::new(crate::fault::refinement_step(
+                        "protocol-closure-queue-has-candidate",
+                    ))
+                })?
                 .clone();
             if !expansions.contains_key(&key) {
                 let expansion = system
@@ -1469,12 +1479,12 @@ fn protocol_closure_traces(
                     if !internal.contains(class.as_str()) {
                         continue;
                     }
-                    let (post_key, _) = system
-                        .state_key(&post)
-                        .map_err(|_| Box::new(fault("protocol-state-encodes")))?;
-                    let transition_key = system
-                        .transition_key(&transition)
-                        .map_err(|_| Box::new(fault("protocol-transition-encodes")))?;
+                    let (post_key, _) = system.state_key(&post).map_err(|_| {
+                        Box::new(crate::fault::refinement_step("protocol-state-encodes"))
+                    })?;
+                    let transition_key = system.transition_key(&transition).map_err(|_| {
+                        Box::new(crate::fault::refinement_step("protocol-transition-encodes"))
+                    })?;
                     let edge_key = (key.clone(), transition_key.clone(), post_key.clone());
                     let shared_transition = closure_transitions
                         .entry(edge_key)
@@ -1497,9 +1507,11 @@ fn protocol_closure_traces(
                 findings.insert(key.clone(), finding);
                 expansions.insert(key.clone(), closure_successors);
             }
-            let closure_finding = findings
-                .get(&key)
-                .ok_or_else(|| Box::new(fault("protocol-closure-finding-is-cached")))?;
+            let closure_finding = findings.get(&key).ok_or_else(|| {
+                Box::new(crate::fault::refinement_step(
+                    "protocol-closure-finding-is-cached",
+                ))
+            })?;
             if let Some((transition, clause)) = closure_finding {
                 let transition = transition.clone();
                 let clause = clause.clone();
@@ -1515,13 +1527,15 @@ fn protocol_closure_traces(
                     trace: Box::new(trace),
                 }));
             }
-            let closure_successors = expansions
-                .get(&key)
-                .ok_or_else(|| Box::new(fault("protocol-closure-expansion-is-cached")))?;
+            let closure_successors = expansions.get(&key).ok_or_else(|| {
+                Box::new(crate::fault::refinement_step(
+                    "protocol-closure-expansion-is-cached",
+                ))
+            })?;
             for (transition_key, transition, post_candidate) in closure_successors {
                 let post_key = system
                     .state_key(post_candidate.as_ref())
-                    .map_err(|_| Box::new(fault("protocol-state-encodes")))?
+                    .map_err(|_| Box::new(crate::fault::refinement_step("protocol-state-encodes")))?
                     .0;
                 if known.contains_key(&post_key) {
                     if !closure_edges.insert((
@@ -1557,9 +1571,11 @@ fn protocol_closure_traces(
             });
         }
         for (key, transition, post_key) in closure_paths {
-            let candidate = closure_states
-                .get(&post_key)
-                .ok_or_else(|| Box::new(fault("protocol-closure-target-has-candidate")))?;
+            let candidate = closure_states.get(&post_key).ok_or_else(|| {
+                Box::new(crate::fault::refinement_step(
+                    "protocol-closure-target-has-candidate",
+                ))
+            })?;
             let previous = known.get(&key).and_then(Clone::clone);
             charge_closure_path(retained, &post_key)?;
             paths.push(crate::refinement::failure::ProtocolPathRef {
@@ -1653,7 +1669,7 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
         return StepVerdict::NativeConstruction(stop);
     }
     if stop.is_internal_failure() {
-        return fault("system-invariant");
+        return crate::fault::refinement_step("system-invariant");
     }
     StepVerdict::Stopped(match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
@@ -1682,13 +1698,15 @@ fn decide_step(
         merge_candidate_states,
     } = product;
     let Some(before) = pre.abstract_states.first() else {
-        return fault("a-position-holds-an-abstract-state");
+        return crate::fault::refinement_step("a-position-holds-an-abstract-state");
     };
     let row = match step.transition {
         None => None,
         Some(transition) => match step_row(refinement, transition) {
             Some(row) => Some(row),
-            None => return fault("every-concrete-operation-has-a-step-row"),
+            None => {
+                return crate::fault::refinement_step("every-concrete-operation-has-a-step-row")
+            }
         },
     };
     let applies = matches!(
@@ -1701,12 +1719,14 @@ fn decide_step(
     let mut resolved = None;
     if let Some(transition) = step.transition {
         let Ok(updates) = has_update(refinement, transition) else {
-            return fault("an-operation-has-an-identity-text");
+            return crate::fault::refinement_step("an-operation-has-an-identity-text");
         };
         if applies || updates {
             resolved = match concrete_system.resolve_step(&pre.concrete, transition, step.post) {
                 Ok(Some(found)) => Some(found),
-                Ok(None) => return fault("concrete-step-names-an-argument-vector"),
+                Ok(None) => {
+                    return crate::fault::refinement_step("concrete-step-names-an-argument-vector")
+                }
                 Err(stop) => return stop_verdict(concrete_system, stop),
             };
         }
@@ -1719,7 +1739,7 @@ fn decide_step(
     let mut arguments = None;
     if applies && row.is_some_and(|row| matches!(row.target(), StepTarget::Abstract { .. })) {
         let (Some(row), Some(resolved)) = (row, resolved.as_ref()) else {
-            return fault("an-abstract-row-and-resolved-step-exist");
+            return crate::fault::refinement_step("an-abstract-row-and-resolved-step-exist");
         };
         match evaluate_arguments(
             refinement,
@@ -1789,14 +1809,14 @@ fn decide_step(
         return verdict;
     }
     let Some(mapped) = mapped else {
-        return fault("a-mapping-gives-a-state-or-a-verdict");
+        return crate::fault::refinement_step("a-mapping-gives-a-state-or-a-verdict");
     };
     let Ok((after_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
-        return fault("mapped-state-encodes");
+        return crate::fault::refinement_step("mapped-state-encodes");
     };
     let Ok((before_key, _)) = abstract_system.state_key_of(&visible_part(refinement, before))
     else {
-        return fault("mapped-state-encodes");
+        return crate::fault::refinement_step("mapped-state-encodes");
     };
     let stuttered = after_key == before_key;
     let hidden = !mapped.hidden.is_empty();
@@ -1886,12 +1906,16 @@ fn decide_step(
                             if hidden {
                                 let Ok((pre_key, _)) = abstract_system.state_key_of(candidate)
                                 else {
-                                    return fault("candidate-state-encodes");
+                                    return crate::fault::refinement_step(
+                                        "candidate-state-encodes",
+                                    );
                                 };
                                 let Ok((post_key, _)) =
                                     abstract_system.state_key_of(successor.state())
                                 else {
-                                    return fault("candidate-state-encodes");
+                                    return crate::fault::refinement_step(
+                                        "candidate-state-encodes",
+                                    );
                                 };
                                 candidate_steps.push(CandidateStep {
                                     pre_candidate,
@@ -1904,7 +1928,7 @@ fn decide_step(
                             next.push(successor.state().clone());
                         }
                         Ok(_) => {}
-                        Err(_) => return fault("successor-encodes"),
+                        Err(_) => return crate::fault::refinement_step("successor-encodes"),
                     }
                 }
                 // A contract conjunction with no value refutes (ADR-018 UE-6,
@@ -1925,7 +1949,7 @@ fn decide_step(
                 });
                 if let Some(contract) = relevant_undefined {
                     let Ok((pre_key, _)) = abstract_system.state_key_of(candidate) else {
-                        return fault("candidate-state-encodes");
+                        return crate::fault::refinement_step("candidate-state-encodes");
                     };
                     return StepVerdict::Undefined(Box::new(UndefinedEvaluation::of_contract(
                         step.position,
@@ -1991,7 +2015,9 @@ fn decide_step(
         }
         StepTarget::Node { .. } => {
             if !allow_protocol_node {
-                return fault("a-protocol-node-row-needs-a-protocol-abstract-subject");
+                return crate::fault::refinement_step(
+                    "a-protocol-node-row-needs-a-protocol-abstract-subject",
+                );
             }
             let candidates = match completions(abstract_system, &mapped) {
                 Ok(candidates) => candidates,
@@ -2004,7 +2030,7 @@ fn decide_step(
         }
         StepTarget::Abstract { operation, .. } => {
             let Some(arguments) = arguments else {
-                return fault("an-abstract-row-evaluates-its-arguments");
+                return crate::fault::refinement_step("an-abstract-row-evaluates-its-arguments");
             };
             judge_operation(
                 abstract_system,
@@ -2047,7 +2073,7 @@ fn candidate_stutters(
         .map(|(pre_candidate, candidate)| {
             let (key, _) = abstract_system
                 .state_key_of(candidate)
-                .map_err(|_| fault("candidate-state-encodes"))?;
+                .map_err(|_| crate::fault::refinement_step("candidate-state-encodes"))?;
             Ok(CandidateStep {
                 pre_candidate,
                 pre_state: key.clone(),
@@ -2386,7 +2412,7 @@ fn canonical(
     for identity in identities {
         let key = system
             .transition_key(&identity)
-            .map_err(|_| fault("transition-encodes"))?;
+            .map_err(|_| crate::fault::refinement_step("transition-encodes"))?;
         keyed.push((key, identity));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -2422,7 +2448,9 @@ fn evaluate_arguments(
     (row, resolved): (&dyn StepMapping, &ResolvedStep),
 ) -> Result<(Option<Arguments>, Soft), StepVerdict> {
     let StepClass::Operation(concrete_operation) = row.class() else {
-        return Err(fault("an-abstract-row-names-an-operation"));
+        return Err(crate::fault::refinement_step(
+            "an-abstract-row-names-an-operation",
+        ));
     };
     let StepTarget::Abstract {
         operation,
@@ -2432,16 +2460,18 @@ fn evaluate_arguments(
         binds_result,
     } = row.target()
     else {
-        return Err(fault("an-abstract-row-names-an-operation"));
+        return Err(crate::fault::refinement_step(
+            "an-abstract-row-names-an-operation",
+        ));
     };
     let observed = pre
         .history
         .environment(concrete_system, &pre.concrete)
-        .map_err(|_| fault("pre-history-names-its-objects"))
+        .map_err(|_| crate::fault::refinement_step("pre-history-names-its-objects"))
         .and_then(|history| {
             concrete_system
                 .observe_with_history(&pre.concrete, history)
-                .map_err(|_| fault("pre-state-observes"))
+                .map_err(|_| crate::fault::refinement_step("pre-state-observes"))
         })?;
     let mut bindings = vec![Value::Reference(resolved.receiver.clone())];
     bindings.extend(resolved.arguments.iter().cloned());
@@ -2467,7 +2497,7 @@ fn evaluate_arguments(
             argument,
         };
         match expression.read(concrete_system, &observed, bindings.clone()) {
-            Err(_) => Err(fault("argument-row-evaluates")),
+            Err(_) => Err(crate::fault::refinement_step("argument-row-evaluates")),
             Ok(RowReading::Value(value)) => lift_value(
                 refinement,
                 concrete_system,
@@ -2483,11 +2513,11 @@ fn evaluate_arguments(
                         cause: EvalFailure::UnmappedType(concrete_type),
                     })),
                 ),
-                Lifting::Fault => fault("argument-lifts"),
+                Lifting::Fault => crate::fault::refinement_step("argument-lifts"),
             }),
             Ok(RowReading::Undefined(cause)) => {
                 let Ok((bytes, _)) = concrete_system.state_key_of(step.post.state()) else {
-                    return Err(fault("post-state-encodes"));
+                    return Err(crate::fault::refinement_step("post-state-encodes"));
                 };
                 Err(undefined(UndefinedEvaluation {
                     site: UndefinedSite {
@@ -2542,7 +2572,11 @@ fn evaluate_arguments(
             },
         }),
         Some(Value::Reference(_)) | None => None,
-        Some(_) => return Err(fault("a-receiver-row-is-a-reference")),
+        Some(_) => {
+            return Err(crate::fault::refinement_step(
+                "a-receiver-row-is-a-reference",
+            ))
+        }
     };
     Ok((evaluated, soft))
 }
@@ -2652,19 +2686,23 @@ fn evaluate_node_arguments(
 ) -> Result<NodeArgumentValues, StepVerdict> {
     let (concrete_system, abstract_system) = systems;
     let StepClass::Operation(concrete_operation) = row.class() else {
-        return Err(fault("a-protocol-node-row-is-a-concrete-operation-row"));
+        return Err(crate::fault::refinement_step(
+            "a-protocol-node-row-is-a-concrete-operation-row",
+        ));
     };
     let StepTarget::Node { arguments, .. } = row.target() else {
-        return Err(fault("a-protocol-node-row-targets-a-node"));
+        return Err(crate::fault::refinement_step(
+            "a-protocol-node-row-targets-a-node",
+        ));
     };
     let observed = pre
         .history
         .environment(concrete_system, &pre.concrete)
-        .map_err(|_| fault("pre-history-names-its-objects"))
+        .map_err(|_| crate::fault::refinement_step("pre-history-names-its-objects"))
         .and_then(|history| {
             concrete_system
                 .observe_with_history(&pre.concrete, history)
-                .map_err(|_| fault("pre-state-observes"))
+                .map_err(|_| crate::fault::refinement_step("pre-state-observes"))
         })?;
     let mut bindings = vec![Value::Reference(resolved.receiver.clone())];
     bindings.extend(resolved.arguments.iter().cloned());
@@ -2682,7 +2720,7 @@ fn evaluate_node_arguments(
             argument: StepArgument::Parameter(index),
         };
         let evaluated = match expression.read(concrete_system, &observed, bindings.clone()) {
-            Err(_) => return Err(fault("node-row-argument-evaluates")),
+            Err(_) => return Err(crate::fault::refinement_step("node-row-argument-evaluates")),
             Ok(RowReading::Value(value)) => {
                 match lift_value(
                     refinement,
@@ -2699,12 +2737,14 @@ fn evaluate_node_arguments(
                             cause: EvalFailure::UnmappedType(concrete_type),
                         })),
                     )),
-                    Err(Lifting::Fault) => Err(fault("node-row-argument-lifts")),
+                    Err(Lifting::Fault) => {
+                        Err(crate::fault::refinement_step("node-row-argument-lifts"))
+                    }
                 }
             }
             Ok(RowReading::Undefined(cause)) => {
                 let Ok((bytes, _)) = concrete_system.state_key_of(step.post.state()) else {
-                    return Err(fault("post-state-encodes"));
+                    return Err(crate::fault::refinement_step("post-state-encodes"));
                 };
                 Err(undefined(UndefinedEvaluation {
                     site: UndefinedSite {
@@ -2768,13 +2808,15 @@ fn completions(
             .get(&slot.object.population)
             .and_then(|objects| objects.get(slot.object.key.as_str()))
         else {
-            return Err(fault("a-hidden-slot-names-an-object"));
+            return Err(crate::fault::refinement_step(
+                "a-hidden-slot-names-an-object",
+            ));
         };
         let Some(field) = system
             .fields_of(&object.type_identity)
             .and_then(|fields| fields.iter().find(|field| field.key == slot.field))
         else {
-            return Err(fault("a-hidden-slot-names-a-field"));
+            return Err(crate::fault::refinement_step("a-hidden-slot-names-a-field"));
         };
         let mut values: Vec<Option<Value>> = system
             .domain_values(&field.value_type, &objects)
@@ -2874,17 +2916,17 @@ fn judge_operation(
                 abstract_successors.saturating_add(u64::try_from(judged.len()).unwrap_or(u64::MAX));
             for found in judged {
                 let Ok(key) = abstract_system.transition_key(&found.transition) else {
-                    return fault("transition-encodes");
+                    return crate::fault::refinement_step("transition-encodes");
                 };
                 match found.judgement {
                     Judgement::Accepted => {
                         next.push(post.clone());
                         if !mapped.hidden.is_empty() {
                             let Ok((pre_key, _)) = abstract_system.state_key_of(before) else {
-                                return fault("candidate-state-encodes");
+                                return crate::fault::refinement_step("candidate-state-encodes");
                             };
                             let Ok((post_key, _)) = abstract_system.state_key_of(post) else {
-                                return fault("candidate-state-encodes");
+                                return crate::fault::refinement_step("candidate-state-encodes");
                             };
                             candidate_steps.push(CandidateStep {
                                 pre_candidate,
@@ -2905,7 +2947,7 @@ fn judge_operation(
                             })
                         {
                             let Ok((pre_key, _)) = abstract_system.state_key_of(before) else {
-                                return fault("candidate-state-encodes");
+                                return crate::fault::refinement_step("candidate-state-encodes");
                             };
                             return StepVerdict::Undefined(Box::new(
                                 UndefinedEvaluation::of_contract(
@@ -3013,7 +3055,7 @@ fn mapping_verdict(
     match failure {
         MappingFailure::Undefined { row, object, cause } => {
             let Some(state_key) = state_key() else {
-                return fault("concrete-state-encodes");
+                return crate::fault::refinement_step("concrete-state-encodes");
             };
             undefined(UndefinedEvaluation {
                 site: UndefinedSite {
@@ -3029,8 +3071,10 @@ fn mapping_verdict(
         MappingFailure::Undetermined(undetermined) => {
             StepVerdict::Undetermined(Undetermined::Mapping(Box::new(undetermined)))
         }
-        MappingFailure::WrongSystem(_) => fault("the-engine-passed-the-refinements-own-systems"),
-        MappingFailure::Fault(_) => fault("mapping-evaluation"),
+        MappingFailure::WrongSystem(_) => {
+            crate::fault::refinement_step("the-engine-passed-the-refinements-own-systems")
+        }
+        MappingFailure::Fault(_) => crate::fault::refinement_step("mapping-evaluation"),
     }
 }
 

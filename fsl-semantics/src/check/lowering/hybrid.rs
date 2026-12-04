@@ -65,10 +65,12 @@ pub(crate) enum HybridSite {
     Claim(usize),
     /// The `over` parameter of the claim at this index.
     Over(usize),
-    /// The interval-bearing operator, by arena id, of the claim at this
-    /// index: its whole application, so each authored interval is located
-    /// at its own operator.
-    Node(usize, usize),
+    /// The operator written at this source-arena ordinal of the claim at
+    /// this index: its whole application.
+    Operator(usize, usize),
+    /// The interval written at this source-arena ordinal of the claim at this
+    /// index: its whole bracketed form.
+    Interval(usize, usize),
 }
 
 struct CapturedFormulaNode {
@@ -90,7 +92,8 @@ pub(crate) fn hybrid_site(site: HybridSite) -> String {
         }
         HybridSite::Claim(claim) => format!("hybrid claim {claim}"),
         HybridSite::Over(claim) => format!("hybrid claim {claim} over"),
-        HybridSite::Node(claim, node) => format!("hybrid claim {claim} node {node}"),
+        HybridSite::Operator(claim, node) => format!("hybrid claim {claim} operator {node}"),
+        HybridSite::Interval(claim, node) => format!("hybrid claim {claim} interval {node}"),
     }
 }
 
@@ -140,9 +143,6 @@ pub(crate) struct HybridClaimInput<'a> {
     pub(crate) model: &'a CheckedHybridModel,
     /// The model's lowered keys.
     pub(crate) lowered: &'a LoweredHybridModel,
-    /// The written formula's arena ids of its interval-bearing operators,
-    /// in the order the claim's formula is keyed ([`interval_nodes`]).
-    pub(crate) interval_nodes: &'a [usize],
     /// Every function's signature, by its position in the function list.
     pub(crate) signatures: &'a [Signature],
 }
@@ -401,8 +401,7 @@ impl Lowering<'_> {
         let (formula, formula_capture) = self.hybrid_formula(
             &claim.formula,
             &scope,
-            claim,
-            (input.index, input.interval_nodes),
+            (input.index, claim),
             boolean.clone(),
             &at,
         )?;
@@ -519,8 +518,7 @@ impl Lowering<'_> {
         &mut self,
         root: &HybridFormula,
         scope: &TermScope<'_>,
-        claim: &CheckedHybridClaim,
-        (claim_index, interval_nodes): (usize, &[usize]),
+        (claim_index, claim): (usize, &CheckedHybridClaim),
         boolean: NodeKey,
         location: &Location,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
@@ -530,7 +528,6 @@ impl Lowering<'_> {
         }
         let mut steps = vec![Step::Visit(root)];
         let mut done: Vec<(NodeKey, usize)> = Vec::new();
-        let mut next_interval = 0;
         while let Some(step) = steps.pop() {
             match step {
                 Step::Visit(formula) => match formula {
@@ -550,6 +547,7 @@ impl Lowering<'_> {
                             },
                             boolean.clone(),
                             location,
+                            None,
                         )?);
                     }
                     HybridFormula::Holds(term) => {
@@ -564,6 +562,7 @@ impl Lowering<'_> {
                             },
                             boolean.clone(),
                             location,
+                            None,
                         )?);
                     }
                     HybridFormula::Not(operand)
@@ -625,18 +624,17 @@ impl Lowering<'_> {
                         }
                         None => None,
                     };
-                    // An authored interval is located at its own operator, so the
-                    // captured source pair names that operator and no sibling.
-                    let node_location = if matches!(interval, Some(Some(_))) {
-                        let id = interval_nodes
-                            .get(next_interval)
-                            .copied()
-                            .ok_or_else(|| stage_fault(location, "interval-operator-has-a-node"))?;
-                        next_interval += 1;
-                        hybrid_location(HybridSite::Node(claim_index, id))
-                    } else {
-                        location.clone()
-                    };
+                    // FSpec FR-322 "Authored temporal interval members": a
+                    // written interval is located at its own operator and
+                    // interval sites.
+                    let authored = interval
+                        .and_then(|interval| interval.as_ref())
+                        .and_then(|interval| interval.source)
+                        .map(|source| source.ordinal);
+                    let operator_at = authored
+                        .map(|node| hybrid_location(HybridSite::Operator(claim_index, node)));
+                    let interval_at = authored
+                        .map(|node| hybrid_location(HybridSite::Interval(claim_index, node)));
                     done.push(self.captured_formula_node(
                         CapturedFormulaNode {
                             identity,
@@ -646,7 +644,8 @@ impl Lowering<'_> {
                             parts: Vec::new(),
                         },
                         boolean.clone(),
-                        &node_location,
+                        operator_at.as_ref().unwrap_or(location),
+                        authored.zip(interval_at),
                     )?);
                 }
             }
@@ -663,6 +662,7 @@ impl Lowering<'_> {
         captured: CapturedFormulaNode,
         boolean: NodeKey,
         location: &Location,
+        interval: Option<(usize, Location)>,
     ) -> Result<(NodeKey, usize), SemanticCheckRefusal> {
         let key = self.insert(
             location,
@@ -684,6 +684,18 @@ impl Lowering<'_> {
             self.selected_record(key.clone().into(), OccurrenceRole::Expression, location)?;
         let edge =
             self.captured_edge(Some(selected), captured.children, captured.parts, location)?;
+        if let Some((source_ordinal, site)) = interval {
+            let source_ordinal = u64::try_from(source_ordinal)
+                .map_err(|_| stage_fault(location, "interval-ordinal-fits"))?;
+            self.charge(1, location)?;
+            self.use_captures.edges[edge].interval = Some(super::use_capture::IntervalCapture {
+                location: site.clone(),
+                source_ordinal,
+            });
+            self.use_captures
+                .operator_intervals
+                .insert(location.clone(), (site, source_ordinal));
+        }
         Ok((key, edge))
     }
 
@@ -1046,30 +1058,4 @@ fn stage_fault(location: &Location, invariant: &'static str) -> SemanticCheckRef
             STAGE, invariant,
         )),
     )
-}
-
-/// The arena ids of the interval-bearing operators of `formula`, in the order
-/// the claim's formula is keyed: each operator after its operands, the left
-/// operand before the right.
-#[implements("FSpec-FR-322-AC-662")]
-pub(crate) fn interval_nodes(formula: &fsl_forms::TemporalFormulaForm) -> Vec<usize> {
-    let mut ids = Vec::new();
-    // `(node, operands_visited)`: an operator is emitted once its operands are.
-    let mut stack = vec![(formula.root(), false)];
-    while let Some((id, expanded)) = stack.pop() {
-        let Some(fsl_forms::TemporalNodeForm::Operator(operator)) = formula.node(id) else {
-            continue;
-        };
-        if expanded {
-            if operator.interval.is_some() {
-                ids.push(id.index());
-            }
-            continue;
-        }
-        stack.push((id, true));
-        for operand in operator.operands.iter().rev() {
-            stack.push((*operand, false));
-        }
-    }
-    ids
 }

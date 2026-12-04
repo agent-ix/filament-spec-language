@@ -172,6 +172,42 @@ impl ProbabilityProductKey {
         document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
     }
 
+    /// Attach an original native drawn payload to an ordinary complete key.
+    /// All other slots, including an existing reset root, retain their bytes.
+    /// The source must have an absent or native tied pending member.
+    ///
+    /// # Errors
+    /// Original caller denial, cancellation, malformed key or pending syntax.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn with_pending_with_budget(
+        &self,
+        pending: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::pending_product_key_with_budget(self, pending, identity, budget, cancel)
+    }
+
+    /// Identify the original initial root of a reset-process state.
+    /// A single root retains the original eight-member encoding byte for byte.
+    /// This operation accepts an ordinary complete key, never an already rooted key.
+    ///
+    /// # Errors
+    /// Refuses an invalid root index or key, and retains the caller's admission
+    /// and cancellation failures.
+    #[implements("FR-196-AC-18", "FR-196-AC-28", "FSpec-FR-412-AC-41")]
+    pub fn with_reset_root_with_budget(
+        &self,
+        root: u32,
+        root_count: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::reset_product_key_with_budget(self, root, root_count, identity, budget, cancel)
+    }
+
     /// Construct the unbounded FR-196 key with caller byte/storage admission.
     /// The input is the bare canonical form returned by `ModelSystem::state_key`.
     ///
@@ -829,9 +865,9 @@ pub enum ProbabilityCertificatePart {
     Numerator,
     /// The activation denominator.
     Denominator,
-    /// The value of a conditioned form after its first activating state.
+    /// The original active-history long-run envelope.
     Post,
-    /// The proper reset-process optimum of a conditioned reading.
+    /// The proper conditional reset optimum.
     Reset,
 }
 impl ProbabilityCertificatePart {

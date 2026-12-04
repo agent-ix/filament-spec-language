@@ -21,6 +21,8 @@
 
 #![forbid(unsafe_code)]
 
+mod fault;
+
 #[cfg(test)]
 #[path = "../../tests/support/ring_queue.rs"]
 mod native_allocation_location_fixture;

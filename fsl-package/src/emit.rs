@@ -514,15 +514,6 @@ pub enum EmitRefusal {
         /// The exact checked application key retained by FSL lowering.
         application: NodeKey,
     },
-    /// The pinned checked-package/v2 literal vocabulary has no form for this
-    /// native construct yet (QSL-2242).
-    #[error(
-        "{construct} literals are not supported by the pinned checked-package/v2 contract IR yet (QSL-2242)"
-    )]
-    NativeLiteralNotEmitted {
-        /// The native construct without a checked-package/v2 literal form.
-        construct: &'static str,
-    },
     /// A checked requirement names a fact without an emitted package form.
     #[error("requirement kind {kind} has unsupported package shape {shape}")]
     RequirementNotEmitted {
@@ -879,9 +870,7 @@ impl EmitRefusal {
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
             }
-            Self::NativeLiteralNotEmitted { .. } | Self::RequirementNotEmitted { .. } => {
-                Code::UnsupportedConstruct
-            }
+            Self::RequirementNotEmitted { .. } => Code::UnsupportedConstruct,
             Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
             Self::MonitorBaseRefused(read) => read.code(),
             Self::ClockSelection(_) => Code::InvalidRequest,
@@ -946,9 +935,7 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => None,
-            Self::NativeLiteralNotEmitted { .. } | Self::RequirementNotEmitted { .. } => {
-                Some("not-yet-implemented")
-            }
+            Self::RequirementNotEmitted { .. } => Some("not-yet-implemented"),
             Self::MissingTemporalClockSelection { .. } => Some("missing-selection"),
             Self::SurplusTemporalClockSelection { .. }
             | Self::DuplicateTemporalClockSelection { .. }
@@ -2735,7 +2722,7 @@ fn guarantee_term(
 /// FSpec FR-491: the `component_composition` term. A component's subject and
 /// clauses are nodes of a dependency; [`write_index_segments`] names an
 /// operand of theirs by its dependency position.
-#[implements("FR-530-AC-1")]
+#[implements("FR-530-AC-1", "FR-530-AC-11")]
 fn composition_term(
     ids: &StructuralIds,
     composition: &fsl_semantics::check::CompositionTerm,
@@ -2754,7 +2741,12 @@ fn composition_term(
     };
     Ok(CheckedTerm::ComponentComposition {
         rule: composition.rule().as_str().into(),
-        composition_profile: None,
+        composition_profile: composition
+            .composition_profile()
+            .map(|profile| CheckedArtifactRef {
+                authority: profile.authority().into(),
+                identity: profile.identity().into(),
+            }),
         components: composition
             .components()
             .iter()
@@ -2886,17 +2878,10 @@ fn extension_term(
     })
 }
 
+#[implements("FR-093-AC-19")]
 fn leaf_term(ids: &StructuralIds, leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
     Ok(match leaf {
-        LeafTerm::Literal { ty, value } => {
-            let (value_kind, value) = literal_value(value)?;
-            let value = checked_literal_json(&value)?;
-            CheckedTerm::Literal {
-                type_id: admitted_id(ids, ty)?,
-                value_kind,
-                value,
-            }
-        }
+        LeafTerm::Literal { ty, value } => literal_value(admitted_id(ids, ty)?, value)?,
         LeafTerm::Reference { target } => CheckedTerm::Reference {
             target: admitted_id(ids, target)?,
         },
@@ -3032,7 +3017,8 @@ fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, 
     )
 }
 
-fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value), EmitRefusal> {
+#[implements("FR-093-AC-19")]
+fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<CheckedTerm, EmitRefusal> {
     use serde_json::json;
     fn rational(value: &filament_exact::Rational) -> String {
         if value.is_integer() {
@@ -3041,7 +3027,7 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
             format!("{}/{}", value.numerator(), value.denominator())
         }
     }
-    let value = match value {
+    let (value_kind, value) = match value {
         LiteralValue::Boolean(value) => (LiteralKind::Boolean, json!(value)),
         LiteralValue::Integer(value) => (LiteralKind::Integer, json!(value.to_string())),
         LiteralValue::Count(value) => (LiteralKind::Integer, json!(value)),
@@ -3060,18 +3046,20 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
         LiteralValue::Uuid(value) => (LiteralKind::Uuid, json!(value.to_string())),
         LiteralValue::Timestamp(value) => (LiteralKind::Timestamp, json!(value.to_string())),
-        LiteralValue::Bytes(_) => {
-            return Err(EmitRefusal::NativeLiteralNotEmitted { construct: "Bytes" });
+        LiteralValue::Bytes(value) => {
+            return Ok(CheckedTerm::literal_bytes(type_id, value.as_str()));
         }
-        LiteralValue::JsonObject(_) => {
-            return Err(EmitRefusal::NativeLiteralNotEmitted {
-                construct: "JsonObject",
-            });
+        LiteralValue::JsonObject(value) => {
+            return Ok(CheckedTerm::literal_json_object(type_id, value.as_str()));
         }
         LiteralValue::None => (LiteralKind::None, serde_json::Value::Null),
         LiteralValue::Enum(value) => (LiteralKind::Enum, json!(value)),
     };
-    Ok(value)
+    Ok(CheckedTerm::Literal {
+        type_id,
+        value_kind,
+        value: checked_literal_json(&value)?,
+    })
 }
 
 fn application_operator(operator: Operator) -> ApplicationOperator {
@@ -6164,13 +6152,10 @@ fn equality_unit_identity_for_type<'a>(
 /// The source map of the written nodes, in graph order, and the raw sources
 /// its regions name.
 #[implements("FSpec-FR-322-AC-137")]
-#[implements("FSpec-FR-322-AC-662", "FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
 fn source_map(
     graph: &CheckedGraph,
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
-    budget: &mut UseEmissionBudget,
-    faithfulness: &mut Option<EmitRefusal>,
 ) -> Result<(Vec<CheckedSourceMapEntry>, BTreeSet<CheckedSourceRef>), EmitRefusal> {
     let mut entries = Vec::new();
     let mut sources = BTreeSet::new();
@@ -6195,92 +6180,44 @@ fn source_map(
             })?;
             let source = source_artifact(region.source());
             sources.insert(source.clone());
+            let operator_region = CheckedSourceRegion {
+                source,
+                start: region.start(),
+                end: region.end(),
+            };
+            // FSpec FR-322 "Authored temporal interval members": the written
+            // interval site of this operator occurrence, captured at lowering.
             let temporal_intervals = match location {
-                RecordedLocation::Expression(location) => {
-                    let locus = fsl_semantics::check::SourceUseLocus::SourceMap(entries.len());
-                    // Only the interval-capable operator application owns a captured
-                    // pair; other nodes recorded at the same site do not.
-                    let interval_capable = matches!(
-                        candidate.node.body(),
-                        BodyTerm::Application(application)
-                            if matches!(
-                                application.operation.member(),
-                                Some(Member::TemporalInterval { .. } | Member::TimedInterval(_))
-                            )
-                    );
-                    interval_capable
-                        .then(|| {
-                            candidate
-                                .source_graph
-                                .unwrap_or(graph)
-                                .temporal_interval_source(location, budget)
-                        })
-                        .transpose()
-                        .map_err(source_use_refusal)?
-                        .flatten()
-                        .map(|(operator, interval, source_ordinal)| {
-                            budget.metadata_items(1, locus)?;
-                            use use_locations::UseProducerBudget;
-                            if region.start() != operator.start()
-                                || region.end() != operator.end()
-                                || !fsl_semantics::check::source_use_text_order(
-                                    region.source().authority(),
-                                    operator.source().authority(),
-                                    budget,
-                                    locus,
-                                )
-                                .map_err(source_use_refusal)?
-                                .is_eq()
-                                || !fsl_semantics::check::source_use_text_order(
-                                    region.source().identity(),
-                                    operator.source().identity(),
-                                    budget,
-                                    locus,
-                                )
-                                .map_err(source_use_refusal)?
-                                .is_eq()
-                            {
-                                // Reported after the declaration-level refusals (a missing
-                                // clock selection) that do not read caller-placed regions.
-                                faithfulness.get_or_insert(EmitRefusal::UseLocationInvariant {
-                                    locus: Some(locus),
-                                });
-                                return Ok::<_, EmitRefusal>(None);
-                            }
-                            for reference in [region.source(), interval.source()] {
-                                budget.text_copy(reference.authority(), locus)?;
-                                budget.text_copy(reference.identity(), locus)?;
-                            }
-                            Ok(Some(vec![
-                                filament_contract_model::CheckedTemporalIntervalSource {
-                                    operator_region: CheckedSourceRegion {
-                                        source: source.clone(),
-                                        start: region.start(),
-                                        end: region.end(),
-                                    },
-                                    region: CheckedSourceRegion {
-                                        source: source_artifact(interval.source()),
-                                        start: interval.start(),
-                                        end: interval.end(),
-                                    },
-                                    source_ordinal,
+                RecordedLocation::Expression(operator) => graph
+                    .authored_temporal_interval(operator)
+                    .map(|(site, source_ordinal)| {
+                        let interval = regions(site)
+                            .filter(|interval| interval.start() < interval.end())
+                            .ok_or_else(|| EmitRefusal::UnlocatedOccurrence {
+                                node: candidate.node.key(),
+                                role: occurrence.role.clone(),
+                                ordinal: occurrence.ordinal,
+                            })?;
+                        Ok::<_, EmitRefusal>(vec![
+                            filament_contract_model::CheckedTemporalIntervalSource {
+                                operator_region: operator_region.clone(),
+                                region: CheckedSourceRegion {
+                                    source: source_artifact(interval.source()),
+                                    start: interval.start(),
+                                    end: interval.end(),
                                 },
-                            ]))
-                        })
-                        .transpose()?
-                        .flatten()
-                }
+                                source_ordinal,
+                            },
+                        ])
+                    })
+                    .transpose()?,
                 _ => None,
             };
             entries.push(CheckedSourceMapEntry {
                 node_id: candidate.id.clone(),
                 role: occurrence.role.clone(),
                 ordinal: occurrence.ordinal,
-                regions: vec![CheckedSourceRegion {
-                    source,
-                    start: region.start(),
-                    end: region.end(),
-                }],
+                regions: vec![operator_region],
                 temporal_intervals,
             });
         }
@@ -9415,6 +9352,7 @@ pub(crate) fn emitted_document_nodes(
     "FR-531-AC-68",
     "NFR-141-AC-29"
 )]
+#[implements("FR-530-AC-11")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -9625,9 +9563,7 @@ fn emit_package_nodes(
             )
         })
         .collect();
-    let mut source_faithfulness = None;
-    let (mut source_map, mut sources) =
-        source_map(graph, &order, &regions, &mut use_budget, &mut source_faithfulness)?;
+    let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
         order
@@ -10101,6 +10037,20 @@ fn emit_package_nodes(
     move_model_roots_to_end(&mut nodes, &mut source_map);
     map_embedded_body_to_original(graph, &mut nodes, &mut source_map, &mut sources)?;
     let (mut profile_selections, mut laws) = split_laws(&order);
+    for composition in graph.compositions() {
+        if let Some(profile) = composition.composition_profile() {
+            let selection = CheckedSelection {
+                role: CheckedSelectionRole::CompositionProfile,
+                definition: CheckedArtifactRef {
+                    authority: profile.authority().into(),
+                    identity: profile.identity().into(),
+                },
+            };
+            if !profile_selections.contains(&selection) {
+                profile_selections.push(selection);
+            }
+        }
+    }
     for refinement in emitted_refinements {
         let selection = CheckedSelection {
             role: CheckedSelectionRole::TemporalProfile,
@@ -10259,9 +10209,6 @@ fn emit_package_nodes(
         keyed: temporal_binding_rows,
         refs: temporal_clause_refs,
     } = temporal_rows?;
-    if let Some(refusal) = source_faithfulness {
-        return Err(refusal);
-    }
     meter.charge(&temporal_bindings)?;
     meter.charge(&temporal_clause_names)?;
     let claim_names = claim_name_rows(

@@ -2235,7 +2235,8 @@ mod guarantee;
 
 pub use abstraction::{AbstractionTerm, FrameEntry, ObjectEntry, PopulationEntry};
 pub use composition::{
-    ClauseEntry, ComponentEntry, CompositionRule, CompositionTerm, PremiseEntry, SupplyEntry,
+    ClauseEntry, ComponentEntry, CompositionEntries, CompositionRule, CompositionTerm,
+    PremiseEntry, SupplyEntry,
 };
 pub use extension::{ExtensionClauseTerm, ExtensionTerm};
 pub use guarantee::{

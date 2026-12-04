@@ -204,8 +204,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
     };
     assert_eq!(format!("{refusal:?}"), native_before);
     let refusals = match *refusal {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => refusals,
+        CompileRefusal::Check { refusals } => refusals,
         other => panic!("S3 list check: {other:?}"),
     };
     let fsl_semantics::check::CheckCause::Refinement(refusal) = &*refusals[0].cause else {

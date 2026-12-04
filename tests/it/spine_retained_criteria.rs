@@ -75,9 +75,10 @@ fn map_key_guards_refuse_unmatched_keys_at_the_lookup() {
             fsl_foundation::Code::UndefinedExpression,
             "{body}: {refusal}"
         );
-        let CompileRefusal::Check { refusals, region } = refusal.as_ref() else {
+        let CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("expected a check refusal: {refusal:?}");
         };
+        let region = refusals.first_region();
         assert_eq!(
             refusals[0].cause.cause(),
             Some("unproved-presence"),
@@ -303,9 +304,10 @@ fn reaches_admits_only_reference_option_and_sequence_edges() {
         let refusal = spine_check_over(&text, &packages)
             .err()
             .unwrap_or_else(|| panic!("`{name}` is not an admitted edge"));
-        let CompileRefusal::Check { region, .. } = refusal.as_ref() else {
+        let CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("`{name}` refuses at the check: {refusal:?}");
         };
+        let region = refusals.first_region();
         let shown = format!("{refusal:?}");
         assert!(shown.contains("OperatorIneligible"), "{name}: {shown}");
         let region = region.as_ref().expect("a located refusal");

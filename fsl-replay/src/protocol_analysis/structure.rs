@@ -14,7 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::CheckedNodeId;
+use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{Port, PortRef};
+use ix_trace_rs::implements;
 
 use super::RunLimit;
 use super::{JoinPolicy, OutstandingPolicy};
@@ -248,6 +250,31 @@ impl GlobalStructure {
     /// [`RunLimit`] when the events exceed `budget.max_states` or the
     /// covering edges exceed `budget.max_transitions`.
     pub fn build(input: StructureInput, budget: RunBudget) -> Result<Self, RunLimit> {
+        Self::build_inner(input, budget, None).map_err(|stop| match stop {
+            StructureBuildStop::Limit(limit) => limit,
+            StructureBuildStop::Cancelled(_) => unreachable!("an uncancellable build cannot stop"),
+        })
+    }
+
+    /// Build the structure, polling cancellation at each charged covering edge.
+    ///
+    /// # Errors
+    ///
+    /// Returns the run limit or cancellation cause that stopped the build.
+    #[implements("FR-276-AC-7")]
+    pub(crate) fn build_with_cancel(
+        input: StructureInput,
+        budget: RunBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, StructureBuildStop> {
+        Self::build_inner(input, budget, Some(cancel))
+    }
+
+    fn build_inner(
+        input: StructureInput,
+        budget: RunBudget,
+        cancel: Option<&Cancel>,
+    ) -> Result<Self, StructureBuildStop> {
         let StructureInput {
             mut events,
             edges,
@@ -256,10 +283,10 @@ impl GlobalStructure {
         } = input;
         events.sort_by(|left, right| left.at.cmp(&right.at));
         if events.len() as u64 > budget.max_states {
-            return Err(RunLimit {
+            return Err(StructureBuildStop::Limit(RunLimit {
                 limit: ModelCheckLimit::MaxStates,
                 value: budget.max_states,
-            });
+            }));
         }
         let index: BTreeMap<PortRef, usize> = events
             .iter()
@@ -363,13 +390,20 @@ impl GlobalStructure {
             }
             for b in row.members() {
                 if !between.get(b) {
+                    if let Some(cancel) = cancel {
+                        if cancel.poll() {
+                            return Err(StructureBuildStop::Cancelled(
+                                cancel.cause().expect("a cancelled handle has a cause"),
+                            ));
+                        }
+                    }
                     covers[a].push(b);
                     transitions += 1;
                     if transitions > budget.max_transitions {
-                        return Err(RunLimit {
+                        return Err(StructureBuildStop::Limit(RunLimit {
                             limit: ModelCheckLimit::MaxTransitions,
                             value: budget.max_transitions,
-                        });
+                        }));
                     }
                 }
             }
@@ -798,6 +832,15 @@ pub enum BranchMerge {
     Exhausted,
 }
 
+/// Why a cancellable structure build stopped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum StructureBuildStop {
+    /// The covering-edge budget was exhausted.
+    Limit(RunLimit),
+    /// The caller cancelled during a charged covering edge.
+    Cancelled(CancelCause),
+}
+
 impl GlobalStructure {
     /// How `role` stands at the choice event `choice` (PA-10). The role is
     /// told the outcome only when every message the decision reads is one it
@@ -902,11 +945,53 @@ impl GlobalStructure {
         max_depth: u64,
         calls: &mut u64,
     ) -> BranchMerge {
+        self.merge_inner(role, decision, first, second, max_depth, calls, None)
+            .unwrap_or_else(|_| unreachable!("an uncancellable merge cannot stop"))
+    }
+
+    /// Merge the cases while polling cancellation at every charged comparison.
+    ///
+    /// # Errors
+    ///
+    /// Returns the cancellation cause when a charged comparison is cancelled.
+    #[implements("FR-276-AC-7")]
+    #[must_use]
+    pub fn merge_with_cancel(
+        &self,
+        role: &CheckedNodeId,
+        decision: &PortRef,
+        first: &CheckedNodeId,
+        second: &CheckedNodeId,
+        max_depth: u64,
+        calls: &mut u64,
+        cancel: &Cancel,
+    ) -> Result<BranchMerge, CancelCause> {
+        self.merge_inner(
+            role,
+            decision,
+            first,
+            second,
+            max_depth,
+            calls,
+            Some(cancel),
+        )
+    }
+
+    fn merge_inner(
+        &self,
+        role: &CheckedNodeId,
+        decision: &PortRef,
+        first: &CheckedNodeId,
+        second: &CheckedNodeId,
+        max_depth: u64,
+        calls: &mut u64,
+        cancel: Option<&Cancel>,
+    ) -> Result<BranchMerge, CancelCause> {
         let (Some(lefts), Some(rights)) = (
             self.case_variants(role, decision, first, max_depth),
             self.case_variants(role, decision, second, max_depth),
         ) else {
-            return BranchMerge::Cut;
+            return Ok(BranchMerge::Cut);
         };
         let mut merged = Vec::new();
         let mut diverged: Vec<Divergence> = Vec::new();
@@ -914,13 +999,18 @@ impl GlobalStructure {
         for left in &lefts {
             for right in &rights {
                 if *calls == 0 {
-                    return BranchMerge::Exhausted;
+                    return Ok(BranchMerge::Exhausted);
+                }
+                if let Some(cancel) = cancel {
+                    if cancel.poll() {
+                        return Err(cancel.cause().expect("a cancelled handle has a cause"));
+                    }
                 }
                 *calls -= 1;
                 match self.merge_runs(left.clone(), right.clone()) {
                     BranchMerge::Merged(pairs) => merged.extend(pairs),
                     BranchMerge::Cut => cut = true,
-                    BranchMerge::Exhausted => return BranchMerge::Exhausted,
+                    BranchMerge::Exhausted => return Ok(BranchMerge::Exhausted),
                     BranchMerge::Diverged(found) => {
                         for divergence in found {
                             if !diverged.contains(&divergence) {
@@ -932,13 +1022,13 @@ impl GlobalStructure {
             }
         }
         if !diverged.is_empty() {
-            BranchMerge::Diverged(diverged)
+            Ok(BranchMerge::Diverged(diverged))
         } else if cut {
-            BranchMerge::Cut
+            Ok(BranchMerge::Cut)
         } else {
             merged.sort();
             merged.dedup();
-            BranchMerge::Merged(merged)
+            Ok(BranchMerge::Merged(merged))
         }
     }
 

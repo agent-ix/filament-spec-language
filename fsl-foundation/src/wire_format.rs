@@ -36,6 +36,8 @@ formats! {
     AnalyzeRequest => "native-analyze/1",
     /// FSpec FR-833: a prove request over selected claims of a subject.
     ProveRequest => "native-prove/1",
+    /// FSpec FR-834: a request to generate target artifacts for selected claims.
+    GenerateRequest => "native-generate/1",
     /// FR-644: a monitor request over a stream of observation records.
     MonitorRequest => "native-monitor/1",
     /// FR-862: a replay request in FSpec FR-336's replay request mapping.

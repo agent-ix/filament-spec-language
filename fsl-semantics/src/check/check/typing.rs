@@ -41,9 +41,9 @@ use crate::check::DispatchOperation;
 use crate::model::state::MemberBound;
 use filament_exact::Cancel;
 use filament_exact::{
-    ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType, IeeeValue,
-    IeeeWidth, IllTypedCause, Integer, IntegerInterval, NodeKey, OrderingOperator, Rational,
-    RationalDomain, RoundingMode, Value, ValueType,
+    compare_keys, ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType,
+    IeeeValue, IeeeWidth, IllTypedCause, Integer, IntegerInterval, MapType, NodeKey,
+    OrderingOperator, Rational, RationalDomain, RoundingMode, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::call::WrongSnapshotCause;
@@ -309,6 +309,7 @@ enum Frame<'e, 'r> {
     MinMax(Box<MinMaxFrame<'e>>),
     Record(Box<RecordFrame<'e, 'r>>),
     Collection(Box<CollectionFrame<'e>>),
+    Map(Box<MapFrame<'e>>),
     Query(Box<QueryFrame<'e>>),
     Accumulate(Box<AccumulateFrame<'e>>),
     Tally(Box<TallyFrame<'e>>),
@@ -667,6 +668,15 @@ struct RecordFrame<'e, 'r> {
 struct CollectionFrame<'e> {
     collection_type: CollectionType,
     elements: Vec<ExprRef<'e>>,
+    location: Location,
+    typed: Vec<NodeId>,
+}
+
+/// A map literal whose key and value operands are checked against its
+/// contextual map type in authored order.
+struct MapFrame<'e> {
+    map_type: MapType,
+    operands: Vec<ExprRef<'e>>,
     location: Location,
     typed: Vec<NodeId>,
 }
@@ -1527,6 +1537,9 @@ impl<'a> Typer<'a> {
             match &held.kind {
                 NodeKind::Collection { elements, .. } => {
                     pending.extend(elements.iter().rev().copied());
+                }
+                NodeKind::Map { entries, .. } => {
+                    pending.extend(entries.iter().rev().map(|(_, value)| *value));
                 }
                 NodeKind::OptionSome(payload) => pending.push(*payload),
                 NodeKind::ConvertCollection { operand, .. } => pending.push(*operand),
@@ -2706,6 +2719,22 @@ impl<'a> Typer<'a> {
                     frames,
                 ));
             }
+            ExprNode::Map { entries } => {
+                let map_type = Self::map_type(hint.as_deref(), &location)?;
+                let operands = entries
+                    .iter()
+                    .flat_map(|(key, value)| [expression.at(*key), expression.at(*value)])
+                    .collect::<Vec<_>>();
+                return Ok(Self::map(
+                    Box::new(MapFrame {
+                        map_type,
+                        operands,
+                        location,
+                        typed: Vec::with_capacity(entries.len() * 2),
+                    }),
+                    frames,
+                ));
+            }
             ExprNode::Convert { target, operand } => {
                 let target = self.declared_target(target, &location)?;
                 let operand = expression.at(*operand);
@@ -2743,6 +2772,7 @@ impl<'a> Typer<'a> {
                     | ExprNode::Call { .. }
                     | ExprNode::Record { .. }
                     | ExprNode::Collection { .. }
+                    | ExprNode::Map { .. }
                     | ExprNode::Convert { .. }
                     | ExprNode::Query { .. }
                     | ExprNode::Flatten(_)
@@ -3624,6 +3654,49 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// Check the next key or value, then build the checked map once every
+    /// operand has the contextual map key or value type.
+    #[implements("FSpec-FR-144-AC-35")]
+    fn map<'e, 'r>(frame: Box<MapFrame<'e>>, frames: &mut Vec<Frame<'e, 'r>>) -> Step<'e, 'r> {
+        let index = frame.typed.len();
+        match frame.operands.get(index).copied() {
+            Some(operand) => {
+                let expected = if index.is_multiple_of(2) {
+                    frame.map_type.key().clone()
+                } else {
+                    frame.map_type.values().clone()
+                };
+                let location = frame.location.child(index);
+                frames.push(Frame::Map(frame));
+                Step::Descend(Goal::Expect(
+                    operand,
+                    Expected::Checked(Cow::Owned(expected)),
+                    location,
+                ))
+            }
+            None => {
+                let MapFrame {
+                    map_type,
+                    location,
+                    typed,
+                    ..
+                } = *frame;
+                let entries = typed
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[key, value]| (*key, *value))
+                    .collect();
+                let value_type = ValueType::Map(Arc::new(map_type.clone()));
+                Step::Typed(node(
+                    NodeKind::Map { map_type, entries },
+                    value_type,
+                    &location,
+                ))
+            }
+        }
+    }
+
     /// Start `count<N>(x in c: p)` or `sum<N>(x in c: e)`: `N` names an
     /// integer type.
     fn tally<'e, 'r>(
@@ -3851,6 +3924,7 @@ impl<'a> Typer<'a> {
 
     /// Hand the node `typed` to `frame`, which types its next operand or
     /// finishes its own node.
+    #[implements("FSpec-FR-144-AC-35")]
     fn accept<'e, 'r>(
         &mut self,
         frame: Frame<'e, 'r>,
@@ -3874,6 +3948,12 @@ impl<'a> Typer<'a> {
             Frame::Unary(frame) => self.accept_unary(*frame, typed).map(Step::Typed),
             Frame::BytesConcat(frame) => match frame.pair {
                 Pair::First(right, right_location) => {
+                    if typed.value_type == ValueType::JsonObject {
+                        return Err(SemanticCheckRefusal::ill_typed(
+                            &frame.location,
+                            IllTypedCause::OperatorIneligible,
+                        ));
+                    }
                     if typed.value_type != ValueType::Bytes {
                         return Err(mismatch(&frame.location.child(0)));
                     }
@@ -4026,6 +4106,32 @@ impl<'a> Typer<'a> {
             Frame::Collection(mut frame) => {
                 frame.typed.push(self.push(typed));
                 Ok(Self::collection(frame, frames))
+            }
+            Frame::Map(mut frame) => {
+                let index = frame.typed.len();
+                if index % 2 == 0 {
+                    if let NodeKind::Literal(CheckedLiteral(value)) = &typed.kind {
+                        for previous in frame.typed.iter().step_by(2) {
+                            let Some(Node {
+                                kind: NodeKind::Literal(CheckedLiteral(previous_value)),
+                                ..
+                            }) = self.body.get(*previous)
+                            else {
+                                continue;
+                            };
+                            if compare_keys(value, previous_value)
+                                == Some(std::cmp::Ordering::Equal)
+                            {
+                                return Err(refuse(
+                                    &frame.location.child(index),
+                                    CheckCause::DuplicateMapKey,
+                                ));
+                            }
+                        }
+                    }
+                }
+                frame.typed.push(self.push(typed));
+                Ok(Self::map(frame, frames))
             }
             Frame::Query(frame) => self.accept_query(frame, typed, frames),
             Frame::Accumulate(frame) => self.accept_accumulate(frame, typed, frames),
@@ -4849,6 +4955,12 @@ impl<'a> Typer<'a> {
                 }
             }
             Unary::BytesLength => {
+                if operand.value_type == ValueType::JsonObject {
+                    return Err(SemanticCheckRefusal::ill_typed(
+                        &location,
+                        IllTypedCause::OperatorIneligible,
+                    ));
+                }
                 if operand.value_type != ValueType::Bytes {
                     return Err(mismatch(&location));
                 }

@@ -7,11 +7,6 @@
 //! with rank 0 for a zero fraction and ranks compacted to `1..=K`. The only
 //! thing shared with the producer is the wire type [`ClockPlace`].
 
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the region route is wired in QSL-3495 step 6.3")
-)]
-
 use crate::ClockPlace;
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
@@ -38,6 +33,311 @@ pub(super) struct CheckerRegion {
 }
 
 impl CheckerRegion {
+    /// Borrow the original cap inventory without staging a second region.
+    pub(super) fn caps(&self) -> &[u64] {
+        &self.caps
+    }
+
+    /// One original place without allocating the complete coordinate vector.
+    pub(super) fn place(&self, index: usize) -> Option<ClockPlace> {
+        self.cells.get(index).map(|cell| {
+            if cell.saturated {
+                ClockPlace::Saturated
+            } else if cell.rank == 0 {
+                ClockPlace::Integer(cell.whole)
+            } else {
+                ClockPlace::Open {
+                    integer: cell.whole,
+                    class: cell.rank,
+                }
+            }
+        })
+    }
+
+    /// Whole-cell same-grid projection, optionally adding a fresh private zero
+    /// coordinate. No representative valuation or closure corner is constructed.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
+    pub(super) fn project_prefix_with_budget(
+        &self,
+        caps: &[u64],
+        append_zero: bool,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
+        use crate::probability_certificate::ModelKeyScope;
+        let scope = ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(caps.len())?;
+        if caps.len() > self.cells.len()
+            || caps.contains(&0)
+            || self
+                .caps
+                .iter()
+                .zip(caps)
+                .any(|(native, source)| native < source)
+        {
+            return Ok(None);
+        }
+        let len = caps
+            .len()
+            .checked_add(usize::from(append_zero))
+            .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+        let mut output_caps = scope.vector(len)?;
+        let mut cells = scope.vector(len)?;
+        let mut ranks = scope.vector::<u32>(caps.len())?;
+        for (cell, cap) in self.cells.iter().zip(caps) {
+            scope.work(1)?;
+            output_caps.push(*cap);
+            let saturated =
+                cell.saturated || cell.whole > cap - 1 || (cell.whole == cap - 1 && cell.rank > 0);
+            let projected = if saturated {
+                Cell {
+                    whole: *cap,
+                    rank: 0,
+                    saturated: true,
+                }
+            } else {
+                *cell
+            };
+            if projected.rank > 0 {
+                let mut at = 0;
+                while at < ranks.len() {
+                    scope.work(1)?;
+                    if ranks[at] >= projected.rank {
+                        break;
+                    }
+                    at += 1;
+                }
+                if ranks.get(at) != Some(&projected.rank) {
+                    ranks.insert(at, projected.rank);
+                }
+            }
+            cells.push(projected);
+        }
+        for cell in &mut cells {
+            if cell.rank > 0 {
+                let mut at = 0;
+                loop {
+                    scope.work(1)?;
+                    match ranks.get(at) {
+                        Some(rank) if *rank == cell.rank => break,
+                        Some(_) => at += 1,
+                        None => return Ok(None),
+                    }
+                }
+                cell.rank = u32::try_from(at + 1)
+                    .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+            }
+        }
+        if append_zero {
+            output_caps.push(2);
+            cells.push(Cell {
+                whole: 0,
+                rank: 0,
+                saturated: false,
+            });
+        }
+        Ok(Some(Self {
+            caps: output_caps,
+            cells,
+        }))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn zero_with_budget(
+        caps: &[u64],
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(caps.len())?;
+        if caps.contains(&0) {
+            return Ok(None);
+        }
+        let mut output = scope.vector(caps.len())?;
+        output.extend_from_slice(caps);
+        let mut cells = scope.vector(caps.len())?;
+        cells.resize(
+            caps.len(),
+            Cell {
+                whole: 0,
+                rank: 0,
+                saturated: false,
+            },
+        );
+        Ok(Some(Self {
+            caps: output,
+            cells,
+        }))
+    }
+
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn clone_with_budget(
+        &self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len())?;
+        let mut caps = scope.vector(self.caps.len())?;
+        caps.extend_from_slice(&self.caps);
+        let mut cells = scope.vector(self.cells.len())?;
+        cells.extend_from_slice(&self.cells);
+        Ok(Self { caps, cells })
+    }
+
+    #[implements("FR-204-AC-45", "FR-922-AC-1")]
+    pub(super) fn successor_with_budget(
+        &self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len())?;
+        scope.reserve(
+            self.caps
+                .len()
+                .checked_mul(std::mem::size_of::<u64>())
+                .and_then(|caps| {
+                    self.cells
+                        .len()
+                        .checked_mul(std::mem::size_of::<Cell>() + std::mem::size_of::<u32>())
+                        .and_then(|cells| caps.checked_add(cells))
+                })
+                .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?,
+        )?;
+        Ok(self.successor())
+    }
+
+    #[implements("FR-204-AC-45", "FR-922-AC-14")]
+    pub(super) fn reset_with_budget(
+        &self,
+        clock: usize,
+        value: u64,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len())?;
+        if clock >= self.cells.len() {
+            return Ok(None);
+        }
+        scope.reserve(
+            self.caps
+                .len()
+                .checked_mul(std::mem::size_of::<u64>())
+                .and_then(|caps| {
+                    self.cells
+                        .len()
+                        .checked_mul(std::mem::size_of::<Cell>() + std::mem::size_of::<u32>())
+                        .and_then(|cells| caps.checked_add(cells))
+                })
+                .ok_or(fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?,
+        )?;
+        Ok(Some(self.reset(clock, value)))
+    }
+
+    /// The original region representative, with its fixed-width numerator and
+    /// denominator computed before constructing the exact rational payloads.
+    #[implements("FR-204-AC-45", "FR-921-AC-33")]
+    pub(super) fn representative_with_budget(
+        &self,
+        scale: u64,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Vec<Rational>>, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len().saturating_add(1))?;
+        if scale == 0 {
+            return Ok(None);
+        }
+        let parts = u128::from(self.cells.iter().map(|cell| cell.rank).max().unwrap_or(0)) + 1;
+        let denominator = parts * u128::from(scale);
+        let mut values = scope.vector(self.cells.len())?;
+        for (cell, cap) in self.cells.iter().zip(&self.caps) {
+            scope.work(1)?;
+            let numerator = if cell.saturated {
+                u128::from(*cap) * parts
+            } else {
+                u128::from(cell.whole) * parts + u128::from(cell.rank)
+            };
+            let numerator = i128::try_from(numerator)
+                .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+            let denominator = i128::try_from(denominator)
+                .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+            // u64 clock bounds times at most u32::MAX+1 fraction parts fit
+            // i128; the original exact owner keeps these integers inline.
+            let numerator = Integer::from(numerator);
+            let denominator = Integer::from(denominator);
+            scope.integer(&numerator)?;
+            scope.integer(&denominator)?;
+            let Ok(value) = Rational::new(numerator, denominator) else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        Ok(Some(values))
+    }
+
+    /// The ordinary successor delay from this owner's representative. Its
+    /// closest positive boundary is one fraction part away; an integer place
+    /// selects the existing halfway point before that boundary.
+    #[implements("FR-204-AC-45", "FR-877-AC-10")]
+    pub(super) fn representative_delay_with_budget(
+        &self,
+        scale: u64,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Rational>, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len().saturating_add(1))?;
+        if scale == 0 || self.live().next().is_none() {
+            return Ok(None);
+        }
+        let parts = u128::from(self.live().map(|cell| cell.rank).max().unwrap_or(0)) + 1;
+        let denominator = u128::from(scale)
+            * parts
+            * if self.live().any(|cell| cell.rank == 0) {
+                2
+            } else {
+                1
+            };
+        let denominator = i128::try_from(denominator)
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+        let numerator = Integer::one();
+        let denominator = Integer::from(denominator);
+        scope.integer(&numerator)?;
+        scope.integer(&denominator)?;
+        Ok(Rational::new(numerator, denominator).ok())
+    }
+
     /// Project exact current LIVE coordinates on the original LCD grid.
     #[implements("FR-920-AC-2", "FR-877-AC-10", "FR-921-AC-33")]
     pub(super) fn from_valuation(values: &[Rational], caps: &[u64], scale: u64) -> Option<Self> {
@@ -177,14 +477,18 @@ impl CheckerRegion {
         if cap == 0 {
             return None;
         }
-        let mut region = self.clone();
-        region.caps.push(cap);
-        region.cells.push(Cell {
+        Some(self.clone().append_race_clock(cap))
+    }
+
+    #[implements("FR-204-AC-9")]
+    fn append_race_clock(mut self, cap: u64) -> Self {
+        self.caps.push(cap);
+        self.cells.push(Cell {
             whole: 0,
             rank: 0,
             saturated: false,
         });
-        Some(region)
+        self
     }
 
     /// Remove the race clock before the graph key is written.
@@ -507,13 +811,15 @@ impl CheckerRegion {
     }
 
     /// Close the gaps left in the rank order.
+    #[implements("FR-920-AC-2", "FR-877-AC-10")]
     fn renumber(&mut self) {
-        let mut ranks: Vec<u32> = self
-            .cells
-            .iter()
-            .filter(|cell| !cell.saturated && cell.rank > 0)
-            .map(|cell| cell.rank)
-            .collect();
+        let mut ranks: Vec<u32> = Vec::with_capacity(self.cells.len());
+        ranks.extend(
+            self.cells
+                .iter()
+                .filter(|cell| !cell.saturated && cell.rank > 0)
+                .map(|cell| cell.rank),
+        );
         ranks.sort_unstable();
         ranks.dedup();
         for cell in &mut self.cells {
@@ -957,6 +1263,81 @@ mod tests {
                 },
                 ClockPlace::Integer(0),
             ]
+        );
+    }
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn source_geometry_uses_original_integer_representation_quota() {
+        use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+        use filament_exact::{Cancel, LimitKind};
+        let region = CheckerRegion::from_places(
+            &[2],
+            &[ClockPlace::Open {
+                integer: 0,
+                class: 1,
+            }],
+        )
+        .unwrap();
+        for bits in [1, 2] {
+            for delay in [false, true] {
+                let cancel = Cancel::new();
+                let mut limits = crate::probability_certificate::document::tests::limits();
+                limits.accounting.integer_bits = bits;
+                let mut meter = limits.accounting_meter(&cancel);
+                let mut storage = 0;
+                let mut admission = ProbabilityKeyAdmission::new(
+                    &mut meter,
+                    &mut storage,
+                    limits.storage_bytes,
+                    &cancel,
+                );
+                let result = if delay {
+                    region.representative_delay_with_budget(1, &mut admission, &cancel)
+                } else {
+                    region
+                        .representative_with_budget(1, &mut admission, &cancel)
+                        .map(|values| values.and_then(|values| values.into_iter().next()))
+                };
+                if bits == 1 {
+                    let error = result
+                        .expect_err("the original one-bit integer quota rejects denominator 2");
+                    assert!(
+                        matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
+                        if issue.limit_kind == LimitKind::IntegerBits && issue.limit == bits && issue.next_charge == Integer::from(2_u64))
+                    );
+                } else {
+                    assert_eq!(
+                        result.unwrap(),
+                        Some(Rational::new(Integer::one(), Integer::from(2_u64)).unwrap())
+                    );
+                }
+            }
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn source_representative_charges_input_walk_before_output_allocation() {
+        use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+        use filament_exact::{Cancel, LimitKind};
+        let region = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(0)]).unwrap();
+        let cancel = Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting.work_units = 0;
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let error = region
+            .representative_with_budget(1, &mut admission, &cancel)
+            .expect_err("the caller has no work left for the input scan");
+        assert!(
+            matches!(admission.refusal(error), ProbabilityDocumentError::Accounting(issue)
+            if issue.limit_kind == LimitKind::WorkUnits && issue.limit == 0)
+        );
+        assert_eq!(
+            storage, 0,
+            "input admission precedes the representative vector reservation"
         );
     }
 }

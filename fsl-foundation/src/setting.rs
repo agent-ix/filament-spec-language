@@ -161,6 +161,8 @@ settings! {
     ExportOutputBytes => "export.output_bytes", "export", InputBytes, Some(16_777_216);
     ExportNodes => "export.nodes", "export", NodeCount, Some(100_000);
     ExportWorkUnits => "export.work_units", "export", WorkBudget, Some(16_777_216);
+    GenerateOutputBytes => "generate.output_bytes", "generate artifact output", InputBytes, Some(16_777_216);
+    GenerateWorkUnits => "generate.work_units", "generate item-target dispatch", WorkBudget, Some(16_777_216);
     ExportEvidenceMaxWallTime => "export_evidence.max_wall_time", "export_evidence", WorkBudget, Some(120);
     ExportEvidenceMaxMemory => "export_evidence.max_memory", "export_evidence", InputBytes, Some(2_147_483_648);
     ExportEvidenceMaxOutput => "export_evidence.max_output", "export_evidence", InputBytes, Some(4_194_304);

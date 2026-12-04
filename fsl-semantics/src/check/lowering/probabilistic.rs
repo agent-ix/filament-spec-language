@@ -35,7 +35,6 @@ use crate::check::probabilistic::{
     ReachTarget, Reward, Statement, Weighting,
 };
 use crate::check::refusal::SemanticCheckRefusal;
-use crate::check::temporal_clause::FormulaNode;
 use crate::check::timed_model::ClockOp;
 use crate::check::timed_model::{clock_fields, ClockField};
 use crate::check::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
@@ -934,26 +933,36 @@ impl Lowering<'_> {
             .collect::<Result<_, SemanticCheckRefusal>>()?;
         let aggregates = BTreeMap::new();
         let at = cx.at.clone();
-        let written = formula.formula();
         self.captured_temporal_formula_nodes(
             &FormulaInput {
-                formula: written,
-                // An authored interval is located at its own operator.
-                node_site: &|index| match written.nodes().get(index) {
-                    Some(
-                        FormulaNode::Unary {
-                            interval: Some(_), ..
-                        }
-                        | FormulaNode::Binary {
-                            interval: Some(_), ..
-                        },
-                    ) => cx.claim.operator_location(index),
-                    _ => at.clone(),
+                formula: formula.formula(),
+                node_site: &|node| {
+                    // An interval-bearing operator is located at its own
+                    // application (FSpec FR-322 "Authored temporal interval
+                    // members"); every other node at the claim.
+                    let written = formula.formula().nodes().get(node).is_some_and(|node| {
+                        matches!(
+                            node,
+                            crate::check::FormulaNode::Unary {
+                                interval: Some(_),
+                                ..
+                            } | crate::check::FormulaNode::Binary {
+                                interval: Some(_),
+                                ..
+                            }
+                        )
+                    });
+                    if written {
+                        cx.claim.application_location(node)
+                    } else {
+                        at.clone()
+                    }
                 },
                 conditions: &conditions,
                 aggregates: &aggregates,
                 root_site: cx.at,
                 tick_intervals: false,
+                interval_site: Some(&|node| cx.claim.interval_location(node)),
             },
             cx.boolean.clone(),
             cx.scope,

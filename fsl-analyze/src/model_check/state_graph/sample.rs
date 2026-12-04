@@ -13,6 +13,7 @@
 //! undefined or refused reading of it. Each instance keeps the witness of
 //! the lowest walk index that found one and reads no later walk.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{
@@ -223,23 +224,34 @@ pub(super) struct Phase<'r, 'a> {
 
 impl Phase<'_, '_> {
     /// Run phase 0 for `instances`, the `possible` item instances of the
-    /// request: `Ok(Err(halt))` when a cancellation, a meter or an
+    /// request, retaining its accumulated walk evidence when a cancellation, a meter or an
     /// overflowing trace index stopped it, before the first walk in the last
     /// case.
+    #[implements("FR-621-AC-37")]
     pub(super) fn run(
         &self,
         instances: &[&InstanceView<'_>],
         starts: &[ModelSimState],
-    ) -> Result<Result<Sampled, Halt>, ModelCheckRefusal> {
+        started: &mut bool,
+        mut accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    ) -> Result<(Sampled, Option<Halt>), ModelCheckRefusal> {
         let samples = self.limits.witness_samples;
         let mut sampled = Sampled::default();
         if samples == 0 || instances.is_empty() {
-            return Ok(Ok(sampled));
+            return Ok((sampled, None));
         }
         let count = starts.len();
         // The greatest trace index, with checked arithmetic, before any walk.
         if !trace_indices_fit(count, samples) {
-            return Ok(Err(stopped(ModelCheckLimit::WitnessSamples, samples)));
+            return Ok((
+                sampled,
+                Some(stopped(ModelCheckLimit::WitnessSamples, samples)),
+            ));
         }
         let sampler = sampler()?;
         let mut truths = TruthMemo::new(self.budgets.meter, self.cancel);
@@ -263,19 +275,21 @@ impl Phase<'_, '_> {
             let mut walk_index = 0;
             while walk_index < samples && !pending.is_empty() {
                 if let Some(halt) = cancelled(self.cancel) {
-                    return Ok(Err(halt));
+                    return Ok((sampled, Some(halt)));
                 }
                 let asked: Vec<Target<'_>> = pending.iter().map(|index| targets[*index]).collect();
-                let walk = match self.walk(
-                    &sampler,
-                    start,
-                    trace_index(initial, samples, walk_index)?,
-                    &asked,
-                    &pending,
-                    &mut truths,
-                )? {
+                let trace = trace_index(initial, samples, walk_index)?;
+                *started = true;
+                super::capture_accounting(accounting.as_deref_mut(), |record| {
+                    record.set_sampling(self.seed, Some(samples))?;
+                    record.set_limit(
+                        ModelCheckLimit::MaxWalkSteps.as_str(),
+                        self.limits.max_walk_steps,
+                    )
+                });
+                let walk = match self.walk(&sampler, start, trace, &asked, &pending, &mut truths)? {
                     Ok(walk) => walk,
-                    Err(halt) => return Ok(Err(halt)),
+                    Err(halt) => return Ok((sampled, Some(halt))),
                 };
                 let mut still = Vec::with_capacity(pending.len());
                 for (index, found) in pending.into_iter().zip(&walk.found) {
@@ -313,6 +327,14 @@ impl Phase<'_, '_> {
                             if walk.budget_stopped {
                                 if let Some(count) = sampled.stopped.get_mut(&key) {
                                     *count = count.saturating_add(1);
+                                    super::capture_accounting(
+                                        accounting.as_deref_mut(),
+                                        |record| {
+                                            record.mark_reached(
+                                                ModelCheckLimit::MaxWalkSteps.as_str(),
+                                            )
+                                        },
+                                    );
                                 }
                             }
                             still.push(index);
@@ -323,7 +345,7 @@ impl Phase<'_, '_> {
                 walk_index += 1;
             }
         }
-        Ok(Ok(sampled))
+        Ok((sampled, None))
     }
 
     /// Walk `trace` from `initial`, reading each of `targets` at every state

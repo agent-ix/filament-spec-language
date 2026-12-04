@@ -84,6 +84,17 @@ pub trait AnalysisView: sealed::Sealed {
         crate::refinement_view::refinement_view(self.package(), node)
     }
 
+    /// Read an admitted refinement's complete form, including concrete and
+    /// abstract fairness rows, for consumers that derive the exact property
+    /// form and fairness constraints from those rows.
+    #[implements("FR-940-AC-54")]
+    fn refinement_with_fairness<'p>(
+        &'p self,
+        node: &CheckedNodeId,
+    ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
+        crate::refinement_view::refinement_view_with_fairness(self.package(), node)
+    }
+
     /// Read the admitted refinement facts required by operation-contract
     /// simulation. Fairness rows are intentionally outside this obligation's
     /// input; other unsupported refinement forms remain refused.
@@ -329,6 +340,90 @@ pub trait AnalysisView: sealed::Sealed {
         own_claim_row(self.claim_names(), name)
     }
 
+    /// FR-940 "Claim names": the pure function a request name selects, with
+    /// its `declaration` occurrence. The name is matched by the rule
+    /// `claim_name` applies ([`qualified_name_matches`]): whole, or by a bare
+    /// last segment. `None` for a name no pure function carries, one that
+    /// names two, a FR-094 clause function (a source model's `pre` or `post`
+    /// body, which carries a `clause` binding and is no request's function),
+    /// or a function without exactly one `declaration` occurrence. A name a clause or claim table carries names no function
+    /// node, so it returns `None` here; `claim_name` is asked first.
+    #[implements("FR-940-AC-71")]
+    fn value_function(&self, name: &str) -> Option<ValueFunction> {
+        use filament_contract_model::CheckedOccurrenceRole;
+        let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
+            node.node_tag.as_ref() == "function"
+                && node.semantic_form.as_ref() == "pure_function"
+                && !is_clause_function(node)
+                && node.declaration.as_ref().is_some_and(|declared| {
+                    let qualified: Vec<&str> =
+                        declared.qualified_name.iter().map(AsRef::as_ref).collect();
+                    qualified_name_matches(&qualified, name)
+                })
+        });
+        let node = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        let declared = node.declaration.as_ref()?;
+        let mut declarations = node
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration);
+        let declaration = declarations.next()?.clone();
+        if declarations.next().is_some() {
+            return None;
+        }
+        Some(ValueFunction {
+            node: node.node_id.clone(),
+            name: declared.qualified_name.last()?.to_string(),
+            declaration,
+        })
+    }
+
+    /// The clause a pure function's body is: the body root node, its
+    /// semantic type (`None` when the node is self-typed) and every
+    /// occurrence the package records at it, in the package's order. Read
+    /// from the checked graph alone, so it needs no identity supply.
+    #[implements("FR-940-AC-71")]
+    fn value_function_clause(&self, function: &ValueFunction) -> Option<crate::ReaderFunctionBody> {
+        let package = self.package();
+        let graph = &package.resolved_graph().nodes;
+        let node = graph.iter().find(|node| node.node_id == function.node)?;
+        let (_, body) = crate::reader_protocol_projection::function_parts(&node.body)?;
+        let filament_contract_model::CheckedTerm::Reference { target } = body else {
+            return None;
+        };
+        let body_node = graph.iter().find(|node| node.node_id == *target)?;
+        let wire = crate::checked_v2::wire_graph(package).ok()?;
+        let key = wire.key(target).ok()?;
+        let semantic_type = if body_node.semantic_type == body_node.node_id {
+            None
+        } else {
+            Some(wire.key(&body_node.semantic_type).ok()?)
+        };
+        let occurrences = body_node
+            .occurrences
+            .iter()
+            .map(|occurrence| {
+                filament_semantic_value::provenance::OccurrenceKey::new(
+                    key.clone(),
+                    filament_exact::Origin::new(
+                        filament_exact::Role::new(crate::checked_v2::role_spelling(
+                            &occurrence.role,
+                        )),
+                        occurrence.ordinal,
+                    ),
+                )
+            })
+            .collect();
+        Some(crate::ReaderFunctionBody {
+            node: key,
+            semantic_type,
+            occurrences,
+        })
+    }
+
     /// The claim nodes whose name the package does not carry: each node
     /// with a `claim` occurrence that is neither named by a
     /// `temporal_clause_names` or `claim_names` row, nor a named
@@ -389,6 +484,17 @@ pub trait AnalysisView: sealed::Sealed {
     }
 }
 
+/// The pure function a request name selects (FR-940 "Claim names").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueFunction {
+    /// The function node.
+    pub node: CheckedNodeId,
+    /// The function's declared name, its one segment.
+    pub name: String,
+    /// The function's `declaration` occurrence.
+    pub declaration: filament_contract_model::CheckedOccurrence,
+}
+
 /// The (`declaration`, `occurrence`) a claim name resolves to (FR-940).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimOccurrence {
@@ -410,18 +516,42 @@ fn declaration_key(row: &ClaimNameRow) -> (&str, &str, u64, u64) {
     )
 }
 
+/// Whether `node` is a FR-094 clause function: a pure function synthesized
+/// from a model clause, whose body carries the trailing `clause` binding.
+/// Its declaration, when it has one, is the model's path and no function a
+/// request names.
+fn is_clause_function(node: &filament_contract_model::CheckedSemanticNodeV2) -> bool {
+    let filament_contract_model::CheckedTerm::Aggregate { members, .. } = &node.body else {
+        return false;
+    };
+    members.iter().any(|member| {
+        matches!(
+            member,
+            filament_contract_model::CheckedTerm::Binding { name, .. }
+                if matches!(name.kind(), filament_contract_model::CheckedBindingNameKind::Clause)
+        )
+    })
+}
+
+/// The one name-matching rule of FR-940 "Claim names", shared by every
+/// resolver of a request name: a bare `name` matches a declaration whose
+/// last segment it is, a qualified one matches the whole `qualified_name`.
+pub(crate) fn qualified_name_matches(qualified: &[&str], name: &str) -> bool {
+    let path: Vec<&str> = name.split("::").collect();
+    if path.len() == 1 {
+        qualified.last() == path.last()
+    } else {
+        qualified == path.as_slice()
+    }
+}
+
 /// The claim row of the one declaration whose `qualified_name` `name`
 /// names (whole, or by its last segment), on that declaration's own node.
 pub(crate) fn own_claim_row(rows: &[ClaimNameRow], name: &str) -> Option<ClaimOccurrence> {
     use filament_contract_model::CheckedOccurrenceRole;
-    let path: Vec<&str> = name.split("::").collect();
     let matches = |row: &ClaimNameRow| {
         let qualified: Vec<&str> = row.qualified_name.iter().map(AsRef::as_ref).collect();
-        if path.len() == 1 {
-            qualified.last() == path.last()
-        } else {
-            qualified == path
-        }
+        qualified_name_matches(&qualified, name)
     };
     let named: Vec<&ClaimNameRow> = rows.iter().filter(|row| matches(row)).collect();
     let first = named.first()?;

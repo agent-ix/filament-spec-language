@@ -315,6 +315,7 @@ pub fn check(
             parallels,
             pending_predicate_joins,
             node: None,
+            terminal_node: None,
             finish,
             resolved_anchors: resolved,
             attempts: Vec::new(),

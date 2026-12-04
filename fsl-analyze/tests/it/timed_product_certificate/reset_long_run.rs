@@ -624,7 +624,7 @@ fn reset_ratio_checker_rejects_objective_bias_and_anchor_tampering() {
 
 #[trace("FR-204-AC-46")]
 #[test]
-fn on_each_delay_ratio_remains_admitted_and_requires_the_general_route() {
+fn on_each_delay_ratio_is_certified_by_original_general_conditioning() {
     for activation in [
         "on each (q: M::Call) when (true)",
         "on each (q: M::Call) when (q.phase = 1)",
@@ -635,7 +635,14 @@ fn on_each_delay_ratio_remains_admitted_and_requires_the_general_route() {
             "",
             &claim("Each", activation, ">= rational(1, 2)"),
         );
-        incomplete(&settle(&world, "Each"));
+        let record = settle(&world, "Each");
+        assert_eq!(proved_value(&record), ratio(1, 2));
+        let proof = document(&record);
+        assert_eq!(proof["conditional"]["mode"], "optimum");
+        assert!(matches!(
+            super::general_source_oracles::general_check(&world, "Each", &proof),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ));
     }
 }
 
@@ -709,7 +716,9 @@ fn a_partly_reachable_on_each_guard_cannot_reuse_an_origin_certificate() {
     );
     let origin = settle(&world, "Origin");
     assert_eq!(proved_value(&origin), ratio(1, 2));
-    incomplete(&settle(&world, "Each"));
+    let each = settle(&world, "Each");
+    assert_eq!(proved_value(&each), ratio(1, 2));
+    assert_eq!(document(&each)["conditional"]["mode"], "optimum");
     assert!(
         !accepted(&world, "Each", &document(&origin)),
         "original activation cannot be overwritten by origin-shaped evidence"

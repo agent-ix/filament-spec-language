@@ -291,7 +291,7 @@ fn allocation_refusal() -> ProductRefusal {
 }
 
 #[implements("FR-877-AC-10")]
-fn rational_bound_bytes(bits: u64) -> usize {
+pub(super) fn rational_bound_bytes(bits: u64) -> usize {
     usize::try_from(bits.div_ceil(64).saturating_mul(16)).unwrap_or(usize::MAX)
 }
 
@@ -325,7 +325,7 @@ fn action_storage(action: &ProductAction) -> Option<usize> {
 }
 
 #[implements("FR-877-AC-10")]
-fn identity_storage(identity: &fsl_eval::simulation::model::ScheduledIdentity) -> usize {
+pub(super) fn identity_storage(identity: &fsl_eval::simulation::model::ScheduledIdentity) -> usize {
     // Universe node payloads are Arc-backed; cloning adds the Box slot only.
     // Effective declaration chains, object text and argument values are owned.
     let chain = identity.receiver.object_type().owner_chain();

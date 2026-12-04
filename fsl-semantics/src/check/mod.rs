@@ -101,6 +101,7 @@ pub use composition::{
     CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey,
     CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent,
     ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
+    GUARANTEE_POWERSET_COMPOSITION_PROFILE,
 };
 pub use dispatch_link::PendingLinks;
 pub use extension::{ExtensionCause, NamedDeclaration};
@@ -264,7 +265,7 @@ pub use terminal::{
     TerminalClauseKind, TerminalDeclaration, TerminalKeys, TerminalMismatch, TerminalMode,
     TerminalNode, TerminalRefusal,
 };
-mod type_form;
+pub(crate) mod type_form;
 mod type_invariant;
 pub use type_invariant::{
     CheckedTypeInvariant, TypeInvariantDeclaration, TypeInvariantRefusal, TypeSlot,
@@ -613,8 +614,8 @@ pub use hybrid::{
     CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
     HorizonOutOfRange, HybridActivation, HybridCapture, HybridCause, HybridClaimDeclaration,
     HybridClock, HybridDeclaration, HybridFairness, HybridFormula, HybridHorizon, HybridInterval,
-    HybridModelIndex, HybridTerm, InitialEntry, LogicOp, MalformedReason, ModeIndex,
-    ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
+    HybridModelIndex, HybridTerm, InitialEntry, IntervalSource, LogicOp, MalformedReason,
+    ModeIndex, ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
 };
 pub use hybrid_locus::{HybridTermHome, HybridTermNode};
 #[cfg(any(test, feature = "test-support"))]
@@ -1019,6 +1020,9 @@ pub struct FslCheckedGraph {
     /// FR-001: the checked unit's `RawSourceRef`, for the lock's `sources`
     /// entry.
     source: fsl_foundation::source::provenance::RawSourceRef,
+    /// FR-530: header profile selections resolved by declaration-level `using`
+    /// aliases, including component composition profiles.
+    profile_selections: Vec<fsl_foundation::selection::AuthoredProfileSelection>,
     sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     /// Per-declaration source references for a multi-unit checked package.
     source_owners: BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
@@ -1375,6 +1379,7 @@ impl DebugWith for FslCheckedGraph {
             use_captures: _,
             graph_identity: _,
             source,
+            profile_selections: _,
             sources,
             source_owners,
             function_sources,
@@ -5980,13 +5985,15 @@ impl PackageDeclarations {
         }
         let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
             &self.synthesis_forms,
-            &self.hybrids,
-            &checked_hybrid.models,
-            &checked_hybrid.index,
-            &scope,
-            &self.source_owners,
+            &hybrid_synthesis::SynthesisInputs {
+                declarations: &self.hybrids,
+                models: &checked_hybrid.models,
+                index: &checked_hybrid.index,
+                scope: &scope,
+                source_owners: &self.source_owners,
+                node_limit: limits.nodes(),
+            },
             &mut nodes_used,
-            limits.nodes(),
         )?;
         let checked_hybrid_models = checked_hybrid.models;
         let checked_hybrid_claim_list = checked_hybrid_claims.claims;
@@ -7419,18 +7426,12 @@ impl PackageDeclarations {
                 ) else {
                     continue;
                 };
-                let interval_nodes = self
-                    .hybrid_claims
-                    .get(index)
-                    .map(|declaration| lowering::hybrid_interval_nodes(&declaration.form.formula))
-                    .unwrap_or_default();
                 match lowering.hybrid_claim(&lowering::HybridClaimInput {
                     index,
                     claim,
                     model,
                     lowered,
                     signatures: signatures.as_slice(),
-                    interval_nodes: &interval_nodes,
                 }) {
                     Ok(lowered) => lowered_hybrid_claims.push((index, lowered)),
                     Err(refusal) => {
@@ -7810,6 +7811,9 @@ impl PackageDeclarations {
         // Source slots retain every authored clause. Attach the positions
         // captured by the canonical sort, never a lookup by alias or key.
         for checked in &mut checked_protocols {
+            checked.terminal_node = lowered_protocol_members
+                .get(&checked.name)
+                .and_then(|members| members.terminal.clone());
             let mut ordinals = BTreeMap::new();
             for related in &mut checked.slots.related {
                 let ordinal = ordinals.entry(related.node).or_insert(0usize);
@@ -9168,6 +9172,7 @@ impl PackageDeclarations {
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
+            profile_selections: self.profile_selections,
             sources: self.sources,
             source_owners: self.source_owners,
             function_sources: self.function_sources,
@@ -10628,6 +10633,19 @@ impl FslCheckedGraph {
     #[implements("FR-531-AC-65")]
     pub fn use_location_roots(&self) -> SourceUseRoots<'_> {
         self.use_captures.roots(&self.occurrences)
+    }
+
+    /// The authored interval site and original source arena ordinal of the
+    /// temporal operator occurrence located at `operator`, when its interval
+    /// was written (FSpec FR-322 "Authored temporal interval members").
+    pub fn authored_temporal_interval(
+        &self,
+        operator: &filament_semantic_value::location::ExpressionLocation,
+    ) -> Option<(&filament_semantic_value::location::ExpressionLocation, u64)> {
+        self.use_captures
+            .operator_intervals
+            .get(operator)
+            .map(|(site, ordinal)| (site, *ordinal))
     }
 
     /// Borrow selected original application occurrences for one exact root.

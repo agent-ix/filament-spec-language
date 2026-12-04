@@ -1170,7 +1170,7 @@ mod checked {
 /// `contains(m, k)` and `size(m)`, evaluated against supplied map values.
 mod map_source {
     use super::UNLIMITED;
-    use filament_eval::FamilyOutcome;
+    use filament_eval::{FamilyOutcome, FamilyResult};
     use filament_exact::{
         from_admitted_map, CardinalityBound, Integer, IntegerInterval, LimitKind, MapType, Meter,
         Outcome, Undefined, Value, ValueType,
@@ -1183,6 +1183,7 @@ mod map_source {
     use ix_trace_rs::trace;
 
     const FUNCTIONS: &str = "\
+        function literal using v(): Map<Int[0, 3], Integer>[0, 4] pure { map[1 -> 10, 2 -> 20] }\n\
         function look using v(m: Map<Int[0, 3], Integer>[0, 4], k: Int[0, 3]): Integer pure \
         { if contains(m, k) then m[k] else 0 }\n\
         function has using v(m: Map<Int[0, 3], Integer>[0, 4], k: Int[0, 3]): Boolean pure \
@@ -1318,6 +1319,47 @@ mod map_source {
         assert!(!truth(call(&linked, "has", vec![held(), integer(0)])));
         assert_eq!(whole(call(&linked, "entries", vec![held()])), 2);
         assert_eq!(whole(call(&linked, "entries", vec![map(&[])])), 0);
+    }
+
+    #[trace("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    #[test]
+    fn evaluated_duplicate_map_keys_refuse_as_duplicate_member() {
+        let linked = package(
+            CheckMode::Linked,
+            "function duplicate using v(): Map<Integer, Integer> pure { map[1 + 1 -> 10, 2 -> 20] }",
+        );
+        let evaluation = linked
+            .call(
+                &QualifiedName::unqualified("duplicate").expect("an identifier"),
+                vec![],
+                &ObjectEnvironment::default(),
+                &mut Meter::new(UNLIMITED),
+            )
+            .expect("the function evaluation is delivered");
+        let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = evaluation.outcome
+        else {
+            panic!("expected the duplicate key to be a family refusal");
+        };
+        let code = cause.catalog_code();
+        assert_eq!(
+            (code.code(), code.cause()),
+            ("ill_typed", "duplicate-member")
+        );
+    }
+
+    #[trace("FSpec-FR-144-AC-35")]
+    #[test]
+    fn a_source_map_literal_evaluates_to_its_entries() {
+        let linked = package(CheckMode::Linked, FUNCTIONS);
+        let Outcome::Completed(Value::Map(actual)) = call(&linked, "literal", vec![]) else {
+            panic!("the source map literal completes with a map");
+        };
+        let entries = actual.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(whole(Outcome::Completed(entries[0].0.clone())), 1);
+        assert_eq!(whole(Outcome::Completed(entries[0].1.clone())), 10);
+        assert_eq!(whole(Outcome::Completed(entries[1].0.clone())), 2);
+        assert_eq!(whole(Outcome::Completed(entries[1].1.clone())), 20);
     }
 
     /// Direct kernel evaluation runs no linking proof, so an index with no

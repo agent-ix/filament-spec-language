@@ -46,9 +46,10 @@ use super::claims::{wire, RequirementRecord};
 use super::family::OccurrenceRole;
 use super::references::ModelReferences;
 use super::refinement::RowRoots;
-use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::refusal::{KeyFault, SemanticCheckRefusal};
 use super::state_clause::{classify_refusal, record, PopulationDomain};
 use super::{CheckedRefinement, CheckedStateClause};
+use crate::fault::semantic_key as build_fault;
 
 /// One per-step simulation record with its ADR-013 O-07 occurrence key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -126,7 +127,7 @@ pub(crate) fn simulation_records(
     let keyed = refinement
         .row_keys
         .as_ref()
-        .ok_or_else(|| fault(location))?;
+        .ok_or_else(|| build_fault(location, KeyFault::UnkeyableRequirements))?;
     let mut written = Vec::with_capacity(refinement.steps().len() + 1);
     // The `Initial` obligation evaluates the state mapping, so it ranges
     // over the populations a `reaches` there walks as well.
@@ -167,13 +168,13 @@ pub(crate) fn simulation_records(
             ..
         }) = &row.roots
         else {
-            return Err(fault(location));
+            return Err(build_fault(location, KeyFault::UnkeyableRequirements));
         };
         let anchor = keyed
             .steps
             .get(position)
             .and_then(|keyed| keyed.source_node.clone())
-            .ok_or_else(|| fault(location))?;
+            .ok_or_else(|| build_fault(location, KeyFault::UnkeyableRequirements))?;
         let mut populations: BTreeSet<PopulationDomain> = read.clone();
         populations.extend(context.clone());
         populations.extend(
@@ -190,7 +191,8 @@ pub(crate) fn simulation_records(
             Some(operation.clone()),
             inputs,
         )?;
-        let position = u32::try_from(position).map_err(|_| fault(location))?;
+        let position = u32::try_from(position)
+            .map_err(|_| build_fault(location, KeyFault::UnkeyableRequirements))?;
         written.push((
             StepSimulationEntry::new(
                 inputs.node.clone(),
@@ -225,7 +227,7 @@ fn extent_record(
             (inputs.object_node)(domain.object.clone()).map(|object| (domain.clone(), object))
         })
         .collect::<Option<_>>()
-        .ok_or_else(|| fault(location))?;
+        .ok_or_else(|| build_fault(location, KeyFault::UnkeyableRequirements))?;
     let (anchor, types) = match roots {
         Some((anchor, types)) => (
             anchor.clone(),
@@ -248,14 +250,4 @@ fn extent_record(
         references,
     )
     .map_err(|failure| classify_refusal(failure, location))
-}
-
-/// A record S3 cannot key.
-fn fault(location: &Location) -> SemanticCheckRefusal {
-    SemanticCheckRefusal {
-        location: location.clone(),
-        cause: Box::new(CheckCause::InternalFault(Box::new(
-            KeyFault::UnkeyableRequirements,
-        ))),
-    }
 }

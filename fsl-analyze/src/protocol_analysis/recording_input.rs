@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recording facts retain either source bodies or admitted package slots.
 
+use std::collections::BTreeMap;
+
+use filament_exact::NodeKey;
 use fsl_eval::simulation::model::ModelCheckInput;
-use fsl_eval::simulation::protocol::{PackageProtocolProgram, ResolvedMemory};
+use fsl_eval::simulation::protocol::{
+    PackageProgramRefusal, PackageProtocolProgram, ResolvedMemory,
+};
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
 use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNodeId};
 use fsl_semantics::CheckedBody;
+
+use super::obligation_order::{Member, NodeSubject};
+use super::recording::RecordingRefusal;
+use ix_trace_rs::implements;
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),
@@ -73,8 +82,197 @@ pub(super) struct Obligations<'a> {
     pub compensations: Vec<&'a check::CheckedCompensation>,
 }
 
+/// Checked identities retained before local facade handles are assigned.
+#[derive(Default)]
+pub(super) struct ProtocolOrderKeys {
+    controls: BTreeMap<ProtocolNodeId, NodeSubject>,
+    channels: BTreeMap<usize, NodeKey>,
+    roles: BTreeMap<usize, NodeKey>,
+    compensations: BTreeMap<usize, NodeKey>,
+    requirements: BTreeMap<usize, NodeKey>,
+}
+
+fn missing_key() -> RecordingRefusal {
+    RecordingRefusal::fault(
+        "protocol-order-key",
+        "checked protocol subject has no owning structural key",
+    )
+}
+
+struct DeclaringCase {
+    path: Vec<String>,
+    subject: NodeSubject,
+}
+
+impl ProtocolOrderKeys {
+    pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
+        self.controls.get(&node).cloned().ok_or_else(missing_key)
+    }
+
+    pub fn channel(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+        self.channels.get(&index).cloned().ok_or_else(missing_key)
+    }
+
+    pub fn role(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+        self.roles.get(&index).cloned().ok_or_else(missing_key)
+    }
+
+    pub fn compensation(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+        self.compensations
+            .get(&index)
+            .cloned()
+            .ok_or_else(missing_key)
+    }
+
+    pub fn requirement(&self, index: usize) -> Result<NodeKey, RecordingRefusal> {
+        self.requirements
+            .get(&index)
+            .cloned()
+            .ok_or_else(missing_key)
+    }
+
+    #[implements("FR-990-AC-12", "FR-990-AC-14")]
+    fn source(
+        source: &check::CheckedProtocol,
+        owner: &fsl_package::CheckedPackage,
+    ) -> Result<Self, RecordingRefusal> {
+        use filament_semantic_value::protocol::ProtocolNodeKind;
+
+        let keys = owner
+            .graph()
+            .protocol_node_keys(&source.name)
+            .ok_or_else(missing_key)?;
+        let mut controls = keys
+            .nodes
+            .iter()
+            .map(|(node, key)| {
+                (
+                    *node,
+                    NodeSubject {
+                        anchor: key.clone(),
+                        member: None,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for control in &source.controls.controls {
+            if controls.contains_key(&control.node) {
+                continue;
+            }
+            let parent = source
+                .controls
+                .controls
+                .iter()
+                .find(|parent| parent.children.contains(&control.node))
+                .ok_or_else(missing_key)?;
+            let member = match control.kind {
+                ProtocolNodeKind::Case | ProtocolNodeKind::Branch => {
+                    Member::Label(control.name.clone())
+                }
+                _ if parent.kind == ProtocolNodeKind::Await => {
+                    let edge = source
+                        .edges
+                        .iter()
+                        .find(|edge| {
+                            edge.to.node == control.node
+                                && edge.to.port == check::Port::Enter
+                                && matches!(
+                                    edge.kind,
+                                    check::EdgeKind::AwaitSuccess | check::EdgeKind::AwaitTimeout
+                                )
+                        })
+                        .ok_or_else(missing_key)?;
+                    match edge.kind {
+                        check::EdgeKind::AwaitSuccess => Member::Then,
+                        check::EdgeKind::AwaitTimeout => Member::Timeout,
+                        _ => return Err(missing_key()),
+                    }
+                }
+                _ => return Err(missing_key()),
+            };
+            let anchor = keys
+                .nodes
+                .get(&parent.node)
+                .cloned()
+                .ok_or_else(missing_key)?;
+            controls.insert(
+                control.node,
+                NodeSubject {
+                    anchor,
+                    member: Some(member),
+                },
+            );
+        }
+        if source
+            .finish
+            .as_ref()
+            .is_some_and(|(node, _)| !controls.contains_key(node))
+        {
+            return Err(missing_key());
+        }
+        let channels = source
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(index, channel)| {
+                keys.channels
+                    .get(&channel.name)
+                    .cloned()
+                    .map(|key| (index, key))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<_, _>>()?;
+        let roles = source
+            .roles
+            .iter()
+            .enumerate()
+            .map(|(index, role)| {
+                keys.roles
+                    .get(&role.name)
+                    .cloned()
+                    .map(|key| (index, key))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<_, _>>()?;
+        let compensations = source
+            .obligations
+            .compensations
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                keys.compensations
+                    .get(&index)
+                    .cloned()
+                    .map(|key| (index, key))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<_, _>>()?;
+        let requirements = source
+            .requirements
+            .iter()
+            .enumerate()
+            .map(|(index, requirement)| {
+                owner
+                    .graph()
+                    .temporal_clauses()
+                    .get(requirement.temporal)
+                    .map(|clause| (index, clause.identity()))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            controls,
+            channels,
+            roles,
+            compensations,
+            requirements,
+        })
+    }
+}
+
 /// The assessment's metadata; this is never a rebuilt source protocol.
 pub(super) struct Protocol<'a> {
+    pub order_keys: ProtocolOrderKeys,
     pub name: String,
     pub on_each: bool,
     pub obligations: Obligations<'a>,
@@ -92,8 +290,13 @@ pub(super) struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
-    pub fn source(source: &'a check::CheckedProtocol) -> Self {
-        Self {
+    pub fn source(
+        source: &'a check::CheckedProtocol,
+        owner: &fsl_package::CheckedPackage,
+    ) -> Result<Self, RecordingRefusal> {
+        let order_keys = ProtocolOrderKeys::source(source, owner)?;
+        Ok(Self {
+            order_keys,
             name: source.name.clone(),
             on_each: matches!(
                 source.obligations.activation,
@@ -164,13 +367,18 @@ impl<'a> Protocol<'a> {
             requirements: source.requirements.iter().collect(),
             awaits: source.awaits.iter().collect(),
             parallels: source.parallels.iter().collect(),
-        }
+        })
     }
 
     /// The initial package recording slice: origin-activated static roles,
     /// unordered bounded channels, sequence, choice, message and check.
     /// Other forms remain explicitly pending before an assessment starts.
-    pub fn package(input: &ModelCheckInput<'a>, name: &str) -> Option<Self> {
+    #[implements("FR-990-AC-12", "FR-990-AC-14")]
+    pub fn package(
+        input: &ModelCheckInput<'a>,
+        name: &str,
+    ) -> Result<Option<Self>, RecordingRefusal> {
+        let Some((program, admitted)) = (|| {
         let form = input.evaluator.package_protocol(name)?;
         if !form.protocol.compensations().is_empty()
             || !form.protocol.requirements().is_empty()
@@ -203,316 +411,403 @@ impl<'a> Protocol<'a> {
             return None;
         }
         let memory = ResolvedMemory::resolve_package(&form, &[]).ok()?;
-        let program = PackageProtocolProgram::with_memory(input, form, memory).ok()?;
-        let mut controls = Vec::new();
-        let mut ids = std::collections::BTreeMap::new();
-        let mut bodies = Vec::new();
-        let mut choices = Vec::new();
-        let mut owners = Vec::new();
-        let mut binders = vec![check::CheckedSlotBinder {
-            name: "over".to_owned(),
-            value_type: program.over_type.clone(),
-            node: None,
-            ranged: false,
-        }];
-        let mut package_binders = vec![program.over.clone()];
-        let mut pending: Vec<(ProtocolNodeId, Option<Vec<String>>)> = vec![(program.root, None)];
-        while let Some((id, parent_case)) = pending.pop() {
-            let control = program.controls.get(&id)?;
-            if let Some(path) = parent_case {
-                let case_id = ProtocolNodeId(controls.len());
+        let program = match PackageProtocolProgram::with_memory(input, form, memory) {
+            Ok(program) => program,
+            Err(PackageProgramRefusal::MissingIdentity(_)) => return Some(Err(missing_key())),
+            Err(_) => return None,
+        };
+        Some(Ok((program, admitted)))
+        })().transpose()? else {
+            return Ok(None);
+        };
+        let source_controls = program
+            .form
+            .controls
+            .iter()
+            .map(|control| {
+                input
+                    .evaluator
+                    .package_node_key(&control.node.node_id)
+                    .map(|key| (control.id, key))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        let finish_key = input
+            .evaluator
+            .package_node_key(&program.form.finish.node.node_id)
+            .ok_or_else(missing_key)?;
+        let channels = program
+            .form
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(index, channel)| {
+                input
+                    .evaluator
+                    .package_node_key(&channel.node_id)
+                    .map(|key| (index, key))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<_, _>>()?;
+        let roles = program
+            .roles
+            .iter()
+            .enumerate()
+            .map(|(index, role)| {
+                input
+                    .evaluator
+                    .package_node_key(&role.node)
+                    .map(|key| (index, key))
+                    .ok_or_else(missing_key)
+            })
+            .collect::<Result<_, _>>()?;
+        let mut order_keys = ProtocolOrderKeys {
+            channels,
+            roles,
+            ..ProtocolOrderKeys::default()
+        };
+        let protocol = (|| {
+            let mut controls = Vec::new();
+            let mut ids = std::collections::BTreeMap::new();
+            let mut bodies = Vec::new();
+            let mut choices = Vec::new();
+            let mut owners = Vec::new();
+            let mut binders = vec![check::CheckedSlotBinder {
+                name: "over".to_owned(),
+                value_type: program.over_type.clone(),
+                node: None,
+                ranged: false,
+            }];
+            let mut package_binders = vec![program.over.clone()];
+            let mut pending: Vec<(ProtocolNodeId, Option<DeclaringCase>)> =
+                vec![(program.root, None)];
+            while let Some((id, parent_case)) = pending.pop() {
+                let control = program.controls.get(&id)?;
+                if let Some(DeclaringCase { path, subject }) = parent_case {
+                    let case_id = ProtocolNodeId(controls.len());
+                    order_keys.controls.insert(case_id, subject);
+                    controls.push(CheckedControl {
+                        node: case_id,
+                        kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
+                        name: path.last()?.clone(),
+                        path,
+                        children: vec![ProtocolNodeId(controls.len() + 1)],
+                        observe_only: false,
+                    });
+                }
+                let node = ProtocolNodeId(controls.len());
+                ids.insert(id, node);
+                let Some(anchor) = source_controls.get(&id).cloned() else {
+                    return Some(Err(missing_key()));
+                };
+                order_keys.controls.insert(
+                    node,
+                    NodeSubject {
+                        anchor: anchor.clone(),
+                        member: None,
+                    },
+                );
+                let kind = match control.operation {
+                    ControlOperation::Sequence => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Sequence
+                    }
+                    ControlOperation::Choice => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Choice
+                    }
+                    ControlOperation::Send => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Send
+                    }
+                    ControlOperation::Receive => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Receive
+                    }
+                    ControlOperation::Check => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    }
+                    _ => return None,
+                };
                 controls.push(CheckedControl {
-                    node: case_id,
-                    kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
-                    name: path.last()?.clone(),
-                    path,
-                    children: vec![ProtocolNodeId(controls.len() + 1)],
+                    node,
+                    kind,
+                    name: control.name.clone(),
+                    path: control.path.clone(),
+                    children: Vec::new(),
                     observe_only: false,
                 });
+                if let Some(slot) = &control.constraint {
+                    bodies.push(NodeBody {
+                        node,
+                        body: Body::Package(slot.clone()),
+                    });
+                }
+                if let (Some(binder), Some(value_type)) = (&control.binder, &control.binder_type) {
+                    package_binders.push(binder.clone());
+                    binders.push(check::CheckedSlotBinder {
+                        name: control.name.clone(),
+                        value_type: value_type.clone(),
+                        node: Some(node),
+                        ranged: true,
+                    });
+                }
+                let source_control = program
+                    .form
+                    .controls
+                    .iter()
+                    .find(|candidate| candidate.id == id)?;
+                if let ControlBody::Choice { owner, cases } = &source_control.body {
+                    let role = program.roles.iter().position(|role| &role.node == *owner)?;
+                    owners.push(check::CheckedOwner { node, role });
+                    choices.push(Choice {
+                        node,
+                        cases: cases
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (label, _))| {
+                                Some(Case {
+                                    name: (*label).to_owned(),
+                                    guard: Body::Package(input.evaluator.package_protocol_slot(
+                                        &source_control.node.node_id,
+                                        "cases.guard",
+                                        Some(index),
+                                    )?),
+                                })
+                            })
+                            .collect::<Option<Vec<_>>>()?,
+                    });
+                    let mut branches = control
+                        .branches
+                        .iter()
+                        .map(|(label, child)| {
+                            let native = program
+                                .form
+                                .controls
+                                .iter()
+                                .find(|candidate| candidate.id == *child)?;
+                            let region = admitted
+                                .source_map()
+                                .iter()
+                                .filter(|entry| entry.node_id == native.node.node_id)
+                                .flat_map(|entry| &entry.regions)
+                                .min_by_key(|region| region.start)?;
+                            Some((label, child, region.start))
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    branches.sort_by_key(|(_, _, start)| *start);
+                    for (label, child, _) in branches.into_iter().rev() {
+                        let mut path = control.path.clone();
+                        path.push(label.clone());
+                        // Local assessment ids come from the derived control tree;
+                        // they never become package node identities or evidence.
+                        pending.push((
+                            *child,
+                            Some(DeclaringCase {
+                                path,
+                                subject: NodeSubject {
+                                    anchor: anchor.clone(),
+                                    member: Some(Member::Label(label.clone())),
+                                },
+                            }),
+                        ));
+                    }
+                } else {
+                    pending.extend(control.children.iter().rev().map(|child| (*child, None)));
+                }
             }
-            let node = ProtocolNodeId(controls.len());
-            ids.insert(id, node);
-            let kind = match control.operation {
-                ControlOperation::Sequence => {
-                    filament_semantic_value::protocol::ProtocolNodeKind::Sequence
-                }
-                ControlOperation::Choice => {
-                    filament_semantic_value::protocol::ProtocolNodeKind::Choice
-                }
-                ControlOperation::Send => filament_semantic_value::protocol::ProtocolNodeKind::Send,
-                ControlOperation::Receive => {
-                    filament_semantic_value::protocol::ProtocolNodeKind::Receive
-                }
-                ControlOperation::Check => {
-                    filament_semantic_value::protocol::ProtocolNodeKind::Check
-                }
-                _ => return None,
-            };
-            controls.push(CheckedControl {
-                node,
-                kind,
-                name: control.name.clone(),
-                path: control.path.clone(),
-                children: Vec::new(),
-                observe_only: false,
-            });
-            if let Some(slot) = &control.constraint {
+            let children = controls
+                .iter()
+                .map(|control| {
+                    if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
+                        return Some(control.children.clone());
+                    }
+                    let candidate = program
+                        .controls
+                        .values()
+                        .find(|candidate| ids.get(&candidate.id) == Some(&control.node))?;
+                    if candidate.operation == ControlOperation::Choice {
+                        candidate
+                            .branches
+                            .iter()
+                            .map(|(label, _)| {
+                                let mut path = candidate.path.clone();
+                                path.push(label.clone());
+                                controls
+                                    .iter()
+                                    .find(|control| control.path == path)
+                                    .map(|control| control.node)
+                            })
+                            .collect()
+                    } else {
+                        candidate
+                            .children
+                            .iter()
+                            .map(|child| ids.get(child).copied())
+                            .collect()
+                    }
+                })
+                .collect::<Option<Vec<Vec<ProtocolNodeId>>>>()?;
+            for (control, children) in controls.iter_mut().zip(children) {
+                control.children = children;
+            }
+            let finish_id = ProtocolNodeId(controls.len());
+            order_keys.controls.insert(
+                finish_id,
+                NodeSubject {
+                    anchor: finish_key,
+                    member: None,
+                },
+            );
+            if let Some(slot) = &program.finish {
                 bodies.push(NodeBody {
-                    node,
+                    node: finish_id,
                     body: Body::Package(slot.clone()),
                 });
             }
-            if let (Some(binder), Some(value_type)) = (&control.binder, &control.binder_type) {
-                package_binders.push(binder.clone());
-                binders.push(check::CheckedSlotBinder {
-                    name: control.name.clone(),
-                    value_type: value_type.clone(),
-                    node: Some(node),
-                    ranged: true,
-                });
-            }
-            let source_control = program
-                .form
-                .controls
-                .iter()
-                .find(|candidate| candidate.id == id)?;
-            if let ControlBody::Choice { owner, cases } = &source_control.body {
-                let role = program.roles.iter().position(|role| &role.node == *owner)?;
-                owners.push(check::CheckedOwner { node, role });
-                choices.push(Choice {
-                    node,
-                    cases: cases
-                        .iter()
-                        .enumerate()
-                        .map(|(index, (label, _))| {
-                            Some(Case {
-                                name: (*label).to_owned(),
-                                guard: Body::Package(input.evaluator.package_protocol_slot(
-                                    &source_control.node.node_id,
-                                    "cases.guard",
-                                    Some(index),
-                                )?),
-                            })
-                        })
-                        .collect::<Option<Vec<_>>>()?,
-                });
-                let mut branches = control
-                    .branches
-                    .iter()
-                    .map(|(label, child)| {
-                        let native = program
-                            .form
-                            .controls
-                            .iter()
-                            .find(|candidate| candidate.id == *child)?;
-                        let region = admitted
-                            .source_map()
-                            .iter()
-                            .filter(|entry| entry.node_id == native.node.node_id)
-                            .flat_map(|entry| &entry.regions)
-                            .min_by_key(|region| region.start)?;
-                        Some((label, child, region.start))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                branches.sort_by_key(|(_, _, start)| *start);
-                for (label, child, _) in branches.into_iter().rev() {
-                    let mut path = control.path.clone();
-                    path.push(label.clone());
-                    // Local assessment ids come from the derived control tree;
-                    // they never become package node identities or evidence.
-                    pending.push((*child, Some(path)));
-                }
-            } else {
-                pending.extend(control.children.iter().rev().map(|child| (*child, None)));
-            }
-        }
-        let children = controls
-            .iter()
-            .map(|control| {
-                if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
-                    return Some(control.children.clone());
-                }
-                let candidate = program
-                    .controls
-                    .values()
-                    .find(|candidate| ids.get(&candidate.id) == Some(&control.node))?;
-                if candidate.operation == ControlOperation::Choice {
-                    candidate
-                        .branches
-                        .iter()
-                        .map(|(label, _)| {
-                            let mut path = candidate.path.clone();
-                            path.push(label.clone());
-                            controls
-                                .iter()
-                                .find(|control| control.path == path)
-                                .map(|control| control.node)
-                        })
-                        .collect()
-                } else {
-                    candidate
-                        .children
-                        .iter()
-                        .map(|child| ids.get(child).copied())
-                        .collect()
-                }
-            })
-            .collect::<Option<Vec<Vec<ProtocolNodeId>>>>()?;
-        for (control, children) in controls.iter_mut().zip(children) {
-            control.children = children;
-        }
-        let finish_id = ProtocolNodeId(controls.len());
-        if let Some(slot) = &program.finish {
-            bodies.push(NodeBody {
-                node: finish_id,
-                body: Body::Package(slot.clone()),
+            package_binders.push(program.finish_binder.clone());
+            binders.push(check::CheckedSlotBinder {
+                name: "finish".to_owned(),
+                value_type: program.finish_binder_type.clone(),
+                node: Some(finish_id),
+                ranged: true,
             });
-        }
-        package_binders.push(program.finish_binder.clone());
-        binders.push(check::CheckedSlotBinder {
-            name: "finish".to_owned(),
-            value_type: program.finish_binder_type.clone(),
-            node: Some(finish_id),
-            ranged: true,
-        });
-        let mut vias = Vec::new();
-        let mut edges = structural_edges(&controls);
-        let mut messages = Vec::new();
-        for control in &program.form.controls {
-            let node = *ids.get(&control.id)?;
-            match &control.body {
-                ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
-                    let channel_node = program
-                        .form
-                        .channels
-                        .iter()
-                        .find(|candidate| &candidate.node_id == *channel)?;
-                    vias.push(check::CheckedVia {
-                        node,
-                        channel: channel_name(channel_node)?,
-                    });
-                    let endpoints = protocol_view::channel_endpoints(channel_node).ok()?;
-                    let owner = if matches!(control.body, ControlBody::Send { .. }) {
-                        endpoints.sender
-                    } else {
-                        endpoints.receiver
-                    };
-                    owners.push(check::CheckedOwner {
-                        node,
-                        role: program.roles.iter().position(|role| &role.node == owner)?,
-                    });
-                    if let ControlBody::Receive { of, .. } = &control.body {
-                        let source = program
+            let mut vias = Vec::new();
+            let mut edges = structural_edges(&controls);
+            let mut messages = Vec::new();
+            for control in &program.form.controls {
+                let node = *ids.get(&control.id)?;
+                match &control.body {
+                    ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
+                        let channel_node = program
                             .form
-                            .controls
+                            .channels
                             .iter()
-                            .find(|candidate| &candidate.node.node_id == *of)?;
-                        messages.push(check::CausalEdge {
-                            kind: check::EdgeKind::Message,
-                            from: check::PortRef {
-                                node: *ids.get(&source.id)?,
-                                port: check::Port::Exit,
-                            },
-                            to: check::PortRef {
-                                node,
-                                port: check::Port::Enter,
-                            },
+                            .find(|candidate| &candidate.node_id == *channel)?;
+                        vias.push(check::CheckedVia {
+                            node,
+                            channel: channel_name(channel_node)?,
                         });
+                        let endpoints = protocol_view::channel_endpoints(channel_node).ok()?;
+                        let owner = if matches!(control.body, ControlBody::Send { .. }) {
+                            endpoints.sender
+                        } else {
+                            endpoints.receiver
+                        };
+                        owners.push(check::CheckedOwner {
+                            node,
+                            role: program.roles.iter().position(|role| &role.node == owner)?,
+                        });
+                        if let ControlBody::Receive { of, .. } = &control.body {
+                            let source = program
+                                .form
+                                .controls
+                                .iter()
+                                .find(|candidate| &candidate.node.node_id == *of)?;
+                            messages.push(check::CausalEdge {
+                                kind: check::EdgeKind::Message,
+                                from: check::PortRef {
+                                    node: *ids.get(&source.id)?,
+                                    port: check::Port::Exit,
+                                },
+                                to: check::PortRef {
+                                    node,
+                                    port: check::Port::Enter,
+                                },
+                            });
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-        messages.sort_by_key(|edge| edge.to.node);
-        edges.extend(messages);
-        let mut channels = Vec::new();
-        for channel in &program.form.channels {
-            if protocol_view::channel_ordering(channel).ok()?
-                != protocol_view::ChannelOrdering::Unordered
-            {
-                return None;
-            }
-            let queue =
-                program.form.queues.iter().find(|queue| {
+            messages.sort_by_key(|edge| edge.to.node);
+            edges.extend(messages);
+            let mut channels = Vec::new();
+            for channel in &program.form.channels {
+                if protocol_view::channel_ordering(channel).ok()?
+                    != protocol_view::ChannelOrdering::Unordered
+                {
+                    return None;
+                }
+                let queue = program.form.queues.iter().find(|queue| {
                     protocol_view::queue_channel(queue).ok() == Some(&channel.node_id)
                 })?;
-            let protocol_view::QueueCapacity::Literal(capacity) =
-                protocol_view::queue_capacity(queue).ok()?
-            else {
-                return None;
-            };
-            let delivery = match protocol_view::delivery(channel).ok()? {
-                protocol_view::Delivery::Unknown => {
-                    filament_semantic_value::protocol::ChannelDelivery::Unknown
-                }
-                protocol_view::Delivery::AtMostOnce => {
-                    filament_semantic_value::protocol::ChannelDelivery::AtMostOnce
-                }
-                protocol_view::Delivery::AtLeastOnce => {
-                    filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce
-                }
-                protocol_view::Delivery::ExactlyOncePremise => {
-                    filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
-                }
-                protocol_view::Delivery::Between { lower, upper } => {
-                    filament_semantic_value::protocol::ChannelDelivery::Between { lower, upper }
-                }
-            };
-            let overflow = match protocol_view::queue_overflow(queue).ok()? {
-                protocol_view::Overflow::Reject => {
-                    filament_semantic_value::protocol::ChannelOverflow::Reject
-                }
-                protocol_view::Overflow::Block => {
-                    filament_semantic_value::protocol::ChannelOverflow::Block
-                }
-                _ => return None,
-            };
-            channels.push(Channel {
-                name: channel_name(channel)?,
-                ordering: Ordering::Unordered,
-                delivery,
-                capacity: filament_semantic_value::protocol::ChannelCapacity::Literal(capacity),
-                overflow,
-            });
-        }
-        Some(Self {
-            name: name.to_owned(),
-            on_each: false,
-            obligations: Obligations {
-                compensations: Vec::new(),
-            },
-            controls: CheckedControlTree { controls },
-            roles: program
-                .roles
-                .iter()
-                .map(|role| Role {
-                    name: role.name.clone(),
-                    replicated: role.replicated,
-                })
-                .collect(),
-            owners,
-            vias,
-            edges,
-            finish: Some((
-                finish_id,
-                protocol_view::declaration(program.form.finish.node)
-                    .ok()?
-                    .1
-                    .last()?
-                    .to_string(),
-            )),
-            slots: Slots {
-                bodies,
-                choices,
-                repeats: Vec::new(),
-                binders,
-                package_binders,
-            },
-            channels,
-            requirements: Vec::new(),
-            awaits: Vec::new(),
-            parallels: Vec::new(),
-        })
+                let protocol_view::QueueCapacity::Literal(capacity) =
+                    protocol_view::queue_capacity(queue).ok()?
+                else {
+                    return None;
+                };
+                let delivery = match protocol_view::delivery(channel).ok()? {
+                    protocol_view::Delivery::Unknown => {
+                        filament_semantic_value::protocol::ChannelDelivery::Unknown
+                    }
+                    protocol_view::Delivery::AtMostOnce => {
+                        filament_semantic_value::protocol::ChannelDelivery::AtMostOnce
+                    }
+                    protocol_view::Delivery::AtLeastOnce => {
+                        filament_semantic_value::protocol::ChannelDelivery::AtLeastOnce
+                    }
+                    protocol_view::Delivery::ExactlyOncePremise => {
+                        filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
+                    }
+                    protocol_view::Delivery::Between { lower, upper } => {
+                        filament_semantic_value::protocol::ChannelDelivery::Between { lower, upper }
+                    }
+                };
+                let overflow = match protocol_view::queue_overflow(queue).ok()? {
+                    protocol_view::Overflow::Reject => {
+                        filament_semantic_value::protocol::ChannelOverflow::Reject
+                    }
+                    protocol_view::Overflow::Block => {
+                        filament_semantic_value::protocol::ChannelOverflow::Block
+                    }
+                    _ => return None,
+                };
+                channels.push(Channel {
+                    name: channel_name(channel)?,
+                    ordering: Ordering::Unordered,
+                    delivery,
+                    capacity: filament_semantic_value::protocol::ChannelCapacity::Literal(capacity),
+                    overflow,
+                });
+            }
+            Some(Ok(Self {
+                order_keys,
+                name: name.to_owned(),
+                on_each: false,
+                obligations: Obligations {
+                    compensations: Vec::new(),
+                },
+                controls: CheckedControlTree { controls },
+                roles: program
+                    .roles
+                    .iter()
+                    .map(|role| Role {
+                        name: role.name.clone(),
+                        replicated: role.replicated,
+                    })
+                    .collect(),
+                owners,
+                vias,
+                edges,
+                finish: Some((
+                    finish_id,
+                    protocol_view::declaration(program.form.finish.node)
+                        .ok()?
+                        .1
+                        .last()?
+                        .to_string(),
+                )),
+                slots: Slots {
+                    bodies,
+                    choices,
+                    repeats: Vec::new(),
+                    binders,
+                    package_binders,
+                },
+                channels,
+                requirements: Vec::new(),
+                awaits: Vec::new(),
+                parallels: Vec::new(),
+            }))
+        })();
+        protocol.transpose()
     }
 }
 
@@ -565,7 +860,7 @@ impl Input<'_> {
 /// checked graph this builder does not have (it holds only the local
 /// `CheckedControl` slice with `ProtocolNodeId`s), so reusing one would mean
 /// building that graph and mapping every id back. `Protocol::package` returns
-/// `None` for any other control operation, so Sequence and Choice are all that
+/// `Ok(None)` for any other control operation, so Sequence and Choice are all that
 /// can occur; a grown slice must extend this function or switch to
 /// `relation_over`.
 fn structural_edges(controls: &[CheckedControl]) -> Vec<check::CausalEdge> {

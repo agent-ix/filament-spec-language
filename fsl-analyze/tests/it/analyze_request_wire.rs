@@ -13,20 +13,14 @@ use crate::analyze_cli_support::{
 };
 use crate::counter::{unit_text, CONTRACT};
 
-fn function_invocation() -> Value {
-    json!({
-        "authority": "agent-ix",
-        "identity": "ix://test/analyze-invocation",
-        "revision_namespace": "git",
-        "revision": "0123456789abcdef0123456789abcdef01234567"
-    })
-}
+use crate::analyze_cli_support::function_invocation;
 
 /// FR-620-AC-1, AC-2: the admitted item is echoed as its FR-331 request item,
 /// and that echo, written back as a document item, reads to an equal item.
 #[trace("TC-1580", "FR-620-AC-1")]
 #[trace("TC-1580", "FR-620-AC-2")]
 #[trace("TC-1080", "FSpec-FR-520-AC-1")]
+#[trace("FR-621-AC-39")]
 #[test]
 fn an_admitted_item_echoes_its_request_and_round_trips() {
     let ws = Workspace::new("wire-echo");
@@ -35,6 +29,8 @@ fn an_admitted_item_echoes_its_request_and_round_trips() {
     let request = first.item(0)["request"].clone();
     assert_eq!(request["request_index"], 0);
     assert_eq!(request["kind"], "temporal-satisfaction");
+    assert!(request.get("requirements").is_none());
+    assert!(request.get("hybrid").is_none());
     assert_eq!(request["temporal"]["item_kind"], "formula");
     assert!(request["claim"]["node"].is_object(), "{request}");
     assert!(
@@ -136,23 +132,36 @@ fn absent_items_analyze_every_claim_then_the_derived_items() {
     );
 }
 
-/// FR-620-AC-17: default-derived function replay requires an explicit
-/// invocation before any item runs; the non-function bounded route does not.
+/// FR-620-AC-17, FSpec FR-071-AC-34: the invocation gate applies only to a
+/// derived function-target replay (the protocol route, which
+/// `analyze_package_protocol` refuses with exit 20 at the invocation when it
+/// is missing). A Counter request's default items replay through a model or
+/// state-clause target, so they run without an invocation and carry none.
 #[trace("TC-1580", "FR-620-AC-17")]
 #[test]
-fn function_target_defaults_require_invocation_but_bounded_does_not() {
+fn model_derived_defaults_and_bounded_run_without_invocation() {
     let body = format!("{}{}", bounded(), below_three());
 
     let ws = Workspace::new("wire-missing-function-invocation");
     let missing = analyze(&counter_request_with(&ws, &body, request_members(None)));
-    assert_eq!(missing.exit, 20);
-    let refusal = missing.document();
-    assert_eq!(refusal["category"], "refusal", "{refusal}");
-    assert_eq!(
-        refusal["diagnostics"][0]["code"], "invalid-request",
-        "{refusal}"
+    let document = missing.document();
+    assert_ne!(
+        document["category"], "refusal",
+        "no default Counter item replays through a function target: {document:#}"
     );
-    assert_eq!(refusal["items"], json!([]), "{refusal}");
+    assert_eq!(missing.exit, 21, "{document:#}");
+    let items = document["items"].as_array().expect("items");
+    assert_eq!(items.len(), 5, "every default item runs: {document:#}");
+    for index in [3, 4] {
+        let replay = &items[index]["replay"];
+        assert_eq!(replay["reproduced"], true, "{document:#}");
+        assert!(replay["target"].get("function").is_none(), "{document:#}");
+        assert!(replay.get("invocation").is_none(), "{document:#}");
+    }
+    assert_eq!(
+        items[4]["request"]["temporal"]["item_kind"], "deadlock-freedom",
+        "{document:#}"
+    );
 
     let ws = Workspace::new("wire-bounded-without-invocation");
     let bounded_only = analyze(&counter_request(
@@ -162,6 +171,11 @@ fn function_target_defaults_require_invocation_but_bounded_does_not() {
     ));
     assert_ne!(bounded_only.exit, 20, "{:#}", bounded_only.document());
     assert_eq!(bounded_only.item(0)["claim_name"], "Bounded");
+    assert!(
+        bounded_only.item(0)["replay"].get("invocation").is_none(),
+        "{:#}",
+        bounded_only.document()
+    );
 }
 
 /// FR-620-AC-6, AC-7: deadline and per-item limits.

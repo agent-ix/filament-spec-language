@@ -13,6 +13,7 @@
 //! quantity.
 
 use crate::check::Edge;
+use crate::fault::probabilistic_model as fault;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
@@ -33,7 +34,7 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::ir::{CheckedBody, CheckedNode, DispatchTable};
-use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::super::time_units::TimeUnits;
@@ -629,6 +630,11 @@ pub(super) enum Site {
     Exact(usize),
     /// The operator at this arena index of a claim's temporal event.
     Operator(usize),
+    /// The whole application of the interval-bearing operator at this arena
+    /// index of a claim's temporal event.
+    Application(usize),
+    /// The written interval of the operator at this arena index.
+    Interval(usize),
     /// A random declaration's parameter name.
     Parameter,
 }
@@ -647,6 +653,8 @@ fn site_name(declaration: usize, site: Site) -> String {
         }
         Site::Exact(position) => format!("probabilistic {declaration} exact {position}"),
         Site::Operator(node) => format!("probabilistic {declaration} operator {node}"),
+        Site::Application(node) => format!("probabilistic {declaration} application {node}"),
+        Site::Interval(node) => format!("probabilistic {declaration} interval {node}"),
         Site::Parameter => format!("probabilistic {declaration} parameter"),
     }
 }
@@ -655,12 +663,6 @@ pub(super) fn site_location(declaration: usize, site: Site) -> Location {
     Location::root(Origin::TypeDeclaration {
         name: site_name(declaration, site),
     })
-}
-
-/// The site name of the operator at arena index `node` of declaration
-/// `declaration`'s temporal event.
-pub(crate) fn operator_site(declaration: usize, node: usize) -> String {
-    site_name(declaration, Site::Operator(node))
 }
 
 /// The spans of a site with no expression tree: its own span alone.
@@ -718,7 +720,20 @@ pub(crate) fn site_spans(
                     {
                         for (id, node) in formula.iter() {
                             if let fsl_forms::TemporalNodeForm::Operator(operator) = node {
-                                sites.push((Site::Operator(id.index()), spanned(operator.span)));
+                                if let Some(interval) = &operator.interval {
+                                    sites.push((
+                                        Site::Application(id.index()),
+                                        spanned(operator.span),
+                                    ));
+                                    sites.push((
+                                        Site::Interval(id.index()),
+                                        spanned(interval.span()),
+                                    ));
+                                }
+                                sites.push((
+                                    Site::Operator(id.index()),
+                                    spanned(operator.operator_span),
+                                ));
                             }
                         }
                     }
@@ -1152,15 +1167,6 @@ pub(super) fn literal(node: CheckedNode<'_>) -> Option<CheckedLiteral> {
 }
 
 /// A broken invariant of this check, never a refusal of the input.
-fn fault(location: Location, invariant: &'static str) -> SemanticCheckRefusal {
-    SemanticCheckRefusal {
-        location,
-        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-            filament_semantic_value::catalog::InternalFault::new("S3", invariant),
-        )))),
-    }
-}
-
 /// The checks of one pass, and what they recorded.
 pub(crate) struct Checked {
     pub(crate) model: CheckedProbabilisticModel,

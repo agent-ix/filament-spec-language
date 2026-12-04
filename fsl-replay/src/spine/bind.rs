@@ -18,7 +18,6 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, Integer, Value, ValueType};
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
@@ -263,9 +262,7 @@ impl From<BindRefusal> for Halt {
     }
 }
 
-fn fault(invariant: &'static str) -> Box<RunRefusal> {
-    Box::new(RunRefusal::Fault(InternalFault::new("call", invariant)))
-}
+use crate::fault::call_run as fault;
 
 /// Bind `call`'s named values to the operands of `occurrence` (FR-367).
 ///

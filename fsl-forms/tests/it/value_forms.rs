@@ -224,6 +224,7 @@ fn show(expression: ExprRef<'_>) -> String {
             format!("Record[{};{}]", name.name, fields.join(","))
         }
         ExprNode::Collection { kind, .. } => format!("Collection[{kind:?}]"),
+        ExprNode::Map { .. } => "Map".into(),
         ExprNode::Convert { target, .. } => format!("Convert[{:?}]", target.head),
         ExprNode::Query { query, binder, .. } => format!("Query[{query:?},{binder}]"),
         ExprNode::Flatten(_) => "Flatten".into(),
@@ -453,6 +454,7 @@ fn a_bare_index_builds_a_form() {
 
 #[trace("FR-091-AC-3", "TC-394")]
 #[trace("TC-456", "FR-102-AC-3")]
+#[trace("FSpec-FR-144-AC-35")]
 #[test]
 fn each_expression_construct_maps_to_its_variant() {
     let cases = [
@@ -496,6 +498,7 @@ fn each_expression_construct_maps_to_its_variant() {
         ("set[a]", "Collection[Set](a)"),
         ("bag[a]", "Collection[Bag](a)"),
         ("orderedSet[a]", "Collection[OrderedSet](a)"),
+        ("map[a -> b, c -> d]", "Map(a, b, c, d)"),
         ("map(x in c: x)", "Query[Map,x](c, x)"),
         ("collect(x in c: x)", "Query[Map,x](c, x)"),
         ("filter(x in c: a)", "Query[Filter,x](c, a)"),

@@ -58,6 +58,16 @@ impl Run {
     }
 }
 
+/// The admitted four-label caller invocation shared by native request fixtures.
+pub(crate) fn function_invocation() -> Value {
+    json!({
+        "authority": "agent-ix",
+        "identity": "ix://test/analyze-invocation",
+        "revision_namespace": "git",
+        "revision": "0123456789abcdef0123456789abcdef01234567"
+    })
+}
+
 /// A fresh directory holding one request's files.
 pub(crate) struct Workspace {
     dir: PathBuf,
@@ -534,4 +544,62 @@ pub(crate) fn assert_no_nested_node_ids(document: &Value) {
             _ => {}
         }
     }
+}
+
+/// Run actual native intake and settlement with programmatically selected search controls.
+pub(crate) fn native_with_search_controls(
+    ws: &Workspace,
+    path: &Path,
+    fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
+    spill: Option<u64>,
+) -> Value {
+    use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
+    use fsl_analyze::analyze::Engines;
+    let input = fsl_command::command::prepare_analyze(path, Default::default())
+        .expect("native intake")
+        .into_input();
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("request bytes")).expect("request JSON");
+    package_selection(ws, &request["request"]);
+    let compiled =
+        fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("actual checked handoff");
+    let package = compiled.checked();
+    let binding = input.subject.binding(compiled.packages(), &input.documents);
+    let engines = Engines::fsl().expect("native registrations");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("distinct engine registration");
+    }
+    let selections = input.items.expect("explicit selected claims");
+    let mut limits = input.limits;
+    limits.model_check_search.fingerprint = fingerprint;
+    limits.model_check_search.spill_memory_ceiling_bytes = spill;
+    let items = resolve_items(
+        package,
+        &input.subject,
+        Some(&selections),
+        &registry,
+        &[package.graph().source().clone()],
+        &binding,
+        &limits,
+    );
+    settle_run(
+        AnalyzeRun {
+            package,
+            binding,
+            provision: compiled.sources().clone(),
+            items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: input.invocation,
+            selections: &selections,
+        },
+        &Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("native results")
+    .document
 }

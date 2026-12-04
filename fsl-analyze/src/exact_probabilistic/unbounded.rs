@@ -11,6 +11,8 @@ use num_integer::Integer as BigInteger;
 
 mod general;
 pub(crate) use general::decide_general_delay_long_run_mdp;
+mod proper_terminal;
+pub(crate) use proper_terminal::solve as decide_proper_terminal;
 
 /// The refinement meter of a caller that supplies none: FR-100's published
 /// default `work_units` allowance (FR-255), polling `cancel`.
@@ -1021,7 +1023,7 @@ pub fn decide_long_run_workload(
         return Err(UnboundedError::InvalidState);
     }
     let graph = Graph::new(product)?;
-    let sccs = strongly_connected_components(&graph)?;
+    let sccs = graph_components(&graph);
     let mut fixed = vec![None; predicate.len()];
     let mut components = Vec::new();
     let mut gain_bias = Vec::new();
@@ -1561,7 +1563,16 @@ pub(crate) struct Graph<'a> {
 
 impl<'a> Graph<'a> {
     pub(crate) fn new(product: &'a ProbProduct) -> Result<Self, UnboundedError> {
-        Self::with_terminals(product, &[])
+        Self::build(product, &[], false)
+    }
+
+    /// A numerical view of independently decided physical outcomes. Original
+    /// source actions remain in the product for law and continuation checks.
+    #[implements("FR-204-AC-44", "FR-924-AC-10")]
+    pub(crate) fn with_absorbing_decisions(
+        product: &'a ProbProduct,
+    ) -> Result<Self, UnboundedError> {
+        Self::build(product, &[], true)
     }
 
     /// The graph of `product` in which every state with a `terminal` value is
@@ -1570,9 +1581,20 @@ impl<'a> Graph<'a> {
         product: &'a ProbProduct,
         terminal: &[Option<Rational>],
     ) -> Result<Self, UnboundedError> {
+        Self::build(product, terminal, false)
+    }
+
+    #[implements("FR-204-AC-44", "FR-196-AC-16")]
+    fn build(
+        product: &'a ProbProduct,
+        terminal: &[Option<Rational>],
+        absorb_decided: bool,
+    ) -> Result<Self, UnboundedError> {
         let mut choices = Vec::with_capacity(product.states.len());
         for state in product.ids() {
-            if terminal.get(state.index()).is_some_and(Option::is_some) {
+            if terminal.get(state.index()).is_some_and(Option::is_some)
+                || (absorb_decided && product.decided.iter().any(|(id, _)| *id == state))
+            {
                 choices.push(Vec::new());
                 continue;
             }
@@ -1869,7 +1891,7 @@ impl<'a> Graph<'a> {
 }
 
 /// Whether two product action bodies are the same scheduler choice.
-#[implements("FR-201-AC-82", "FR-202-AC-3")]
+#[implements("FR-201-AC-82", "FR-202-AC-3", "FR-196-AC-16")]
 pub(crate) fn same_action(left: &ProductAction, right: &ProductAction) -> bool {
     match (left, right) {
         (ProductAction::Reset, ProductAction::Reset) => true,
@@ -2654,61 +2676,18 @@ fn reward_value(edge: &ProbEdge, reward: &str) -> Result<Rational, UnboundedErro
     }
 }
 
-fn strongly_connected_components(graph: &Graph<'_>) -> Result<Vec<Vec<usize>>, UnboundedError> {
-    let count = graph.product.states.len();
-    let mut adjacency = vec![Vec::new(); count];
-    let mut reverse = vec![Vec::new(); count];
-    for state in graph.product.ids() {
-        let from = state.index();
-        for choice in &graph.choices[from] {
-            for edge in &choice.edges {
-                adjacency[from].push(edge.to.index());
-                reverse[edge.to.index()].push(from);
-            }
+/// The strongly connected components of the untimed product, from the one
+/// shared SCC kernel (FR-196: untimed EN-5 reuses its decomposition).
+fn graph_components(graph: &Graph<'_>) -> Vec<Vec<usize>> {
+    let mut adjacency = vec![Vec::new(); graph.product.states.len()];
+    for (from, choices) in graph.choices.iter().enumerate() {
+        for edge in choices.iter().flat_map(|choice| &choice.edges) {
+            adjacency[from].push(edge.to.index());
         }
     }
-    let mut visited = vec![false; count];
-    let mut order = Vec::with_capacity(count);
-    for root in 0..count {
-        if visited[root] {
-            continue;
-        }
-        visited[root] = true;
-        let mut stack = vec![(root, 0_usize)];
-        while let Some((state, next)) = stack.pop() {
-            if next < adjacency[state].len() {
-                stack.push((state, next + 1));
-                let successor = adjacency[state][next];
-                if !visited[successor] {
-                    visited[successor] = true;
-                    stack.push((successor, 0));
-                }
-            } else {
-                order.push(state);
-            }
-        }
-    }
-    visited.fill(false);
-    let mut components = Vec::new();
-    for root in order.into_iter().rev() {
-        if visited[root] {
-            continue;
-        }
-        let mut component = Vec::new();
-        let mut stack = vec![root];
-        visited[root] = true;
-        while let Some(state) = stack.pop() {
-            component.push(state);
-            for predecessor in &reverse[state] {
-                if !visited[*predecessor] {
-                    visited[*predecessor] = true;
-                    stack.push(*predecessor);
-                }
-            }
-        }
-        components.push(component);
-    }
-    Ok(components)
+    crate::model_check::component_groups(adjacency.len(), |node, next| {
+        adjacency[node].get(next).copied()
+    })
 }
 
 pub(crate) fn maximal_end_components(graph: &Graph<'_>) -> Result<Vec<Vec<usize>>, UnboundedError> {
@@ -4147,6 +4126,41 @@ mod tests {
             certificate_state: None,
         }));
         edge
+    }
+
+    #[trace("FR-204-AC-44", "FR-924-AC-10")]
+    #[test]
+    fn general_proven_zero_time_lock_is_absorbing_only_in_the_numerical_view() {
+        let mut product = graph(
+            ProductKind::Mdp,
+            vec![choice_edge(0, 1, one(), 0), choice_edge(1, 1, one(), 1)],
+        );
+        product
+            .decided
+            .push((ProbStateId(1), super::super::MonitorVerdict::Reject));
+        for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+            let cancel = Cancel::new();
+            let result = decide_general_delay_long_run_mdp(
+                &product,
+                &[true, true],
+                &[],
+                objective,
+                &ExactProbLimits::default(),
+                &cancel,
+                &mut default_refinement_meter(&cancel),
+            )
+            .expect("independently proven zero-time source lock is a terminal outcome");
+            assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
+            assert!(result.components.is_empty());
+            assert_eq!(result.policy.as_ref().unwrap()[0], Some(0));
+            assert_eq!(result.policy.as_ref().unwrap()[1], None);
+        }
+        assert_eq!(
+            product.outgoing(ProbStateId(1)).len(),
+            1,
+            "the original complete source law is retained for independent reconstruction"
+        );
+        assert_eq!(Graph::new(&product).unwrap().choices[1].len(), 1);
     }
 
     #[trace("FR-196-AC-16")]
@@ -6036,6 +6050,98 @@ mod tests {
         assert_eq!(
             minimum.policy.as_ref().and_then(|policy| policy[2]),
             Some(0)
+        );
+    }
+
+    /// Two bottom components keep the shared kernel's order (reverse finish
+    /// of the first pass), not first-member order: {2, 3} precedes {1}.
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
+    #[test]
+    fn long_run_components_keep_the_shared_kernel_order() {
+        let product = graph(
+            ProductKind::Dtmc,
+            vec![
+                edge(0, 1, ratio(1, 2)),
+                edge(0, 2, ratio(1, 2)),
+                edge(1, 1, one()),
+                edge(2, 3, one()),
+                edge(3, 2, one()),
+            ],
+        );
+        let result = decide_long_run_workload(
+            &product,
+            &[true, false, true, false],
+            None,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("two bottom components");
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.states.clone())
+                .collect::<Vec<_>>(),
+            vec![vec![ProbStateId(2), ProbStateId(3)], vec![ProbStateId(1)]]
+        );
+    }
+
+    /// Refused growth: a rational above the bit budget is refused, not kept.
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
+    #[test]
+    fn long_run_refuses_rationals_above_the_bit_budget() {
+        let product = graph(
+            ProductKind::Dtmc,
+            vec![
+                edge(0, 0, ratio(3, 4)),
+                edge(0, 1, ratio(1, 4)),
+                edge(1, 0, one()),
+            ],
+        );
+        let limits = ExactProbLimits {
+            max_rational_bits: 1,
+            ..ExactProbLimits::default()
+        };
+        assert_eq!(
+            decide_long_run_workload(&product, &[true, false], None, &limits, &Cancel::new())
+                .map(|_| ()),
+            Err(UnboundedError::MaxRationalBits)
+        );
+    }
+
+    /// Consumed work: a zero working-storage allowance refuses the dense
+    /// stationary solve of the shared decomposition's bottom component.
+    #[trace("FR-203-AC-28")]
+    #[test]
+    fn long_run_refuses_a_zero_working_storage_allowance() {
+        let product = graph(ProductKind::Dtmc, vec![edge(0, 0, one())]);
+        let mut limits = ExactProbLimits::default();
+        limits.document.storage_bytes = 0;
+        assert_eq!(
+            decide_long_run_workload(&product, &[true], None, &limits, &Cancel::new()).map(|_| ()),
+            Err(UnboundedError::MaxWorkingBytes)
+        );
+    }
+
+    /// Cancellation reports the first cause: a later deadline does not
+    /// replace an earlier request.
+    // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
+    #[test]
+    fn long_run_cancellation_reports_the_first_cause() {
+        let product = graph(ProductKind::Dtmc, vec![edge(0, 0, one())]);
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        cancel.cancel(CancelCause::Deadline);
+        assert_eq!(
+            decide_long_run_workload(
+                &product,
+                &[true],
+                None,
+                &ExactProbLimits::default(),
+                &cancel
+            )
+            .map(|_| ()),
+            Err(UnboundedError::Cancelled(CancelCause::Requested))
         );
     }
 }

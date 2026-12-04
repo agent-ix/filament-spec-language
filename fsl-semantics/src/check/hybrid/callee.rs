@@ -153,6 +153,7 @@ fn form_name(node: &ExprNode) -> &'static str {
         ExprNode::Field { .. } => "a field read",
         ExprNode::Record { .. } => "a record literal",
         ExprNode::Collection { .. } => "a collection literal",
+        ExprNode::Map { .. } => "a map literal",
         ExprNode::Convert { .. } => "a conversion",
         ExprNode::Query { .. }
         | ExprNode::Flatten(_)

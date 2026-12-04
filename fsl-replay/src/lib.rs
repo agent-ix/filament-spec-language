@@ -65,6 +65,7 @@ mod refinement_cas;
 mod timed_hand_models;
 
 mod admitted;
+mod fault;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
@@ -311,16 +312,16 @@ pub use execute::{
 #[cfg(feature = "bench-counters")]
 pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
 pub use hybrid::{
-    exact_hybrid_plan_initial_state, hybrid_locus_site, hybrid_locus_wire,
-    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
-    BoundDimension, BudgetRefusal, CertificateRecord, CertificateStatus, ClaimHorizon,
-    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
-    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
-    HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
-    HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
-    HybridSettlement, HybridSolveRequest, HybridVerdict, NegativeHorizon, OptionRefusal,
-    SolverBudget, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome, SolverResult,
-    SolverStop, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
+    check_exact_hybrid_plan_certificate, exact_hybrid_plan_initial_state, hybrid_locus_site,
+    hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
+    AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
+    CertificateStatus, ClaimHorizon, HybridAnswer, HybridEntryRefusal, HybridPlanAnswer,
+    HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest, HybridPlanVerdict,
+    HybridProcessDependency, HybridProcessDependencyPackage, HybridProcessItem,
+    HybridProcessPackageContext, HybridProcessRequest, HybridProcessRequestRefusal,
+    HybridProcessStage, HybridProvider, HybridSettlement, HybridSolveRequest, HybridVerdict,
+    NegativeHorizon, OptionRefusal, SolverBudget, SolverCoverage, SolverHorizon, SolverMethod,
+    SolverOutcome, SolverResult, SolverStop, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
 };
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, box_advance, box_hull, box_tube, box_within,
@@ -558,15 +559,18 @@ pub use probability_certificate::{
     check_probability_certificate_package, check_probability_certificate_source,
     conditional_measure_probability_certificate, digital_key_clocks,
     digital_probability_product_key, is_digital_timed_key,
-    read_general_long_run_probability_certificate, read_long_run_probability_certificate,
+    read_general_activation_probability_certificate, read_general_long_run_probability_certificate,
+    read_general_long_run_reset_probability_certificate, read_long_run_probability_certificate,
     read_measure_probability_certificate, read_probability_certificate,
     read_probability_proof_document, read_reset_long_run_probability_certificate,
     read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
     read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
     timed_certificate_model_state, write_elapsed_quantile_subsystem,
-    write_fair_probability_certificate, write_general_long_run_probability_certificate,
-    write_long_run_probability_certificate, write_measure_probability_certificate,
-    write_on_each_window_document, write_probability_certificate, write_probability_proof_document,
+    write_fair_probability_certificate, write_general_activation_probability_certificate,
+    write_general_long_run_probability_certificate,
+    write_general_long_run_reset_probability_certificate, write_long_run_probability_certificate,
+    write_measure_probability_certificate, write_on_each_window_document,
+    write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
@@ -675,11 +679,11 @@ pub use spine::{
 // FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{
-    read_native_run_result_bounded, temporal_disposition_json, write_clause_run_result,
-    CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition, ClauseRunRecord, ClauseRunReport,
-    ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits, NativeRunOutcome,
-    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunBinding, RunSpan,
-    SourceRef, TemporalRecord,
+    read_native_run_result_bounded, same_clause_run_disposition, temporal_disposition_json,
+    write_clause_run_result, CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition,
+    ClauseRunRecord, ClauseRunReport, ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents,
+    NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
+    RefusalLocus, RunBinding, RunSpan, SourceRef, TemporalRecord,
 };
 // The input refusal a `ReplayRefusal::Input` and a value-parity
 // `ValueParityResult::RefusedInput` carry.

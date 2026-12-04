@@ -492,6 +492,7 @@ pub(super) fn check(
                         segment: m.dwell,
                         lo,
                         hi,
+                        hi_closed: true,
                         vals: activations[a].vals[i].clone(),
                     }
                 })

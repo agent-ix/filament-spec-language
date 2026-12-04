@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A sufficient lock proof from one preserved, uniformly bounded source clock.
+
+use super::*;
+use filament_checked::model::task::ClockOp;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
+
+/// Inspect every original frame/post, including inactive and P-false frames.
+/// For each clock, original predecessors of a failed bound/preservation premise
+/// cannot use that clock as a witness. At any remaining source position that
+/// clock stays live, bounded and preserved throughout the reachable suffix,
+/// increasing by exactly elapsed time. Finitely many source frames supply a
+/// uniform finite bound; unrelated idle branches do not invalidate the suffix.
+/// Guards are deliberately overapproximated: an infeasible reset may prevent
+/// this sufficient proof, but cannot manufacture a lock. No numerical policy,
+/// fairness condition, rounded corner or absence of observations is a premise.
+#[implements("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+pub(super) fn derive(
+    graph: &SourceGraph,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
+    if !graph.pending_nodes.is_empty() || graph.roots.is_empty() {
+        return Err(unavailable());
+    }
+    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense
+        || timed.tick_period().is_some()
+    {
+        return Ok(BTreeSet::new());
+    }
+    let count = timed.places().len();
+    budget.retain(graph.nodes.len())?;
+    let mut proved = vec![0u8; graph.nodes.len()];
+    for slot in 0..count {
+        let mut bad = BTreeSet::new();
+        for (key, node) in &graph.nodes {
+            budget.work(node.frame.live_slots.len().saturating_add(1))?;
+            let bounds = budget.invariants(timed, &node.frame.state)?;
+            budget.work(bounds.len())?;
+            let mut eligible = node.frame.live_slots.contains(&slot)
+                && budget.live(timed, &timed.places()[slot], &node.frame.state)?
+                && bounds.iter().any(|bound| {
+                    bound.place() == slot
+                        && matches!(
+                            bound.op(),
+                            ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+                        )
+                });
+            if eligible {
+                let expansion = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        budget.cancel,
+                    );
+                    timed
+                        .guarded_expansion_with_budget(
+                            &node.frame.state,
+                            IdentityLimits::default(),
+                            &mut admission,
+                            budget.cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))?
+                        .map_err(reset_long_run::timed_stop)?
+                };
+                if let Some(finding) = expansion.undefined {
+                    return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
+                }
+                if let Some(finding) = expansion.refused {
+                    return Err(reset_long_run::refused_finding(&finding, budget.cancel));
+                }
+                for step in &expansion.steps {
+                    budget.work(
+                        step.resets()
+                            .len()
+                            .saturating_add(step.carries().len())
+                            .saturating_add(1),
+                    )?;
+                    if !step.task_releases().is_empty()
+                        || !budget.live(timed, &timed.places()[slot], step.post())?
+                        || step.resets().iter().any(|(target, _)| *target == slot)
+                        || step
+                            .carries()
+                            .iter()
+                            .any(|(target, source)| *target == slot && target != source)
+                    {
+                        eligible = false;
+                        break;
+                    }
+                }
+            }
+            if !eligible {
+                budget.retain(128)?;
+                bad.insert(key);
+            }
+        }
+        let bad = continuation::predecessors_borrowed_where(graph, bad, |_, _| true, budget)?;
+        for (at, key) in graph.nodes.keys().enumerate() {
+            budget.work(1)?;
+            proved[at] |= u8::from(!bad.contains(key));
+        }
+    }
+    let mut facts = BTreeSet::new();
+    for (at, (key, node)) in graph.nodes.iter().enumerate() {
+        budget.work(1)?;
+        if proved[at] != 0
+            && matches!(
+                node.control,
+                GeneralLongRunControl::Ready { .. } | GeneralLongRunControl::Tied { .. }
+            )
+            && node.tail == DigitalTail::Running
+            && node.pending.is_none()
+        {
+            budget.retain(key.as_bytes().len().saturating_add(128))?;
+            facts.insert(key.clone());
+        }
+    }
+    Ok(facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_persistent_clock_requires_original_bound_independent_of_predicate() {
+        for (bounded, predicate) in [(true, true), (true, false), (false, false)] {
+            super::super::super::source_lock::tests::original_source(
+                bounded,
+                predicate,
+                |timed, original, limits, cancel, meter, storage| {
+                    let mut budget = Budget {
+                        limits,
+                        cancel,
+                        meter,
+                        storage,
+                    };
+                    let grid = grid::reconstruct(timed, original, &mut budget).unwrap();
+                    let mut graph =
+                        enumerate_stages(timed, original, grid.scale, &grid.caps, &mut budget)
+                            .unwrap();
+                    free::qualify(&mut graph, timed, grid.scale, &mut budget).unwrap();
+                    let edges = graph.edges;
+                    let actions = graph
+                        .nodes
+                        .values()
+                        .map(|node| node.actions.len())
+                        .sum::<usize>();
+                    let facts = derive(&graph, timed, &mut budget).unwrap();
+                    assert_eq!(facts.contains(&graph.roots[0].1), bounded);
+                    assert!(facts.iter().all(|key| matches!(
+                        graph.nodes[key].control,
+                        GeneralLongRunControl::Ready { .. }
+                    ) && graph.nodes[key].tail
+                        == DigitalTail::Running
+                        && graph.nodes[key].pending.is_none()));
+                    assert_eq!(graph.edges, edges);
+                    assert_eq!(
+                        graph
+                            .nodes
+                            .values()
+                            .map(|node| node.actions.len())
+                            .sum::<usize>(),
+                        actions,
+                        "lock facts retain every original finite-prefix activation action"
+                    );
+                },
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_persistent_clock_refuses_original_reset_support() {
+        let document = crate::timed_world::document(&["x"], &[("tick", &["x"])]);
+        let body = format!(
+            "{}\n\
+            pre Tick using v on M::Call::tick {{ self.x > 0 ms }}\n\
+            post Reset using v on M::Call::tick {{ self.x = 0 ms }}\n\
+            time invariant Bound when {{ true }} {{ self.x <= 1 ms }}\n\
+            probabilistic Upper using inf on M over (c: M::Call) under every scheduler on origin \
+            {{ long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Upper")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let limits = crate::probability_certificate::document::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        let mut graph =
+            enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
+        free::qualify(&mut graph, &timed, grid.scale, &mut budget).unwrap();
+        assert!(derive(&graph, &timed, &mut budget).unwrap().is_empty(),
+            "a positive-support reset permits unbounded cumulative residence despite a finite clock bound");
+    }
+}

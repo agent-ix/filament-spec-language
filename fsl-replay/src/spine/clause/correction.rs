@@ -135,12 +135,6 @@ pub struct EvidenceLedgerReadError {
     pub reason: String,
 }
 
-fn malformed(reason: impl Into<String>) -> EvidenceLedgerReadError {
-    EvidenceLedgerReadError {
-        reason: reason.into(),
-    }
-}
-
 /// Read the evidence ledger file a prior run wrote.
 ///
 /// # Errors
@@ -153,29 +147,33 @@ fn malformed(reason: impl Into<String>) -> EvidenceLedgerReadError {
 #[ix_trace_rs::string_edge]
 pub fn read_evidence_ledger(bytes: &[u8]) -> Result<EvidenceLedgerFile, EvidenceLedgerReadError> {
     // The canonical reader refuses duplicate members before serde sees them.
-    quire_canonical::read(bytes, u64::MAX).map_err(|error| malformed(error.to_string()))?;
-    let ledger: EvidenceLedgerFile =
-        serde_json::from_slice(bytes).map_err(|error| malformed(error.to_string()))?;
+    quire_canonical::read(bytes, u64::MAX)
+        .map_err(|error| crate::fault::malformed_evidence_ledger(error.to_string()))?;
+    let ledger: EvidenceLedgerFile = serde_json::from_slice(bytes)
+        .map_err(|error| crate::fault::malformed_evidence_ledger(error.to_string()))?;
     if ledger.format != EVIDENCE_LEDGER_FORMAT {
-        return Err(malformed(format!("format {:?}", ledger.format)));
+        return Err(crate::fault::malformed_evidence_ledger(format!(
+            "format {:?}",
+            ledger.format
+        )));
     }
     if ledger
         .results
         .windows(2)
         .any(|pair| pair[0].key >= pair[1].key)
     {
-        return Err(malformed(
+        return Err(crate::fault::malformed_evidence_ledger(
             "results are in ascending key order with no key repeated",
         ));
     }
     for (index, entry) in ledger.results.iter().enumerate() {
         if entry.lineage > LINEAGE_CEILING {
-            return Err(malformed(format!(
+            return Err(crate::fault::malformed_evidence_ledger(format!(
                 "results[{index}].lineage is at most {LINEAGE_CEILING}"
             )));
         }
         if u64::try_from(entry.superseded.len()).ok() != Some(entry.lineage) {
-            return Err(malformed(format!(
+            return Err(crate::fault::malformed_evidence_ledger(format!(
                 "results[{index}].superseded holds as many identities as its lineage"
             )));
         }

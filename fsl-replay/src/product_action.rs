@@ -602,6 +602,7 @@ fn free_pairs(node: NodeRef<'_>) -> Result<Vec<(Schedule, FreeDelay)>, ProductAc
 
 /// A `post-state` member: a product-key array under its version tag.
 #[ix_trace_rs::string_edge]
+#[implements("FR-196-AC-15")]
 fn product_key(node: NodeRef<'_>) -> Result<ProbabilityProductKey, ProductActionRefusal> {
     let items = array(node)?;
     let tagged = matches!(
@@ -611,7 +612,18 @@ fn product_key(node: NodeRef<'_>) -> Result<ProbabilityProductKey, ProductAction
     if !tagged || items.len() != 8 {
         return Err(ProductActionRefusal::Shape);
     }
-    let instance = matches!(items[2].node(), Node::Null | Node::Array(_));
+    let instance = match items[2].node() {
+        Node::Null | Node::Array(_) => true,
+        Node::Object(_) => {
+            // Native keys use the same reference owner as their encoder.
+            // Reading the reference grants no source-membership evidence.
+            let bytes =
+                to_vec(&items[2], LIMITS).map_err(|_| ProductActionRefusal::NotCanonical)?;
+            let text = std::str::from_utf8(&bytes).map_err(|_| ProductActionRefusal::Shape)?;
+            fsl_eval::simulation::model::parse_reference(text).is_some()
+        }
+        _ => false,
+    };
     let activation = matches!(
         items[3].node(),
         Node::Null | Node::String("waiting" | "active")

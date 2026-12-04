@@ -1125,6 +1125,18 @@ pub enum DependencySelectionsCause {
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
 ///     replay_target: RequestTargetWire::function("small", key),
+///     invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
+///     source_invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
 /// #   profile_selections: vec![],
 /// #   package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap(),
 /// #   dependencies: Vec::new(),
@@ -1183,6 +1195,18 @@ pub enum DependencySelectionsCause {
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
 ///     replay_target: RequestTargetWire::function(small, key),
+///     invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
+///     source_invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
 /// #   profile_selections: vec![],
 /// #   package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap(),
 /// #   dependencies: Vec::new(),
@@ -2672,12 +2696,11 @@ fn refinement_internals_pointer(
         CompileRefusal::Dependency { path, refusal } => (Some(path.last()?), refusal.as_ref()),
         refusal => (None, refusal),
     };
-    let refusals = match refusal {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => refusals,
-        _ => return None,
+    let CompileRefusal::Check { refusals } = refusal else {
+        return None;
     };
-    let fsl_semantics::check::CheckCause::Refinement(refinement) = &*refusals.first()?.cause else {
+    let fsl_semantics::check::CheckCause::Refinement(refinement) = &*refusals.head().refusal.cause
+    else {
         return None;
     };
     let fsl_semantics::check::RefinementCause::InternalList(defect) = &refinement.cause else {

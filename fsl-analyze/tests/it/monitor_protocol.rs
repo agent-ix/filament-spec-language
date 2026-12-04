@@ -23,6 +23,8 @@ mod monitor_plan;
 mod monitor_plan_vectors;
 mod monitor_root;
 mod provider_request_seam;
+#[allow(dead_code, reason = "this split target uses only the answer fixture")]
+mod provider_test_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod recording_population;

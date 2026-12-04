@@ -41,7 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
-use std::ops::{ControlFlow, Deref, DerefMut};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -799,6 +799,7 @@ impl PackageDocument {
         })
     }
 
+    #[implements("FR-056-AC-2")]
     fn from_prepared(
         bundle: Arc<agent_ix_semantic_ir::json::Json>,
         prepared: PreparedPackageDocument,
@@ -812,7 +813,7 @@ impl PackageDocument {
                 "package document bundle has no ir member".to_owned(),
             )
         })?;
-        let tree = value_from_json(&ir).map_err(view_refusal)?;
+        let tree = value_from_json(ir).map_err(view_refusal)?;
         let mut document = Self {
             tree,
             semantic_validation: Ok(()),
@@ -1438,15 +1439,7 @@ fn allocation_failed(requested: usize) -> ModelRefusal {
     }
 }
 
-/// A value that holds no other value.
-enum Scalar<'d> {
-    Null,
-    Bool(bool),
-    Number(quire_canonical::Number<'d>),
-    String(&'d str),
-}
-
-/// Why [`build`] returned no tree.
+/// Why constructing an admission view returned no tree.
 #[derive(Debug, PartialEq, Eq)]
 enum BuildFault<E> {
     /// A scalar's conversion failed.
@@ -1454,144 +1447,6 @@ enum BuildFault<E> {
     /// The walk finished with no value for the root: a reader tree always
     /// has one, so this is a bug, reported rather than guessed past.
     Empty,
-}
-
-/// How [`Builder`] closes one node at its exit.
-enum Shape {
-    /// A scalar: its value was pushed at enter.
-    Leaf,
-    /// An array of this many children.
-    Array(usize),
-    /// An object with these member names, in document order.
-    Object(Vec<String>),
-}
-
-/// [`build`]'s walk (ADR-030): a node's exit closes it from the values its
-/// children's exits left on `results`, so a tree of any depth builds on a
-/// constant native stack.
-struct Builder<'d, T, E, S, A, O> {
-    scalar: S,
-    array: A,
-    object: O,
-    results: Vec<T>,
-    nodes: std::marker::PhantomData<(&'d (), E)>,
-}
-
-impl<T, E, S, A, O> Builder<'_, T, E, S, A, O> {
-    /// The last `count` finished values, in document order.
-    fn take(&mut self, count: usize) -> Vec<T> {
-        let from = self.results.len().saturating_sub(count);
-        self.results.split_off(from)
-    }
-}
-
-impl<'d, T, E, S, A, O> filament_walk::Walk for Builder<'d, T, E, S, A, O>
-where
-    S: FnMut(Scalar<'d>) -> Result<T, E>,
-    A: Fn(Vec<T>) -> T,
-    O: Fn(Vec<(String, T)>) -> T,
-{
-    type Node = quire_canonical::NodeRef<'d>;
-    type Frame = Shape;
-    type Stop = E;
-
-    fn enter(
-        &mut self,
-        node: quire_canonical::NodeRef<'d>,
-        children: &mut filament_walk::Children<'_, quire_canonical::NodeRef<'d>>,
-    ) -> ControlFlow<E, Shape> {
-        let leaf = match node.node() {
-            Node::Array(items) => {
-                let count = items.len();
-                children.extend(items);
-                return ControlFlow::Continue(Shape::Array(count));
-            }
-            Node::Object(members) => {
-                let mut names = Vec::with_capacity(members.len());
-                for (name, member) in members {
-                    names.push(name.to_owned());
-                    children.push(member);
-                }
-                return ControlFlow::Continue(Shape::Object(names));
-            }
-            Node::Null => Scalar::Null,
-            Node::Bool(value) => Scalar::Bool(value),
-            Node::Number(number) => Scalar::Number(number),
-            Node::String(text) => Scalar::String(text),
-        };
-        match (self.scalar)(leaf) {
-            Ok(value) => {
-                self.results.push(value);
-                ControlFlow::Continue(Shape::Leaf)
-            }
-            Err(error) => ControlFlow::Break(error),
-        }
-    }
-
-    fn exit(&mut self, shape: Shape) -> ControlFlow<E> {
-        let closed = match shape {
-            Shape::Leaf => return ControlFlow::Continue(()),
-            Shape::Array(count) => {
-                let items = self.take(count);
-                (self.array)(items)
-            }
-            Shape::Object(names) => {
-                let values = self.take(names.len());
-                (self.object)(names.into_iter().zip(values).collect())
-            }
-        };
-        self.results.push(closed);
-        ControlFlow::Continue(())
-    }
-}
-
-/// `root` as a tree of `T`, built by a [`Builder`] walk. `scalar` makes a `T`
-/// from a null, boolean, number or string; `array` and `object` close a
-/// container from its finished children, in document order. The first
-/// `scalar` error ends the build, after `discard` has taken every finished
-/// value the walk holds.
-fn build<'d, T, E>(
-    root: quire_canonical::NodeRef<'d>,
-    scalar: impl FnMut(Scalar<'d>) -> Result<T, E>,
-    array: impl Fn(Vec<T>) -> T,
-    object: impl Fn(Vec<(String, T)>) -> T,
-    discard: impl Fn(T),
-) -> Result<T, BuildFault<E>> {
-    let mut builder = Builder {
-        scalar,
-        array,
-        object,
-        results: Vec::new(),
-        nodes: std::marker::PhantomData,
-    };
-    match filament_walk::walk(&mut builder, root) {
-        ControlFlow::Continue(()) => builder.results.pop().ok_or(BuildFault::Empty),
-        ControlFlow::Break(error) => {
-            builder.results.into_iter().for_each(discard);
-            Err(BuildFault::Scalar(error))
-        }
-    }
-}
-
-/// `node` as `agent-ix-semantic-ir`'s `Json`, each number by its lexeme.
-fn json_of(
-    node: quire_canonical::NodeRef<'_>,
-) -> Result<agent_ix_semantic_ir::json::Json, BuildFault<std::convert::Infallible>> {
-    use agent_ix_semantic_ir::json::Json;
-    build(
-        node,
-        |leaf| {
-            Ok(match leaf {
-                Scalar::Null => Json::Null,
-                Scalar::Bool(value) => Json::Bool(value),
-                Scalar::Number(number) => Json::Number(number.text().to_owned()),
-                Scalar::String(text) => Json::Str(text.to_owned()),
-            })
-        },
-        Json::Array,
-        Json::Object,
-        drop,
-    )
 }
 
 /// Builds the admission view from the semantic tree without recursion.
@@ -1654,38 +1509,7 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, Bui
     values.pop().ok_or(BuildFault::Empty)
 }
 
-/// `node` as a `serde_json::Value`, or the first number lexeme `serde_json`
-/// cannot represent. The tree drops through [`quire_canonical::drop_value`]:
-/// `Value`'s own drop recurses once per level.
-fn value_of(node: quire_canonical::NodeRef<'_>) -> Result<Value, BuildFault<&str>> {
-    build(
-        node,
-        |leaf| {
-            Ok(match leaf {
-                Scalar::Null => Value::Null,
-                Scalar::Bool(value) => Value::Bool(value),
-                Scalar::Number(number) => {
-                    let lexeme = number.text();
-                    let parsed: serde_json::Number = lexeme.parse().map_err(|_| lexeme)?;
-                    // serde_json's float parser can land one unit in the last
-                    // place off; the tree takes the correctly rounded double
-                    // `quire_canonical` reads.
-                    Value::Number(if parsed.is_f64() {
-                        serde_json::Number::from_f64(number.value()).ok_or(lexeme)?
-                    } else {
-                        parsed
-                    })
-                }
-                Scalar::String(text) => Value::String(text.to_owned()),
-            })
-        },
-        Value::Array,
-        |members| Value::Object(members.into_iter().collect()),
-        quire_canonical::drop_value,
-    )
-}
-
-/// The refusal for a view [`build`] could not make.
+/// The refusal for an admission view that could not be constructed.
 fn view_refusal(fault: BuildFault<&str>) -> ModelRefusal {
     let detail = match fault {
         BuildFault::Scalar(lexeme) => {
@@ -1716,6 +1540,11 @@ struct CachedPackageDocument {
     // Keep the request's parsed document alive so later admissions can reuse it.
     document: Option<Arc<PackageDocument>>,
 }
+
+/// A package identity held by both inputs of [`PackageInput::append`].
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct DuplicatePackageIdentity(pub String);
 
 impl PackageInput {
     /// Creates an empty request-local package input.
@@ -1794,13 +1623,13 @@ impl PackageInput {
     }
 
     /// Appends documents from another input, refusing any duplicate identity.
-    pub fn append(&mut self, other: Self) -> Result<(), String> {
+    pub fn append(&mut self, other: Self) -> Result<(), DuplicatePackageIdentity> {
         if let Some(identity) = other
             .bytes
             .keys()
             .find(|identity| self.bytes.contains_key(*identity))
         {
-            return Err(identity.clone());
+            return Err(DuplicatePackageIdentity(identity.clone()));
         }
         let parse_count = other.parse_count();
         self.bytes.extend(other.bytes);
@@ -5918,25 +5747,43 @@ fn read_rational_value_type(
     })
 }
 
+/// Why a scalar bound operand is refused.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub(crate) enum BoundOperandError {
+    /// The operand is neither a safe JSON integer nor a string.
+    #[error("operands.value: missing or not an integer")]
+    NotAnInteger,
+    /// The text is not a canonical decimal integer in the `i128` range.
+    #[error(
+        "operands.value: {text:?} for keyword {keyword:?} is not a canonical decimal integer in i128::MIN..=i128::MAX"
+    )]
+    NotCanonical {
+        /// The written value.
+        text: String,
+        /// The constraint keyword.
+        keyword: String,
+    },
+}
+
 /// Parse a scalar bound exactly in `i128::MIN..=i128::MAX` (FR-056).
 /// The caller admits safe JSON integers through ±2^53 or canonical signed-64
 /// decimal strings under FSpec FR-154 / TC-981. `Err` names `keyword` and the
 /// written value.
-fn bound_operand(operand: &Value, keyword: &str) -> Result<i128, String> {
+fn bound_operand(operand: &Value, keyword: &str) -> Result<i128, BoundOperandError> {
     if let Some(number) = operand.as_i64() {
         return Ok(i128::from(number));
     }
     let Some(text) = operand.as_str() else {
-        return Err("operands.value: missing or not an integer".to_owned());
+        return Err(BoundOperandError::NotAnInteger);
     };
     // Canonical: no sign but `-`, no leading zero, no `-0`; so it prints
     // back as it was written.
     match text.parse::<i128>() {
         Ok(value) if value.to_string() == text => Ok(value),
-        Ok(_) | Err(_) => Err(format!(
-            "operands.value: {text:?} for keyword {keyword:?} is not a canonical decimal \
-             integer in i128::MIN..=i128::MAX"
-        )),
+        Ok(_) | Err(_) => Err(BoundOperandError::NotCanonical {
+            text: text.to_owned(),
+            keyword: keyword.to_owned(),
+        }),
     }
 }
 
@@ -8874,6 +8721,184 @@ mod shared_package_input_tests {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+    use std::ops::ControlFlow;
+
+    /// A value that holds no other value.
+    enum Scalar<'d> {
+        Null,
+        Bool(bool),
+        Number(quire_canonical::Number<'d>),
+        String(&'d str),
+    }
+
+    /// How [`Builder`] closes one node at its exit.
+    enum Shape {
+        /// A scalar: its value was pushed at enter.
+        Leaf,
+        /// An array of this many children.
+        Array(usize),
+        /// An object with these member names, in document order.
+        Object(Vec<String>),
+    }
+
+    /// [`build`]'s walk (ADR-030): a node's exit closes it from the values its
+    /// children's exits left on `results`, so a tree of any depth builds on a
+    /// constant native stack.
+    struct Builder<'d, T, E, S, A, O> {
+        scalar: S,
+        array: A,
+        object: O,
+        results: Vec<T>,
+        nodes: std::marker::PhantomData<(&'d (), E)>,
+    }
+
+    impl<T, E, S, A, O> Builder<'_, T, E, S, A, O> {
+        /// The last `count` finished values, in document order.
+        fn take(&mut self, count: usize) -> Vec<T> {
+            let from = self.results.len().saturating_sub(count);
+            self.results.split_off(from)
+        }
+    }
+
+    impl<'d, T, E, S, A, O> filament_walk::Walk for Builder<'d, T, E, S, A, O>
+    where
+        S: FnMut(Scalar<'d>) -> Result<T, E>,
+        A: Fn(Vec<T>) -> T,
+        O: Fn(Vec<(String, T)>) -> T,
+    {
+        type Node = quire_canonical::NodeRef<'d>;
+        type Frame = Shape;
+        type Stop = E;
+
+        fn enter(
+            &mut self,
+            node: quire_canonical::NodeRef<'d>,
+            children: &mut filament_walk::Children<'_, quire_canonical::NodeRef<'d>>,
+        ) -> ControlFlow<E, Shape> {
+            let leaf = match node.node() {
+                Node::Array(items) => {
+                    let count = items.len();
+                    children.extend(items);
+                    return ControlFlow::Continue(Shape::Array(count));
+                }
+                Node::Object(members) => {
+                    let mut names = Vec::with_capacity(members.len());
+                    for (name, member) in members {
+                        names.push(name.to_owned());
+                        children.push(member);
+                    }
+                    return ControlFlow::Continue(Shape::Object(names));
+                }
+                Node::Null => Scalar::Null,
+                Node::Bool(value) => Scalar::Bool(value),
+                Node::Number(number) => Scalar::Number(number),
+                Node::String(text) => Scalar::String(text),
+            };
+            match (self.scalar)(leaf) {
+                Ok(value) => {
+                    self.results.push(value);
+                    ControlFlow::Continue(Shape::Leaf)
+                }
+                Err(error) => ControlFlow::Break(error),
+            }
+        }
+
+        fn exit(&mut self, shape: Shape) -> ControlFlow<E> {
+            let closed = match shape {
+                Shape::Leaf => return ControlFlow::Continue(()),
+                Shape::Array(count) => {
+                    let items = self.take(count);
+                    (self.array)(items)
+                }
+                Shape::Object(names) => {
+                    let values = self.take(names.len());
+                    (self.object)(names.into_iter().zip(values).collect())
+                }
+            };
+            self.results.push(closed);
+            ControlFlow::Continue(())
+        }
+    }
+
+    /// `root` as a tree of `T`, built by a [`Builder`] walk. `scalar` makes a `T`
+    /// from a null, boolean, number or string; `array` and `object` close a
+    /// container from its finished children, in document order. The first
+    /// `scalar` error ends the build, after `discard` has taken every finished
+    /// value the walk holds.
+    fn build<'d, T, E>(
+        root: quire_canonical::NodeRef<'d>,
+        scalar: impl FnMut(Scalar<'d>) -> Result<T, E>,
+        array: impl Fn(Vec<T>) -> T,
+        object: impl Fn(Vec<(String, T)>) -> T,
+        discard: impl Fn(T),
+    ) -> Result<T, BuildFault<E>> {
+        let mut builder = Builder {
+            scalar,
+            array,
+            object,
+            results: Vec::new(),
+            nodes: std::marker::PhantomData,
+        };
+        match filament_walk::walk(&mut builder, root) {
+            ControlFlow::Continue(()) => builder.results.pop().ok_or(BuildFault::Empty),
+            ControlFlow::Break(error) => {
+                builder.results.into_iter().for_each(discard);
+                Err(BuildFault::Scalar(error))
+            }
+        }
+    }
+
+    /// `node` as `agent-ix-semantic-ir`'s `Json`, each number by its lexeme.
+    fn json_of(
+        node: quire_canonical::NodeRef<'_>,
+    ) -> Result<agent_ix_semantic_ir::json::Json, BuildFault<std::convert::Infallible>> {
+        use agent_ix_semantic_ir::json::Json;
+        build(
+            node,
+            |leaf| {
+                Ok(match leaf {
+                    Scalar::Null => Json::Null,
+                    Scalar::Bool(value) => Json::Bool(value),
+                    Scalar::Number(number) => Json::Number(number.text().to_owned()),
+                    Scalar::String(text) => Json::Str(text.to_owned()),
+                })
+            },
+            Json::Array,
+            Json::Object,
+            drop,
+        )
+    }
+
+    /// `node` as a `serde_json::Value`, or the first number lexeme `serde_json`
+    /// cannot represent. The tree drops through [`quire_canonical::drop_value`]:
+    /// `Value`'s own drop recurses once per level.
+    fn value_of(node: quire_canonical::NodeRef<'_>) -> Result<Value, BuildFault<&str>> {
+        build(
+            node,
+            |leaf| {
+                Ok(match leaf {
+                    Scalar::Null => Value::Null,
+                    Scalar::Bool(value) => Value::Bool(value),
+                    Scalar::Number(number) => {
+                        let lexeme = number.text();
+                        let parsed: serde_json::Number = lexeme.parse().map_err(|_| lexeme)?;
+                        // serde_json's float parser can land one unit in the last
+                        // place off; the tree takes the correctly rounded double
+                        // `quire_canonical` reads.
+                        Value::Number(if parsed.is_f64() {
+                            serde_json::Number::from_f64(number.value()).ok_or(lexeme)?
+                        } else {
+                            parsed
+                        })
+                    }
+                    Scalar::String(text) => Value::String(text.to_owned()),
+                })
+            },
+            Value::Array,
+            |members| Value::Object(members.into_iter().collect()),
+            quire_canonical::drop_value,
+        )
+    }
 
     #[trace("FR-506-AC-1")]
     #[test]
@@ -9784,6 +9809,41 @@ mod tests {
         assert_eq!(
             document.tree(),
             &serde_json::from_slice::<Value>(&bytes).unwrap()
+        );
+    }
+
+    /// FR-056-AC-2: appending an input that holds an identity this one holds
+    /// is the typed duplicate-identity refusal.
+    #[trace("TC-145", "FR-056-AC-2")]
+    #[test]
+    fn appending_a_held_identity_is_the_typed_duplicate_refusal() {
+        let mut held = PackageInput::new();
+        held.insert(
+            "acme/orders".to_owned(),
+            Arc::new(package_bytes("acme/orders", "1")),
+        );
+        let other = held.clone();
+        assert_eq!(
+            held.append(other),
+            Err(DuplicatePackageIdentity("acme/orders".to_owned()))
+        );
+    }
+
+    /// FR-056-AC-16: a bound that is no canonical decimal integer is the
+    /// typed bound-operand refusal naming the keyword and the written text.
+    #[trace("TC-911", "FR-056-AC-16")]
+    #[test]
+    fn a_non_canonical_bound_is_the_typed_bound_operand_refusal() {
+        assert_eq!(
+            bound_operand(&serde_json::json!("007"), "min"),
+            Err(BoundOperandError::NotCanonical {
+                text: "007".to_owned(),
+                keyword: "min".to_owned(),
+            })
+        );
+        assert_eq!(
+            bound_operand(&serde_json::json!(true), "min"),
+            Err(BoundOperandError::NotAnInteger)
         );
     }
 

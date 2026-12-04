@@ -54,7 +54,7 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   documents from clause runs" every `monitor` outcome's.
 - `category`: the ADR-013 O-16 category of the whole outcome, as the one
   `Category` type (FR-285); each item's category is the same type.
-- `items`: for `prove`, `analyze` and `monitor`, one entry per requested item
+- `items`: for `prove`, `analyze`, `monitor` and `generate`, one entry per requested item
   with its category, and for an `execute` outcome of a call carrying
   `requirements`, one entry per settled requirement item of the call (FR-963). The member is always present;
   it is an empty array for every other operation and for an outcome with no
@@ -80,6 +80,15 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   appears on a non-proof evaluation outcome, such as an `execute` outcome, and
   on a `monitor` item for FR-283's `InsufficientData` (category undefined,
   reason `insufficient-data`), and on no item of any other category (FR-285).
+  A `generate` item also carries its zero-based `request_index`, requested
+  `target` and `required` flag, typed `result`, `category`, terminal `record`,
+  item `diagnostics`, and its `artifacts`. The item record and diagnostics
+  preserve the selected FR-290 disposition or the executor's typed settlement;
+  an incomplete or refused item has no generated artifacts. Each artifact
+  carries the item `request_index`, its `kind` and `identity`, the exact bytes
+  as unpadded base64url, and its source-map entries (`node`, `occurrence`,
+  `start`, `end`). These item artifacts describe bytes returned by the
+  generator; they are distinct from the root `artifacts` member.
 - `diagnostics`: each with its typed cause, catalog code, `Locus` (ADR-013
   T-5, FR-095), message, `details` ("Diagnostic details"), the `construct`,
   `declaration`, `profile` and `text` a forms refusal names, and, when the
@@ -91,8 +100,14 @@ the same document (FSpec FR-300-AC-3). The document's members are:
   fabricated position at byte zero.
 - `result` of a compile: see "Compile results".
 - `artifacts`: always an empty array `[]`. No operation writes an artifact
-  identity into the outcome document: `check` produces a `CheckedPackage` and
-  no `package_id` (ADR-029 OP-1).
+  identity into this root member: `check` produces a `CheckedPackage` and no
+  `package_id` (ADR-029 OP-1). `generate` records each generated artifact under
+  its corresponding item, not in this root array.
+- `aggregate` and `registry`: `analyze`, `prove` and `generate` documents
+  carry both members. `aggregate` ranks the item settlements and reports the
+  request-indexed gaps; `registry` carries the operation's admitted identity
+  registry. The `generate` writer uses the same aggregate status and gap
+  spelling as `prove`; neither member is omitted when there are no gaps.
 - `result`: the evaluation result of an `execute` outcome, the outcome
   FR-100's `spine-run-result/1` member `outcome` carries for a completed,
   undefined or incomplete call. It is `null` for every other operation, except a
@@ -486,9 +501,52 @@ envelope reads, and the driver can show them.
   expression-location form, using that original declaration and child path.
   These fields are physical failure evidence, not a configured limit,
   counter, or inferred source region. An absent location is omitted.
-- Every other diagnostic, a source, profile or compile-stage diagnostic
-  included, SHALL carry `details` `null`: its `locus`, `cause` and payload
-  members already locate it.
+- A diagnostic on a `generate` item (FSpec FR-834) SHALL carry either `details`
+  `null` or a nonempty, closed generate-detail object. It retains the common
+  diagnostic-detail members above and may carry `request_index` (a
+  nonnegative integer), `backend` (a string or `null`), `claim` (the requested
+  claim name), `kind` (the requested FR-290 kind), `target` (one of
+  `proof-harness`, `aot-crate` or `runtime-monitor`), and `locus` (the
+  request-member JSON pointer). When the claim resolves, `claim_occurrence`
+  SHALL be exactly
+  `{"node": N, "role": R, "ordinal": O}`, where `N` is its nonempty checked
+  node id, `R` is one of `declaration`, `type`, `expression`, `anchor`,
+  `claim` or `generated`, and `O` is its nonnegative checked occurrence
+  ordinal. A row-context refusal may identify its `admitted_kind`, `row_index`,
+  `field`, `reason` or `cause`; a generation limit may identify its `setting`,
+  numeric `bound` and numeric `value`; and a profile-closure diagnostic may
+  identify its `alias`, `protocol` and optional `selected` profile. These
+  generate-only members do not widen the diagnostic details vocabulary for
+  other operations.
+- Every other diagnostic SHALL carry `details` `null`: its `locus`,
+  `cause` and payload members already locate it.
+
+The generate-only detail members have these meanings and kinds:
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `request_index` | nonnegative integer | the zero-based generate request item |
+| `backend` | string or `null` | the requested or selected backend, when present |
+| `claim` | nonempty string | the requested claim spelling |
+| `kind` | string | the requested FR-290 capability kind |
+| `target` | string | `proof-harness`, `aot-crate` or `runtime-monitor` |
+| `locus` | string | the request-member JSON pointer associated with the diagnostic |
+| `claim_occurrence` | closed object | the authenticated checked claim occurrence, exactly `{node, role, ordinal}` |
+| `admitted_kind` | string | the kind admitted for a claim that does not admit the requested kind |
+| `row_index` | nonnegative integer | the checked-package requirement row that could not be projected |
+| `field` | string | the admitted route-context field that could not be read |
+| `reason` | string | the typed route-context refusal reason |
+| `cause` | string | the typed cause for a stopped generation item |
+| `value` | nonnegative integer | the attempted generation counter value |
+| `alias` | string | the selected profile alias in a profile-closure diagnostic |
+| `protocol` | string | the required protocol profile identity |
+| `selected` | string or `null` | the profile selected for that alias |
+
+`claim_occurrence` has exactly these members: `node` is a nonempty checked
+node id; `role` is one of `declaration`, `type`, `expression`, `anchor`,
+`claim` or `generated`; and `ordinal` is a nonnegative JSON safe integer.
+Generate limit diagnostics use the existing `setting` member with numeric
+`bound` and `value`; they do not use the legacy decimal-string `actual` member.
 
 The object's members come from one closed vocabulary, each with one
 meaning and one JSON kind, and no other member is written:
@@ -849,10 +907,12 @@ every depth. The writers and the members each contributes:
 | `OutcomeDocument` (every operation) | the root members `format`, `operation`, `last_stage`, `category`, `items`, `diagnostics`, `artifacts` and `result` of the Description; and `registry`, FR-635's registry, on an `execute` document of a call carrying `requirements`, whose `items` are FR-963's settled requirement items in FR-621's item spelling |
 | `OutcomeDiagnostic` | the "Diagnostic members" table, with `details` from "Diagnostic details" |
 | `OutcomeItem` (`prove`, `monitor`, clause runs) | `request_index`, `category`, `result`, `cause`, `diagnostic`, `basis`, `certification`, `measured`, `method`, `max_depth`, `seed` (a decimal string, "Numbers"), `witness_samples`, `limits`, `limit_reached`, `position`, `counterexample`, `decisive`, `witness`, `evidence`, `certificate_document`, `count`, `min_count`, `clause`, `axes`, and the FR-990 protocol conformance members `obligations`, `closure`, `global`, `max_messages`, `projections`, `recording` and `replay`; and FR-621's item `notes` |
+| A `generate` item (`fsl-command`, FR-834) | `request_index`, `target`, `required`, typed `result`, `category`, terminal `record`, `diagnostics` and item-level `artifacts`; each artifact has `request_index`, `kind`, `identity`, exact unpadded-base64url `bytes` and `source_map` entries (`node`, `occurrence`, `start`, `end`) |
 | The `analyze` document (`fsl-analyze`) | the root `aggregate` (`status`, `gaps`, each gap `request_index`, `reason`, `result`) and `registry` (FR-635); each item's FR-621 members (`request_index`, `claim_name`, `request`, `category`, `record`, `certificate`, `counterexample`, `replay`, `accounting`, `exploration`, optional `diagnostics`, `axes`, optional `notes`), `disposition` for a finite-replay item (FR-941), and `obligations`, `closure`, `global`, `projections` and `recording` (FR-990, FR-1032); the record's `settled_by`, `backend`, `non_zeno`, `memory_bound`, `trace` and `steps` |
 | A `simulation` item (FR-634, `fsl-analyze` `simulation_item`) | `request_index`, `kind` (`simulation`), `simulation` (the admitted settings: `mode`, `seed` and `samples` for `sample`, `max_steps`, `max_states`, `max_state_key_bytes`), `category`, `seed` for a `sample` run, `traces`, `coverage` (`states`, `transitions`, `choices`), `findings` (always present, an empty array when none), `frontier`, and `cause` when the run stopped at a limit or could not simulate; no `record` |
 | `check_fences` (`from_native_fences`) | FR-355's fence entries as `items` |
 | `result` | each kind of the Description: `completed`, `undefined`, `incomplete`, `parsed` (FR-663), `formatted`, `replayed` (FSpec FR-323 rows), `exported` (FSpec FR-817), `packaged` ("Compile results") |
+| `GenerateResult` (`generate`, FR-834) | the root `aggregate` and `registry`; one ordered item for each request item, including items settled before dispatch; artifacts remain on their item and the root `artifacts` array remains empty |
 
 - A record whose spelling another requirement owns (an FSpec FR-331
   terminal record and its counterexample variants, an FR-650 run value, the
@@ -944,7 +1004,8 @@ way that operation's outcome is built:
 | `replay` | `OutcomeDocument::from_replay` |
 | `inspect` | `fsl_command::command::inspect_handoff`, accepted and refused |
 | `export` | the export outcome builders ("Export outcomes") |
-| `select`, `check_fences`, `lower`, `generate`, `render` | `OutcomeDocument::from_stopped(operation, stopped)`, one cancelled (`Stopped::Cancelled(Requested)`), one at a stage limit (`Stopped::Limit`) and one faulted (`Stopped::Fault`) document each: every operation takes `&Cancel`, limits and can fault (FR-275, FR-276, FR-277), and these three stops are the documents these operations write today |
+| `select`, `check_fences`, `lower`, `render` | `OutcomeDocument::from_stopped(operation, stopped)`, one cancelled (`Stopped::Cancelled(Requested)`), one at a stage limit (`Stopped::Limit`) and one faulted (`Stopped::Fault`) document each: every operation takes `&Cancel`, limits and can fault (FR-275, FR-276, FR-277), and these three stops are the documents these operations write today |
+| `generate` | the FSL `native-generate/1` lifecycle writer (`GenerateResult`): a valid strict outcome with ordered per-item settlements, item-level artifacts, `aggregate`, `registry`, and root `artifacts` `[]`; include a completed item and a stopped item with no artifacts |
 
 A corpus coverage test checks the other direction: every member path the
 schema declares appears in at least one golden document, so no schema
@@ -998,6 +1059,7 @@ member goes untested against a real writer's bytes.
 | FR-286-AC-41 | Each object reference a step of a `protocol-analysis-counterexample` body writes, the receiver, actor and reference arguments of a step's `transition` and the references of its `send_record`, in `history_a`, `history_b` and every `defeats_per_branch` play, is FSpec FR-181's typed reference with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21), never the engine's text spelling, on the Source and the checked-Package route alike, so each validates against FSpec's `TypedValue`. FR-941 reads a supplied trace's steps in this same form: a supplied step whose written transition and send record equal the engine's own transition respelled this way replays. A step that holds the engine text is not refused when the document is read (FR-941 "Read" checks shape only); it matches no successor, so it is stale at its position in the replay phase and the item settles `declined` `invalid-input`, `invalid-value`, `details.position` that step's position (FR-941 "Replay"). For `role Holder each L::Lock from locks` refuted at the key `m`, the step reference identity is `"6d"`, in the histories of an `indistinguishable-histories` body and the plays of an `environment-defeat` body. FR-741-AC-7 owns the other references an analyze result writes. | Test (TC-2066) |
 | FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes `details.kind`, `details.bound`, `details.actual` and `details.setting` as the exact catalog fields of the `LimitExceeded`; `details.path` is retained when the reader supplies one, and each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
 | FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or a location without `requested` is rejected by that schema. | Test |
+| FR-286-AC-44 | A `native-generate/1` request with two items writes one canonical `filament-outcome/1` document with `operation` `generate`, both `aggregate` and `registry`, and one item per request index in request order. A generated item retains its requested target and required flag, typed result/category/record/diagnostics and each returned artifact's request index, kind, identity, exact bytes as unpadded base64url and source-map entries; the root `artifacts` member is `[]` and `result` is `null`. A stopped item has no artifacts. The document validates against `OUTCOME_SCHEMA_1` and reads through the strict outcome reader; removing either root member, any required item or artifact member, or adding an unknown member is refused. | Test (`fsl-command::command::generate`) |
 
 ## Status
 

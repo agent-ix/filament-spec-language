@@ -1123,3 +1123,34 @@ fn consuming_use_source_preserves_current_setup_accounting_boundary() {
         );
     }
 }
+
+/// FSpec FR-322 "Authored temporal interval members" (FR-531-AC-65): a
+/// written `always[0,3]` interval emits one source-map pair at its operator
+/// occurrence and one interval-use row, and strict admission accepts both.
+#[trace("FR-531-AC-65")]
+#[test]
+fn an_authored_interval_emits_its_pair_and_its_interval_row() {
+    let compiled = compile(&unit(
+        EVENT,
+        &declared("Window", "always[0,3] holds(c.versionNumber = 2)"),
+    ));
+    let pairs: Vec<_> = compiled.wire["source_map"]
+        .as_array()
+        .expect("source map")
+        .iter()
+        .filter_map(|entry| entry.get("temporal_intervals"))
+        .filter(|pairs| !pairs.is_null())
+        .collect();
+    assert_eq!(pairs.len(), 1, "one authored interval: {pairs:?}");
+    let pair = &pairs[0][0];
+    assert!(pair["region"]["end"].as_u64() > pair["region"]["start"].as_u64());
+    let rows = compiled.wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("complete producer channel");
+    let interval_rows = rows
+        .iter()
+        .filter(|row| row["root"]["slot"]["kind"] == "temporal_interval")
+        .count();
+    assert_eq!(interval_rows, 1, "one interval-use row");
+    admit_bytes(compiled.emission.package().bytes(), &compiled.wire);
+}

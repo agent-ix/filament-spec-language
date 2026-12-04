@@ -48,6 +48,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use crate::reductions::{ObligationReductions, Reductions};
 
@@ -141,6 +142,12 @@ pub enum ObligationKind {
     ProtocolAuthored {
         /// The claim's occurrence.
         occurrence: OccurrenceKey,
+        /// The checked protocol clause node, which includes its terminal
+        /// member and other subject-defining checked clauses.
+        protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member, which remains distinct when a
+        /// clause key is reused across checked package revisions.
+        terminal: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -164,6 +171,10 @@ pub enum ObligationKind {
     /// resolved models, which are part of the protocol subject (FSpec
     /// FR-425) and so of its identity.
     ProtocolDeadlockFreedom {
+        /// The checked protocol clause node this derived obligation reads.
+        protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -172,6 +183,10 @@ pub enum ObligationKind {
     /// `race-freedom`, over the subject's resolved models, which are part of
     /// its identity (ADR-013 O-09).
     RaceFreedom {
+        /// The checked protocol clause node this derived obligation reads.
+        protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The resolved model of each outermost `parallel`, by its scoped
         /// path, in ascending path order.
         models: Vec<(String, MemoryModelName)>,
@@ -180,6 +195,10 @@ pub enum ObligationKind {
     ProtocolLoopInvariant {
         /// The repeat node within its checked protocol.
         repeat: fsl_semantics::check::ProtocolNodeId,
+        /// The checked protocol clause that owns the repeat.
+        protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The subject's resolved memory models.
         models: Vec<(String, MemoryModelName)>,
     },
@@ -187,6 +206,10 @@ pub enum ObligationKind {
     ProtocolLoopTermination {
         /// The repeat node within its checked protocol.
         repeat: fsl_semantics::check::ProtocolNodeId,
+        /// The checked protocol clause that owns the repeat.
+        protocol: Option<filament_exact::NodeKey>,
+        /// The checked terminal member of the protocol subject.
+        terminal: Option<filament_exact::NodeKey>,
         /// The subject's resolved memory models.
         models: Vec<(String, MemoryModelName)>,
     },
@@ -245,6 +268,8 @@ struct ProtocolReading {
     /// The clause's node; `None` for a clause with no node. A subject names
     /// one protocol clause, so every reading of it has the same node.
     node: Option<NodeKey>,
+    /// The terminal-member identity, separate from the clause key.
+    terminal: Option<NodeKey>,
     /// The resolved model of each outermost `parallel`, by scoped path, in
     /// ascending path order. They are part of the protocol subject (FSpec
     /// FR-425), so two readings with other models are two subjects.
@@ -339,6 +364,17 @@ impl SubjectReading {
             .map(|protocol| protocol.models.as_slice())
     }
 
+    /// The checked protocol clause that determines this subject's identity.
+    pub fn protocol_node(&self) -> Option<&NodeKey> {
+        self.protocol.as_ref()?.node.as_ref()
+    }
+
+    /// The checked terminal member of a protocol subject.
+    #[implements("FR-205-AC-1")]
+    pub fn protocol_terminal(&self) -> Option<&NodeKey> {
+        self.protocol.as_ref()?.terminal.as_ref()
+    }
+
     /// Whether a protocol subject gets the race-freedom item: a resolved
     /// model is weak and an access is non-atomic (FR-224, FSpec FR-438).
     pub fn races(&self) -> bool {
@@ -425,13 +461,17 @@ pub enum NoAnchor {
 /// resolved models are part of it (FSpec FR-425), so readings of one
 /// caller subject under other models, or one read as a model subject and
 /// one as a protocol subject, are other subjects.
+#[implements("FR-205-AC-1")]
 pub(crate) fn by_subject<S: Clone + Eq>(
     readings: impl IntoIterator<Item = (S, SubjectReading)>,
 ) -> Vec<(S, SubjectReading)> {
     let mut subjects: Vec<(S, SubjectReading)> = Vec::new();
     for (subject, reading) in readings {
         match subjects.iter_mut().find(|(seen, known)| {
-            *seen == subject && known.protocol_models() == reading.protocol_models()
+            *seen == subject
+                && known.protocol_node() == reading.protocol_node()
+                && known.protocol_terminal() == reading.protocol_terminal()
+                && known.protocol_models() == reading.protocol_models()
         }) {
             Some((_, seen)) => seen.merge(&reading),
             None => subjects.push((subject, reading)),
@@ -482,11 +522,14 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
     /// The item's obligation identity: its subject, its resolved models,
     /// which are part of the protocol subject (FSpec FR-425), and its
     /// occurrence.
+    #[implements("FR-205-AC-1")]
     pub fn obligation(&self) -> ItemObligation<S> {
         ItemObligation {
             subject: self.subject.clone(),
             kind: ObligationKind::ProtocolAuthored {
                 occurrence: self.occurrence.clone(),
+                protocol: self.protocol.node(),
+                terminal: self.protocol.terminal_node(),
                 models: self.models.to_vec(),
             },
             reductions: ObligationReductions::default(),
@@ -517,6 +560,7 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
             terminals: TerminalKeys::default(),
             protocol: Some(ProtocolReading {
                 node: self.protocol.node(),
+                terminal: self.protocol.terminal_node(),
                 models: self.models.to_vec(),
                 races: weak && self.non_atomic_access,
                 loop_proofs: self
@@ -534,5 +578,52 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
                     .collect(),
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use filament_exact::{NodeKey, PathSegment};
+    use ix_trace_rs::trace;
+
+    use super::{by_subject, ProtocolReading, SubjectReading};
+
+    fn key(name: &str) -> NodeKey {
+        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
+    }
+
+    #[trace("TC-650", "FR-205-AC-1")]
+    #[test]
+    fn subject_grouping_keeps_distinct_terminal_keys_when_clause_key_is_reused() {
+        let clause = key("clause");
+        let terminal_a = key("terminal-a");
+        let terminal_b = key("terminal-b");
+        let reading = |terminal| SubjectReading {
+            roots: BTreeSet::new(),
+            opted_out: false,
+            timed: false,
+            terminals: super::TerminalKeys::default(),
+            protocol: Some(ProtocolReading {
+                node: Some(clause.clone()),
+                terminal: Some(terminal),
+                models: Vec::new(),
+                races: false,
+                loop_proofs: Vec::new(),
+                unbounded_loop_proofs: BTreeSet::new(),
+            }),
+        };
+
+        let grouped = by_subject([
+            ("subject", reading(terminal_a.clone())),
+            ("subject", reading(terminal_b.clone())),
+        ]);
+
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].1.protocol_node(), Some(&clause));
+        assert_eq!(grouped[1].1.protocol_node(), Some(&clause));
+        assert_eq!(grouped[0].1.protocol_terminal(), Some(&terminal_a));
+        assert_eq!(grouped[1].1.protocol_terminal(), Some(&terminal_b));
     }
 }
