@@ -458,6 +458,7 @@ fn evaluate_package_timed_with_context(
     let mut letters = PackageLetters {
         aggregates: None,
         window_stamps: None,
+        absent: &[],
         context,
         evaluator,
         clause,
@@ -2081,6 +2082,10 @@ struct PackageLetters<'a> {
     /// The exact clock stamps a `duration` aggregate window reads, when the
     /// trace is timestamped.
     window_stamps: Option<WindowTrace>,
+    /// The `(position, atom)` valuations absent from the admitted
+    /// observations: a window member absent for an aggregate atom reads as
+    /// missing (FR-194-AC-17).
+    absent: &'a [(u64, u64)],
     context: Option<PackageUseContext<'a>>,
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
     clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
@@ -2299,6 +2304,15 @@ struct PackageAggregateSource<'a, 'p> {
 }
 
 impl PackageAggregateSource<'_, '_> {
+    /// Whether the observation at `position` holds no valuation for this
+    /// aggregate atom (FR-194-AC-17).
+    #[implements("FR-194-AC-17")]
+    fn absent_at(&self, position: TemporalPosition) -> bool {
+        self.letters
+            .absent
+            .contains(&(position.index(), self.formula_ordinal))
+    }
+
     #[implements("FR-531-AC-76", "FR-531-AC-77")]
     fn boolean(
         &mut self,
@@ -2329,6 +2343,9 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<bool>, LetterStop> {
+        if self.absent_at(position) {
+            return Ok(WindowRead::Missing);
+        }
         Ok(self
             .boolean(
                 fsl_package::CheckedUseLocationSlot::AggregateFilter {
@@ -2345,6 +2362,9 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<Rational>, LetterStop> {
+        if self.absent_at(position) {
+            return Ok(WindowRead::Missing);
+        }
         match self.letters.aggregate_component(
             fsl_package::CheckedUseLocationSlot::AggregateValue {
                 formula_ordinal: self.formula_ordinal,
@@ -2751,6 +2771,7 @@ fn evaluate_package_finite_window_with_context(
         inner: PackageLetters {
             aggregates: aggregates.map(|facts| (facts, valuations.max_window_values)),
             window_stamps: trace.timed_window_trace().ok(),
+            absent: valuations.absent,
             context,
             evaluator,
             clause,
@@ -2969,6 +2990,7 @@ fn package_observed_valuation_with_context(
     let mut letters = PackageLetters {
         aggregates: None,
         window_stamps: None,
+        absent: &[],
         context,
         evaluator,
         clause,
@@ -3160,6 +3182,7 @@ fn package_positions_run(
     let mut letters = PackageLetters {
         aggregates,
         window_stamps: None,
+        absent: &[],
         context,
         evaluator,
         clause,
