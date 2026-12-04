@@ -1737,7 +1737,7 @@ impl<'p> BarePackage<'p> {
                             return Err(crate::occurrence_source::UseSourceRefusal::Source(
                                 crate::occurrence_source::OccurrenceSourceRefusal::Use(error.error),
                             )
-                            .into())
+                            .into());
                         }
                         Ok(mut cursor) => {
                             let selected = cursor.next_location().map_err(|error|

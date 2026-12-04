@@ -326,7 +326,12 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
 }
 
 #[test]
-#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-662", "FSpec-FR-322-AC-664", "FSpec-FR-322-AC-666")]
+#[trace(
+    "FSpec-TC-2090",
+    "FSpec-FR-322-AC-662",
+    "FSpec-FR-322-AC-664",
+    "FSpec-FR-322-AC-666"
+)]
 fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     let fixture = fixture(
         "always eventually[0 ms, *] holds(c.versionNumber = 2)",
@@ -361,10 +366,7 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     assert_eq!(names.len(), 1);
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&names[0].declaration).unwrap(),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            names[0].occurrence,
-        ),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), names[0].occurrence),
     );
     let form = bare
         .temporal_clause_run_form_for_use(&claim, &mut budget)

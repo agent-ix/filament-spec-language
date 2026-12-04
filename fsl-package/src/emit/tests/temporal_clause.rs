@@ -714,12 +714,8 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     for declaration in declarations {
         assert!(partial.unavailable().contains_key(&declaration));
     }
-    let emission = emit_selected(
-        &package,
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("all explicit clock configurations permit ordinary emission");
+    let emission = emit_selected(&package, &selections, crate::EmitLimits::fixture())
+        .expect("all explicit clock configurations permit ordinary emission");
     let complete =
         fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
             .expect("full graph");
@@ -849,11 +845,7 @@ fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
 
     let duplicate = [event_selection.clone(), event_selection.clone()];
     assert!(matches!(
-        emit_selected(
-            &package,
-            &duplicate,
-            crate::EmitLimits::fixture()
-        ),
+        emit_selected(&package, &duplicate, crate::EmitLimits::fixture()),
         Err(crate::emit::EmitRefusal::DuplicateTemporalClockSelection { .. })
     ));
 

@@ -156,12 +156,9 @@ fn fixture_over(text: &str) -> Fixture {
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let activation_rows = package.protocol_activation_relation();
-    let emission = super::temporal_clause::emit_selected(
-        &package,
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the package emits");
+    let emission =
+        super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
+            .expect("the package emits");
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(package_identity(&document()[..]), &document()[..])

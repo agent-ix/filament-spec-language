@@ -1512,11 +1512,7 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
     let package =
         CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emit = |s: &[crate::emit::TemporalClockSelection]| {
-        super::super::temporal_clause::emit_selected(
-            &package,
-            s,
-            crate::EmitLimits::fixture(),
-        )
+        super::super::temporal_clause::emit_selected(&package, s, crate::EmitLimits::fixture())
     };
 
     assert!(matches!(

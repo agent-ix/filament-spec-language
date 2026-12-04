@@ -256,7 +256,7 @@ fn the_missing_clock_message_names_the_template() {
         .and_then(|mut operation| {
             operation.emit_with_temporal_selections(&[], crate::EmitLimits::fixture())
         })
-    .expect_err("a timed unit requires clock selections");
+        .expect_err("a timed unit requires clock selections");
     assert!(matches!(
         refusal,
         crate::emit::EmitRefusal::MissingTemporalClockSelection { .. }
@@ -331,7 +331,7 @@ fn a_missing_await_clock_names_the_await() {
         .and_then(|mut operation| {
             operation.emit_with_temporal_selections(&selections, crate::EmitLimits::fixture())
         })
-    .expect_err("the await has no selected clock");
+        .expect_err("the await has no selected clock");
     let message = refusal.to_string();
     assert!(message.contains("await Flow::Wait"), "{message}");
 }
