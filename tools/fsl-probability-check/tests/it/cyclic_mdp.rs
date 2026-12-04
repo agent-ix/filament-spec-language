@@ -150,9 +150,7 @@ fn proof_with_producer_allowance(source: &str) -> Value {
     request
         .unwrap_or_else(|| panic!("cyclic MDP source emits its document: {settlement:?}\n{source}"))
 }
-fn replace_source(request: &mut Value, source: &str) {
-    super::bounded::replace_source_and_rebind(request, source);
-}
+use super::bounded::replace_source;
 fn initial(row: &Value) -> bool {
     row["value"]["denominator"] != "1"
 }

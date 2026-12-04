@@ -96,10 +96,7 @@ fn proof(source: &str) -> Value {
     })
 }
 
-fn replace_source(request: &mut Value, source: &str) {
-    request["source"]["content"] = json!(source);
-    request["byte_provision"][0][2] = json!(source.as_bytes());
-}
+use super::bounded::swap_source;
 
 fn accepted(request: &Value, n: &str, d: &str) {
     let (code, output) = run(request);
@@ -543,7 +540,7 @@ fn two_step_named_reward_checks_minimum_maximum_and_both_workload_bounds() {
             );
         }
         let mut stronger = request.clone();
-        super::bounded::replace_source_and_rebind(
+        super::bounded::replace_source(
             &mut stronger,
             &claim(&two_step(), scheduler, op, beyond, "m.delivered"),
         );
@@ -567,7 +564,7 @@ fn two_step_named_reward_checks_minimum_maximum_and_both_workload_bounds() {
             let changed_model =
                 two_step().replace("weight Msg::send_a = 1", "weight Msg::send_a = 3");
             let mut changed_workload = request.clone();
-            super::bounded::replace_source_and_rebind(
+            super::bounded::replace_source(
                 &mut changed_workload,
                 &claim(&changed_model, scheduler, op, threshold, "m.delivered"),
             );
@@ -610,7 +607,7 @@ fn independent_draw_costs_accept_value_preserving_swap_and_reject_changed_equati
     ] {
         let edited = claim(&draws(cost), "every scheduler", ">=", "4", "m.attempts = 1");
         let mut changed = request.clone();
-        replace_source(&mut changed, &edited);
+        swap_source(&mut changed, &edited);
         let (stale_code, stale) = run(&changed);
         assert_eq!(stale_code, 2, "{cost}: {stale}");
         assert_eq!(stale["status"], "refused");
@@ -618,7 +615,7 @@ fn independent_draw_costs_accept_value_preserving_swap_and_reject_changed_equati
             stale["reason"],
             "conflicting_identity: probability certificate"
         );
-        super::bounded::replace_source_and_rebind(&mut changed, &edited);
+        super::bounded::replace_source(&mut changed, &edited);
         let (actual, output) = run(&changed);
         assert_eq!(actual, code, "{cost}: {output}");
         if code == 1 {
@@ -630,7 +627,7 @@ fn independent_draw_costs_accept_value_preserving_swap_and_reject_changed_equati
         "Msg::send_a(lost) ~ { true: 3, false: 1 }",
     );
     let mut changed_weights = request.clone();
-    replace_source(&mut changed_weights, &edited_weights);
+    swap_source(&mut changed_weights, &edited_weights);
     let (stale_code, stale) = run(&changed_weights);
     assert_eq!(stale_code, 2, "{stale}");
     assert_eq!(stale["status"], "refused");
@@ -638,7 +635,7 @@ fn independent_draw_costs_accept_value_preserving_swap_and_reject_changed_equati
         stale["reason"],
         "conflicting_identity: probability certificate"
     );
-    super::bounded::replace_source_and_rebind(&mut changed_weights, &edited_weights);
+    super::bounded::replace_source(&mut changed_weights, &edited_weights);
     let (code, output) = run(&changed_weights);
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["rule"], "inequality-fails");
@@ -697,7 +694,7 @@ fn quantity_reward_uses_checked_exact_conversion_and_retains_unit_identity() {
     let wrong_dimension =
         format!("{model}\ndimension Length;\nunit metre : Length = rational(1,1);\n");
     let mut wrong_bound = request;
-    replace_source(
+    swap_source(
         &mut wrong_bound,
         &claim(
             &wrong_dimension,
@@ -855,7 +852,7 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
         "m.attempts = 1",
     ));
     let mut nonreaching = request.clone();
-    super::bounded::replace_source_and_rebind(
+    super::bounded::replace_source(
         &mut nonreaching,
         &claim(&model, "every scheduler", ">=", "4", "m.delivered"),
     );
@@ -867,7 +864,7 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
         .replace("post B_done using v on M::Msg::send_b { self.attempts = 2 and self.delivered }", "post B_done using v on M::Msg::send_b { self.attempts = 1 and self.delivered = pre(self.delivered) }")
         .replace("terminal Stop using v on M when { self.attempts = 1 }", "terminal Stop using v on M when { self.attempts = 2 }");
     let mut cyclic = request.clone();
-    super::bounded::replace_source_and_rebind(
+    super::bounded::replace_source(
         &mut cyclic,
         &claim(&cycle, "every scheduler", ">=", "4", "m.attempts = 1"),
     );
@@ -876,7 +873,7 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
     assert_eq!(output["status"], "unsupported");
     for cost in ["-1", "1 div 0"] {
         let mut invalid = request.clone();
-        replace_source(
+        swap_source(
             &mut invalid,
             &claim(&draws(cost), "every scheduler", ">=", "4", "m.attempts = 1"),
         );

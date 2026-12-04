@@ -1651,8 +1651,30 @@ pub(super) fn replace_kernel_source_and_rebind(request: &mut Value, source: &str
     );
 }
 
-pub(super) fn replace_source_and_rebind(request: &mut Value, source: &str) {
+/// Put `source` into the request and re-bind the certificate to the claim it
+/// now names: the one source swap that keeps the evidence valid.
+pub(super) fn replace_source(request: &mut Value, source: &str) {
     replace_source_and_rebind_with_mode(request, source, None);
+}
+
+/// [`replace_source`] over the request's current source with the one
+/// occurrence of `needle` replaced by `with`; panics unless `needle` occurs
+/// exactly once.
+pub(super) fn replace_source_once(request: &mut Value, needle: &str, with: &str) {
+    let edited = fsl_certificate_mutation::replace_once(
+        request["source"]["content"].as_str().unwrap(),
+        needle,
+        with,
+    );
+    replace_source(request, &edited);
+}
+
+/// Put `source` into the request WITHOUT re-binding the certificate: the
+/// control for a stale certificate (identity refused) and for a source that
+/// does not compile (re-binding would panic before the checker runs).
+pub(super) fn swap_source(request: &mut Value, source: &str) {
+    request["source"]["content"] = json!(source);
+    request["byte_provision"][0][2] = json!(source.as_bytes());
 }
 
 fn replace_source_and_rebind_with_mode(

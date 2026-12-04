@@ -16,9 +16,7 @@ fn source(event: &str, scheduler: &str, operator: &str, threshold: &str) -> Stri
     format!("{model}probabilistic Likely using inf on M over (m: M::Msg) under {scheduler} on origin {{ probability {operator} {threshold} [ {event} ] }}\n")
 }
 
-fn replace_source(request: &mut Value, source: &str) {
-    super::bounded::replace_source_and_rebind(request, source);
-}
+use super::bounded::replace_source;
 
 #[trace("TC-636", "FR-201-AC-15", "FR-201-AC-16", "FR-282-AC-14")]
 #[test]

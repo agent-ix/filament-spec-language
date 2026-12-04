@@ -60,10 +60,7 @@ fn source(
         "{model}\nprobabilistic Likely using inf on M over (m: M::Msg) under every scheduler {fairness} on origin {{ probability {operator} {threshold} [ eventually[0,{horizon}] holds({predicate}) ] }}\n"
     )
 }
-fn replace_source(request: &mut Value, source: &str) {
-    request["source"]["content"] = json!(source);
-    request["byte_provision"][0][2] = json!(source.as_bytes());
-}
+use super::bounded::swap_source;
 
 #[trace("TC-1406", "FR-201-AC-47")]
 #[test]
@@ -86,10 +83,7 @@ fn weak_strong_whole_each_preserve_actual_minimum_and_both_bounded_extrema() {
         assert_eq!(code, 0, "{fairness}: {out}");
         assert_eq!(out["value"], json!({"numerator":"24","denominator":"25"}));
         let mut beyond = request.clone();
-        super::bounded::replace_source_and_rebind(
-            &mut beyond,
-            &src.replace("rational(19,20)", "rational(97,100)"),
-        );
+        super::bounded::replace_source_once(&mut beyond, "rational(19,20)", "rational(97,100)");
         assert_eq!(run(&beyond).1["rule"], "threshold-missed");
     }
     let src = source(
@@ -107,10 +101,7 @@ fn weak_strong_whole_each_preserve_actual_minimum_and_both_bounded_extrema() {
         json!({"numerator":"4","denominator":"5"})
     );
     let mut miss = request.clone();
-    super::bounded::replace_source_and_rebind(
-        &mut miss,
-        &src.replace("rational(9,10)", "rational(3,4)"),
-    );
+    super::bounded::replace_source_once(&mut miss, "rational(9,10)", "rational(3,4)");
     assert_eq!(run(&miss).1["rule"], "threshold-missed");
 }
 
@@ -261,7 +252,7 @@ fn zero_horizon_and_legacy_bytes_keep_their_actual_context_and_closed_rows() {
         "self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost)",
         "self.attempts < 2",
     );
-    replace_source(&mut unresolved, &unresolved_source);
+    swap_source(&mut unresolved, &unresolved_source);
     let (code, out) = run(&unresolved);
     assert_ne!(
         code, 0,
@@ -367,4 +358,29 @@ fn bounded_fair_keys_carry_all_eight_members() {
     }
     let (code, out) = run(&request);
     assert_eq!(code, 0, "{out}");
+}
+
+/// `replace_source_once` re-binds the certificate to the edited claim, and a
+/// needle that does not occur exactly once is refused instead of testing
+/// nothing.
+#[test]
+fn replace_source_once_rebinds_and_refuses_a_needle_that_is_not_unique() {
+    let request = proof(
+        &source("fair weak Msg::send_a", ">=", "0.95", 2, "m.delivered"),
+        SNAPSHOT,
+    );
+    let mut edited = request.clone();
+    super::bounded::replace_source_once(&mut edited, "0.95", "0.5");
+    assert!(edited["source"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("probability >= 0.5 ["));
+    assert_eq!(run(&edited).0, 0, "{:?}", run(&edited).1);
+    for needle in ["no such text in the source", "holds("] {
+        let outcome = std::panic::catch_unwind(|| {
+            let mut copy = request.clone();
+            super::bounded::replace_source_once(&mut copy, needle, "x");
+        });
+        assert!(outcome.is_err(), "{needle:?} must be refused");
+    }
 }

@@ -26,9 +26,7 @@ fn proof(source: &str) -> Value {
     let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
     request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}\n{source}"))
 }
-fn replace_source(request: &mut Value, source: &str) {
-    super::bounded::replace_source_and_rebind(request, source);
-}
+use super::bounded::replace_source;
 fn non_target(doc: &Value) -> Value {
     doc["values"]
         .as_array()

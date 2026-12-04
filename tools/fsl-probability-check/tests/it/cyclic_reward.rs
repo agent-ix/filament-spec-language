@@ -18,9 +18,7 @@ fn proof(source: &str) -> Value {
     let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
     request.unwrap_or_else(|| panic!("expected cyclic reward proof {settlement:?}\n{source}"))
 }
-fn replace_source(request: &mut Value, source: &str) {
-    super::bounded::replace_source_and_rebind(request, source);
-}
+use super::bounded::replace_source;
 
 /// A stopped retry chain still certifies a finite lower reward without a
 /// properness ranking or counterpart, and both checker limits reject a false
