@@ -1968,3 +1968,71 @@ pub(super) fn stage_state_clauses_and_contracts(
     checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,drafts,limits,model_inputs,models,nodes_used,pending_types,refusals,scope,self_alias_names,self_operation_clauses,self_source_owners,self_terminals,self_type_invariants,signatures,site_spans,type_spans,evaluator_type_invariants,operation_clauses,precondition_reads,state_clause_forms,state_clause_names,terminals,type_invariant_carried,type_invariants,typed_clauses);
     Ok(())
 }
+
+pub(super) fn stage_timed_models(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticCheckRefusal>> {
+    let cancel = &cx.cancel.get().clone();
+    checkout!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,header_layers,limits,models,nodes_used,refusals,scope,signatures,site_spans,state_clause_forms,timed_drafts);
+    // FR-230: each timed model's guard parts, time invariants and
+    // `urgent when` predicates, each typed as a Boolean over the state.
+    let mut timed_models = {
+        let location = Location::root(Origin::Expression);
+        let declarations = state_clause::ClauseDeclarations {
+            unit: None,
+            scope: &scope,
+            signatures: &signatures,
+            dispatch_tables: &dispatch_tables,
+            models: &models,
+            checking_limits: limits,
+            location: &location,
+            nodes_used,
+            cancel: Some(cancel),
+            staged: None,
+            preconditions: &[],
+        };
+        let mut contract_cx = crate::family::CheckContext::new(
+            &declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        );
+        let checking = timed_model::Checking {
+            declarations: &declarations,
+            state_clauses: &state_clause_forms,
+            complete_value: crate::value::layer::HeaderLayer::closure(&header_layers)
+                .contains(&crate::value::layer::HeaderLayer::ValueComplete),
+            presence_places: &[],
+        };
+        match timed_model::check(timed_drafts, &checking, &mut contract_cx) {
+            Ok((checked, used)) => {
+                nodes_used = used;
+                checked
+            }
+            Err(refusal) => {
+                let exhausted =
+                    matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_));
+                refusals.push(refusal);
+                if exhausted || cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+                Vec::new()
+            }
+        }
+    };
+    // FR-230: each `urgent when` predicate S3 lowers is located at its own
+    // site, so its nodes' occurrences resolve.
+    for model in &mut timed_models {
+        for (_, _, predicate) in model.urgency_predicates() {
+            for (site, spans) in &predicate.sites {
+                site_spans.insert(site.clone(), spans.clone());
+            }
+        }
+        // FR-230, FSpec FR-322 "Clause nodes": so is each guard part's
+        // and time invariant's predicate.
+        for (site, spans) in model.predicate_sites() {
+            site_spans.insert(site.clone(), spans.clone());
+        }
+    }
+    checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,header_layers,limits,models,nodes_used,refusals,scope,signatures,site_spans,state_clause_forms,timed_models);
+    Ok(())
+}

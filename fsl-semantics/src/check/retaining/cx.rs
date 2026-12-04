@@ -246,6 +246,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) timed_models: Late<Vec<TimedModel>>,
     pub(in crate::check) evaluator_type_invariants:
         Late<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
     pub(in crate::check) operation_clauses: Late<Vec<operation_clause::CheckedOperationClause>>,
