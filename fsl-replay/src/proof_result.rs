@@ -2589,18 +2589,31 @@ impl TerminalRecord {
         }
     }
 
-    /// Build the record of an `invalid-request` disposition: no producing
-    /// backend, and the disposition's diagnostic with its `detail`. Its
-    /// item carries the diagnostic and no `result` and no `cause` (FR-286,
-    /// FR-621); the declined value is internal.
+    /// Build the record of an `invalid-request` disposition no engine
+    /// decided: no producing backend, and the disposition's diagnostic with
+    /// its `detail`. Its item carries the diagnostic and no `result` and no
+    /// `cause` (FR-286, FR-621); the declined value is internal.
     pub fn disposition_invalid_request(
         request_index: RequestIndex,
         diagnostic: CatalogCode,
         detail: serde_json::Map<String, serde_json::Value>,
     ) -> Self {
+        Self::disposition_invalid_request_by(request_index, None, diagnostic, detail)
+    }
+
+    /// [`Self::disposition_invalid_request`] for a refusal the engine
+    /// `backend` itself returned (an invalid option value): FR-621 "The
+    /// record's `backend` member" has the record name the engine that decided
+    /// it.
+    pub fn disposition_invalid_request_by(
+        request_index: RequestIndex,
+        backend: Option<BackendId>,
+        diagnostic: CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
         Self {
             request_index,
-            backend: None,
+            backend,
             value: TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::InvalidRequest),
@@ -3106,10 +3119,12 @@ impl TerminalRecord {
 
     /// FR-621 "The record's `backend` member": the backend that produced
     /// this record's result, its own or else `negotiated`, the backend its
-    /// item was negotiated to; none for a record a disposition settled.
+    /// item was negotiated to. A record a disposition settled names only the
+    /// engine that decided it (`disposition_unsupported_by`,
+    /// `disposition_invalid_request_by`), never the negotiated backend.
     pub fn producer<'a>(&'a self, negotiated: Option<&'a BackendId>) -> Option<&'a BackendId> {
         if self.disposed {
-            None
+            self.backend.as_ref()
         } else {
             self.backend.as_ref().or(negotiated)
         }
@@ -3496,6 +3511,53 @@ mod tests {
             assert_eq!(record.diagnostic(), Some(diagnostic));
             assert!(record.settled_by_disposition());
             assert!(record.backend().is_none());
+        }
+    }
+
+    /// A disposition an engine refused names the engine, on
+    /// the record and in `producer`, whether it settled `unsupported` or
+    /// `invalid-request`; a disposition no engine decided names none, even
+    /// when its item was negotiated to a backend.
+    #[test]
+    fn a_disposition_an_engine_refused_names_the_engine() {
+        let diagnostic = CatalogCode::new("unsupported_projection", "unbounded-extent");
+        let engine = BackendId::new("en-5");
+        let negotiated = BackendId::new("en-1");
+        let index = RequestIndex::new(2);
+
+        let unsupported = TerminalRecord::disposition_unsupported_by(
+            index,
+            Some(engine.clone()),
+            diagnostic,
+            serde_json::Map::new(),
+        );
+        let invalid = TerminalRecord::disposition_invalid_request_by(
+            index,
+            Some(engine.clone()),
+            CatalogCode::new("invalid_capability", "not-statistical"),
+            serde_json::Map::new(),
+        );
+        for record in [&unsupported, &invalid] {
+            assert!(record.settled_by_disposition());
+            assert_eq!(record.backend(), Some(&engine));
+            assert_eq!(record.producer(Some(&negotiated)), Some(&engine));
+        }
+        assert!(matches!(
+            invalid.value(),
+            TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                ..
+            }
+        ));
+
+        let undecided = [
+            TerminalRecord::disposition_unsupported(index, diagnostic, serde_json::Map::new()),
+            TerminalRecord::disposition_invalid_request(index, diagnostic, serde_json::Map::new()),
+        ];
+        for record in &undecided {
+            assert!(record.settled_by_disposition());
+            assert_eq!(record.backend(), None);
+            assert_eq!(record.producer(Some(&negotiated)), None);
         }
     }
 
