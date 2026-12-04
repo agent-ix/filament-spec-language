@@ -936,12 +936,33 @@ impl Lowering<'_> {
         self.captured_temporal_formula_nodes(
             &FormulaInput {
                 formula: formula.formula(),
-                node_site: &|_| at.clone(),
+                node_site: &|node| {
+                    // An interval-bearing operator is located at its own
+                    // application (FSpec FR-322 "Authored temporal interval
+                    // members"); every other node at the claim.
+                    let written = formula.formula().nodes().get(node).is_some_and(|node| {
+                        matches!(
+                            node,
+                            crate::check::FormulaNode::Unary {
+                                interval: Some(_),
+                                ..
+                            } | crate::check::FormulaNode::Binary {
+                                interval: Some(_),
+                                ..
+                            }
+                        )
+                    });
+                    if written {
+                        cx.claim.application_location(node)
+                    } else {
+                        at.clone()
+                    }
+                },
                 conditions: &conditions,
                 aggregates: &aggregates,
                 root_site: cx.at,
                 tick_intervals: false,
-                interval_site: None,
+                interval_site: Some(&|node| cx.claim.interval_location(node)),
             },
             cx.boolean.clone(),
             cx.scope,

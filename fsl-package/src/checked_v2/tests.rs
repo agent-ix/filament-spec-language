@@ -1976,7 +1976,6 @@ fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
 #[trace("FSpec-TC-367", "FSpec-FR-415-AC-17")]
 #[trace("TC-685")]
 #[test]
-#[ignore = "QSL-2794: the IR fixture positive-timed-model-nodes.json is refused at /checked_term_data/use_locations by strict IR-1652 admission once mutated; fixture refresh needed (reported on the PR)"]
 fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
     let mut base_wire = resolved_fixture(&read_fixture(

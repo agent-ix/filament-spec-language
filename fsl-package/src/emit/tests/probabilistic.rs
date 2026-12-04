@@ -379,7 +379,6 @@ fn probabilistic_claim_identity_survives_reordering() {
 /// alter the claims' checked identities.
 #[trace("TC-1288", "FR-498-AC-1")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn probabilistic_claims_with_repeated_expression_operands_keep_identity_when_reordered() {
     let claims = [
         ("RepeatedTrue", "if s.ok then s.ok else s.done"),
@@ -1320,7 +1319,6 @@ fn emit_wire(package: &CheckedPackage) -> Value {
 #[trace("TC-1288", "FR-498-AC-5")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn a_claim_binds_the_workload_it_is_stated_under() {
     let claims = |steady: &str, order: [usize; 3]| {
         let declared = [
@@ -1519,7 +1517,6 @@ fn reward_forms() -> [(&'static str, String, bool); 5] {
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-8")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn a_claim_binds_the_reward_its_form_reads() {
     let forms = reward_forms();
     let wire_of = |reward: &str| {
@@ -1581,7 +1578,6 @@ fn a_claim_that_reads_a_reward_changes_identity_with_the_reward_expression() {
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-8")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn a_claim_binds_its_fairness_set() {
     let operation = "Config::ConfigVersion::attemptUpdate";
     let fair = |constraints: &str| {
@@ -2640,7 +2636,6 @@ fn projected_bounded_claim(
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[trace("FR-531-AC-74")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
     use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
     for (formula, horizon) in [
@@ -2906,7 +2901,6 @@ fn a_claim_states_its_form_over_activation_and_confidence_in_body_and_path() {
 #[trace("TC-1288", "FR-498-AC-7")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn a_claim_path_moves_with_what_it_states_and_not_with_how_it_is_written() {
     let spelling_of = |confidence: &str, body: &str| {
         let wire = emit_wire(&claims_package(&[
@@ -3308,7 +3302,6 @@ fn weighting_by_delay_is_the_delay_weighting_even_when_a_reward_is_named_delay()
 /// in.
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn a_claim_keeps_its_identity_whichever_order_its_workload_weights_are_written() {
     let claim_id = |weights: &str| {
         let (document, package) = lineage_package_with_profiles(
@@ -3335,7 +3328,6 @@ fn a_claim_keeps_its_identity_whichever_order_its_workload_weights_are_written()
 /// same interval with other spacing moves nothing.
 #[trace("TC-1288", "FR-498-AC-7")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn a_lone_claim_path_moves_with_the_interval_of_its_event() {
     let id_of = |event: &str| {
         let wire = emit_wire(&claims_package(&[
@@ -3365,7 +3357,6 @@ fn a_lone_claim_path_moves_with_the_interval_of_its_event() {
 #[trace("TC-1288", "FR-498-AC-1")]
 #[trace("FSpec-TC-1563", "FSpec-FR-640-AC-3")]
 #[test]
-#[ignore = "QSL-2794: strict IR-1652 admission needs authored-interval pairs for probabilistic event formulas; their checked formula keeps no interval span or source ordinal (reported on the PR)"]
 fn claims_that_differ_only_in_an_interval_keep_their_identities_when_reordered() {
     let confidence = "with alpha 0.01, beta 0.01, indifference 0.01";
     let narrow = claim_stated(
