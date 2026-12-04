@@ -590,6 +590,20 @@ fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() 
     );
     assert_eq!(baseline.exit_code, 0, "{:?}", baseline.outcome.items());
     assert_eq!(recorder.claims.len(), 1);
+    // A valid `extensions` entry beside a package with no extension form is
+    // admitted and the item generates exactly once (FR-660-AC-8).
+    std::fs::write(
+        plain.path().join("retention.json"),
+        std::fs::read_to_string(directory.path().join("retention.json")).unwrap(),
+    )
+    .unwrap();
+    let mut package = package_items(json!([item("Small")]));
+    package["extensions"] = entry.clone();
+    let mut recorder = Recorder::default();
+    let admitted = run(&write_request(plain.path(), package), &mut recorder);
+    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.outcome.items());
+    assert_eq!(recorder.claims.len(), 1, "exactly one generator call");
+
     std::fs::write(plain.path().join("broken.json"), "not json").unwrap();
     let mut package = package_items(json!([item("Small")]));
     package["extensions"] =
@@ -632,8 +646,8 @@ fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() 
     };
     assert!(recorder.claims.is_empty(), "{text}");
     assert!(
-        text.contains("/semantic_graph/nodes/8/body/definition"),
-        "the catalog link refuses at the extension node's definition: {text}"
+        text.contains("invalid_package"),
+        "the catalog link refuses the package as invalid_package: {text}"
     );
 
     // An entry that names no `file` refuses at admission naming `file`, on
@@ -966,7 +980,8 @@ fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definiti
     // `protocol_view.rs` selects a protocol clause, not a pure function.
     found.retain(|path| !path.ends_with("fsl-package/src/protocol_view.rs"));
     // `FunctionSelector::Name` is the call routes' exact single-segment
-    // lookup, kept as it was; a request claim never reaches it.
+    // lookup (FR-940 keeps the call route by declared name); a request claim
+    // selects through `value_function` and never reaches it.
     found.retain(|path| !path.ends_with("fsl-package/src/reader_protocol_projection.rs"));
     assert!(found.is_empty(), "a second function name table: {found:?}");
     let replay = std::fs::read_to_string(root.join("fsl-replay/src/value_check.rs")).unwrap();

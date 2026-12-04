@@ -2595,7 +2595,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             };
         let claim = &claim;
         let target = match clause_target(self.package, &function, claim) {
-            ClauseTarget::Target(target) => target,
+            ClauseTarget::Target(target) => *target,
             ClauseTarget::NotAForm if selected_claim.is_none() => {
                 return inapplicable(function);
             }

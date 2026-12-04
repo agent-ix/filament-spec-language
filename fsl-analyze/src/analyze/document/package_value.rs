@@ -264,7 +264,7 @@ pub fn not_a_form(view: &BarePackage<'_>, function: ValueFunction) -> ValueClaim
 /// selection, shared by analyze and generate.
 pub enum ClauseTarget<'p> {
     /// The clause's target.
-    Target(fsl_replay::value_check::ValueTarget<'p>),
+    Target(Box<fsl_replay::value_check::ValueTarget<'p>>),
     /// The claim selects no form: declined, never a refusal.
     NotAForm,
     /// The package's function does not project to an evaluator form, or its
@@ -280,7 +280,7 @@ pub fn clause_target<'p>(
 ) -> ClauseTarget<'p> {
     use fsl_replay::value_check::{PackageSelection, Selection, ValueTarget};
     match ValueTarget::select_package(view, function, claim) {
-        Ok(target) => ClauseTarget::Target(target),
+        Ok(target) => ClauseTarget::Target(Box::new(target)),
         Err(PackageSelection::Selection(Selection::NoForm)) => ClauseTarget::NotAForm,
         Err(refusal) => ClauseTarget::Unread(refusal),
     }
