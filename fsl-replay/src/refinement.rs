@@ -27,7 +27,8 @@ pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 pub use failure::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateStep, ObservationField, ObservationLabel, PairedAssumptionPath,
-    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolPathNode,
+    PairedAssumptionStep, ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolClassKey,
+    ProtocolPathNode,
     ProtocolPathRef, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict,
     Taken, TerminalSuccessDirection, Undetermined,
 };

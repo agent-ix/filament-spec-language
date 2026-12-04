@@ -176,7 +176,7 @@ tests (AC-8).
 | B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `fsl_walk_grow`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
 | B-3 | Canonical codec | `quire_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
 | B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
-| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, state keys, expansion and limits) | module, except S-5 and S-10 |
+| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, state keys, expansion and limits) | module, except S-5 |
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
@@ -254,6 +254,10 @@ interface data definition:
 - `fsl_replay::hybrid_replay::certificate::wire::Body`
 - `fsl_replay::hybrid_replay::certificate::wire::WireStep`
 - `fsl_replay::hybrid_replay::certificate::wire::WireBox`
+- `fsl_eval::simulation::protocol::fairness::FairnessOrigin`
+- `fsl_eval::simulation::protocol::fairness::ProtocolFairness`
+- `fsl_eval::simulation::protocol::fairness::ProtocolFairnessError`
+- `fsl_eval::simulation::protocol::fairness::ProtocolTarget`
 - `fsl_eval::fairness::constraint::Constraint`
 - `fsl_eval::fairness::constraint::Obligation`
 - `fsl_eval::fairness::constraint::Strength`
@@ -395,8 +399,21 @@ enabledness, a transition identity, an obligation or a fairness judgment.
 This permits no semantic iterator, other method, graph analysis or loop
 judgment, and supplies no collection-allocation owner, budget or cancellation
 handle. Caller allocation and cancellation obligations remain separate.
+`fsl_eval::simulation::protocol::fairness::ProtocolFairness::new` is C-2
+supplied-member assembly: it stores the supplied kind, target, granularity and
+origin. Its plain accessors `kind`, `target`, `granularity` and `origin` are C-3
+reads. Neither derives a class, a constraint or a fairness set; the checker
+rebuilds the set from its checked protocol and resolved memory.
+The canonical JCS `impl Encode for ProtocolFairness` (recorded as the C-1
+entry `fsl_eval::simulation::protocol::fairness::ProtocolFairness::encode_into`)
+writes a member's four fields to canonical bytes; the checker orders and
+deduplicates its rebuilt set by those bytes. It derives no member.
 `fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
+`fsl_replay::certificate::zone::Zone::from_stored_bounds` is C-2 supplied-member
+assembly: it checks that `dim * dim` bounds were supplied and stores them in the
+zone's `2c` and `2c + 1` cell encoding, and it runs no closure and derives no
+bound, so a checker accepts the stored zone only when `is_canonical`.
 The value entries retain only supplied collection/composite state and typed
 outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.
@@ -494,7 +511,7 @@ the shared storage does not grant a caller's readers or systems authority.
   subjects: subject binding; producer and checker construct the request
   independently),
   `ParameterBinding` (the clause instance: claim binding), `FiniteFalseTuple`
-  (the counterexample itself), `ProtocolClass` and `ProtocolFairness` (members
+  (the counterexample itself), `ProtocolFairness` (a member
   of the protocol assumption witness the replay checks) and `UndefinedCause`
   (a member of the contract counterexample the replay checks).
 
@@ -650,15 +667,9 @@ item a row already records raises the count and fails the check (AC-23).
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |
-| S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | Protocol fairness constraints and loop proof, used by counterexample replay, the closure checker, refinement and `fsl-analyze` | QSL-4067 (2026-12-02) |
-| S-10 | Shared semantics | `fsl_eval::simulation`'s zero progress (`progress.rs`) | The zero-progress fair-loop analysis of the closure checker and `fsl-analyze` model checking | QSL-4067 (2026-12-02) |
-| S-11 | Shared semantics | `model_check/digital_state_graph.rs` | Digital state-graph exploration, called by `fsl-analyze` state-graph analysis and by graph replay | QSL-4067 (2026-12-02) |
+| S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | The protocol loop proof, used by counterexample replay and `fsl-analyze`. Fairness class and constraint derivation and the fairness set are checker code, not shared. The memory members of the set come through the B-7 `MemoryModel::fairness`, which builds them with the `fairness.rs` constructors `ProtocolFairness::memory_step` and `ProtocolFairness::visibility`; the checker does not name those two, relies on B-7 for them and records them as neither shared nor C-2 (the lint does not see the reliance, and recording them would widen the codec list) | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
-| S-13 | Shared semantics | `model_check/counterexample.rs` | Counterexample positions and loop (the trace position, the closure loop, step-site pointers) and the choice of the first undefined finding, derived by the same functions for the producer's writers and for counterexample replay | QSL-4067 (2026-12-02) |
-| S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-4067 (2026-12-02) |
-| P-9 | Producer call into checker | `certificate/task_product.rs`, `certificate/task_product/**` | Task-product key order, transition identity, queue bounds and closure method, derived by checker functions for `fsl-analyze` task search | QSL-4068 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code; their public binding and cancellation qualification remain open as recorded above | QSL-4068 (2026-12-02) |
-| P-13 | Producer call into checker | `certificate/zone.rs` | Zone construction and DBM closure (`Zone::zero`, `Zone::from_matrix`), used by the zone producers to write certificates | QSL-4068 (2026-12-02) |
 
 ### Routes
 
@@ -690,8 +701,19 @@ route; a route it does not yet cover is tracked by QSL-3500.
 Direct native fairness sharing (S-4) is removed: checker code owns constraint
 assembly, lasso judgment, component traversal and fair-cycle refinement. The
 native records remain B-12 data and the exact supplied-member constructors
-above remain C-2. S-9 protocol constraint/loop-proof derivation and S-10
-zero-progress semantics remain separate open exceptions.
+above remain C-2. S-9 class and constraint derivation and the protocol
+fairness set are removed from S-9: checker code derives the class key, the
+constraints and the set from its checked protocol, and the fairness types are
+B-12 type items. S-9 keeps the loop proof. The closure checker owns its zero-progress search (graph numbering,
+fair-component traversal), the replay checkers own their identity reads and
+their choice of the first undefined site, and the zone producers close their
+own DBMs and reach the core zone through a data constructor that refuses a
+matrix that is not canonical (S-10, S-13, S-14 and P-13 are removed). Graph replay explores its own
+integer-clock graph from the timed port and `timed::model_constants`, so the
+producer's digital state-graph exploration is no longer shared (S-11 is removed); the
+native-result reader reads a source transition through the shared transition
+identity, and the crate root no longer re-exports `same_source_transition` (P-9 is
+removed).
 
 ### Rejection evidence by mutation
 
@@ -968,7 +990,7 @@ and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
 key encoding and decoding entries and S-15's entries. EN-5's S-1
 monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
 checkers, with their reduced counts. The
-restructuring that removes S-1 and S-3 to S-14, P-6 to P-14 and O-2 to O-6
+restructuring that removes S-1, S-3 to S-9, S-12, P-6 to P-8, P-10 to P-12, P-14 and O-2 to O-6
 (QSL-3501, in row groups; see "Removal order and call-site counts")
 is not yet built; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the

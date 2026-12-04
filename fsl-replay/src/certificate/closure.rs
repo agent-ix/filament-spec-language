@@ -89,24 +89,25 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    activates_on_each, check_protocol_bounds, live_instance_bound, Capacities, MemoryModel,
-    ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
-    ProtocolSystem, Sc, SubjectMemory,
+    check_protocol_bounds, live_instance_bound, Capacities, MemoryModel, ProtocolFairnessError,
+    ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, Sc,
+    SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
-    SubjectSystem, SubjectTransition, TransitionSystem, ZeroProgress, ZeroProgressError,
-    BOUND_POSITIONS,
+    SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::source::CheckedActivation;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use crate::certificate::check::{
     admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
     Budgets, Checker, Halt, Step,
 };
+use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
@@ -121,6 +122,9 @@ use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBou
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package::TemporalClockSelection;
 use ix_trace_rs::implements;
+use zero_progress::{ZeroGraph, ZeroProgressStop};
+
+mod zero_progress;
 
 /// One product state of a certificate: its model state's
 /// `filament.simulation.state-key/v1` state key and its automaton state's
@@ -297,6 +301,18 @@ impl ClosureRefusal {
     }
 }
 
+/// The refusal of a clause's fairness constraints that did not resolve.
+fn constraint_refusal(error: ConstraintError) -> ClosureRefusal {
+    match error {
+        ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
+        ConstraintError::UnknownOperation { name } => {
+            ClosureRefusal::Fairness(ProtocolFairnessError::UnknownOperation { name })
+        }
+        ConstraintError::Protocol(error) => ClosureRefusal::Fairness(error),
+        ConstraintError::Unnumbered => fault("a-constrained-transition-is-numbered"),
+    }
+}
+
 impl From<EncodingRefusal> for ClosureRefusal {
     fn from(error: EncodingRefusal) -> Self {
         Self::Canonical(error)
@@ -429,6 +445,7 @@ fn check_model(
     )?;
     check_system(
         &system,
+        &(),
         &system,
         Bounds::default(),
         SubjectKind::Ordinary,
@@ -544,7 +561,7 @@ fn check_protocol(
     let subject = &subject;
     let live_instances = live_instance_bound(request.max_live_instances);
     let instance = source
-        .is_some_and(activates_on_each)
+        .is_some_and(|protocol| on_each_activation(&protocol.obligations.activation))
         .then_some(InstanceBound {
             value: live_instances,
         });
@@ -658,6 +675,16 @@ fn new_protocol_system<'a, M: MemoryModel>(
     }
 }
 
+/// Whether a protocol's checked activation is `on each`, which binds a run by
+/// `max_live_instances` (ADR-027 AE-4). The checker reads the checked activation
+/// itself rather than naming the evaluator's shared answer.
+fn on_each_activation(activation: &CheckedActivation) -> bool {
+    match activation {
+        CheckedActivation::OnEach { .. } => true,
+        CheckedActivation::Origin => false,
+    }
+}
+
 fn loop_proof_target(item: &CheckItem<'_>) -> Option<ProtocolLoopProofTarget> {
     match item {
         CheckItem::LoopInvariant { repeat } => Some(ProtocolLoopProofTarget {
@@ -702,6 +729,7 @@ fn check_protocol_system<M: MemoryModel>(
     )?;
     check_system(
         system,
+        &FairnessInputs::of(subject),
         model,
         bounds,
         SubjectKind::Protocol,
@@ -733,8 +761,9 @@ type Instance = (Option<fsl_eval::model_subject::ModelInstance>, Translation);
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-5", "FR-339-AC-6")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-fn check_system<S: SubjectSystem>(
+fn check_system<S: ClauseConstraints>(
     system: &S,
+    context: &S::Context,
     model: &ModelSystem<'_>,
     bounds: Bounds,
     subject_kind: SubjectKind,
@@ -864,6 +893,7 @@ fn check_system<S: SubjectSystem>(
 
     let mut check = Check {
         subject_kind,
+        context,
         stutter_closure,
         system,
         model,
@@ -1039,13 +1069,15 @@ type SubjectExpansion<S> = (
     Cut,
 );
 
-struct Check<'c, S: SubjectSystem> {
+struct Check<'c, S: ClauseConstraints> {
     /// The subject's kind, which decides whether every step counts.
     subject_kind: SubjectKind,
     /// Whether every model state with an enabled operation also has FSpec
     /// FR-380's unfair stutter edge, as the run being checked explored it.
     stutter_closure: bool,
     system: &'c S,
+    /// What the subject's clause constraints are resolved from beside it.
+    context: &'c S::Context,
     /// The subject's model system, which reads an invariant item's letter
     /// over each reached state's model state (FR-951).
     model: &'c ModelSystem<'c>,
@@ -1071,7 +1103,7 @@ struct Check<'c, S: SubjectSystem> {
     recording: Option<Recording<S>>,
 }
 
-impl<S: SubjectSystem> Check<'_, S> {
+impl<S: ClauseConstraints> Check<'_, S> {
     fn reject(rule: CertificateRule, at: ProductStateRef) -> Halt {
         Halt::Check(rejected(rule, at))
     }
@@ -1097,16 +1129,12 @@ impl<S: SubjectSystem> Check<'_, S> {
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
         let constraints = self
             .system
-            .clause_constraints(clause.fairness(), &recorded.transitions, &|transition| {
+            .resolve(self.context, clause.fairness(), &recorded.transitions, &|transition| {
                 recorded.identity(self.system, transition)
             })
             .map_err(|error| match error {
-                ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
-                ConstraintError::UnknownOperation { name } => {
-                    ClosureRefusal::Fairness(ProtocolFairnessError::UnknownOperation { name })
-                }
-                ConstraintError::Protocol(error) => ClosureRefusal::Fairness(error),
                 ConstraintError::Unnumbered => fault("every-recorded-transition-is-numbered"),
+                other => constraint_refusal(other),
             })?;
         // The negated liveness automaton has no successor for any initial
         // letter when the claim already holds at every initial state: no
@@ -1964,7 +1992,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         let ModelCheckItem::Clause { clause, .. } = self.item else {
             return Err(fault("clause-item-translation").into());
         };
-        let mut graph = ZeroProgress::<S>::new();
+        let mut graph = ZeroGraph::<S>::new();
         let mut vertex_of = BTreeMap::new();
         let mut keys = Vec::with_capacity(zero.enabled.len());
         for (key, enabled) in &zero.enabled {
@@ -1977,28 +2005,22 @@ impl<S: SubjectSystem> Check<'_, S> {
             };
             graph.edge(self.system, *from, *to, transition)?;
         }
-        let found = match graph.fair_loop(self.system, clause.fairness(), self.cancel) {
-            Ok(found) => found,
-            Err(ZeroProgressError::Cancelled) => {
+        let fair = match graph.fair_states(self.system, self.context, clause.fairness(), self.cancel) {
+            Ok(fair) => fair,
+            Err(ZeroProgressStop::Cancelled) => {
                 self.poll()?;
                 return Err(fault("a-cancelled-run-has-a-cause").into());
             }
-            Err(ZeroProgressError::Encoding(refusal)) => return Err(refusal.into()),
-            Err(ZeroProgressError::Fairness(error)) => {
-                return Err(ClosureRefusal::Fairness(error).into());
+            Err(ZeroProgressStop::Constraint(error)) => {
+                return Err(constraint_refusal(error).into())
             }
-            Err(ZeroProgressError::Graph) => {
+            Err(ZeroProgressStop::Graph) => {
                 return Err(fault("the-zero-progress-graph-is-built-from-states").into());
             }
         };
-        let Some(found) = found else {
-            return Ok(Vec::new());
-        };
-        found
-            .fair_vertices
-            .iter()
+        fair.iter()
             .map(|vertex| {
-                keys.get(vertex.index())
+                keys.get(*vertex)
                     .cloned()
                     .ok_or_else(|| fault("a-vertex-is-a-state").into())
             })
@@ -2503,9 +2525,28 @@ fn fault(invariant: &'static str) -> ClosureRefusal {
 
 #[cfg(test)]
 mod tests {
-    use super::{loop_proof_target, ProtocolLoopProofKind, ProtocolLoopProofTarget};
+    use super::{
+        loop_proof_target, on_each_activation, ProtocolLoopProofKind, ProtocolLoopProofTarget,
+    };
     use crate::CheckItem;
     use fsl_semantics::check::ProtocolNodeId;
+    use fsl_semantics::source::CheckedActivation;
+
+    /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
+    /// `activation on origin` does not; an `on each` activation with no guard
+    /// is still `on each`, and a default activation is `on origin`.
+    #[test]
+    fn the_checker_reads_the_on_each_activation_from_the_checked_activation() {
+        let on_each = |guard| CheckedActivation::OnEach {
+            binder: "opened".to_owned(),
+            record_type: Box::new(filament_exact::ValueType::Boolean),
+            guard,
+            guard_slot_names: Vec::new(),
+        };
+        assert!(on_each_activation(&on_each(None)));
+        assert!(!on_each_activation(&CheckedActivation::Origin));
+        assert!(!on_each_activation(&CheckedActivation::default()));
+    }
 
     #[test]
     fn closure_requests_retain_the_repeat_and_obligation_kind() {

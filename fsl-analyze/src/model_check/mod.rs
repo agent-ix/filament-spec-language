@@ -43,6 +43,7 @@ mod spill;
 mod state_graph;
 #[cfg(test)]
 mod state_key_index;
+mod zero_progress;
 
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]

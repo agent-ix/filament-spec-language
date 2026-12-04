@@ -363,7 +363,7 @@ impl<'a> TransitionIdentity<'a> {
     /// # Errors
     /// [`WireDefect`] naming the member at fault.
     pub fn read(value: &Value) -> Result<TransitionIdentity<'static>, WireDefect> {
-        Self::read_within(value, quire_canonical::Limits::new(u64::MAX))
+        Self::read_within(value, quire_canonical::Limits::new(u64::MAX), false)
     }
 
     /// The shape of the written transition `value`, for a reader that admits
@@ -402,7 +402,10 @@ impl<'a> TransitionIdentity<'a> {
         })
     }
 
-    /// [`Self::read`], admitting each identity text under `limits`.
+    /// [`Self::read`], admitting each identity text under `limits`. With
+    /// `typed`, the receiver and each argument must also be one of FSpec
+    /// FR-181's `TypedValue` shapes, refused at the member with the reason
+    /// that names the offence.
     ///
     /// # Errors
     /// [`WireDefect`] naming the member at fault.
@@ -410,6 +413,7 @@ impl<'a> TransitionIdentity<'a> {
     pub fn read_within(
         value: &Value,
         limits: quire_canonical::Limits,
+        typed: bool,
     ) -> Result<TransitionIdentity<'static>, WireDefect> {
         let refuse = |pointer: &str, kind| WireDefect::new(pointer, kind);
         let members = Self::members(value)?;
@@ -434,9 +438,13 @@ impl<'a> TransitionIdentity<'a> {
             .enumerate()
             .map(|(index, argument)| text(argument, &format!("/arguments/{index}")))
             .collect::<Result<Vec<_>, _>>()?;
-        ModelTransition::new(operation, receiver, arguments, limits)
+        let identity = ModelTransition::new(operation, receiver, arguments, limits)
             .map(Self::owned)
-            .map_err(|_| refuse("", WireDefectKind::Invalid))
+            .map_err(|_| refuse("", WireDefectKind::Invalid))?;
+        if typed {
+            typed::members(value)?;
+        }
+        Ok(identity)
     }
 }
 
@@ -466,6 +474,340 @@ impl<'de> Deserialize<'de> for TransitionIdentity<'_> {
     }
 }
 
+/// FSpec FR-181's `TypedValue` shape check of a transition's receiver and
+/// arguments: the one definition, read by every format that checks a source
+/// transition's members, whichever side of the checker boundary it is on.
+mod typed {
+    use filament_exact::Integer;
+    use ix_trace_rs::implements;
+    use serde_json::{Map, Value};
+
+    use crate::shared_wire::{WireDefect, WireDefectKind};
+
+    const MAX_COUNT: u64 = 9_007_199_254_740_991;
+
+    fn refuse<T>(pointer: &str, kind: WireDefectKind) -> Result<T, WireDefect> {
+        Err(WireDefect {
+            pointer: pointer.to_owned(),
+            kind,
+        })
+    }
+
+    fn child(pointer: &str, name: impl std::fmt::Display) -> String {
+        format!("{pointer}/{name}")
+    }
+
+    /// The receiver and arguments of `value`, each a `TypedValue`.
+    pub(super) fn members(value: &Value) -> Result<(), WireDefect> {
+        if let Some(receiver) = value.get("receiver").filter(|receiver| !receiver.is_null()) {
+            typed_value(receiver, "/receiver")?;
+        }
+        for (index, argument) in value
+            .get("arguments")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            typed_value(argument, &child("/arguments", index))?;
+        }
+        Ok(())
+    }
+
+    fn object<'v>(
+        value: &'v Value,
+        pointer: &str,
+        required: &[&str],
+        optional: &[&str],
+    ) -> Result<&'v Map<String, Value>, WireDefect> {
+        let Some(map) = value.as_object() else {
+            return refuse(pointer, WireDefectKind::WrongKind);
+        };
+        for name in map.keys() {
+            if !required.contains(&name.as_str()) && !optional.contains(&name.as_str()) {
+                return refuse(&child(pointer, name), WireDefectKind::UnknownMember);
+            }
+        }
+        for name in required {
+            if !map.contains_key(*name) {
+                return refuse(&child(pointer, name), WireDefectKind::Missing);
+            }
+        }
+        Ok(map)
+    }
+
+    fn member<'v>(map: &'v Map<String, Value>, name: &str) -> &'v Value {
+        // Callers read only members `object` has proved present.
+        map.get(name).unwrap_or(&Value::Null)
+    }
+
+    fn array<'v>(value: &'v Value, pointer: &str) -> Result<&'v [Value], WireDefect> {
+        value.as_array().map(Vec::as_slice).ok_or(WireDefect {
+            pointer: pointer.to_owned(),
+            kind: WireDefectKind::WrongKind,
+        })
+    }
+
+    fn text(value: &Value, pointer: &str) -> Result<String, WireDefect> {
+        match value.as_str() {
+            Some("") => refuse(pointer, WireDefectKind::Invalid),
+            Some(text) => Ok(text.to_owned()),
+            None => refuse(pointer, WireDefectKind::WrongKind),
+        }
+    }
+
+    fn count(value: &Value, pointer: &str) -> Result<u64, WireDefect> {
+        match value.as_u64() {
+            Some(count) if count <= MAX_COUNT => Ok(count),
+            Some(_) => refuse(pointer, WireDefectKind::Invalid),
+            None => refuse(
+                pointer,
+                if value.is_number() {
+                    WireDefectKind::Invalid
+                } else {
+                    WireDefectKind::WrongKind
+                },
+            ),
+        }
+    }
+
+    fn integer(value: &Value, pointer: &str) -> Result<Integer, WireDefect> {
+        let Some(spelling) = value.as_str() else {
+            return refuse(pointer, WireDefectKind::WrongKind);
+        };
+        spelling
+            .parse()
+            .or_else(|_| refuse(pointer, WireDefectKind::Invalid))
+    }
+
+    fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, WireDefect> {
+        let value = integer(value, pointer)?;
+        if value.is_zero() || value.is_negative() {
+            return refuse(pointer, WireDefectKind::Invalid);
+        }
+        Ok(value)
+    }
+
+    /// Checks `value` against the schema's `TypedValue` definition (FSpec
+    /// FR-181): a closed object per `type`.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-356-AC-5")]
+    pub(super) fn typed_value(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+        let mut stack: Vec<Pending<'_>> = Vec::new();
+        stack.extend(typed_shallow(value, pointer)?);
+        while let Some(top) = stack.last_mut() {
+            match top.next_child()? {
+                Some((inner, at)) => stack.extend(typed_shallow(inner, &at)?),
+                None => {
+                    stack.pop();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The nested `TypedValue`s of a value, still to check in order.
+    enum Pending<'v> {
+        One(Option<(&'v Value, String)>),
+        Elements {
+            items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+            base: String,
+        },
+        Fields {
+            items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+            base: String,
+        },
+    }
+
+    impl<'v> Pending<'v> {
+        /// The next nested value and its pointer, after the checks its row needs.
+        fn next_child(&mut self) -> Result<Option<(&'v Value, String)>, WireDefect> {
+            match self {
+                Self::One(inner) => Ok(inner.take()),
+                Self::Elements { items, base } => Ok(items
+                    .next()
+                    .map(|(index, element)| (element, child(base, index)))),
+                Self::Fields { items, base } => {
+                    for (index, field) in items.by_ref() {
+                        let at = child(base, index);
+                        let row = object(field, &at, &["name", "value"], &[])?;
+                        text(member(row, "name"), &child(&at, "name"))?;
+                        match member(row, "value") {
+                            Value::Null => {}
+                            inner => return Ok(Some((inner, child(&at, "value")))),
+                        }
+                    }
+                    Ok(None)
+                }
+            }
+        }
+    }
+
+    /// Checks `value` itself against the schema's `TypedValue` definition (FSpec
+    /// FR-181), and returns the nested values it holds, to check in order.
+    fn typed_shallow<'v>(
+        value: &'v Value,
+        pointer: &str,
+    ) -> Result<Option<Pending<'v>>, WireDefect> {
+        let Some(kind) = value.get("type").and_then(Value::as_str) else {
+            return refuse(pointer, WireDefectKind::WrongKind);
+        };
+        let at = |name: &str| child(pointer, name);
+        let hex = |name: &str, width: usize, even: bool| -> Result<(), WireDefect> {
+            let spelling = member_str(value, name).unwrap_or("");
+            let digits = spelling
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+            let sized = if even {
+                spelling.len().is_multiple_of(2)
+            } else {
+                spelling.len() == width
+            };
+            if digits && sized {
+                Ok(())
+            } else {
+                refuse(&at(name), WireDefectKind::Invalid)
+            }
+        };
+        let list =
+            |map: &'v Map<String, Value>, name: &str| -> Result<Option<Pending<'v>>, WireDefect> {
+                let base = at(name);
+                let items = array(member(map, name), &base)?;
+                Ok(Some(Pending::Elements {
+                    items: items.iter().enumerate(),
+                    base,
+                }))
+            };
+        let checked: Result<(), WireDefect> = match kind {
+            "null" => object(value, pointer, &["type"], &[]).map(drop),
+            "integer" => {
+                let map = object(value, pointer, &["type", "value"], &[])?;
+                integer(member(map, "value"), &at("value")).map(drop)
+            }
+            "boolean" => {
+                let map = object(value, pointer, &["type", "value"], &[])?;
+                match member(map, "value") {
+                    Value::Bool(_) => Ok(()),
+                    _ => refuse(&at("value"), WireDefectKind::WrongKind),
+                }
+            }
+            "float32" => {
+                object(value, pointer, &["type", "bits"], &[])?;
+                match member_str(value, "bits") {
+                    Some(_) => hex("bits", 8, false),
+                    None => refuse(&at("bits"), WireDefectKind::WrongKind),
+                }
+            }
+            "float64" => {
+                object(value, pointer, &["type", "bits"], &[])?;
+                match member_str(value, "bits") {
+                    Some(_) => hex("bits", 16, false),
+                    None => refuse(&at("bits"), WireDefectKind::WrongKind),
+                }
+            }
+            "rational" => {
+                let map = object(
+                    value,
+                    pointer,
+                    &["type", "numerator", "denominator"],
+                    &["unit"],
+                )?;
+                integer(member(map, "numerator"), &at("numerator"))?;
+                positive_integer(member(map, "denominator"), &at("denominator"))?;
+                map.get("unit")
+                    .map_or(Ok(()), |unit| text(unit, &at("unit")).map(drop))
+            }
+            "decimal" => {
+                let map = object(value, pointer, &["type", "coefficient", "scale"], &["unit"])?;
+                integer(member(map, "coefficient"), &at("coefficient"))?;
+                integer(member(map, "scale"), &at("scale"))?;
+                map.get("unit")
+                    .map_or(Ok(()), |unit| text(unit, &at("unit")).map(drop))
+            }
+            "text" => {
+                let map = object(value, pointer, &["type", "value"], &[])?;
+                match member(map, "value") {
+                    Value::String(_) => Ok(()),
+                    _ => refuse(&at("value"), WireDefectKind::WrongKind),
+                }
+            }
+            "option" => {
+                let map = object(value, pointer, &["type", "value"], &[])?;
+                match member(map, "value") {
+                    Value::Null => Ok(()),
+                    inner => return Ok(Some(Pending::One(Some((inner, at("value")))))),
+                }
+            }
+            "set" | "bag" | "sequence" | "ordered-set" => {
+                let map = object(value, pointer, &["type", "elements"], &[])?;
+                return list(map, "elements");
+            }
+            "record" => {
+                let map = object(value, pointer, &["type", "name", "fields"], &[])?;
+                text(member(map, "name"), &at("name"))?;
+                let base = at("fields");
+                let items = array(member(map, "fields"), &base)?;
+                return Ok(Some(Pending::Fields {
+                    items: items.iter().enumerate(),
+                    base,
+                }));
+            }
+            "tuple" => {
+                let map = object(value, pointer, &["type", "name", "components"], &[])?;
+                text(member(map, "name"), &at("name"))?;
+                return list(map, "components");
+            }
+            "enum" => {
+                let map = object(value, pointer, &["type", "name", "member"], &[])?;
+                text(member(map, "name"), &at("name"))?;
+                text(member(map, "member"), &at("member")).map(drop)
+            }
+            "union" => {
+                let map = object(
+                    value,
+                    pointer,
+                    &["type", "name", "member", "components"],
+                    &[],
+                )?;
+                text(member(map, "name"), &at("name"))?;
+                text(member(map, "member"), &at("member"))?;
+                return list(map, "components");
+            }
+            "reference" => {
+                let map = object(
+                    value,
+                    pointer,
+                    &["type", "universe", "object_type", "identity"],
+                    &[],
+                )?;
+                node_id(member(map, "universe"), &at("universe"))?;
+                effective_id(member(map, "object_type"), &at("object_type"))?;
+                text(member(map, "identity"), &at("identity")).map(drop)
+            }
+            _ => refuse(&at("type"), WireDefectKind::UnknownVariant),
+        };
+        checked.map(|()| None)
+    }
+
+    fn member_str<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
+        value.get(name).and_then(Value::as_str)
+    }
+
+    fn effective_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+        if crate::spine::is_effective_form(value) {
+            Ok(())
+        } else {
+            refuse(pointer, WireDefectKind::WrongKind)
+        }
+    }
+
+    fn node_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+        let map = object(value, pointer, &["ordinal", "package", "path"], &[])?;
+        count(member(map, "ordinal"), &child(pointer, "ordinal"))?;
+        text(member(map, "package"), &child(pointer, "package"))?;
+        array(member(map, "path"), &child(pointer, "path")).map(drop)
+    }
+}
 #[cfg(test)]
 mod tests {
     use filament_semantic_value::model_transition::ModelTransition;
@@ -705,5 +1047,34 @@ mod deep_tests {
             .expect("the thread starts")
             .join()
             .expect("the walk does not overflow the stack");
+    }
+
+    /// A `TypedValue` nested 100,000 deep checks on a 512 KiB stack, where it
+    /// once met a depth cap, and a defect at the bottom is still refused.
+    #[trace("FR-356-AC-5", "TC-902")]
+    #[test]
+    fn a_deeply_nested_typed_value_checks_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                for (leaf, accepted) in [
+                    (json!({"type": "integer", "value": "1"}), true),
+                    (json!({"type": "integer", "value": "01"}), false),
+                ] {
+                    let mut value = leaf;
+                    for _ in 0..100_000 {
+                        let mut wrapper = serde_json::Map::new();
+                        wrapper.insert("type".to_owned(), json!("option"));
+                        wrapper.insert("value".to_owned(), value);
+                        value = Value::Object(wrapper);
+                    }
+                    assert_eq!(super::typed::typed_value(&value, "/v").is_ok(), accepted);
+                    // serde_json drops recursively; discard it from a heap stack.
+                    fsl_foundation::node_wire::discard_node_json(value);
+                }
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the check does not overflow the stack");
     }
 }

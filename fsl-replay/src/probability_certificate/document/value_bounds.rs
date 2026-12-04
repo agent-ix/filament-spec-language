@@ -213,7 +213,7 @@ fn read_policy_hints(
             .to_owned();
         states.push(decode_key(&state, limits)?);
         let choice = require_member(row, &row_path, "choice")?;
-        TransitionIdentity::read_within(choice, quire_canonical::Limits::new(limits.bytes))
+        TransitionIdentity::read_within(choice, quire_canonical::Limits::new(limits.bytes), false)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         let choice = quire_canonical::to_vec(choice, quire_canonical::Limits::new(limits.bytes))
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;

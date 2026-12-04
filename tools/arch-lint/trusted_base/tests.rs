@@ -2000,6 +2000,167 @@ fn the_repository_passes_with_its_recorded_sharings() {
     assert!(outcome.passed(), "{}", outcome.report());
 }
 
+/// Failing first on 48d7e6c6, where the closure checker names `ZeroProgress`,
+/// replay names the producer's identity and undefined-finding functions and
+/// the zone producers name `Zone::from_matrix` and `Zone::zero`: with the
+/// recorded rows S-10, S-13, S-14 and P-13 taken out, the check reports no
+/// sharing of those items.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn the_removed_rows_leave_no_sharing_of_their_items() {
+    const REMOVED: [&str; 4] = ["S-10", "S-13", "S-14", "P-13"];
+    let exceptions: Vec<ExceptionRow> = data::FSL
+        .exceptions
+        .iter()
+        .filter(|row| !REMOVED.contains(&row.id))
+        .copied()
+        .collect();
+    let entries: Vec<Entry> = data::FSL
+        .entries
+        .iter()
+        .filter(|entry| !REMOVED.contains(&entry.row))
+        .copied()
+        .collect();
+    let policy = Policy {
+        exceptions: Box::leak(exceptions.into_boxed_slice()),
+        entries: Box::leak(entries.into_boxed_slice()),
+        ..data::FSL
+    };
+    let report = check(repository(), &policy).unwrap().report();
+    for item in [
+        "fsl_eval::simulation::progress::ZeroProgress",
+        "counterexample::undefined_finding",
+        "ClauseIdentity::of_admitted",
+        "HyperIdentity::resolve",
+        "StateGraphIdentity::resolve",
+        "zone::Zone::from_matrix",
+        "zone::Zone::zero",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// Failing first on d60ed805, where replay's graph checker names the producer's
+/// `explore_digital_state_graph` and `DigitalStateGraph` (S-11), the root
+/// re-exports `same_source_transition` and the native-result reader calls
+/// `task_product::source_transition` (P-9): with rows S-11 and P-9 taken out,
+/// the check reports no sharing of those items.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn rows_s_11_and_p_9_leave_no_sharing_of_their_items() {
+    const REMOVED: [&str; 2] = ["S-11", "P-9"];
+    let exceptions: Vec<ExceptionRow> = data::FSL
+        .exceptions
+        .iter()
+        .filter(|row| !REMOVED.contains(&row.id))
+        .copied()
+        .collect();
+    let entries: Vec<Entry> = data::FSL
+        .entries
+        .iter()
+        .filter(|entry| !REMOVED.contains(&entry.row))
+        .copied()
+        .collect();
+    let policy = Policy {
+        exceptions: Box::leak(exceptions.into_boxed_slice()),
+        entries: Box::leak(entries.into_boxed_slice()),
+        ..data::FSL
+    };
+    let report = check(repository(), &policy).unwrap().report();
+    for item in [
+        "digital_state_graph::DigitalStateGraph",
+        "digital_state_graph::explore_digital_state_graph",
+        "wire::same_source_transition",
+        "wire::source_transition",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// QSL-4067 S-9 step 1: the S-9 entries for `ProtocolClass` and
+/// `protocol_constraints` are gone, and the check reports no sharing of either:
+/// the checker derives the classes and the constraints itself.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn the_s_9_class_and_constraint_entries_leave_no_sharing() {
+    const REMOVED: [&str; 2] = [
+        "fsl_eval::simulation::protocol::fairness::ProtocolClass",
+        "fsl_eval::simulation::protocol::fairness::protocol_constraints",
+    ];
+    assert!(
+        data::FSL
+            .entries
+            .iter()
+            .all(|entry| !REMOVED.contains(&entry.item)),
+        "the recorded entries still name a removed item"
+    );
+    let report = check(repository(), &data::FSL).unwrap().report();
+    for item in [
+        "protocol::fairness::ProtocolClass",
+        "protocol::fairness::protocol_constraints",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// QSL-4067 S-9 steps 1 and 2: the lint counts names, not method calls or the
+/// B-7 wrappers that delegate into `fairness.rs`, so this reads the checker
+/// files for those calls. No checker file derives a class or a fairness set
+/// through the producer.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3")]
+#[test]
+fn no_checker_file_derives_protocol_fairness_through_the_producer() {
+    fn files(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    files(&path, found);
+                }
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.ends_with("_fixture.rs")
+            {
+                found.push(path);
+            }
+        }
+    }
+    let source = repository().join("fsl-replay/src");
+    let mut checker = Vec::new();
+    files(&source, &mut checker);
+    const CALLS: [&str; 11] = [
+        "::class_of(",
+        "::clause_constraints(",
+        "::fairness_set(",
+        "::fairness_set_with_targets(",
+        "::package_fairness_set(",
+        ".class_of(",
+        ".clause_constraints(",
+        "visibility_constraints(",
+        ".fairness_set(",
+        ".fairness_set_with_targets(",
+        "package_fairness_set(",
+    ];
+    let mut found = Vec::new();
+    for path in &checker {
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for call in CALLS {
+            for (number, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                let model_route = code.contains("SubjectSystem::clause_constraints(");
+                if code.contains(call) && !model_route {
+                    found.push(format!("{}:{}: {call}", path.display(), number + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
@@ -2170,7 +2331,7 @@ fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
-        .replace("| S-3 | Shared semantics |", "| S-3 | Producer object |")
+        .replace("| S-8 | Shared semantics |", "| S-8 | Producer object |")
         .replace("| R-63 |", "| R-64 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
@@ -2181,17 +2342,14 @@ fn a_changed_table_is_named() {
             "`fsl_eval::model_subject` | module |",
             "`fsl_eval::model_reading` | module |",
         )
-        .replace(
-            "| `model_check/identity.rs` |",
-            "| `model_check/identities.rs` |",
-        )
-        .replace("| S-11 | Shared semantics |", "| S-99 | Shared semantics |");
+        .replace("| `product_action.rs` |", "| `product_actions.rs` |")
+        .replace("| S-9 | Shared semantics |", "| S-99 | Shared semantics |");
     let differences = spec::differences(&changed, &data::FSL);
     for expected in [
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
-        "exception row S-3: rule \"Producer object\" is not the data's \"Shared semantics\"",
+        "exception row S-8: rule \"Producer object\" is not the data's \"Shared semantics\"",
         "routes: FR-1051 has R-64, the data does not",
         "routes: the data has R-63, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",
@@ -2199,10 +2357,10 @@ fn a_changed_table_is_named() {
         "base row B-4: extent \"type items\" is not the data's WholeCrate",
         "base row B-8: FR-1051 has fsl_eval::model_reading, the data does not",
         "base row B-8: the data has fsl_eval::model_subject, FR-1051 does not",
-        "exception row S-14: FR-1051 has model_check/identities.rs, the data does not",
-        "exception row S-14: the data has model_check/identity.rs, FR-1051 does not",
+        "exception row S-12: FR-1051 has product_actions.rs, the data does not",
+        "exception row S-12: the data has product_action.rs, FR-1051 does not",
         "exception row S-99: not in the data",
-        "exception row S-11: not in FR-1051",
+        "exception row S-9: not in FR-1051",
     ] {
         assert!(has(&differences, expected), "{expected}\n{differences:#?}");
     }

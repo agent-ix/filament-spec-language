@@ -122,36 +122,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-9",
-        "fsl_eval::simulation::protocol::activates_on_each",
-        2,
-    ),
-    shared(
-        "S-9",
-        "fsl_eval::simulation::protocol::fairness::FairnessOrigin",
-        5,
-    ),
-    shared(
-        "S-9",
-        "fsl_eval::simulation::protocol::fairness::ProtocolClass",
-        2,
-    ),
-    shared(
-        "S-9",
-        "fsl_eval::simulation::protocol::fairness::protocol_constraints",
-        2,
-    ),
-    shared(
-        "S-9",
-        "fsl_eval::simulation::protocol::fairness::ProtocolFairness",
-        12,
-    ),
-    shared(
-        "S-9",
-        "fsl_eval::simulation::protocol::fairness::ProtocolFairnessError",
-        13,
-    ),
-    shared(
-        "S-9",
         "fsl_eval::simulation::protocol::ProtocolLoopProofKind",
         8,
     ),
@@ -159,27 +129,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "S-9",
         "fsl_eval::simulation::protocol::ProtocolLoopProofTarget",
         8,
-    ),
-    shared("S-10", "fsl_eval::simulation::progress::ZeroProgress", 2),
-    shared(
-        "S-10",
-        "fsl_eval::simulation::progress::ZeroProgressError",
-        5,
-    ),
-    shared(
-        "S-10",
-        "fsl_eval::simulation::progress::ZeroProgress::new",
-        1,
-    ),
-    shared(
-        "S-11",
-        "fsl_replay::model_check::digital_state_graph::DigitalStateGraph",
-        1,
-    ),
-    shared(
-        "S-11",
-        "fsl_replay::model_check::digital_state_graph::explore_digital_state_graph",
-        1,
     ),
     shared(
         "S-12",
@@ -202,46 +151,10 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::Schedule::read_transition",
         3,
     ),
-    shared(
-        "S-13",
-        "fsl_replay::model_check::counterexample::undefined_finding",
-        2,
-    ),
-    shared(
-        "S-14",
-        "fsl_replay::model_check::identity::ClauseIdentity::of_admitted",
-        2,
-    ),
-    shared(
-        "S-14",
-        "fsl_replay::model_check::identity::HyperIdentity::resolve",
-        1,
-    ),
-    shared(
-        "S-14",
-        "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
-        1,
-    ),
-    call(
-        "P-9",
-        "fsl_replay::certificate::task_product::wire::same_source_transition",
-        1,
-    ),
-    call(
-        "P-9",
-        "fsl_replay::certificate::task_product::wire::source_transition",
-        1,
-    ),
     call("P-11", "fsl_replay::hybrid_replay::trace::admit", 6),
     call(
         "P-11",
         "fsl_replay::hybrid_replay::class::polynomial_class_gap",
         1,
     ),
-    call(
-        "P-13",
-        "fsl_replay::certificate::zone::Zone::from_matrix",
-        2,
-    ),
-    call("P-13", "fsl_replay::certificate::zone::Zone::zero", 1),
 ];

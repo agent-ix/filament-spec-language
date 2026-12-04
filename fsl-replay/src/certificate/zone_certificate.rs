@@ -1801,6 +1801,17 @@ impl<O> Checker<'_, '_, O> {
     ) -> Step<(), O> {
         self.poll()?;
         self.budgets(limits)?;
+        // A writer supplies each node zone as its own closed matrix; the
+        // checker accepts a zone only when it is its own shortest-path
+        // closure. Each node's closure is polled for cancellation, after the
+        // refusals and budgets above; it is not charged against the edge
+        // budget, which counts edges.
+        for (node, entry) in self.certificate.nodes.iter().enumerate() {
+            self.poll()?;
+            if !entry.zone.is_canonical() {
+                return reject(CertificateRule::Malformed, at_node(node));
+            }
+        }
         self.members()?;
         if self.claim.is_none() && self.refined.is_none() {
             // FR-232's deadlocks are not preserved by the aLU simulation:

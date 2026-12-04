@@ -31,7 +31,6 @@ pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
 mod not_simulated;
 mod order;
-mod progress;
 pub mod protocol;
 mod reduction;
 mod sample;
@@ -55,7 +54,6 @@ pub use key::{EncodingRefusal, StateKey};
 pub use not_simulated::{
     ClockReferenceDomain, ConflictingIdentity, NotSimulated, RequiresBound, Root, BOUND_POSITIONS,
 };
-pub use progress::{FairLoop, ZeroProgress, ZeroProgressError};
 pub use reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryClass, SymmetryGroup,
 };

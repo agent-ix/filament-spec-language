@@ -1535,7 +1535,8 @@ impl Run<'_, '_> {
                 kind: member.kind(),
                 granularity: member.granularity(),
                 target,
-                selected: selected_class.map(fsl_replay::AssumptionSelectedMember::Protocol),
+                selected: selected_class
+                    .map(|class| fsl_replay::AssumptionSelectedMember::Protocol(class_key(class))),
             });
         }
 
@@ -1912,7 +1913,11 @@ impl Run<'_, '_> {
                 }
                 classes
                     .into_iter()
-                    .map(|class| Some(fsl_replay::AssumptionSelectedMember::Protocol(class)))
+                    .map(|class| {
+                        Some(fsl_replay::AssumptionSelectedMember::Protocol(class_key(
+                            class,
+                        )))
+                    })
                     .collect()
             };
             let origin = match fairness.origin() {
@@ -2397,7 +2402,9 @@ impl Run<'_, '_> {
                             classes
                                 .into_iter()
                                 .map(|class| {
-                                    Some(fsl_replay::AssumptionSelectedMember::Protocol(class))
+                                    Some(fsl_replay::AssumptionSelectedMember::Protocol(class_key(
+                                        class,
+                                    )))
                                 })
                                 .collect()
                         };
@@ -4166,5 +4173,17 @@ mod tests {
             failed += 1;
         }
         assert!(failed > 0, "some path fails the compensation of inc");
+    }
+}
+
+/// The checker's class key of the producer's class `class`.
+fn class_key(class: fsl_eval::simulation::protocol::ProtocolClass) -> fsl_replay::ProtocolClassKey {
+    use fsl_eval::simulation::protocol::ProtocolClass;
+    match class {
+        ProtocolClass::Whole => fsl_replay::ProtocolClassKey::Whole,
+        ProtocolClass::Application(transition) => {
+            fsl_replay::ProtocolClassKey::Application(transition)
+        }
+        ProtocolClass::Thread(thread) => fsl_replay::ProtocolClassKey::Thread(thread),
     }
 }

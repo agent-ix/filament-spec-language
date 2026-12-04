@@ -254,12 +254,12 @@ pub use certificate::subject::{
     SubjectRunLimits,
 };
 pub use certificate::task_product::{
-    same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
-    TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
-    TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductCertificate,
-    TaskProductKeyRefusal, TaskProductReferenceError, TaskProductShapeReason,
-    TaskProductShapeRefusal, TaskProductWireError, TaskQueueBound, TaskSchedulerControl,
-    TaskSubtraction, TaskTimeProgress, TaskTransitionTemplate,
+    TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
+    TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
+    TaskPendingBudgetChange, TaskProductCertificate, TaskProductKeyRefusal,
+    TaskProductReferenceError, TaskProductShapeReason, TaskProductShapeRefusal,
+    TaskProductWireError, TaskQueueBound, TaskSchedulerControl, TaskSubtraction, TaskTimeProgress,
+    TaskTransitionTemplate,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
@@ -491,7 +491,8 @@ pub use refinement::{
     MappingTarget, MappingUndetermined, ObjectKey, ObjectMapping, ObservationField,
     ObservationLabel, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
     PairedAssumptionPath, PairedAssumptionStep, PopulationMapping, ProtocolAssumptionFairness,
-    ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolCandidate, ProtocolPathNode,
+    ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolCandidate, ProtocolClassKey,
+    ProtocolPathNode,
     ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView,
     ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
     RefinementPosition, RefinementRead, RefinementReplayRequest, RefinementSystems,

@@ -35,6 +35,7 @@ use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
+use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, FairnessInputs};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
@@ -53,7 +54,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    protocol_constraints, Capacities, CapacityRefusal, CarriedComponent, MemoryModel,
+    Capacities, CapacityRefusal, CarriedComponent, MemoryModel,
     PackageProtocolProgram, ProtocolFairness, ProtocolFairnessError, ProtocolLoopProofKind,
     ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory,
     Sc, SendRecord, StepKind, SubjectMemory,
@@ -76,8 +77,10 @@ use ix_trace_rs::implements;
 
 #[cfg(test)]
 mod handoff_supply_tests;
+pub(crate) mod identity;
 mod task_product;
 mod timed;
+mod undefined;
 pub use task_product::replay_task_product_counterexample;
 
 #[cfg(test)]
@@ -91,7 +94,7 @@ use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
 use crate::model_check::counterexample::{
-    undefined_finding, ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
+    ClosureStutter, CounterexampleKind, Lasso, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use crate::model_check::hyper_counterexample::HyperUndefined;
@@ -1574,12 +1577,10 @@ fn replay_model_trace_from_package_with_target(
                     },
                 })
             })?;
-        let identity = super::identity::ClauseIdentity::of_admitted(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
             .map_err(|_| fault("package-clause-identity"))?;
-        let expected = OccurrenceKey::new(
-            envelope.clause_node().clone(),
-            identity.occurrence().origin().clone(),
-        );
+        let expected =
+            OccurrenceKey::new(envelope.clause_node().clone(), occurrence.origin().clone());
         if expected != *envelope.occurrence_key() {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
@@ -2180,6 +2181,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
             let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
             let replayed = ProtocolReplay {
                 payload,
+                inputs: FairnessInputs::of(&protocol_subject),
                 clause,
                 claim: envelope.occurrence_key(),
                 meter,
@@ -2436,22 +2438,18 @@ pub fn replay_protocol_trace_from_package(
                     },
                 })
             })?;
-        let identity = super::identity::ClauseIdentity::of_admitted(&bare, &clause)
+        let occurrence = identity::admitted_clause_occurrence(&bare, &clause)
             .map_err(|_| fault("package-clause-identity"))?;
-        let expected = OccurrenceKey::new(
-            envelope.clause_node().clone(),
-            identity.occurrence().origin().clone(),
-        );
-        if expected != *envelope.occurrence_key()
-            || identity.occurrence().node() != envelope.clause_node()
-        {
+        let expected =
+            OccurrenceKey::new(envelope.clause_node().clone(), occurrence.origin().clone());
+        if expected != *envelope.occurrence_key() || occurrence.node() != envelope.clause_node() {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
                 clause_node: envelope.clause_node().clone(),
                 occurrence_key: Box::new(envelope.occurrence_key().clone()),
-                expected_node: identity.occurrence().node().clone(),
+                expected_node: occurrence.node().clone(),
                 expected_key: Box::new(OccurrenceKey::new(
-                    identity.occurrence().node().clone(),
-                    identity.occurrence().origin().clone(),
+                    occurrence.node().clone(),
+                    occurrence.origin().clone(),
                 )),
             }));
         }
@@ -2460,6 +2458,7 @@ pub fn replay_protocol_trace_from_package(
     admit_protocol_capacities(&model, &protocol_subject.model.simulation, subject)?;
     let replayed = ProtocolReplay {
         payload,
+        inputs: FairnessInputs::of(&protocol_subject),
         clause: clause.as_ref(),
         claim: envelope.occurrence_key(),
         meter,
@@ -2526,6 +2525,8 @@ fn admit_replay_fairness(
 
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
+    /// What the checker rebuilds the fairness set from: its own subject.
+    inputs: FairnessInputs,
     clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
     claim: &'r OccurrenceKey,
     meter: ScalarLimits,
@@ -2569,8 +2570,12 @@ impl ProtocolReplay<'_> {
             admitted_over(system.model(), clause, payload.over_binding.as_ref())?;
         }
         let fairness = match clause {
-            Some(clause) => system
-                .fairness_set_with_targets(clause.fairness(), clause.protocol_fairness())
+            Some(clause) => fairness_set(
+                system,
+                &self.inputs,
+                clause.fairness(),
+                clause.protocol_fairness(),
+            )
                 .map_err(|error| match error {
                     ProtocolFairnessError::UnknownOperation { name } => {
                         refused(ModelTraceRefusal::UnknownFairnessOperation { name })
@@ -4623,7 +4628,9 @@ fn undefined<S: SubjectSystem>(
             Ok(bounded) => bounded,
             Err(_) => return Ok(no_value()),
         };
-        let found = if let Some((locus, guard_of, cause)) = undefined_finding(&expansion.findings) {
+        let found = if let Some((locus, guard_of, cause)) =
+            undefined::first_undefined(&expansion.findings)
+        {
             Some(UndefinedEvaluation {
                 site: site(locus, guard_of),
                 cause,

@@ -69,6 +69,139 @@ pub(crate) fn node(index: usize) -> CertificateLocus {
     }
 }
 
+/// `forged` with node `target`'s zone rebuilt with its first finite bound
+/// lowered by 1000, stored as given and so not its own closure.
+fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
+    let mut forged = certificate.clone();
+    let zone = &forged.nodes[target].zone;
+    let dim = zone.dim();
+    let mut bounds = Vec::new();
+    let mut lowered = false;
+    for i in 0..dim {
+        for j in 0..dim {
+            let bound = zone.bound(i, j).expect("a cell inside the zone");
+            bounds.push(bound.map(|(value, strict)| {
+                if lowered {
+                    (value, strict)
+                } else {
+                    lowered = true;
+                    (value.sub(&filament_exact::Integer::from(1000_i64)), strict)
+                }
+            }));
+        }
+    }
+    assert!(lowered, "a zone with a finite bound");
+    forged.nodes[target].zone =
+        Zone::from_stored_bounds(dim, bounds).expect("dim * dim bounds");
+    assert!(!forged.nodes[target].zone.is_canonical());
+    forged
+}
+
+/// A node zone the writer stored without closing it is a forged member: the
+/// checker refuses it as malformed at its node, whatever the claim. No
+/// criterion yet specifies this rejection, so the test carries no tag.
+#[test]
+fn a_node_zone_that_is_not_its_own_closure_is_malformed_at_its_node() {
+    let (world, certificate) = no_late_reply();
+    assert_eq!(
+        verdict(&world, &certificate),
+        ZoneCertificateVerdict::Accepted
+    );
+    let target = certificate.nodes.len() - 1;
+    let forged = with_unclosed_zone(&certificate, target);
+    assert_eq!(
+        verdict(&world, &forged),
+        rejected(CertificateRule::Malformed, node(target))
+    );
+}
+
+/// The canonical-zone check comes after the obligation refusal and the
+/// certificate budgets: a certificate with an unclosed zone checked for
+/// another item is still refused as that item's stale obligation, and with
+/// `max_certificate_edges` or `max_certificate_bytes` 1 it still stops at
+/// that limit, not as malformed.
+#[test]
+fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
+    let (world, certificate) = no_late_reply();
+    let forged = with_unclosed_zone(&certificate, certificate.nodes.len() - 1);
+    let other = ItemObligation {
+        subject: SUBJECT,
+        kind: ObligationKind::DeadlockFreedom,
+        reductions: fsl_route::reductions::ObligationReductions::default(),
+    };
+    let refusal = fsl_replay::check_zone_certificate(
+        fsl_replay::ZoneCertificateRequest {
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
+            model: "M",
+            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            item: fsl_replay::CertifiedItem::DeadlockFreedom,
+        },
+        &other,
+        &forged,
+        CertificateCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect_err("another item's obligation");
+    assert_eq!(
+        refusal,
+        ZoneCertificateRefusal::ObligationMismatch {
+            certificate: Box::new(forged.obligation.clone()),
+            item: Box::new(other),
+        }
+    );
+    for (limits, limit) in [
+        (
+            CertificateCheckLimits {
+                max_certificate_edges: 1,
+                ..CertificateCheckLimits::default()
+            },
+            ModelCheckLimit::CertificateMaxEdges,
+        ),
+        (
+            CertificateCheckLimits {
+                max_certificate_bytes: 1,
+                ..CertificateCheckLimits::default()
+            },
+            ModelCheckLimit::CertificateMaxBytes,
+        ),
+    ] {
+        assert_eq!(
+            check(&world, &forged, limits),
+            Ok(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::LimitReached {
+                    limit,
+                    value: 1,
+                    required: None
+                }
+            ))
+        );
+    }
+}
+
+/// The edge budget counts edges only: an honest certificate is accepted with
+/// `max_certificate_edges` set to exactly its edge count.
+#[test]
+fn an_honest_certificate_is_accepted_at_exactly_its_edge_budget() {
+    let (world, certificate) = no_late_reply();
+    let edges = u64::try_from(certificate.edges.len()).expect("a small count");
+    assert!(
+        certificate.nodes.len() > 1 && edges > 0,
+        "the fixture has nodes and edges"
+    );
+    assert_eq!(
+        check(
+            &world,
+            &certificate,
+            CertificateCheckLimits {
+                max_certificate_edges: edges,
+                ..CertificateCheckLimits::default()
+            }
+        ),
+        Ok(ZoneCertificateVerdict::Accepted)
+    );
+}
+
 /// The least source of an edge into `target`.
 fn first_source(certificate: &Certificate, target: usize) -> usize {
     certificate

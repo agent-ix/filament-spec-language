@@ -346,7 +346,7 @@ const BASE: &[BaseRow] = &[
         "B-4",
         &["filament_exact", "num_bigint", "num_integer", "num_traits"],
     ),
-    module("B-5", &["fsl_eval::simulation"], &["S-5", "S-10"]),
+    module("B-5", &["fsl_eval::simulation"], &["S-5"]),
     module("B-6", &["fsl_eval::simulation::model"], &["S-5", "S-8"]),
     module("B-7", &["fsl_eval::simulation::protocol"], &["S-9"]),
     module("B-8", &["fsl_eval::model_subject"], &[]),
@@ -510,68 +510,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-10",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::simulation", &[]),
-            ("progress.rs", &["fsl-eval/src/simulation/progress.rs"]),
-        ],
-    ),
-    row(
-        "S-11",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/digital_state_graph.rs",
-            &["fsl-replay/src/model_check/digital_state_graph.rs"],
-        )],
-    ),
-    row(
         "S-12",
         Rule::SharedSemantics,
         &[("product_action.rs", &["fsl-replay/src/product_action.rs"])],
     ),
     row(
-        "S-13",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/counterexample.rs",
-            &["fsl-replay/src/model_check/counterexample.rs"],
-        )],
-    ),
-    row(
-        "S-14",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/identity.rs",
-            &["fsl-replay/src/model_check/identity.rs"],
-        )],
-    ),
-    row(
-        "P-9",
-        Rule::ProducerCall,
-        &[
-            (
-                "certificate/task_product.rs",
-                &["fsl-replay/src/certificate/task_product.rs"],
-            ),
-            (
-                "certificate/task_product/**",
-                &["fsl-replay/src/certificate/task_product/**"],
-            ),
-        ],
-    ),
-    row(
         "P-11",
         Rule::ProducerCall,
         &[("hybrid_replay/**", &["fsl-replay/src/hybrid_replay/**"])],
-    ),
-    row(
-        "P-13",
-        Rule::ProducerCall,
-        &[(
-            "certificate/zone.rs",
-            &["fsl-replay/src/certificate/zone.rs"],
-        )],
     ),
 ];
 

@@ -502,6 +502,26 @@ impl World {
         )
     }
 
+    /// The temporal clock selections the package's emission is read under.
+    fn temporal_clock_selections(&self) -> Vec<fsl_package::TemporalClockSelection> {
+        let mut selections = crate::fill::tcb_01_event_position_selection(&self.package);
+        for hyper in self.package.graph().hyper_clauses() {
+            // FR-640: a hyper clause is configured per quantified trace.
+            for quantifier in hyper.quantifiers() {
+                let mut selection = fsl_package::TemporalClockSelection::new(
+                    self.package.graph().source().clone(),
+                    hyper.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: "test-hyper-events".into(),
+                    },
+                );
+                selection.trace = Some(quantifier.variable.as_str().into());
+                selections.push(selection);
+            }
+        }
+        selections
+    }
+
     /// Recompile and replay `document` in an envelope that names `occurrence`
     /// with the obligation `kind` and the subject over `identity_keys`, while
     /// the replayed subject is over `keys`.
@@ -538,22 +558,7 @@ impl World {
             BackendId::new("fsl-en-1"),
             document,
         );
-        let mut temporal_clock_selections =
-            crate::fill::tcb_01_event_position_selection(&self.package);
-        for hyper in self.package.graph().hyper_clauses() {
-            // FR-640: a hyper clause is configured per quantified trace.
-            for quantifier in hyper.quantifiers() {
-                let mut selection = fsl_package::TemporalClockSelection::new(
-                    self.package.graph().source().clone(),
-                    hyper.span(),
-                    fsl_package::ClockConfiguration::EventPosition {
-                        sequence_authority: "test-hyper-events".into(),
-                    },
-                );
-                selection.trace = Some(quantifier.variable.as_str().into());
-                temporal_clock_selections.push(selection);
-            }
-        }
+        let temporal_clock_selections = self.temporal_clock_selections();
         let emission = fsl_package::emit_checked_with_temporal_selections(
             &self.package,
             &temporal_clock_selections,
