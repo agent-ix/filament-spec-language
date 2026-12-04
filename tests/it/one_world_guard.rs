@@ -258,16 +258,22 @@ fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The walk must have seen the workspace: a tree with no world file is an empty
+/// file set, not a clean one.
+fn assert_walked(found: &Found, root: &Path) {
+    assert!(
+        found.world_files.len() > 10,
+        "the file set is empty or too small: the walk found {} world files; is the root right? {}",
+        found.world_files.len(),
+        root.display()
+    );
+}
+
 #[test]
 fn world_and_replace_source_are_defined_where_the_list_says() {
     let mut found = Found::default();
     walk(workspace_root(), workspace_root(), &mut found);
-    assert!(
-        found.world_files.len() > 10,
-        "the walk found {} files; is the root right? {}",
-        found.world_files.len(),
-        workspace_root().display()
-    );
+    assert_walked(&found, workspace_root());
     let findings = findings(&found, WORLDS);
     assert!(findings.is_empty(), "{}", findings.join("\n"));
     assert_eq!(
@@ -324,4 +330,13 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     assert_eq!(findings.len(), 7, "{findings:#?}");
     // `target/` and `WorldView` were not counted.
     assert_eq!(found.world_files.len(), 2);
+}
+
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_walk_fails_on_an_empty_tree() {
+    let root = tempfile::tempdir().expect("an empty directory");
+    let mut found = Found::default();
+    walk(root.path(), root.path(), &mut found);
+    assert_walked(&found, root.path());
 }
