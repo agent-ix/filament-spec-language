@@ -244,8 +244,7 @@ fn ue6_exact_refused_guard_every_scheduler_stays_proved() {
 }
 
 /// The product decided before the undefined contract is expanded: the sweep
-/// past decided control builds the same path and keys (FR-196-AC-21).
-#[trace("FR-196-AC-21")]
+/// past decided control builds the same path and keys.
 #[test]
 fn the_sweep_past_decided_control_keeps_its_undefined_path() {
     use fsl_analyze::exact_probabilistic::build_product;

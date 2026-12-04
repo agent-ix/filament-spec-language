@@ -6653,9 +6653,9 @@ fn digest_of(world: &World, claim: &str, limits: ModelCheckLimits) -> (u64, usiz
     digest(&build)
 }
 
-/// A layered DTMC with decided states (FR-196-AC-1): states, edges, initial
+/// A layered DTMC with decided states: states, edges, initial
 /// list and decided list are unchanged.
-#[trace("TC-631", "FR-196-AC-1")]
+#[trace("TC-631")]
 #[test]
 fn the_dtmc_product_keeps_its_states_edges_and_decided_list() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
@@ -6666,8 +6666,8 @@ fn the_dtmc_product_keeps_its_states_edges_and_decided_list() {
 }
 
 /// MDP products over every scheduler, with the pending draws of a fair
-/// request and the same model under a workload (FR-196-AC-3).
-#[trace("TC-631", "FR-196-AC-3")]
+/// request and the same model under a workload.
+#[trace("TC-631")]
 #[test]
 fn the_mdp_and_workload_products_keep_their_draws_and_probabilities() {
     let world = World::new(&prob_world::link(DELIVER));
@@ -6684,8 +6684,8 @@ fn the_mdp_and_workload_products_keep_their_draws_and_probabilities() {
     );
 }
 
-/// An accumulator product (FR-196-AC-2).
-#[trace("TC-631", "FR-196-AC-2")]
+/// An accumulator product.
+#[trace("TC-631")]
 #[test]
 fn the_accumulator_product_keeps_its_keys() {
     let world = World::new(&prob_world::service(P95));
@@ -6721,8 +6721,8 @@ fn the_partial_product_keeps_its_prefix_and_omitted_edges() {
     );
 }
 
-/// The path to an undefined state (FR-196-AC-5, FR-196-AC-12).
-#[trace("TC-641", "FR-196-AC-5", "FR-196-AC-12")]
+/// The path to an undefined state.
+#[trace("TC-641")]
 #[test]
 fn the_undefined_path_keeps_its_steps_and_keys() {
     let world = World::new(&prob_world::coin(COIN));

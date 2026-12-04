@@ -409,11 +409,16 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             .into_iter()
             .map(|state| state.state.expect("a stored state keeps its payload"))
             .collect();
+        let mut labels = self.transitions.into_iter().map(Some).collect::<Vec<_>>();
         let edges = self
             .edges
             .into_iter()
-            .zip(self.transitions)
-            .map(|(edge, label)| (edge.source, edge.target, label))
+            .map(|edge| {
+                let label = labels[edge.transition]
+                    .take()
+                    .expect("each edge of a store owns its label");
+                (edge.source, edge.target, label)
+            })
             .collect();
         (states, edges)
     }

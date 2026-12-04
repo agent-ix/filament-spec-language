@@ -26,11 +26,10 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::ModelCheckLimit;
-
-use crate::model_check::{ProductStateId, RetainedGraph};
 use fsl_semantics::check::CheckedPredicate;
 use ix_trace_rs::implements;
 
+use crate::model_check::{ProductStateId, RetainedGraph};
 use super::plan::{Plan, PlanFault, Reads};
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
@@ -1013,7 +1012,7 @@ impl Builder<'_, '_, '_, '_> {
         };
         (
             ProbProduct {
-                states: states,
+                states,
                 kind: self.kind,
                 edges,
                 initial,

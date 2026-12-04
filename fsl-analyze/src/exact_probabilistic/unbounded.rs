@@ -3739,14 +3739,23 @@ fn restricted_scc(
 /// from the one shared SCC kernel. Members are numbered in ascending order, so
 /// roots are tried in the order a walk of `members` gives; components come in
 /// the kernel's order and list their members ascending. `work` is charged by
-/// the kernel over the restricted edges (edges leaving `members` are not
-/// charged), and its first refusal is returned.
+/// the kernel over the restricted edges and once for each edge leaving `members`, so the total
+/// is that of walking `adjacency` itself; the first refusal is returned.
 fn restricted_scc_with_work(
     members: &std::collections::BTreeSet<usize>,
     adjacency: &[Vec<usize>],
     work: &mut impl FnMut() -> Result<(), UnboundedError>,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
     let global = members.iter().copied().collect::<Vec<_>>();
+    // Every edge leaving `members` is one unit of work, as when the walk
+    // stepped over it; the kernel charges the edges inside.
+    for state in &global {
+        for target in &adjacency[*state] {
+            if !members.contains(target) {
+                work()?;
+            }
+        }
+    }
     let mut local = vec![usize::MAX; adjacency.len()];
     for (index, state) in global.iter().enumerate() {
         local[*state] = index;
@@ -6121,7 +6130,7 @@ mod tests {
 
     /// The restricted, metered form agrees with mutual reachability over the
     /// member subgraph, lists members ascending, and returns the first work
-    /// refusal; edges leaving the members are neither followed nor charged.
+    /// refusal; edges leaving the members are not followed but each costs one unit.
     // Characterisation test: no FR-196 acceptance criterion covers the shared-kernel reuse yet.
     #[test]
     fn restricted_scc_matches_reachability_over_the_members() {
@@ -6171,7 +6180,16 @@ mod tests {
                         .count()
                 })
                 .sum();
-            assert_eq!(charged, 4 * members.len() + 2 * edges);
+            let leaving: usize = members
+                .iter()
+                .map(|state| {
+                    adjacency[*state]
+                        .iter()
+                        .filter(|to| !members.contains(to))
+                        .count()
+                })
+                .sum();
+            assert_eq!(charged, 4 * members.len() + 2 * edges + leaving);
             let mut seen = std::collections::BTreeSet::new();
             for group in &groups {
                 assert!(group.windows(2).all(|pair| pair[0] < pair[1]));
