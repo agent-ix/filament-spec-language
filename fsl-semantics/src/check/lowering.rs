@@ -6762,6 +6762,16 @@ impl<'a> Lowering<'a> {
                 Keyed::Application(Operator::Pre, plain("filament.op.state.pre")),
                 Operands::One(operand),
             ),
+            // FR-828 step-identity reads are evaluated by the protocol
+            // checker; the expression lowering carries no term for them.
+            NodeKind::StepRead { .. } => {
+                return Err(refuse(
+                    node.location(),
+                    CheckCause::UnsupportedFeature {
+                        loci: vec![node.location().clone()],
+                    },
+                ));
+            }
             NodeKind::ProtocolReference { protocol } => {
                 return self
                     .protocol_reference(node, *protocol)

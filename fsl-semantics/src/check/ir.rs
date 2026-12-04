@@ -872,6 +872,7 @@ impl<'a, C: Copy> NodeChildIds<'a, C> {
             | ReferenceLiteral { .. }
             | Local(_)
             | ProtocolReference { .. }
+            | StepRead { .. }
             | PopulationObjects { .. }
             | NamedPopulation { .. } => Self::with_children([None; 3], NodeChildTail::Empty),
             Seq {
@@ -1753,6 +1754,7 @@ pub(crate) fn try_for_each_node_child<C: Copy, L, E>(
         | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Local(_)
         | NodeKind::ProtocolReference { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::PopulationObjects { .. }
         | NodeKind::NamedPopulation { .. } => Ok(()),
         NodeKind::Seq {
@@ -1860,8 +1862,8 @@ pub(crate) fn try_for_each_node_child<C: Copy, L, E>(
         NodeKind::Record { slots, .. } => slots
             .iter()
             .filter_map(|slot| match slot {
-                RecordSlot::<NodeId>::Present(node) => Some(*node),
-                RecordSlot::<NodeId>::Absent | RecordSlot::<NodeId>::Null => None,
+                RecordSlot::<C>::Present(node) => Some(*node),
+                RecordSlot::<C>::Absent | RecordSlot::<C>::Null => None,
             })
             .try_for_each(child),
         NodeKind::Collection { elements, .. } => elements.iter().copied().try_for_each(child),

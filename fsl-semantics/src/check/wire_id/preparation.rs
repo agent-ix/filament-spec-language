@@ -155,7 +155,7 @@ pub enum WireGraphPreparationError {
     Literal(filament_contract_model::CheckedLiteralReadError<core::convert::Infallible>),
     /// The original native identity-copy allocation/layout refusal. Its
     /// policy marker is returned directly after preserving the caller stop.
-    #[error(transparent)]
+    #[error("native identity copy failed: {0:?}")]
     IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     /// The original native integer/unit copy allocation refusal.
     #[error(transparent)]
