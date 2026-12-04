@@ -3445,11 +3445,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-063-AC-7: `#[deny(...)]` closes the `_ => unsupported(...)` escape
     /// hatch this function's own `NodeKind` match -- the S3 evaluator seam
     /// -- would otherwise let slip past unnoticed by the seam probe alone.
-    /// The few genuinely defensive wildcard arms further down this
-    /// function's body match over a *different* type (`Value`, from
-    /// `self.pop()?`, never `NodeKind`), each locally `#[allow]`-annotated
-    /// (or expressed as a refutable `let ... else`, which this lint does not
-    /// reach) rather than left to this `deny` -- see each site's own note.
+    /// Each `apply_*` group helper carries the same `deny` and lists every
+    /// variant routed elsewhere, so a new variant fails to compile here and
+    /// in every helper. The few genuinely defensive wildcard arms in the
+    /// helpers match over a *different* type (`Value`, from `self.pop()?`,
+    /// never `NodeKind`), each locally `#[allow]`-annotated (or expressed as
+    /// a refutable `let ... else`, which this lint does not reach) -- see
+    /// each site's own note.
     #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_as(
@@ -3555,8 +3557,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
-    #[implements("FSpec-FR-322-AC-659")]
     #[implements("FSpec-FR-144-AC-35")]
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
@@ -3750,13 +3752,83 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     ProtocolReferenceUnsupported,
                 ))));
             }
-            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            NodeKind::Literal(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Local(_)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Connective(..)
+            | NodeKind::Pre(_)
+            | NodeKind::Case { .. }
+            | NodeKind::Coerce(..)
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(_)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::Not(_)
+            | NodeKind::Field { .. }
+            | NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Present(_)
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::Value(_)
+            | NodeKind::Call { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Record { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Size(_)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Contains(..)
+            | NodeKind::Navigate { .. }
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Dispatch { .. } => {
+                return Err(invariant("evaluation-apply-node-misrouted"))
+            }
         };
         Ok(Applied::Value(value, result_origins))
     }
 
     /// Integer, rational, decimal, IEEE and quantity arithmetic, with the
     /// ordered-collection drops.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_arithmetic(
         &mut self,
         node: N,
@@ -4172,13 +4244,68 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.note_built(node, &value);
                 value
             }
-            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            NodeKind::Literal(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Local(_)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Connective(..)
+            | NodeKind::Pre(_)
+            | NodeKind::Case { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::ConvertText(..)
+            | NodeKind::UnionValue { .. }
+            | NodeKind::OptionSome(_)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::Not(_)
+            | NodeKind::Field { .. }
+            | NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Present(_)
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::Value(_)
+            | NodeKind::Call { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Record { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Size(_)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Contains(..)
+            | NodeKind::Navigate { .. }
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Dispatch { .. } => {
+                return Err(invariant("evaluation-apply-node-misrouted"))
+            }
         };
         Ok(Applied::Value(value, result_origins))
     }
 
     /// Ordering and equality, `not`, and field, attribute, history and
     /// presence reads.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_comparison_and_read(
         &mut self,
         node: N,
@@ -4479,12 +4606,79 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     origins.select(&filament_semantic_value::admission::PathStep::OptionValue);
                 payload
             }
-            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            NodeKind::Literal(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Local(_)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Connective(..)
+            | NodeKind::Pre(_)
+            | NodeKind::Case { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::ConvertText(..)
+            | NodeKind::UnionValue { .. }
+            | NodeKind::OptionSome(_)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::Coerce(..)
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(_)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Call { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Record { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Size(_)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Contains(..)
+            | NodeKind::Navigate { .. }
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Dispatch { .. } => {
+                return Err(invariant("evaluation-apply-node-misrouted"))
+            }
         };
         Ok(Applied::Value(value, result_origins))
     }
 
     /// Calls, aggregate construction, conversions and collection operators.
+    #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_construction_and_call(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
@@ -4882,12 +5076,72 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Reference(_) => return Err(invariant("collection-value-expected")),
                 }
             }
-            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            NodeKind::Literal(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Local(_)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Connective(..)
+            | NodeKind::Pre(_)
+            | NodeKind::Case { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::ConvertText(..)
+            | NodeKind::UnionValue { .. }
+            | NodeKind::OptionSome(_)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::Coerce(..)
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(_)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::Not(_)
+            | NodeKind::Field { .. }
+            | NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Present(_)
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::Value(_)
+            | NodeKind::Navigate { .. }
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Dispatch { .. } => {
+                return Err(invariant("evaluation-apply-node-misrouted"))
+            }
         };
         Ok(Applied::Value(value, result_origins))
     }
 
     /// Population navigation and queries, and dispatch.
+    #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_population_and_dispatch(&mut self, node: N) -> Result<Applied, Halt> {
         let result_origins = ReferenceOrigins::default();
         let value = match node.kind() {
@@ -5094,7 +5348,77 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     }
                 }
             }
-            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            NodeKind::Literal(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Local(_)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Connective(..)
+            | NodeKind::Pre(_)
+            | NodeKind::Case { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::ConvertText(..)
+            | NodeKind::UnionValue { .. }
+            | NodeKind::OptionSome(_)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::Coerce(..)
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(_)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::Not(_)
+            | NodeKind::Field { .. }
+            | NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Present(_)
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::Value(_)
+            | NodeKind::Call { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Record { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Size(_)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Contains(..) => return Err(invariant("evaluation-apply-node-misrouted")),
         };
         Ok(Applied::Value(value, result_origins))
     }
