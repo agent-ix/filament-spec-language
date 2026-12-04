@@ -1278,7 +1278,23 @@ fn items_over_a_package_equal_the_source_items_document() {
     ], "observations": {"current": "data/current.json"}}});
     let (from_source, from_package) = from_source_then_package(directory.path(), &models, items);
     assert_eq!(from_source.1["items"].as_array().unwrap().len(), 4, "{from_source:?}");
-    assert_eq!(from_package, from_source);
+    // A package call echoes the selected package, as FR-1039-AC-1 has it; the
+    // source route's call result names no package. Every other member is equal.
+    let mut from_package = from_package;
+    let echoed = from_package
+        .1
+        .pointer_mut("/items/3/result")
+        .and_then(|result| result.as_object_mut())
+        .and_then(|result| result.remove("package"));
+    assert_eq!(echoed, Some(json!({"directory": "handoff"})), "{from_package:?}");
+    // A package selection has no program source to name.
+    let mut expected = from_source;
+    assert!(expected.1["source"].is_object(), "{expected:?}");
+    assert!(from_package.1["source"].is_null(), "{from_package:?}");
+    expected.1["source"] = Value::Null;
+    let program = expected.1.pointer_mut("/items/3/result").and_then(|result| result.as_object_mut()).and_then(|result| result.remove("source"));
+    assert!(program.is_some(), "the source call result names its program: {expected:?}");
+    assert_eq!(from_package, expected);
 }
 
 /// FR-1039-AC-17: an empty trace or a loop-less lasso refuses as the source

@@ -426,9 +426,12 @@ pub fn package_function_claim_report(
     use super::super::call::{CallOutcome, CallValue};
     let disposition = match called.outcome {
         Ok(CallOutcome::Completed(CallValue::Written(form))) => {
-            // The package call writes a Boolean in FR-650's run value form;
-            // a function claim reads it as the Boolean it is.
-            let boolean = form.get("boolean").and_then(serde_json::Value::as_bool);
+            // A canonical package call writes a Boolean as a typed canonical
+            // value; a function claim reads it as the Boolean it is.
+            let boolean = (form.get("type").and_then(serde_json::Value::as_str)
+                == Some("boolean"))
+            .then(|| form.get("value").and_then(serde_json::Value::as_bool))
+            .flatten();
             ClauseDisposition::Evaluate(CallOutcome::Completed(match boolean {
                 Some(held) => CallValue::Boolean(held),
                 None => CallValue::Written(form),
