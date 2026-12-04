@@ -84,11 +84,13 @@ impl Encode for Enc {
     /// [`Canonicalizer`]'s work list: a map nested through a map key costs
     /// no native frame either, and a map of one entry or none needs no key
     /// bytes at all.
+    #[implements("FR-101-AC-2", "FR-101-AC-11")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let limits = Limits::new(u64::MAX);
         let canonical = Canonicalizer::default();
         let mut orders = Orders::new();
         let mut steps = vec![Step::Value(self)];
+        let mut events: Vec<Step<'_>> = Vec::new();
         while let Some(step) = steps.pop() {
             let value = match step {
                 Step::Value(value) => value,
@@ -118,7 +120,6 @@ impl Encode for Enc {
                 }
             };
             // The events of one value, in writing order; pushed reversed.
-            let mut events: Vec<Step<'_>> = Vec::new();
             match value {
                 Self::Null => writer.null()?,
                 Self::Bool(value) => writer.bool(*value)?,
@@ -184,7 +185,7 @@ impl Encode for Enc {
                 }
                 Self::Unencodable(what) => return Err(unencodable(what)),
             }
-            steps.extend(events.into_iter().rev());
+            steps.extend(events.drain(..).rev());
         }
         Ok(())
     }
@@ -734,6 +735,7 @@ impl Canonicalizer {
     /// stands in for the recursion over the nesting of values, so the depth
     /// of a tree, of the maps nested through map keys included, costs heap
     /// and never thread stack.
+    #[implements("FR-101-AC-2", "FR-101-AC-11")]
     fn run<'a>(
         &self,
         mut tasks: Vec<Task<'a>>,
@@ -746,13 +748,13 @@ impl Canonicalizer {
         let mut frames: Vec<ObjectFrame> = Vec::new();
         // The bytes of the keys written for the maps being written.
         let mut keys: Vec<Vec<u8>> = Vec::new();
+        let mut ordered: Vec<Task<'a>> = Vec::new();
         while let Some(task) = tasks.pop() {
             let current = match buffers.last_mut() {
                 Some(buffer) => buffer,
                 None => &mut *out,
             };
             // The tasks of one value in writing order; pushed reversed.
-            let mut ordered: Vec<Task<'a>> = Vec::new();
             match task {
                 Task::Lit(bytes) => current.push(bytes)?,
                 Task::Bytes(bytes) => current.push(bytes)?,
@@ -894,7 +896,7 @@ impl Canonicalizer {
                     Enc::Json(_) => return None,
                 },
             }
-            tasks.extend(ordered.into_iter().rev());
+            tasks.extend(ordered.drain(..).rev());
         }
         Some(())
     }
@@ -1566,13 +1568,27 @@ fn value_enc_with_decimal_mode(
 /// members are compared by variant and rank, which is what an enum's form
 /// names; options and collections, which may hold any of these, element by
 /// element.
+#[implements("FR-120-AC-16")]
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     // The pairs still to compare: a mismatch anywhere decides, so the order
     // does not matter and the work list replaces one native frame per
     // nesting level.
-    let mut pairs = vec![(left, right)];
-    while let Some((left, right)) = pairs.pop() {
+    let mut pairs = Vec::new();
+    let mut first = Some((left, right));
+    while let Some((left, right)) = first.take().or_else(|| pairs.pop()) {
         match (left, right) {
+            (Value::Boolean(left), Value::Boolean(right)) => {
+                if left != right {
+                    return false;
+                }
+            }
+            (Value::Integer(left), Value::Integer(right))
+                if left.copy_footprint().limbs == 0 && right.copy_footprint().limbs == 0 =>
+            {
+                if left != right {
+                    return false;
+                }
+            }
             (Value::Composite(left), Value::Composite(right)) => {
                 if left.declaration() != right.declaration()
                     || left.slots().len() != right.slots().len()
@@ -1961,6 +1977,102 @@ mod tests {
             .canonical_text(Limits::new(1024))
             .expect("an integer encodes");
         assert_eq!(text, r#"{"type":"integer","value":"-12"}"#);
+    }
+
+    #[trace("FR-120-AC-16")]
+    #[test]
+    fn scalar_equality_matches_canonical_bytes_and_preserves_heap_fallback() {
+        let mut values = vec![Value::Boolean(false), Value::Boolean(true)];
+        for value in [-1_i64, 0, 1, i64::MIN, i64::MAX] {
+            values.push(Value::Integer(Integer::from(value)));
+            values.push(Value::Integer(Integer::from(i128::from(value))));
+        }
+        for value in [i128::MIN, i128::MAX] {
+            values.push(Value::Integer(Integer::from(value)));
+        }
+        for spelling in [
+            "170141183460469231731687303715884105728",
+            "-170141183460469231731687303715884105729",
+        ] {
+            values.push(Value::Integer(spelling.parse().expect("outside i128")));
+        }
+        for sign in ["", "-"] {
+            values.push(Value::Integer(
+                format!("{sign}1{}7", "0".repeat(1024))
+                    .parse()
+                    .expect("a large native integer"),
+            ));
+        }
+        for (element, zero, one) in [
+            (
+                ValueType::Boolean,
+                Value::Boolean(false),
+                Value::Boolean(true),
+            ),
+            (
+                ValueType::Integer,
+                Value::Integer(Integer::from(0_i64)),
+                Value::Integer(Integer::from(1_i64)),
+            ),
+        ] {
+            let collection = CollectionType::new(CollectionKind::Sequence, element, None);
+            values.push(from_admitted(collection.clone(), vec![zero, one.clone()]));
+            values.push(from_admitted(collection, vec![one.clone(), one]));
+        }
+        let canonical = |value: &Value| {
+            quire_canonical::to_vec(&untyped_value_enc(value), Limits::new(1 << 20))
+                .expect("the independent typed form encodes")
+        };
+        for original_left in &values {
+            for original_right in &values {
+                let (left, right) = (original_left.clone(), original_right.clone());
+                let guarded = match (&left, &right) {
+                    (Value::Boolean(_), Value::Boolean(_)) => true,
+                    (Value::Integer(left), Value::Integer(right)) => {
+                        left.copy_footprint().limbs == 0 && right.copy_footprint().limbs == 0
+                    }
+                    _ => false,
+                };
+                let scalar = |value: &Value| matches!(value, Value::Boolean(_) | Value::Integer(_));
+                let heap = |value: &Value| match value {
+                    Value::Integer(value) => value.copy_footprint().limbs > 0,
+                    _ => false,
+                };
+                let formats_heap = scalar(&left) && scalar(&right) && (heap(&left) || heap(&right));
+                let before = left.retained_bytes() + right.retained_bytes();
+                let actual = values_equal(&left, &right);
+                let after = left.retained_bytes() + right.retained_bytes();
+                if guarded {
+                    assert_eq!(after, before);
+                }
+                if formats_heap {
+                    assert!(
+                        after > before,
+                        "the original fallback materializes heap images"
+                    );
+                }
+                let expected = canonical(&left) == canonical(&right);
+                assert_eq!(actual, expected, "{left:?} and {right:?}");
+                let after_oracle = left.retained_bytes() + right.retained_bytes();
+                if guarded {
+                    assert_eq!(
+                        after_oracle, before,
+                        "the original formatter stays storage-neutral"
+                    );
+                }
+                if formats_heap {
+                    assert_eq!(after_oracle, after);
+                }
+                for value in [&left, &right] {
+                    if let Value::Integer(value) = value {
+                        let _ = value.as_big();
+                    }
+                }
+                let warm = left.retained_bytes() + right.retained_bytes();
+                assert_eq!(values_equal(&left, &right), expected);
+                assert_eq!(left.retained_bytes() + right.retained_bytes(), warm);
+            }
+        }
     }
 
     /// FR-181-AC-19: UUID and Timestamp use their distinct typed forms.

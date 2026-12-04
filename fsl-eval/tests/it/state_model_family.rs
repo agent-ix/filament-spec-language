@@ -821,7 +821,13 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
 /// an undefined one included, ends the preconditions, so a later one has no
 /// entry; postconditions are skipped unless every precondition completes
 /// true.
-#[trace("TC-1039", "FR-107-AC-19", "FR-107-AC-20")]
+#[trace(
+    "TC-1039",
+    "FR-107-AC-15",
+    "FR-107-AC-16",
+    "FR-107-AC-19",
+    "FR-107-AC-20"
+)]
 #[test]
 fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     use fsl_eval::value::ClauseSetOutcome;
@@ -904,6 +910,41 @@ fn clause_sets_stop_at_a_non_true_precondition_and_skip_postconditions() {
     let g_name = QualifiedName::unqualified("G").unwrap();
     let h_name = QualifiedName::unqualified("H").unwrap();
     let e_name = QualifiedName::unqualified("E").unwrap();
+
+    let no_work = filament_exact::ScalarLimits {
+        work_units: 0,
+        ..fsl_semantics::check::SCALAR_LIMITS_UNLIMITED
+    };
+    let mismatch = package.evaluate_clause_set(&[(f_name.clone(), &g)], no_work);
+    assert!(matches!(
+        mismatch,
+        Err(filament_eval::CallFailure::Input(
+            filament_semantic_value::call::InputRefusal::ObservationsMismatch
+        ))
+    ));
+    let unknown = package.evaluate_clause_set(
+        &[(QualifiedName::unqualified("missing").unwrap(), &f)],
+        no_work,
+    );
+    assert!(matches!(
+        unknown,
+        Err(filament_eval::CallFailure::Input(
+            filament_semantic_value::call::InputRefusal::UnknownClause(_)
+        ))
+    ));
+    let duplicate =
+        package.evaluate_clause_set(&[(f_name.clone(), &g), (f_name.clone(), &f)], no_work);
+    assert!(matches!(
+        duplicate,
+        Err(filament_eval::CallFailure::Input(
+            filament_semantic_value::call::InputRefusal::DuplicateClause(_)
+        ))
+    ));
+    let singleton_incomplete = package
+        .evaluate_clause_set(&[(f_name.clone(), &f)], no_work)
+        .expect("valid singleton observations reach the exhausted meter");
+    assert_eq!(singleton_incomplete.outcome, ClauseSetOutcome::Incomplete);
+    assert_eq!(singleton_incomplete.results.len(), 1);
 
     let single = package
         .evaluate_clause_set(

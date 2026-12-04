@@ -2769,18 +2769,19 @@ impl Run<'_, '_, '_> {
                         .as_ref()
                         .map(|value| text_of(value, self.walk.system.typing()))
                         .transpose()?;
-                    let applied = Applied {
+                    let applied = |candidate, effect| Applied {
                         transition: self.transition.clone(),
                         state: self.walk.state.reached(
-                            candidate.clone(),
+                            candidate,
                             handler_anchor(&self.application.text),
-                            effect.clone(),
+                            effect,
                         ),
                         receiver: self.row.reference.clone(),
                         arguments: self.args.iter().map(|(_, value)| value.clone()).collect(),
                         result,
                     };
                     if self.walk.candidate_visitor.is_some() {
+                        let applied = applied(candidate.clone(), effect.clone());
                         retain_outcome(self.walk, &applied)?;
                         successors.try_reserve(1).map_err(|_| stop(EXHAUSTED))?;
                         successors.push(applied);
@@ -2788,10 +2789,12 @@ impl Run<'_, '_, '_> {
                     }
                     match self.walk.result_policy {
                         super::walk::ResultPolicy::FirstResult => {
-                            successors.push(applied);
+                            successors.push(applied(candidate, effect));
                             return Ok(());
                         }
-                        super::walk::ResultPolicy::AllResults => successors.push(applied),
+                        super::walk::ResultPolicy::AllResults => {
+                            successors.push(applied(candidate.clone(), effect.clone()));
+                        }
                     }
                 }
                 Conjunction::False(_) => {}
