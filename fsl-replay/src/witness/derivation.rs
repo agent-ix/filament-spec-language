@@ -476,6 +476,129 @@ fn decision_end<'e>(
     }
 }
 
+/// FR-1039, FR-265: [`derive_separating_witness`] over a state clause the
+/// package carries, walked through the clause's admitted projection with the
+/// same decision rules (ADR-031 SW-2) and the occurrence each walked node was
+/// admitted under.
+///
+/// # Errors
+///
+/// An `InternalFault` when a node the walk reaches has no recorded decision
+/// or no admitted occurrence.
+#[implements("FR-265-AC-3", "FR-1039-AC-14")]
+pub(crate) fn derive_package_separating_witness(
+    projection: &fsl_package::ReaderProtocolProjection,
+    evaluation: &ClauseEvaluation,
+) -> Result<Option<Derived>, InternalFault> {
+    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) =
+        &evaluation.evaluation.outcome
+    else {
+        return Ok(None);
+    };
+    let (stop, comparison) = package_decision_end(projection, evaluation)?;
+    Ok(Some(match (stop, comparison) {
+        (Some(report), _) => Derived {
+            basis: SettlementBasis::decisive(*truth),
+            record: Some(SeparatingWitnessRecord::from_stop(report)),
+        },
+        (None, Some((report, path))) => match evaluation.receiver_path() {
+            Some(root) => Derived {
+                basis: SettlementBasis::decisive(*truth),
+                record: Some(SeparatingWitnessRecord::from_comparison(
+                    report,
+                    path,
+                    root.clone(),
+                )),
+            },
+            None => closed_scope(),
+        },
+        (None, None) => closed_scope(),
+    }))
+}
+
+fn package_decision_end<'e>(
+    projection: &fsl_package::ReaderProtocolProjection,
+    evaluation: &'e ClauseEvaluation,
+) -> Result<DecisionEnd<'e>, InternalFault> {
+    let fault = |site: &'static str| InternalFault::new("witness", site);
+    let decision = |node: usize| {
+        if let Some(location) = projection.location(node) {
+            evaluation.decision(location)
+        } else {
+            projection
+                .runtime_position(node)
+                .and_then(|position| evaluation.runtime_decision(position))
+        }
+        .ok_or_else(|| fault("decision-path-node-recorded"))
+    };
+    let mut node = projection.root();
+    let mut path = Vec::new();
+    loop {
+        let kind = projection
+            .kind(node)
+            .ok_or_else(|| fault("decision-path-node-has-child"))?;
+        let next = match kind {
+            NodeKind::Let { body, .. } => *body,
+            NodeKind::If {
+                then, otherwise, ..
+            } => {
+                if decision(node)? {
+                    *then
+                } else {
+                    *otherwise
+                }
+            }
+            NodeKind::Not(operand) => *operand,
+            NodeKind::Connective(_, ConnectiveOrigin::Synthesized, _, _) => {
+                return Ok((None, None));
+            }
+            NodeKind::Connective(connective, ConnectiveOrigin::Authored, left, right) => {
+                let left_value = decision(node)?;
+                let stopped_on_left = match connective {
+                    Connective::And | Connective::Implies => !left_value,
+                    Connective::Or => left_value,
+                };
+                if stopped_on_left {
+                    *left
+                } else {
+                    *right
+                }
+            }
+            NodeKind::Query {
+                visit: Visit::Forall | Visit::Exists,
+                ..
+            } => {
+                let stop = projection
+                    .location(node)
+                    .and_then(|location| evaluation.stop(location));
+                return Ok((stop, None));
+            }
+            _ => {
+                let Some(report) = projection
+                    .location(node)
+                    .and_then(|location| evaluation.comparison(location))
+                else {
+                    return Ok((None, None));
+                };
+                path.push(
+                    projection
+                        .occurrence(node)
+                        .cloned()
+                        .ok_or_else(|| fault("decision-path-node-has-occurrence"))?,
+                );
+                return Ok((None, Some((report, path))));
+            }
+        };
+        path.push(
+            projection
+                .occurrence(node)
+                .cloned()
+                .ok_or_else(|| fault("decision-path-node-has-occurrence"))?,
+        );
+        node = next;
+    }
+}
+
 fn recorded_decision(
     evaluation: &ClauseEvaluation,
     node: CheckedNode<'_>,

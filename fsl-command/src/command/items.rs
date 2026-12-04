@@ -463,25 +463,21 @@ pub(super) fn run_bytes(
                         "tl_lowering is not an item selection",
                     ));
                 }
-                Ok(super::PreparedRun::Package(mut package)) if kind == "call" => {
-                    // FR-1039: each call selection executes from the admitted
+                Ok(super::PreparedRun::Package(mut package)) => {
+                    // FR-1039: each selection executes from the admitted
                     // package bytes. The package route owns admission and
                     // evaluation; this batch layer only preserves selection
                     // order and result framing.
-                    if let (Some(parameter), Some(object)) =
-                        (population_parameters.get(&index), object.as_ref())
-                    {
-                        package.bind_population_argument(parameter, selected_object(object)?)?;
+                    if kind == "call" {
+                        if let (Some(parameter), Some(object)) =
+                            (population_parameters.get(&index), object.as_ref())
+                        {
+                            package.bind_population_argument(parameter, selected_object(object)?)?;
+                        }
                     }
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
                         *package, settle,
                     )))
-                }
-                Ok(super::PreparedRun::Package(_)) => {
-                    return Err(refused(
-                        "items.selections",
-                        "this package item selection has no checked-package execution route",
-                    ));
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
                     return Err(refused(

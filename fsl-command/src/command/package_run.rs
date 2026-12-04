@@ -67,6 +67,8 @@ enum Work {
     Lowering(Box<LoweringWork>),
     /// FR-1039: run a temporal clause the package names over record samples.
     Clause(Box<ClauseWork>),
+    /// FR-1039: run a state clause the package names over its snapshot.
+    State(Box<StateWork>),
 }
 
 /// A `clause` run over a selected package: the clause, the trace it reads and
@@ -85,6 +87,21 @@ struct ClauseWork {
     selection: fsl_replay::spine::ClauseRunSelection,
     accounting: filament_exact::ScalarLimits,
     progress_capacity: u64,
+}
+
+/// A `clause` run of a state clause over a selected package: the selection
+/// the source route reads, the documents it names and the limits it runs under.
+struct StateWork {
+    selection: fsl_semantics::model::observation::ClauseSelection,
+    /// The caller's path for the current snapshot, when retained.
+    snapshot_path: Option<String>,
+    /// The selection the result echoes.
+    run_selection: fsl_replay::spine::ClauseRunSelection,
+    snapshots: std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
+    invocations:
+        std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
+    observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    accounting: filament_exact::ScalarLimits,
 }
 
 /// The package bytes and handoff rows admitted for a selected package. The
@@ -395,7 +412,10 @@ fn prepare_clause(
         .selection
         .into_parts()
         .map_err(|error| invalid(&error.member, error.reason))?;
-    if !matches!(parts, ClauseSelectionPartsKind::Temporal { .. }) {
+    if !matches!(
+        parts,
+        ClauseSelectionPartsKind::Temporal { .. } | ClauseSelectionPartsKind::Clause(_)
+    ) {
         return Err(not_read("clause.selection"));
     }
     // FR-312: as the source route, one source states the observation limits.
@@ -456,23 +476,68 @@ fn prepare_clause(
     };
     let selection = read_clause_selection(parts, &observations, ledger)
         .map_err(|error| invalid(&error.member, error.reason))?;
+    // FR-106: the snapshot and invocation documents the selection names, as
+    // `read_clause_run_request` collects them.
+    let mut snapshots = std::collections::BTreeMap::new();
+    let mut invocations = std::collections::BTreeMap::new();
+    for observation in observations.into_values() {
+        match observation.format.as_str() {
+            "filament.state.snapshot/v1" => {
+                snapshots.insert(observation.reference, observation.bytes);
+            }
+            "filament.state.invocation/v1" => {
+                invocations.insert(observation.reference, observation.bytes);
+            }
+            _ => return Err(invalid("observation", "unsupported document format")),
+        }
+    }
+    let accounting = overrides.accounting_over(super::call_accounting(&clause.accounting));
+    let state = match &selection {
+        ClauseRunSelection::Clause(state) => Some((state.clone(), None)),
+        ClauseRunSelection::ClauseWithPath {
+            selection: state,
+            snapshot_path,
+        } => Some((state.clone(), snapshot_path.clone())),
+        _ => None,
+    };
+    if let Some((state, snapshot_path)) = state {
+        let work = StateWork {
+            selection: state,
+            snapshot_path,
+            run_selection: selection,
+            snapshots,
+            invocations,
+            observation_limits,
+            accounting,
+        };
+        return Ok(PreparedPackageRun {
+            package: admitted.package,
+            package_bytes: admitted.package_bytes,
+            dependencies: admitted.dependencies,
+            identities: admitted.identities,
+            equality: admitted.equality,
+            budget: admitted.budget,
+            definition_catalog: admitted.definition_catalog,
+            packages: admitted.packages,
+            model_limits: admitted.model_limits,
+            work: Work::State(Box::new(work)),
+            // A clause run settles no proof.
+            certification: CertificationPolicy::AdmitAny,
+            item_limits: super::overrides::item_limits(overrides),
+            selection: admitted.selection,
+            models: admitted.models,
+            sources: admitted.sources,
+        });
+    }
     let (name, trace, over, ledger) = match &selection {
         ClauseRunSelection::SampledTemporal {
             name,
             trace,
             ledger,
         } => {
-            let runs = match trace {
-                TraceInput::Finite(positions) => !positions.is_empty(),
-                TraceInput::Lasso { repeat, .. } => !repeat.is_empty(),
-                TraceInput::Model { .. } => false,
-                TraceInput::Progressed { .. }
-                | TraceInput::Timestamped { .. }
-                | TraceInput::Timed { .. } => true,
-            };
-            if !runs {
-                return Err(not_read("clause.selection.trace"));
-            }
+            // FR-1039: an empty trace refuses as the source route refuses it
+            // (`empty_trace`), at the executor; a model-arm trace needs an
+            // `over` object and never reads as a record trace.
             (name, trace, None, ledger.clone())
         }
         ClauseRunSelection::Temporal {
@@ -487,18 +552,6 @@ fn prepare_clause(
         | ClauseRunSelection::CanonicalFunction { .. }
         | ClauseRunSelection::Frame { .. } => return Err(not_read("clause.selection")),
     };
-    // FR-106: the snapshot documents the trace names, as `read_clause_run_request`
-    // collects them.
-    let mut snapshots = std::collections::BTreeMap::new();
-    for observation in observations.into_values() {
-        match observation.format.as_str() {
-            "filament.state.snapshot/v1" => {
-                snapshots.insert(observation.reference, observation.bytes);
-            }
-            "filament.state.invocation/v1" => {}
-            _ => return Err(invalid("observation", "unsupported document format")),
-        }
-    }
     let work = ClauseWork {
         name: name.clone(),
         trace: trace.clone(),
@@ -507,7 +560,7 @@ fn prepare_clause(
         snapshots,
         observation_limits,
         selection: selection.clone(),
-        accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
+        accounting,
         progress_capacity: stage.progress.covered_positions,
     };
     Ok(PreparedPackageRun {
@@ -607,6 +660,44 @@ fn execute_clause(
         }
     };
     output::clause_report(report, &work.selection)
+}
+
+/// Run the state clause of a prepared `clause` request over the package's own
+/// nodes and evaluator, and write the report the source route writes.
+#[implements("FR-1039-AC-14")]
+fn execute_state(
+    bare: &fsl_package::BarePackage<'_>,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    sources: &[fsl_foundation::Source],
+    native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    work: StateWork,
+) -> Result<RunResult> {
+    let model =
+        fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
+            .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
+            .with_reference_budget(
+                native_join_budget,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            );
+    let input = fsl_replay::PackageModelCheckInput::from(model.input());
+    let report = fsl_replay::spine::run_package_state_clause(
+        &fsl_replay::spine::PackageStateClauseRequest {
+            package: bare,
+            input: &input,
+            packages,
+            model_limits,
+            snapshots: &work.snapshots,
+            invocations: &work.invocations,
+            observation_limits: work.observation_limits,
+            accounting: work.accounting,
+            selection: &work.selection,
+            snapshot_path: work.snapshot_path.as_deref(),
+            sources,
+        },
+    )
+    .map_err(selection_not_read)?;
+    output::clause_report(*report, &work.run_selection)
 }
 
 /// FR-1039, FR-267 "Run identity wire": the binding of a clause run of `name`
@@ -1165,6 +1256,18 @@ fn execute_inner(
         .map_err(super::analyze::dependency_join_cause)?;
     let (call, requirements) = match work {
         Work::Call(call, requirements) => (*call, requirements),
+        Work::State(work) => {
+            let mut result = execute_state(
+                &bare,
+                &packages,
+                model_limits,
+                &sources,
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                *work,
+            )?;
+            result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+            return Ok(result);
+        }
         Work::Clause(work) => {
             let mut result = execute_clause(
                 &bare,

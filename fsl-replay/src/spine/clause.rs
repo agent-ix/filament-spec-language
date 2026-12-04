@@ -39,6 +39,7 @@ mod disposition_walk;
 mod late_data;
 mod ledger_wire;
 mod model_trace;
+mod package_state;
 mod package_authentication;
 mod progress;
 mod temporal;
@@ -57,6 +58,7 @@ pub use correction::{
 };
 pub use ledger_wire::{read_ledger, write_ledger, LedgerReadError};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
+pub use package_state::{run_package_state_clause, PackageStateClauseRequest};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
 };
@@ -1787,6 +1789,23 @@ impl RunBinding {
         })
     }
 
+    /// The binding of a run of the state clause the admitted `package` names
+    /// by `identity` and `claim`: its `{name, lock}` identity and that claim.
+    #[implements("FR-267-AC-38")]
+    pub fn of_admitted_state_clause(
+        package: &filament_contract_model::CheckedPackageV2,
+        identity: &filament_exact::NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> Self {
+        Self {
+            package_id: filament_contract_model::ContractSourceV1 {
+                name: package.name().into(),
+                lock: package.lock().clone(),
+            },
+            claim: Some(OccurrenceKey::new(identity.clone(), claim.clone())),
+        }
+    }
+
     /// The binding of a run of `selection` over the compiled `package`,
     /// emitted as `emitted`.
     #[implements("FR-267-AC-38", "FR-267-AC-39")]
@@ -3247,24 +3266,29 @@ pub(crate) struct CompiledRun<'a> {
     pub(crate) emit: fsl_package::EmitLimits,
 }
 
+/// A report that holds `disposition` and nothing derived from it yet.
+fn undecided_report(disposition: ClauseDisposition) -> ClauseRunReport {
+    ClauseRunReport {
+        binding: None,
+        basis: undecided_basis(&disposition),
+        witness: None,
+        state_clause_counterexample: None,
+        frame_field_values: None,
+        disposition,
+        usage: ClauseRunUsage::default(),
+        consequent_source_events: ConsequentSourceEvents::Unavailable,
+        finite_window: None,
+        counterexample: None,
+        decisive: None,
+        ledger: None,
+        authenticated_temporal_selection: None,
+        refused_at: None,
+    }
+}
+
 impl CompiledRun<'_> {
     fn report(&self, disposition: ClauseDisposition) -> ClauseRunReport {
-        ClauseRunReport {
-            binding: None,
-            basis: undecided_basis(&disposition),
-            witness: None,
-            state_clause_counterexample: None,
-            frame_field_values: None,
-            disposition,
-            usage: ClauseRunUsage::default(),
-            consequent_source_events: ConsequentSourceEvents::Unavailable,
-            finite_window: None,
-            counterexample: None,
-            decisive: None,
-            ledger: None,
-            authenticated_temporal_selection: None,
-            refused_at: None,
-        }
+        undecided_report(disposition)
     }
 }
 
@@ -3575,8 +3599,6 @@ pub(crate) fn check_clause_admitted(
     clause: &CheckedStateClause,
     selection: &ClauseSelection,
 ) -> ClauseCheck {
-    use filament_eval::CallFailure;
-    use filament_semantic_value::call::InputRefusal;
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 
     let graph = run.package.graph();
@@ -3653,7 +3675,35 @@ pub(crate) fn check_clause_admitted(
                 }
             }
         }
-        Err(CallFailure::Input(input)) => match input {
+        Err(failure) => state_clause_failure(failure),
+    };
+    let report = settle_state_clause_report(
+        run.report(disposition),
+        StateClauseSettlement {
+            derived,
+            consequent_source_events,
+            selection,
+            meter: &meter,
+            admission: observations.usage,
+        },
+    );
+    ClauseCheck {
+        report,
+        documents,
+        observations: Some(observations),
+        meter,
+        stopped_call,
+    }
+}
+
+/// The disposition of a state-clause evaluation the evaluator refused, shared
+/// by the source route and the package route (FR-1039).
+fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDisposition {
+    use filament_eval::CallFailure;
+    use filament_semantic_value::call::InputRefusal;
+
+    match failure {
+        CallFailure::Input(input) => match input {
             InputRefusal::UnknownClause(name) => ClauseDisposition::MissingName { name },
             // Unreachable in this flow: `clause` was resolved by name and
             // `observations` admitted against that same clause's identity,
@@ -3671,39 +3721,63 @@ pub(crate) fn check_clause_admitted(
                 InternalFault::new("call", "evaluate-clause-supplies-no-function-style-input"),
             ),
         },
-        Err(CallFailure::Fault(fault)) => ClauseDisposition::EvaluateFault(fault),
+        CallFailure::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
         // State-clause evaluation does not select an emitted protocol slot.
-        Err(CallFailure::Admission(_)) => ClauseDisposition::EvaluateFault(InternalFault::new(
+        CallFailure::Admission(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
             "call",
             "evaluate-clause-has-no-protocol-slot-admission",
         )),
         // Clause evaluation uses the checked interpreter, not the public
         // registered-body application facade.
-        Err(CallFailure::Body(_)) => unreachable!("clause evaluation registers no host bodies"),
-        Err(
-            storage @ (CallFailure::Storage { .. }
-            | CallFailure::Supplied(_)
-            | CallFailure::UnsupportedHelper(_)),
-        ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
+        CallFailure::Body(_) => unreachable!("clause evaluation registers no host bodies"),
+        storage @ (CallFailure::Storage { .. }
+        | CallFailure::Supplied(_)
+        | CallFailure::UnsupportedHelper(_)) => {
+            ClauseDisposition::ArgumentRefusal(convert_call_failure(storage))
+        }
         // This meter holds no `Cancel` handle, so no charge is cancelled.
-        Err(CallFailure::Cancelled(_)) => ClauseDisposition::EvaluateFault(InternalFault::new(
+        CallFailure::Cancelled(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
             "call",
             "cancelled-without-a-handle",
         )),
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
-        Err(CallFailure::Unsupported(_) | CallFailure::Limit(_)) => {
+        CallFailure::Unsupported(_) | CallFailure::Limit(_) => {
             ClauseDisposition::EvaluateFault(InternalFault::new(
                 "call",
                 "interpreter-returns-no-prepare-refusal",
             ))
         }
-    };
-    let mut report = run.report(disposition);
+    }
+}
+
+/// What a state-clause evaluation derived beside its disposition.
+struct StateClauseSettlement<'a> {
+    derived: Option<crate::witness::Derived>,
+    consequent_source_events: ConsequentSourceEvents,
+    selection: &'a ClauseSelection,
+    meter: &'a Meter,
+    admission: fsl_semantics::model::observation::AdmissionUsage,
+}
+
+/// The report of a state-clause run: usage, FR-266's basis and witness for a
+/// completed Boolean, and the counterexample of a false one. The source and
+/// the package route end here.
+fn settle_state_clause_report(
+    mut report: ClauseRunReport,
+    settlement: StateClauseSettlement<'_>,
+) -> ClauseRunReport {
+    let StateClauseSettlement {
+        derived,
+        consequent_source_events,
+        selection,
+        meter,
+        admission,
+    } = settlement;
     if report.disposition.truth().is_some() {
         report.consequent_source_events = consequent_source_events;
     }
-    report.usage = ClauseRunUsage::from_meter(&meter, observations.usage);
+    report.usage = ClauseRunUsage::from_meter(meter, admission);
     // FR-266: a `Clause` run that completed a Boolean takes FR-265's basis
     // and record; every other disposition keeps `unavailable`.
     if let (Some(derived), ClauseRunStage::Evaluate) = (derived, report.disposition.stage()) {
@@ -3718,13 +3792,7 @@ pub(crate) fn check_clause_admitted(
             witness: report.witness.clone(),
         });
     }
-    ClauseCheck {
-        report,
-        documents,
-        observations: Some(observations),
-        meter,
-        stopped_call,
-    }
+    report
 }
 
 /// FR-115: resolve `operation` to its frame, admit `invocation` by FR-106's
