@@ -1401,3 +1401,71 @@ fn a_frame_run_over_a_package_refuses_typed() {
     assert!(message.contains("M::Node::validate"), "{message}");
     assert!(message.contains("frame-operation-contracts"), "{message}");
 }
+
+/// FR-1039-AC-20: a `model_based_test` run over a package refuses typed at
+/// `/request/model_based_test`; the source route runs it.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-20")]
+fn a_model_based_test_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let (_, from_package) = from_source_then_package(
+        directory.path(),
+        &models,
+        json!({"model_based_test": {"clause": "Low", "seed": 1, "max_cases": 1}}),
+    );
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(
+        message.contains("model-based-test-package-core"),
+        "{message}"
+    );
+}
+
+/// FR-1039-AC-21: a `value_invariants` item over a package refuses typed and
+/// names the type-invariant rows the package does not carry.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-21")]
+fn a_value_invariants_item_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let items = json!({"items": {"selections": [
+        {"value_invariants": {"snapshot": "current"}},
+    ], "observations": {"current": "data/current.json"}}});
+    let (_, from_package) = from_source_then_package(directory.path(), &models, items);
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(
+        message.contains("value-invariants-type-invariant-rows"),
+        "{message}"
+    );
+}
+
+/// FR-1039-AC-20: the same typed refusal for a `verification_plan` run.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-20")]
+fn a_verification_plan_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": models, "package": {"directory": "handoff"},
+            "verification_plan": {"universe_snapshot": "data/current.json",
+                "document": {"file": "plan.json"}, "max_trace_length": 8}}),
+    );
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(value["code"], "unknown_required_feature", "{value}");
+    let message = value["message"].as_str().unwrap();
+    assert!(
+        message.contains("verification-plan-package-core"),
+        "{message}"
+    );
+}

@@ -334,6 +334,21 @@ pub(super) fn run_bytes(
         }
     }
 
+    // FR-1039-AC-21: a value-invariants selection reads the type invariants
+    // of the source; a package carries no rows of them.
+    if request
+        .get("request")
+        .is_some_and(|body| body.get("package").is_some())
+        && expanded
+            .iter()
+            .any(|(_, kind, ..)| kind == "value_invariants")
+    {
+        return Err(super::package_run::unsupported_over_package(
+            "/request/items/selections",
+            "value-invariants-type-invariant-rows",
+            "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
+        ));
+    }
     let mut prepared = Vec::with_capacity(expanded.len());
     // FR-1039-AC-16: a package the selections run over is read once.
     let admission = super::package_run::AdmissionCache::default();

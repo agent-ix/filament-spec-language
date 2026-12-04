@@ -168,6 +168,18 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     }
 }
 
+/// FR-1039: a member the package route cannot decide refuses typed as
+/// `unknown_required_feature`/`unsupported-feature` at `pointer`, with the
+/// named `reason` in its message.
+pub(super) fn unsupported_over_package(pointer: &str, reason: &str, message: &str) -> RunCause {
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::UnknownRequiredFeature,
+        cause: Some("unsupported-feature".to_owned()),
+        pointer: Some(pointer.to_owned()),
+        message: format!("{message}: {reason}"),
+    }
+}
+
 /// The request-stage refusal of a package the strict reader refused, with
 /// the reader's pointer under `/request/package` (FR-1039).
 #[implements("FR-1039-AC-7", "FR-110-AC-16", "FR-255-AC-51", "FR-286-AC-42")]
@@ -293,17 +305,25 @@ pub(super) fn prepare(
             member: "clause".to_owned(),
         });
     }
-    for (present, member) in [
-        (request.items.is_some(), "items"),
-        (request.verification_plan.is_some(), "verification_plan"),
-        (request.model_based_test.is_some(), "model_based_test"),
-    ] {
-        if present {
-            return Err(invalid(
-                member,
-                "running this member over a selected checked package is not implemented yet",
-            ));
-        }
+    if request.items.is_some() {
+        return Err(invalid(
+            "items",
+            "running this member over a selected checked package is not implemented yet",
+        ));
+    }
+    if request.verification_plan.is_some() {
+        return Err(unsupported_over_package(
+            "/request/verification_plan",
+            "verification-plan-package-core",
+            "a verification plan is not run over a package: the plan's claim, consumer and step reads have no package form",
+        ));
+    }
+    if request.model_based_test.is_some() {
+        return Err(unsupported_over_package(
+            "/request/model_based_test",
+            "model-based-test-package-core",
+            "a model-based test is not run over a package: the tester has no package model system",
+        ));
     }
     if let Some(clause) = &request.clause {
         return prepare_clause(
@@ -429,14 +449,11 @@ fn prepare_clause(
         // FR-1039-AC-19: a package holds no evaluator of the operation's
         // requires and ensures clauses, so a frame run cannot be decided
         // over one; it refuses typed and names the operation.
-        return Err(RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::UnknownRequiredFeature,
-            cause: Some("unsupported-feature".to_owned()),
-            pointer: Some("/request/clause/selection".to_owned()),
-            message: format!(
-                "the package has no evaluator of operation contracts, so the frame of {operation} is not run: frame-operation-contracts"
-            ),
-        });
+        return Err(unsupported_over_package(
+            "/request/clause/selection",
+            "frame-operation-contracts",
+            &format!("the package has no evaluator of operation contracts, so the frame of {operation} is not run"),
+        ));
     }
     if !matches!(
         parts,
