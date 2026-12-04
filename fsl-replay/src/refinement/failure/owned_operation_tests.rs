@@ -183,7 +183,7 @@ fn actual_protocol_path_debug_shared_owners_and_last_owner_drop_use_a_small_stac
 /// constraint derivation equals the producer's over every member and every
 /// transition the fixture reaches.
 #[test]
-#[trace("FR-217-AC-4", "FR-217-AC-7", "FR-339-AC-1")]
+#[trace("FR-217-AC-4", "FR-217-AC-7")]
 fn the_checker_derives_the_producer_s_classes_and_constraints() {
     use crate::certificate::protocol_fairness::{class_of, protocol_constraints};
     use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};

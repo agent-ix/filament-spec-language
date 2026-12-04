@@ -1239,3 +1239,47 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
         assert_eq!(from_package, from_source);
     });
 }
+
+/// The package route refuses an authored protocol target as
+/// `UnknownProtocolTarget`, from the producer,
+/// where the source route resolves the same target (QSL-4214 records the
+/// package-target gap).
+#[test]
+#[trace("FR-212-AC-3")]
+fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
+    use fsl_eval::simulation::protocol::ProtocolFairnessError;
+    let (body, target) =
+        crate::scheduler_fairness::chatter_without_clause_and_its_authored_target();
+    let case = crate::protocol_system::Case::new(&body, &[0]);
+    with_case_routes(&case, "Chatter", |source, package, _| {
+        let source_system = ProtocolSystem::new(
+            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            source,
+            Sc,
+        )
+        .expect("source protocol");
+        let from_source = source_system
+            .fairness_set_with_targets(&[], std::slice::from_ref(&target))
+            .expect("the source route resolves the target");
+        assert!(from_source.iter().any(|member| matches!(
+            member.target(),
+            fsl_eval::simulation::protocol::ProtocolTarget::Branch { branch, .. } if branch == "s"
+        )));
+        let package_system = ProtocolSystem::new_package(
+            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            package,
+            Sc,
+        )
+        .expect("package protocol");
+        let producer = package_system
+            .fairness_set_with_targets(&[], std::slice::from_ref(&target))
+            .expect_err("the package route refuses the target");
+        assert!(
+            matches!(
+                producer,
+                ProtocolFairnessError::UnknownProtocolTarget { .. }
+            ),
+            "{producer:?}"
+        );
+    });
+}

@@ -142,7 +142,7 @@ pub(crate) fn class_of(
 /// # Errors
 ///
 /// The error `identity` returns.
-#[implements("FR-217-AC-4", "FR-217-AC-7", "FR-339-AC-1")]
+#[implements("FR-217-AC-4", "FR-217-AC-7")]
 pub(crate) fn protocol_constraints<E>(
     fairness: &[ProtocolFairness],
     transitions: &[ProtocolTransition],
@@ -293,7 +293,7 @@ fn branch_target(parallel: &str, branch: &str) -> ProtocolTarget {
 /// [`ProtocolFairnessError`] when an authored operation is not one the model
 /// applies, a protocol target does not resolve, or a member has no canonical
 /// encoding.
-#[implements("FR-217-AC-4", "FR-217-AC-7")]
+#[implements("FR-212-AC-3", "FR-217-AC-4", "FR-217-AC-7")]
 pub(crate) fn fairness_set<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     inputs: &FairnessInputs,
