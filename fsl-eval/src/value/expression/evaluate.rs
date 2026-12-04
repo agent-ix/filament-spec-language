@@ -3478,7 +3478,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::OptionSome(_)
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
-            | NodeKind::ProtocolReference { .. } => self.apply_projection_and_reach(node)?,
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. } => self.apply_projection_and_reach(node)?,
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone (`E0004`, this seam's evidence). The arm below exists
             // only in the probe's build of the crates above `fsl-eval`
@@ -4262,6 +4263,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Order(..)
             | NodeKind::Equality(..)
             | NodeKind::IeeeNumericEquality(..)
@@ -4627,6 +4629,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -5097,6 +5100,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -5369,6 +5373,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
