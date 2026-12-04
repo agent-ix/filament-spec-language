@@ -29,11 +29,16 @@ const DIRECT_DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\n\
 
 /// `send` takes `phase` from 0 to 2 once `x` passes `guard`.
 fn guarded(guard: &str) -> timed_world::World {
+    guarded_with(guard, CLAIMS)
+}
+
+/// [`guarded`] over the claims `claims`.
+fn guarded_with(guard: &str, claims: &str) -> timed_world::World {
     let body = format!(
         "{}\
          pre Send using v on M::Call::send {{ self.phase = 0 and {guard} }}\n\
          post Sent using v on M::Call::send {{ self.phase = 2 and self.x = 0 ms }}\n\
-         {CLAIMS}",
+         {claims}",
         DIRECT_DENSE
     );
     timed_world::world(
@@ -69,6 +74,8 @@ enum Evidence {
     Undefined,
     /// A syntactically valid forged path-pair item over `Idle`.
     PathPair,
+    /// An empty-stem trap over the `over (c: M::Call)` claim `name`.
+    TrapOf(&'static str),
 }
 
 /// The wire request and subject, read with `timing`.
@@ -99,6 +106,7 @@ fn request_proved_over(
     let name = match evidence {
         Evidence::IdleWitness | Evidence::Undefined | Evidence::PathPair => "Idle",
         Evidence::NeverTrap => "Never",
+        Evidence::TrapOf(name) => name,
     };
     let claim = world
         .package
@@ -117,6 +125,20 @@ fn request_proved_over(
             )],
             over: Vec::new(),
         },
+        Evidence::TrapOf(_) => {
+            let universe = &universes[0];
+            GraphEvidence::Trap {
+                stem: ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                },
+                closure: TrapClosure::StateGraph,
+                over: vec![fsl_eval::model_subject::ModelInstance {
+                    population: universe.population.clone(),
+                    key: universe.keys[0].clone(),
+                }],
+            }
+        }
         Evidence::NeverTrap => GraphEvidence::Trap {
             stem: ModelPath {
                 initial: 0,
@@ -338,6 +360,34 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
             );
         }
     }
+}
+
+/// FR-1051-AC-2: graph replay explores its own integer-clock graph. Over
+/// `send` guarded by `x >= 1 ms`, from the one state `phase 0, x 0`:
+/// `Reached` (`phase = 2`) is true by hand, since one unit of delay makes
+/// `x = 1` and `send` then sets `phase 2`; `Back` (`phase = 3`) is false
+/// because no step sets `phase 3`. An empty-stem trap is honest for `Back`
+/// and a self-consistent forgery for `Reached`: its stem is a real state and
+/// its shape is valid, but the checker's own graph reaches the target, so the
+/// forgery must not reproduce.
+#[trace("FR-1051-AC-2")]
+#[test]
+fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reach() {
+    let world = guarded_with(
+        "self.x >= 1 ms",
+        "possible Reached using v over (c: M::Call) { c.phase = 2 }\n\
+         possible Back using v over (c: M::Call) { c.phase = 3 }\n",
+    );
+    let settlement = |name: &'static str| {
+        match from_source(&world, &Evidence::TrapOf(name), timing(true)) {
+            Ok(ReplayResult::ModelGraph(replayed)) => Ok(replayed.settlement),
+            Ok(other) => panic!("a model-graph result, got {other:?}"),
+            Err(refusal) => Err(refusal),
+        }
+    };
+    assert_eq!(settlement("Back"), Ok(GraphReplaySettlement::Reproduced));
+    let forged = settlement("Reached");
+    assert_ne!(forged, Ok(GraphReplaySettlement::Reproduced), "{forged:?}");
 }
 
 #[trace("FR-1051-AC-20", "FR-1051-AC-21", "FR-170-AC-9")]

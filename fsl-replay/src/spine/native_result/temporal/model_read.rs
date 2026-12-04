@@ -172,11 +172,7 @@ fn typed_shape(value: &serde_json::Value) -> Result<(), String> {
         "tuple" => &["type", "name", "components"],
         "enum" => &["type", "name", "member"],
         "union" => &["type", "name", "member", "components"],
-        "reference" => {
-            return serde_json::from_value::<ModelBindingRead>(value.clone())
-                .map(drop)
-                .map_err(|error| error.to_string())
-        }
+        "reference" => return reference_shape(map),
         other => return Err(format!("unknown type `{other}`")),
     };
     if let Some(unknown) = map.keys().find(|name| !members.contains(&name.as_str())) {
@@ -286,6 +282,39 @@ fn typed_shape(value: &serde_json::Value) -> Result<(), String> {
             text("member")?;
             nested("components")
         }
+    }
+}
+
+/// The shape of a typed reference nested in a transition's receiver or
+/// arguments: a closed object of a node identity, an effective type form and
+/// a non-empty identity text. Wider than [`ModelBindingRead`], which also
+/// admits only hexadecimal identities.
+fn reference_shape(map: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    use serde_json::Value;
+    let members = ["type", "universe", "object_type", "identity"];
+    if let Some(name) = map.keys().find(|name| !members.contains(&name.as_str())) {
+        return Err(format!("unknown member `{name}`"));
+    }
+    if let Some(name) = members.iter().find(|name| !map.contains_key(**name)) {
+        return Err(format!("missing member `{name}`"));
+    }
+    let universe = map["universe"]
+        .as_object()
+        .ok_or("`universe` is not an object")?;
+    if universe.len() != 3
+        || !matches!(universe.get("ordinal"), Some(Value::Number(count))
+            if count.as_u64().is_some_and(|count| count <= super::MAX_COUNT))
+        || !matches!(universe.get("package"), Some(Value::String(text)) if !text.is_empty())
+        || !matches!(universe.get("path"), Some(Value::Array(_)))
+    {
+        return Err("`universe` is not a node identity".to_owned());
+    }
+    if !crate::spine::is_effective_form(&map["object_type"]) {
+        return Err("`object_type` is not an effective type".to_owned());
+    }
+    match &map["identity"] {
+        Value::String(text) if !text.is_empty() => Ok(()),
+        _ => Err("`identity` is not a non-empty string".to_owned()),
     }
 }
 
@@ -598,6 +627,45 @@ mod tests {
         let mut value = model();
         value["loop"][0]["transition"] = json!({"type": "terminal-stutter", "operation": "extra"});
         assert!(read(&value, 1, None).is_err(), "closed terminal identity");
+    }
+
+    /// The source step's receiver is any FR-181 typed value, not only a
+    /// reference: honest receivers of each kind are read back, and a forged
+    /// one that is shaped like a typed value but is not one is refused.
+    #[test]
+    #[trace("TC-1160", "FR-267-AC-31")]
+    fn a_source_step_receiver_keeps_every_typed_value_form() {
+        let honest = [
+            binding(),
+            json!({"type": "text", "value": "x"}),
+            json!({"type": "integer", "value": "1"}),
+            json!({"type": "set", "elements": [{"type": "boolean", "value": true}]}),
+            json!({"type": "option", "value": null}),
+        ];
+        for receiver in honest {
+            let mut value = model();
+            value["prefix"][0]["transition"]["receiver"] = receiver.clone();
+            assert!(read(&value, 1, None).is_ok(), "honest receiver {receiver}");
+        }
+        let mut no_identity = binding();
+        no_identity["identity"] = json!("");
+        let mut extra = binding();
+        extra["extra"] = json!(1);
+        let mut no_universe = binding();
+        no_universe.as_object_mut().unwrap().remove("universe");
+        let forged = [
+            no_identity,
+            extra,
+            no_universe,
+            json!({"type": "integer", "value": 1}),
+            json!({"type": "set", "elements": [{"type": "unknown"}]}),
+            json!({"type": "text"}),
+        ];
+        for receiver in forged {
+            let mut value = model();
+            value["prefix"][0]["transition"]["receiver"] = receiver.clone();
+            assert!(read(&value, 1, None).is_err(), "forged receiver {receiver}");
+        }
     }
 
     #[test]
