@@ -121,6 +121,7 @@ fn request_for(ws: &Workspace, body: &str, capped: &str, items: Option<Value>) -
     ws.write("model.json", &document(false));
     ws.write("start.json", &counter_snapshot(&[("a", 0)]));
     let mut request = request_members(items);
+    request["invocation"] = caller_invocation();
     let member = |identity: &str, file: &str| {
         json!({"identity": identity, "source": {"file": file, "authority": "test",
             "identity": file, "document": "Component", "formal_revision": 1}})
@@ -131,6 +132,17 @@ fn request_for(ws: &Workspace, body: &str, capped: &str, items: Option<Value>) -
     ]);
     let document = json!({"format": "native-analyze/1", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
+}
+
+/// A valid source and product invocation identity for requests that can emit
+/// a function-target replay (FR-620-AC-17).
+fn caller_invocation() -> Value {
+    json!({
+        "authority": "test",
+        "identity": "analyze",
+        "revision_namespace": "test",
+        "revision": "1"
+    })
 }
 
 fn request(ws: &Workspace, body: &str, items: Value) -> PathBuf {
@@ -1880,6 +1892,7 @@ fn the_package_default_items_over_four_component_packages_match_the_source() {
     ws.write("model.json", &document(false));
     ws.write("start.json", &counter_snapshot(&[("a", 0)]));
     let mut request = request_members(None);
+    request["invocation"] = caller_invocation();
     request["libraries"] = json!(libraries);
     let path = ws.write(
         "analyze.json",

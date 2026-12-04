@@ -39,7 +39,7 @@ use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
-    AnalyzeLimits, ClaimItem, Diagnostic, Engines, ItemForm, ItemOptions, NegotiatedItem,
+    AnalyzeLimits, ClaimItem, Diagnostic, Engines, ItemForm, ItemOptions, NegotiatedItem, Payload,
     SourceProvision, SubjectBinding, TemporalItem,
 };
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
@@ -1731,6 +1731,32 @@ fn invalid_kind(index: RequestIndex, name: Option<&str>, cause: &'static str) ->
     }
 }
 
+/// An inapplicable kind whose typed request echo cannot be constructed.
+#[implements("FR-507-AC-1")]
+fn inapplicable_kind(
+    index: RequestIndex,
+    name: Option<&str>,
+    kind: Capability,
+    family: Option<fsl_semantics::check::DeclarationFamily>,
+) -> ResolvedItem {
+    let diagnostic = Diagnostic {
+        code: CatalogCode::new("invalid_capability", "inapplicable-kind"),
+        payload: Payload::Inapplicable {
+            request_index: index,
+            capability: kind,
+            family,
+        },
+    };
+    ResolvedItem::Settled {
+        claim_name: name.map(str::to_owned),
+        record: Box::new(TerminalRecord::disposition_invalid_request(
+            index,
+            diagnostic.code,
+            diagnostic.payload.detail(),
+        )),
+    }
+}
+
 /// FR-967, FSpec FR-779: an item naming a registered backend with an option
 /// that backend's manifest does not publish settles `invalid-request`
 /// `invalid_capability`/`unknown-option`, naming the least unpublished
@@ -2378,6 +2404,7 @@ fn resolve_one(
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
+#[implements("FR-507-AC-1")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2511,6 +2538,20 @@ fn resolve_one_at_occurrence(
             }
         }
     };
+    // A `composition` request cannot be serialized as a typed composition
+    // item when its name resolves to an ordinary claim. Settle that
+    // inapplicable kind before constructing the typed request echo.
+    if kind == Capability::Composition {
+        let item_kind = selection
+            .temporal
+            .as_ref()
+            .and_then(|temporal| temporal.item_kind)
+            .map_or(ItemKind::Formula, |item_kind| item_kind.kind());
+        let family = crate::claim_family::claim_family(package, item_kind, &claim);
+        if family.is_none_or(|family| !kind.applies_to_declaration(family)) {
+            return inapplicable_kind(index, Some(name), kind, family);
+        }
+    }
     // FSpec FR-368: a refinement item's `abstract_subject.identity` names
     // the refinement's abstract model package.
     if let (Some(abstract_subject), Some(refinement)) = (
