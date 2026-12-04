@@ -238,7 +238,7 @@ fn tc_1340_root_api_enforces_both_limits() {
     let over = read_native_run_result_bounded(&written, limits(length - 1, u64::MAX));
     assert!(matches!(
         over,
-        Err(NativeRunReadError::Read(quire_canonical::ReadError::Limit(limit)))
+        Err(NativeRunReadError::Read(filament_canonical::ReadError::Limit(limit)))
             if limit.bound == length - 1 && limit.required == length
     ));
 

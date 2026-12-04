@@ -655,10 +655,10 @@ impl TemporalClockSelection {
     }
 }
 
-impl From<quire_canonical::Error> for EmitRefusal {
-    fn from(error: quire_canonical::Error) -> Self {
+impl From<filament_canonical::Error> for EmitRefusal {
+    fn from(error: filament_canonical::Error) -> Self {
         match error {
-            quire_canonical::Error::Limit(limit) => {
+            filament_canonical::Error::Limit(limit) => {
                 Self::OutputLimit(output_limit(limit.bound, u128::from(limit.required)))
             }
             other => encoding(other),
@@ -681,8 +681,8 @@ fn output_limit(bound: u64, actual: u128) -> fsl_foundation::diagnostic::LimitEx
 /// A sink that keeps no bytes: the writer counts them.
 struct Discard;
 
-impl quire_canonical::Sink for Discard {
-    fn write_bytes(&mut self, _bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+impl filament_canonical::Sink for Discard {
+    fn write_bytes(&mut self, _bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         Ok(())
     }
 }
@@ -704,12 +704,12 @@ struct OutputMeter {
 
 /// One section being charged: the writer that counts the rows pushed into it.
 struct Section<'w> {
-    writer: quire_canonical::Writer<'w, Discard>,
+    writer: filament_canonical::Writer<'w, Discard>,
 }
 
 impl Section<'_> {
     /// Count the canonical bytes of one row.
-    fn push<T: quire_canonical::Encode>(&mut self, row: &T) -> Result<(), EmitRefusal> {
+    fn push<T: filament_canonical::Encode>(&mut self, row: &T) -> Result<(), EmitRefusal> {
         row.encode_into(&mut self.writer)?;
         Ok(())
     }
@@ -746,9 +746,9 @@ impl OutputMeter {
         fill: impl FnOnce(&mut Section<'_>) -> Result<R, EmitRefusal>,
     ) -> Result<R, EmitRefusal> {
         let mut sink = Discard;
-        let writer = quire_canonical::Writer::new(
+        let writer = filament_canonical::Writer::new(
             &mut sink,
-            quire_canonical::Limits::new(self.bound - self.charged),
+            filament_canonical::Limits::new(self.bound - self.charged),
         );
         let mut section = Section { writer };
         let written = (|| {
@@ -768,7 +768,7 @@ impl OutputMeter {
     }
 
     /// Charge the canonical bytes of `rows`.
-    fn charge<T: quire_canonical::Encode>(&mut self, rows: &[T]) -> Result<(), EmitRefusal> {
+    fn charge<T: filament_canonical::Encode>(&mut self, rows: &[T]) -> Result<(), EmitRefusal> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -9375,9 +9375,6 @@ pub(crate) fn emitted_document_nodes(
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
 /// (the per-protocol results) takes them here and drops them when done.
-/// `#[string_edge]`: the admitted timed nominal form selects the unit-node
-/// emission branch.
-#[string_edge]
 #[implements(
     "FSpec-FR-322-AC-137",
     "FSpec-FR-322-AC-553",
@@ -9478,55 +9475,13 @@ fn emit_package_nodes(
         &declared_forms,
         &interned,
     )?;
-    // Nodes the emitter writes beside the graph's own: each model root, and
-    // each model-owned time unit node a `duration` window is typed by.
-    let mut external: HashSet<NodeKey> = graph
-        .model_roots()
-        .map(|(_, key)| key)
-        .chain(graph.temporal_clauses().iter().flat_map(|temporal| {
-            temporal
-                .clause()
-                .duration_window_model_nodes()
-                .map(|nominal| nominal.key.clone())
-        }))
-        .collect();
-    let mut selected_models: BTreeSet<&str> = graph
-        .model_roots()
-        .map(|(selection, _)| selection.identity.as_str())
-        .collect();
-    let mut selected_dimension_packages: BTreeSet<&str> = graph
-        .model_selections()
-        .iter()
-        .map(|selection| selection.identity.as_str())
-        .collect();
-    collect_dependency_model_selections(
-        package,
-        &mut selected_models,
-        &mut selected_dimension_packages,
-        &mut external,
-    );
-    let omitted = omissions(
-        ids,
-        &candidates,
-        graph.source(),
-        decodes,
-        &external,
-        &selected_models,
-        &|| value_validity_requirements::record_names(graph),
-    )?;
-    let omitted_causes: HashMap<NodeKey, OmissionCause> = omitted
-        .iter()
-        .map(|(position, omission)| {
-            (
-                candidates.order[*position].key.clone(),
-                omission.cause.clone(),
-            )
-        })
-        .collect();
-    let omitted_keys = omitted_causes.keys().cloned().collect::<HashSet<_>>();
-    let dropped: HashSet<usize> = omitted.iter().map(|(position, _)| *position).collect();
-    let mut omitted: Vec<OmittedNode> = omitted.into_iter().map(|(_, omission)| omission).collect();
-    stale_protocol_reference(ids, &candidates, &dropped)?;
+    let OmissionPlan {
+        selected_dimension_packages,
+        causes: omitted_causes,
+        keys: omitted_keys,
+        dropped,
+        mut omitted,
+    } = plan_omissions(ids, package, &candidates, decodes)?;
     let kept: Vec<&Candidate<'_>> = candidates
         .values()
         .enumerate()
@@ -9539,73 +9494,7 @@ fn emit_package_nodes(
     let order = graph_order(&kept);
     let emitted_keys: HashSet<NodeKey> =
         kept.iter().map(|candidate| candidate.key.clone()).collect();
-    let selected_operation_member_rows: Vec<(
-        NodeKey,
-        filament_contract_model::SelectedOperationMemberRow,
-    )> = graph
-        .semantic_graph()
-        .selected_operation_members()
-        .filter(|(anchor, _)| emitted_keys.contains(*anchor))
-        .map(|(anchor, member)| {
-            (
-                anchor.clone(),
-                filament_contract_model::SelectedOperationMemberRow {
-                    anchor: node_id(ids, anchor),
-                    selected_document: member.selected_document.clone(),
-                    declaring_form: member.declaring_form,
-                    original_model_identity: member.original_model_identity.clone(),
-                    original_operation_identity: member.original_operation_identity.clone(),
-                    selected_operation_identity: member.selected_operation_identity.clone(),
-                },
-            )
-        })
-        .collect();
-    let selected_tuple_declaration_rows: Vec<filament_contract_model::SelectedTupleDeclarationRow> =
-        graph
-            .selected_tuple_declaration_rows()
-            .iter()
-            .filter(|row| emitted_keys.contains(&row.node_key))
-            .cloned()
-            .collect();
-    let selected_model_enum_declaration_rows: Vec<
-        filament_contract_model::SelectedModelEnumDeclarationRow,
-    > = graph
-        .semantic_graph()
-        .selected_model_enum_declarations()
-        .filter(|(key, _)| emitted_keys.contains(*key))
-        .map(|(key, selected)| {
-            filament_contract_model::SelectedModelEnumDeclarationRow::new(
-                node_id(ids, key),
-                selected.selected_document.clone(),
-                selected.original_identity.clone(),
-                key.clone(),
-            )
-        })
-        .collect();
-    let selected_model_enum_member_rows: Vec<(
-        NodeKey,
-        NodeKey,
-        filament_contract_model::SelectedModelEnumMemberRow,
-    )> = graph
-        .semantic_graph()
-        .selected_model_enum_members()
-        .filter(|(key, _)| emitted_keys.contains(*key))
-        .map(|(key, selected)| {
-            (
-                key.clone(),
-                selected.declaration_key.clone(),
-                filament_contract_model::SelectedModelEnumMemberRow::new(
-                    node_id(ids, key),
-                    node_id(ids, &selected.declaration_key),
-                    selected.selected_document.clone(),
-                    selected.enum_original_identity.clone(),
-                    selected.member_original_identity.clone(),
-                    selected.case.clone(),
-                    key.clone(),
-                ),
-            )
-        })
-        .collect();
+    let selected_row_drafts = SelectedRowDrafts::of(ids, graph, &emitted_keys);
     let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
@@ -9631,39 +9520,20 @@ fn emit_package_nodes(
     for node in &mut nodes {
         rewrite_source_keys_in_clock_place(node, &source_keys)?;
     }
-    let mut emitted_refinements = Vec::new();
-    let mut emitted_refinement_ids = HashMap::new();
-    let mut step_rows = Vec::new();
-    let mut timed_substitutions = Vec::new();
-    for refinement in graph.refinements() {
-        if !refinement.v2_emittable() {
-            return Err(EmitRefusal::RefinementNotEmitted);
-        }
-        let region = graph
-            .refinement_declaration_region(refinement)
-            .filter(|region| region.start() < region.end())
-            .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
-        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
-        let occurrence = refinement
-            .requirement_occurrence()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
-        if emitted_refinement_ids
-            .insert(occurrence.clone(), node.node_id.clone())
-            .is_some()
-        {
-            return Err(EmitRefusal::SourceMapInvariant);
-        }
-        write_external_keys(ids, package, limits, &mut foreign, &mut node.body)?;
-        step_rows.extend(rows);
-        let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
-        nodes.insert(insertion, node.clone());
-        source_map.extend(entries);
-        sources.insert(source_artifact(region.source()));
-        emitted_refinements.push(refinement);
-    }
-    // FR-322: the sidecar is ordered by owner node id, then ordinal.
-    step_rows
-        .sort_by(|left, right| (&left.node_id, left.ordinal).cmp(&(&right.node_id, right.ordinal)));
+    let EmittedRefinements {
+        refinements: emitted_refinements,
+        ids: emitted_refinement_ids,
+        mut step_rows,
+    } = append_refinement_nodes(
+        ids,
+        package,
+        limits,
+        &mut foreign,
+        &mut nodes,
+        &mut source_map,
+        &mut sources,
+    )?;
+    let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     if !graph.time_sources().is_empty() {
         let mut existing_node_ids: BTreeSet<CheckedNodeId> =
             nodes.iter().map(|node| node.node_id.clone()).collect();
@@ -9975,30 +9845,14 @@ fn emit_package_nodes(
                 nodes.push(node);
             }
         }
-        timed_substitutions.extend(rekey_timed_model_nodes(
+        timed_substitutions.extend(emit_time_source_models(
             ids,
+            graph,
+            &timed_models_by_source,
             &mut nodes,
             &mut source_map,
-            &mut None,
             &mut use_budget,
         )?);
-        merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
-        // FSpec FR-322 "Aggregate order": the lists are written in declared
-        // order, which reads the nodes' regions and structure alone, and
-        // the nodes whose lists moved are rekeyed.
-        if timed_order::order_timed_aggregates(&mut nodes, &source_map)
-            .map_err(EmitRefusal::TimedOrder)?
-        {
-            timed_substitutions.extend(rekey_timed_model_nodes(
-                ids,
-                &mut nodes,
-                &mut source_map,
-                &mut None,
-                &mut use_budget,
-            )?);
-            merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
-        }
-        timed_substitutions.extend(settle_clock_predicates(ids, &mut nodes, &mut source_map)?);
         #[cfg(test)]
         probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     }
@@ -10079,84 +9933,14 @@ fn emit_package_nodes(
     // follow every other emitted node and source-map entry.
     move_model_roots_to_end(&mut nodes, &mut source_map);
     map_embedded_body_to_original(graph, &mut nodes, &mut source_map, &mut sources)?;
-    let (mut profile_selections, mut laws) = split_laws(&order);
-    for composition in graph.compositions() {
-        if let Some(profile) = composition.composition_profile() {
-            let selection = CheckedSelection {
-                role: CheckedSelectionRole::CompositionProfile,
-                definition: CheckedArtifactRef {
-                    authority: profile.authority().into(),
-                    identity: profile.identity().into(),
-                },
-            };
-            if !profile_selections.contains(&selection) {
-                profile_selections.push(selection);
-            }
-        }
-    }
-    for refinement in emitted_refinements {
-        let selection = CheckedSelection {
-            role: CheckedSelectionRole::TemporalProfile,
-            definition: CheckedArtifactRef {
-                authority: "agent-ix".into(),
-                identity: refinement.profile().selection.identity.as_str().into(),
-            },
-        };
-        if !profile_selections.contains(&selection) {
-            profile_selections.push(selection);
-        }
-    }
-    // A clock-reading control node needs the lock to select a temporal
-    // profile (FSpec FR-464 "Profiles and laws").
-    if let Some(profile) = clock_control_profile(graph, &nodes) {
-        let selection = CheckedSelection {
-            role: CheckedSelectionRole::TemporalProfile,
-            definition: CheckedArtifactRef {
-                authority: "agent-ix".into(),
-                identity: profile.identity().into(),
-            },
-        };
-        if !profile_selections.contains(&selection) {
-            profile_selections.push(selection);
-        }
-    }
-    select_probability_formula_profiles(graph, &mut profile_selections);
-    // A finite trace-set clause names its profile in its body aggregate, so the
-    // lock selects that same profile here for the member to resolve against.
-    for hyper in graph.finite_hyper_clauses() {
-        let selection = CheckedSelection {
-            role: CheckedSelectionRole::TemporalProfile,
-            definition: profile_definition(hyper.profile()),
-        };
-        if !profile_selections.contains(&selection) {
-            profile_selections.push(selection);
-        }
-    }
-    // The IEEE trigger includes a declared float with no IEEE application.
-    // Keep the selected, admitted policy even when no node needs its law.
-    if let Some(profile) = graph.scope().ieee_profile_selection() {
-        laws.push(profile.definition().clone());
-    }
+    let (profile_selections, laws) =
+        lock_profile_selections(graph, &order, &emitted_refinements, &nodes);
 
     let (edition, definition_selections) =
         catalog_selections(graph.header_layers(), &laws, graph.extension_selections());
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
-    if graph.assurance_profile_selected() {
-        let selection = CheckedSelection {
-            role: CheckedSelectionRole::AssuranceProfile,
-            definition: CheckedArtifactRef {
-                authority: "agent-ix".into(),
-                identity: fsl_semantics::check::AssuranceProfile::Certified
-                    .identity()
-                    .into(),
-            },
-        };
-        if !profile_selections.contains(&selection) {
-            profile_selections.push(selection);
-        }
-    }
     let lock = CheckedPackageLockV2 {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),
@@ -10285,7 +10069,7 @@ fn emit_package_nodes(
         graph,
         &emitted_node_ids,
         &producer_node_ids,
-        &selected_model_enum_member_rows,
+        &selected_row_drafts.model_enum_members,
         &equality_producer_identity_rows,
         &clock_union_reset_projection.use_regions,
         &nodes,
@@ -10328,50 +10112,12 @@ fn emit_package_nodes(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::SourceRequirementOperand,
     ));
-    let selected_operation_member_rows = selected_operation_member_rows
-        .into_iter()
-        .map(|(key, mut row)| {
-            row.anchor = emitted_node_ids
-                .get(&key)
-                .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    let selected_tuple_declaration_rows = selected_tuple_declaration_rows
-        .into_iter()
-        .map(|mut row| {
-            row.structural_node = emitted_node_ids
-                .get(&row.node_key)
-                .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    let selected_model_enum_declaration_rows = selected_model_enum_declaration_rows
-        .into_iter()
-        .map(|mut row| {
-            row.structural_node = emitted_node_ids
-                .get(&row.node_key)
-                .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    let selected_model_enum_member_rows = selected_model_enum_member_rows
-        .into_iter()
-        .map(|(key, declaration_key, mut row)| {
-            row.structural_node = emitted_node_ids
-                .get(&key)
-                .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
-            row.declaration_node = emitted_node_ids
-                .get(&declaration_key)
-                .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    let ResolvedSelectedRows {
+        operation_members: selected_operation_member_rows,
+        tuple_declarations: selected_tuple_declaration_rows,
+        model_enum_declarations: selected_model_enum_declaration_rows,
+        model_enum_members: selected_model_enum_member_rows,
+    } = selected_row_drafts.resolve(&emitted_node_ids)?;
     let selected_source_unit_rows = graph
         .source_unit_nodes()
         .filter_map(|unit| {
@@ -10435,109 +10181,36 @@ fn emit_package_nodes(
     // graph keeps this complete order; no partial package bytes are encoded.
     if let Some(refusal) = missing_selection {
         if let Some(retained) = retained_graph {
-            let node_ids = nodes
-                .iter()
-                .map(|node| node.node_id.clone())
-                .collect::<Vec<_>>();
-            let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(
-                &node_ids,
-                &operand_rows,
-            )
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-            let mut final_unavailable = BTreeMap::new();
-            for (key, cause) in std::mem::take(&mut retained.unavailable) {
-                if let Some(id) = producer_node_ids.get(&key) {
-                    let canonical = wire.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)?;
-                    final_unavailable.insert(canonical, cause.clone());
-                }
-                final_unavailable.insert(key, cause);
-            }
-            let indexed = crate::EmissionGraph::from_emitted_nodes(
-                wire,
-                final_unavailable,
+            retain_refused_graph(
+                retained,
                 &nodes,
+                &operand_rows,
+                &producer_node_ids,
                 cancel,
                 &mut use_budget,
-            );
-            let (work, storage) = use_budget.consumed();
-            probe.use_location_spend(work, storage);
-            retained.graph = Some(indexed?);
+                probe,
+            )?;
         }
         return Err(refusal);
     }
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
-    let type_kinds = nodes
-        .iter()
-        .filter(|node| {
-            CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::ScalarType)
-        })
-        .filter_map(|node| {
-            let kind = match node.semantic_form.as_ref() {
-                "text" => LiteralKind::Text,
-                "integer" => LiteralKind::Integer,
-                _ => return None,
-            };
-            Some((node.node_id.clone(), kind))
-        })
-        .collect::<BTreeMap<_, _>>();
     let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
     let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
-    let document_node_graph = (keep_nodes
-        || !selected_exact_declaration_rows.is_empty()
-        || !selected_exact_field_rows.is_empty())
-    .then(|| CheckedSemanticGraphV2 {
-        graph_version: GRAPH_V2.into(),
-        nodes: nodes.clone(),
-        operand_rows: operand_rows.clone(),
-    });
-    let retained_nodes = RetainedNodes::of_nodes(&nodes);
-    let graph_node_count = nodes.len();
-    let mut nodes = nodes
-        .into_iter()
-        .zip(streaming_views)
-        .map(|(node, view)| {
-            let CheckedSemanticNodeV2 {
-                node_id,
-                schema_version,
-                node_tag,
-                semantic_form,
-                semantic_type,
-                dependencies,
-                occurrences,
-                recursion_group,
-                declaration,
-                owner,
-                owner_model,
-                check_mode,
-                body,
-            } = node;
-            let body = model_correspondence::streaming_body(body, view, &type_kinds)?;
-            Ok(CheckedSemanticNodeV2 {
-                node_id,
-                schema_version,
-                node_tag,
-                semantic_form,
-                semantic_type,
-                dependencies,
-                occurrences,
-                recursion_group,
-                declaration,
-                owner,
-                owner_model,
-                check_mode,
-                body,
-            })
-        })
-        .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    // The collection reuses the typed nodes' larger allocation.
-    nodes.shrink_to_fit();
-    let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: GRAPH_V2.into(),
+    let TypedGraph {
+        semantic_graph,
+        document_node_graph,
+        retained_nodes,
+        graph_node_count,
+    } = assemble_typed_graph(
         nodes,
+        streaming_views,
         operand_rows,
-    };
+        keep_nodes
+            || !selected_exact_declaration_rows.is_empty()
+            || !selected_exact_field_rows.is_empty(),
+    )?;
     let capability_report = [CheckedCapability {
         feature: root.into(),
         disposition: CheckedCapabilityDisposition::Available,
@@ -10565,7 +10238,7 @@ fn emit_package_nodes(
         value_validity.records,
         relation_rows,
     ));
-    drop((candidates, external, foreign));
+    drop((candidates, foreign));
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
@@ -10675,6 +10348,904 @@ fn emit_package_nodes(
     ));
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedPostEncode));
     Ok((emission, if keep_nodes { document } else { Vec::new() }))
+}
+
+/// The typed graph the encoder reads, with the facts retained beside it.
+struct TypedGraph<'a> {
+    semantic_graph: CheckedSemanticGraphV2<model_correspondence::StreamingBody<'a>>,
+    document_node_graph: Option<CheckedSemanticGraphV2>,
+    retained_nodes: RetainedNodes,
+    graph_node_count: usize,
+}
+
+/// Streams model-correspondence bodies into the typed nodes and assembles the
+/// graph the encoder reads. `keep_document` retains a copy for document nodes.
+/// `#[string_edge]`: a node's `text` or `integer` semantic form selects the
+/// literal kind its streamed body is typed by.
+#[string_edge]
+fn assemble_typed_graph<'a>(
+    nodes: Vec<CheckedSemanticNodeV2>,
+    streaming_views: Vec<Option<&'a fsl_semantics::model::normalize::EffectiveView>>,
+    operand_rows: Vec<Vec<CheckedOperandEntry>>,
+    keep_document: bool,
+) -> Result<TypedGraph<'a>, EmitRefusal> {
+    let type_kinds = nodes
+        .iter()
+        .filter(|node| {
+            CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::ScalarType)
+        })
+        .filter_map(|node| {
+            let kind = match node.semantic_form.as_ref() {
+                "text" => LiteralKind::Text,
+                "integer" => LiteralKind::Integer,
+                _ => return None,
+            };
+            Some((node.node_id.clone(), kind))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let document_node_graph = keep_document.then(|| CheckedSemanticGraphV2 {
+        graph_version: GRAPH_V2.into(),
+        nodes: nodes.clone(),
+        operand_rows: operand_rows.clone(),
+    });
+    let retained_nodes = RetainedNodes::of_nodes(&nodes);
+    let graph_node_count = nodes.len();
+    let mut nodes = nodes
+        .into_iter()
+        .zip(streaming_views)
+        .map(|(node, view)| {
+            let CheckedSemanticNodeV2 {
+                node_id,
+                schema_version,
+                node_tag,
+                semantic_form,
+                semantic_type,
+                dependencies,
+                occurrences,
+                recursion_group,
+                declaration,
+                owner,
+                owner_model,
+                check_mode,
+                body,
+            } = node;
+            let body = model_correspondence::streaming_body(body, view, &type_kinds)?;
+            Ok(CheckedSemanticNodeV2 {
+                node_id,
+                schema_version,
+                node_tag,
+                semantic_form,
+                semantic_type,
+                dependencies,
+                occurrences,
+                recursion_group,
+                declaration,
+                owner,
+                owner_model,
+                check_mode,
+                body,
+            })
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    // The collection reuses the typed nodes' larger allocation.
+    nodes.shrink_to_fit();
+    let semantic_graph = CheckedSemanticGraphV2 {
+        graph_version: GRAPH_V2.into(),
+        nodes,
+        operand_rows,
+    };
+    Ok(TypedGraph {
+        semantic_graph,
+        document_node_graph,
+        retained_nodes,
+        graph_node_count,
+    })
+}
+
+/// An analysis-only graph keeps the complete order and the unavailable causes
+/// re-keyed to the final canonical keys; no partial package bytes are encoded.
+#[implements("FR-277-AC-16")]
+fn retain_refused_graph(
+    retained: &mut AnalysisGraphCapture,
+    nodes: &[CheckedSemanticNodeV2],
+    operand_rows: &[Vec<CheckedOperandEntry>],
+    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    cancel: &Cancel,
+    use_budget: &mut UseEmissionBudget,
+    probe: &mut dyn EmitProbe,
+) -> Result<(), EmitRefusal> {
+    let node_ids = nodes
+        .iter()
+        .map(|node| node.node_id.clone())
+        .collect::<Vec<_>>();
+    let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, operand_rows)
+        .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+    let mut final_unavailable = BTreeMap::new();
+    for (key, cause) in std::mem::take(&mut retained.unavailable) {
+        if let Some(id) = producer_node_ids.get(&key) {
+            let canonical = wire.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            final_unavailable.insert(canonical, cause.clone());
+        }
+        final_unavailable.insert(key, cause);
+    }
+    let indexed = crate::EmissionGraph::from_emitted_nodes(
+        wire,
+        final_unavailable,
+        nodes,
+        cancel,
+        use_budget,
+    );
+    let (work, storage) = use_budget.consumed();
+    probe.use_location_spend(work, storage);
+    retained.graph = Some(indexed?);
+    Ok(())
+}
+
+/// Adds `selection` unless the lock already selects it.
+fn push_selection(selections: &mut Vec<CheckedSelection>, selection: CheckedSelection) {
+    if !selections.contains(&selection) {
+        selections.push(selection);
+    }
+}
+
+/// The agent-ix profile selection of `role` named by `identity`.
+fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSelection {
+    CheckedSelection {
+        role,
+        definition: CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: identity.into(),
+        },
+    }
+}
+
+/// The profile selections and laws the lock names: each selected composition,
+/// temporal, clock-control, probability, trace-set and assurance profile.
+#[implements("FR-530-AC-11")]
+fn lock_profile_selections(
+    graph: &CheckedGraph,
+    order: &[&Candidate<'_>],
+    emitted_refinements: &[&fsl_semantics::check::CheckedRefinement],
+    nodes: &[CheckedSemanticNodeV2],
+) -> (Vec<CheckedSelection>, Vec<DefinitionReference>) {
+    let (mut profile_selections, mut laws) = split_laws(order);
+    for composition in graph.compositions() {
+        if let Some(profile) = composition.composition_profile() {
+            push_selection(
+                &mut profile_selections,
+                CheckedSelection {
+                    role: CheckedSelectionRole::CompositionProfile,
+                    definition: CheckedArtifactRef {
+                        authority: profile.authority().into(),
+                        identity: profile.identity().into(),
+                    },
+                },
+            );
+        }
+    }
+    for refinement in emitted_refinements {
+        push_selection(
+            &mut profile_selections,
+            agent_ix_selection(
+                CheckedSelectionRole::TemporalProfile,
+                refinement.profile().selection.identity.as_str(),
+            ),
+        );
+    }
+    // A clock-reading control node needs the lock to select a temporal
+    // profile (FSpec FR-464 "Profiles and laws").
+    if let Some(profile) = clock_control_profile(graph, nodes) {
+        push_selection(
+            &mut profile_selections,
+            agent_ix_selection(CheckedSelectionRole::TemporalProfile, profile.identity()),
+        );
+    }
+    select_probability_formula_profiles(graph, &mut profile_selections);
+    // A finite trace-set clause names its profile in its body aggregate, so the
+    // lock selects that same profile here for the member to resolve against.
+    for hyper in graph.finite_hyper_clauses() {
+        push_selection(
+            &mut profile_selections,
+            CheckedSelection {
+                role: CheckedSelectionRole::TemporalProfile,
+                definition: profile_definition(hyper.profile()),
+            },
+        );
+    }
+    // The IEEE trigger includes a declared float with no IEEE application.
+    // Keep the selected, admitted policy even when no node needs its law.
+    if let Some(profile) = graph.scope().ieee_profile_selection() {
+        laws.push(profile.definition().clone());
+    }
+    if graph.assurance_profile_selected() {
+        push_selection(
+            &mut profile_selections,
+            agent_ix_selection(
+                CheckedSelectionRole::AssuranceProfile,
+                fsl_semantics::check::AssuranceProfile::Certified.identity(),
+            ),
+        );
+    }
+    (profile_selections, laws)
+}
+
+/// What one time source's emission reads and never changes.
+#[derive(Clone, Copy)]
+struct TimedSourceContext<'a, 'g> {
+    ids: &'a StructuralIds,
+    graph: &'a CheckedGraph,
+    timed_models_by_source:
+        &'a BTreeMap<(String, NodeKey), Vec<&'g fsl_semantics::check::TimedModel>>,
+    clock_place_nodes: &'a BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>>,
+    text_type: &'a CheckedNodeId,
+    rational_type: &'a CheckedNodeId,
+}
+
+/// The typed graph a time source's nodes are appended to.
+struct TimedGraphParts<'a> {
+    nodes: &'a mut Vec<CheckedSemanticNodeV2>,
+    source_map: &'a mut Vec<CheckedSourceMapEntry>,
+    existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
+}
+
+/// FSpec FR-322 "Timed-model nodes": writes every time source's timed model,
+/// then rekeys, merges and orders the timed aggregates. Returns the key
+/// substitutions the rekeying made.
+fn emit_time_source_models(
+    ids: &StructuralIds,
+    graph: &CheckedGraph,
+    timed_models_by_source: &BTreeMap<(String, NodeKey), Vec<&fsl_semantics::check::TimedModel>>,
+    nodes: &mut Vec<CheckedSemanticNodeV2>,
+    source_map: &mut Vec<CheckedSourceMapEntry>,
+    use_budget: &mut UseEmissionBudget,
+) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
+    let mut timed_substitutions = Vec::new();
+    let mut existing_node_ids: BTreeSet<CheckedNodeId> =
+        nodes.iter().map(|node| node.node_id.clone()).collect();
+    let mut clock_place_nodes: BTreeMap<CheckedNodeId, Result<CheckedClockPlace, &'static str>> =
+        BTreeMap::new();
+    for node in nodes.iter() {
+        clock_place_nodes.insert(node.node_id.clone(), CheckedClockPlace::project(node));
+    }
+    let text_type = match literal_type(&nodes, "text") {
+        Some(id) => id,
+        None => node_id(
+            ids,
+            fsl_semantics::check::builtin_text_type_key(graph.package_name()).map_err(encoding)?,
+        ),
+    };
+    let rational_type = node_id(
+        ids,
+        fsl_semantics::check::builtin_rational_type_key(graph.package_name()).map_err(encoding)?,
+    );
+    for (index, source) in graph.time_sources().iter().enumerate() {
+        write_time_source(
+            TimedSourceContext {
+                ids,
+                graph,
+                timed_models_by_source,
+                clock_place_nodes: &clock_place_nodes,
+                text_type: &text_type,
+                rational_type: &rational_type,
+            },
+            index,
+            source,
+            TimedGraphParts {
+                nodes: &mut *nodes,
+                source_map: &mut *source_map,
+                existing_node_ids: &mut existing_node_ids,
+            },
+        )?;
+    }
+    timed_substitutions.extend(rekey_timed_model_nodes(
+        ids, nodes, source_map, &mut None, use_budget,
+    )?);
+    merge_equal_timed_nodes(nodes, source_map)?;
+    // FSpec FR-322 "Aggregate order": the lists are written in declared
+    // order, which reads the nodes' regions and structure alone, and
+    // the nodes whose lists moved are rekeyed.
+    if timed_order::order_timed_aggregates(nodes, &source_map).map_err(EmitRefusal::TimedOrder)? {
+        timed_substitutions.extend(rekey_timed_model_nodes(
+            ids, nodes, source_map, &mut None, use_budget,
+        )?);
+        merge_equal_timed_nodes(nodes, source_map)?;
+    }
+    timed_substitutions.extend(settle_clock_predicates(ids, nodes, source_map)?);
+    Ok(timed_substitutions)
+}
+
+/// One time source's timed model nodes, scalar types and source-map entries.
+fn write_time_source(
+    cx: TimedSourceContext<'_, '_>,
+    index: usize,
+    source: &fsl_semantics::check::ModelTimeSource,
+    parts: TimedGraphParts<'_>,
+) -> Result<(), EmitRefusal> {
+    let TimedSourceContext {
+        ids,
+        graph,
+        timed_models_by_source,
+        clock_place_nodes,
+        text_type,
+        rational_type,
+    } = cx;
+    let TimedGraphParts {
+        nodes,
+        source_map,
+        existing_node_ids,
+    } = parts;
+    let source_timed_models = timed_models_by_source
+        .get(&(source.model.clone(), source.model_node.clone()))
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let placeholder = |kind: &str| {
+        fsl_semantics::check::structural_node_key(
+            graph.package_name(),
+            vec![PathSegment::Text(format!("timed-pending-{kind}-{index}"))],
+            0,
+        )
+        .map(|key| node_id(ids, key))
+        .map_err(encoding)
+    };
+    // Two units may bind one alias to two packages, each timing its own
+    // model: the roots share one declared name, so the ordinal among
+    // the sources of that alias tells them apart. The first (and, with
+    // one package, the only) root keeps ordinal 0.
+    let root_ordinal = graph.time_sources()[..index]
+        .iter()
+        .filter(|earlier| earlier.model == source.model)
+        .count() as u64;
+    let root_id = fsl_semantics::check::structural_node_key(
+        graph.package_name(),
+        vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
+        root_ordinal,
+    )
+    .map(|key| node_id(ids, key))
+    .map_err(encoding)?;
+    let unit_source = source
+        .declared_in
+        .clone()
+        .unwrap_or_else(|| graph.source().clone());
+    let mut model = CheckedTimedModel::from_checked_time_source(
+        source,
+        placeholder("source")?,
+        root_id,
+        CheckedNodeOwner::Source {
+            authority: unit_source.authority().into(),
+            identity: unit_source.identity().into(),
+        },
+        text_type.clone(),
+        rational_type.clone(),
+        &source.model,
+    )
+    .ok_or(EmitRefusal::TimedModelWriterInvariant(
+        "checked tick source has no operation anchor",
+    ))?;
+    let source_region = SourceRegion::new(
+        unit_source.clone(),
+        source.span.start as u64,
+        source.span.end as u64,
+    )
+    .map_err(encoding)?;
+    let generated = CheckedSourceRegion {
+        source: source_artifact(&unit_source),
+        start: source_region.start(),
+        end: source_region.end(),
+    };
+    push_scalar_type_indexed(
+        nodes,
+        source_map,
+        existing_node_ids,
+        text_type,
+        "text",
+        &generated,
+    );
+    if matches!(
+        &source.source,
+        fsl_semantics::check::TimeSourceKind::Tick { .. }
+    ) {
+        push_scalar_type_indexed(
+            nodes,
+            source_map,
+            existing_node_ids,
+            rational_type,
+            "rational",
+            &generated,
+        );
+    }
+    // FSpec FR-322 "Timed-model nodes": the template `clock_place`
+    // of each clock path, which S3 wrote so that a `presence_read`
+    // names it, read back from its emitted node.
+    let integer_type = node_id(
+        ids,
+        fsl_semantics::check::builtin_integer_type_key(graph.package_name()).map_err(encoding)?,
+    );
+    model.clock_places = source_timed_models
+        .iter()
+        .flat_map(|timed| timed.place_nodes())
+        .map(|key| {
+            let id = node_id(ids, key);
+            let written =
+                clock_place_nodes
+                    .get(&id)
+                    .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                        "a clock place S3 wrote is emitted",
+                    ))?;
+            written
+                .clone()
+                .map_err(EmitRefusal::TimedModelWriterInvariant)
+        })
+        .collect::<Result<_, _>>()?;
+    // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
+    // `urgent` declaration, in declared order (FR-322 "Aggregate
+    // order"), each located at its declaration so that its order key
+    // is its own region. S3 refuses a model whose `urgent when`
+    // predicate it has not lowered (FR-230-AC-50), so each `when`
+    // here names its predicate's expression node. Declarations of
+    // equal content are one node (its key is its content) with one
+    // `expression` occurrence at each declaration (FR-322: every node
+    // has one or more source occurrences); the root lists it once.
+    let mut regions_of: BTreeMap<CheckedNodeId, Vec<(u64, u64)>> = BTreeMap::new();
+    let mut declared = Vec::new();
+    for timed in source_timed_models {
+        for (at, urgency) in timed.urgency().iter().enumerate() {
+            let id = placeholder(&format!("urgency-{at}"))?;
+            let metadata = TimedNodeMetadata {
+                node_id: id.clone(),
+                schema_version: GRAPH_V2.into(),
+                semantic_type: id.clone(),
+                dependencies: Vec::new(),
+                occurrences: vec![CheckedOccurrence {
+                    role: CheckedOccurrenceRole::Expression,
+                    ordinal: 0,
+                }],
+                recursion_group: None,
+                declaration: None,
+                owner: None,
+            };
+            let node = match urgency {
+                fsl_semantics::check::Urgency::When { .. } => CheckedUrgency::When {
+                    metadata,
+                    predicate: timed
+                        .urgency_predicate_node(at)
+                        .map(|key| node_id(ids, key))
+                        .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                            "an emitted `urgent when` has a lowered predicate",
+                        ))?,
+                },
+                fsl_semantics::check::Urgency::Operation { operation_name, .. } => {
+                    CheckedUrgency::Operation {
+                        metadata,
+                        model: model.model.clone(),
+                        operation_name: operation_name.clone(),
+                    }
+                }
+            };
+            let span = urgency.span();
+            declared.push(((span.start as u64, span.end as u64), node));
+        }
+    }
+    declared.sort_by_key(|(region, _)| *region);
+    let mut urgencies: Vec<CheckedUrgency> = Vec::new();
+    for (region, node) in declared {
+        let same = urgencies
+            .iter_mut()
+            .find(|written| match (&**written, &node) {
+                (
+                    CheckedUrgency::When { predicate, .. },
+                    CheckedUrgency::When {
+                        predicate: other, ..
+                    },
+                ) => predicate == other,
+                (
+                    CheckedUrgency::Operation {
+                        model,
+                        operation_name,
+                        ..
+                    },
+                    CheckedUrgency::Operation {
+                        model: other_model,
+                        operation_name: other_name,
+                        ..
+                    },
+                ) => model == other_model && operation_name == other_name,
+                _ => false,
+            });
+        let (written, metadata) = match same {
+            Some(written) => {
+                let metadata = match written {
+                    CheckedUrgency::When { metadata, .. }
+                    | CheckedUrgency::Operation { metadata, .. } => metadata,
+                };
+                let ordinal = metadata.occurrences.len() as u64;
+                metadata.occurrences.push(CheckedOccurrence {
+                    role: CheckedOccurrenceRole::Expression,
+                    ordinal,
+                });
+                (true, metadata.node_id.clone())
+            }
+            None => {
+                let id = match &node {
+                    CheckedUrgency::When { metadata, .. }
+                    | CheckedUrgency::Operation { metadata, .. } => metadata.node_id.clone(),
+                };
+                (false, id)
+            }
+        };
+        regions_of.entry(metadata).or_default().push(region);
+        if !written {
+            urgencies.push(node);
+        }
+    }
+    model.urgencies = urgencies;
+    let unit_node = model.source.unit.clone();
+    // FSpec FR-322 "Clause nodes": the guards, resets, invariants
+    // and constraints S3 lowered, each located at its own source.
+    if let Some(clauses) = source_timed_models
+        .first()
+        .copied()
+        .and_then(fsl_semantics::check::TimedModel::clause_nodes)
+    {
+        let places: Vec<CheckedNodeId> = model
+            .clock_places
+            .iter()
+            .map(|place| place.metadata.node_id.clone())
+            .collect();
+        let unit = model.source.unit.clone();
+        write_clauses(
+            ids,
+            &mut model,
+            clauses,
+            &places,
+            &unit,
+            &placeholder,
+            &mut regions_of,
+        )?;
+    }
+    if let Some(timed) = timed_models_of(graph, source).next() {
+        list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
+    }
+    if !model.clock_places.is_empty() {
+        push_scalar_type_indexed(
+            nodes,
+            source_map,
+            existing_node_ids,
+            &integer_type,
+            "integer",
+            &generated,
+        );
+        model.literal_types.integer = Some(integer_type);
+    }
+    for nominal in &source.nominal_nodes {
+        write_time_nominal(ids, graph, nominal, &source_region, nodes, source_map)?;
+    }
+    for node in model
+        .write_nodes()
+        .map_err(EmitRefusal::TimedModelWriterInvariant)?
+    {
+        // A clock place is S3's node, emitted with the graph.
+        if existing_node_ids.contains(&node.node_id) {
+            continue;
+        }
+        if node.occurrences.is_empty() {
+            return Err(EmitRefusal::TimedModelWriterInvariant(
+                "timed nodes must retain their source occurrence",
+            ));
+        }
+        let regions = regions_of.get(&node.node_id);
+        for (at, occurrence) in node.occurrences.iter().enumerate() {
+            let (start, end) = regions
+                .and_then(|regions| regions.get(at))
+                .copied()
+                .unwrap_or((source_region.start(), source_region.end()));
+            source_map.push(CheckedSourceMapEntry {
+                node_id: node.node_id.clone(),
+                role: occurrence.role.clone(),
+                ordinal: occurrence.ordinal,
+                regions: vec![CheckedSourceRegion {
+                    source: source_artifact(&unit_source),
+                    start,
+                    end,
+                }],
+                temporal_intervals: None,
+            });
+        }
+        existing_node_ids.insert(node.node_id.clone());
+        nodes.push(node);
+    }
+    Ok(())
+}
+
+/// The refinements written beside the graph's own nodes.
+struct EmittedRefinements<'g> {
+    refinements: Vec<&'g fsl_semantics::check::CheckedRefinement>,
+    ids: HashMap<OccurrenceKey, CheckedNodeId>,
+    step_rows: Vec<filament_contract_model::CheckedRefinementStepRowRegion>,
+}
+
+/// Writes each refinement node in node-id order with its source-map entries,
+/// and orders the step sidecar by owner node id, then ordinal (FR-322).
+fn append_refinement_nodes<'g>(
+    ids: &StructuralIds,
+    package: &'g CheckedPackage,
+    limits: EmitLimits,
+    foreign: &mut ForeignNodes,
+    nodes: &mut Vec<CheckedSemanticNodeV2>,
+    source_map: &mut Vec<CheckedSourceMapEntry>,
+    sources: &mut BTreeSet<CheckedSourceRef>,
+) -> Result<EmittedRefinements<'g>, EmitRefusal> {
+    let graph = package.graph();
+    let mut emitted_refinements = Vec::new();
+    let mut emitted_refinement_ids = HashMap::new();
+    let mut step_rows = Vec::new();
+    for refinement in graph.refinements() {
+        if !refinement.v2_emittable() {
+            return Err(EmitRefusal::RefinementNotEmitted);
+        }
+        let region = graph
+            .refinement_declaration_region(refinement)
+            .filter(|region| region.start() < region.end())
+            .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
+        let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
+        let occurrence = refinement
+            .requirement_occurrence()
+            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        if emitted_refinement_ids
+            .insert(occurrence.clone(), node.node_id.clone())
+            .is_some()
+        {
+            return Err(EmitRefusal::SourceMapInvariant);
+        }
+        write_external_keys(ids, package, limits, foreign, &mut node.body)?;
+        step_rows.extend(rows);
+        let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
+        nodes.insert(insertion, node.clone());
+        source_map.extend(entries);
+        sources.insert(source_artifact(region.source()));
+        emitted_refinements.push(refinement);
+    }
+    // FR-322: the sidecar is ordered by owner node id, then ordinal.
+    step_rows
+        .sort_by(|left, right| (&left.node_id, left.ordinal).cmp(&(&right.node_id, right.ordinal)));
+    Ok(EmittedRefinements {
+        refinements: emitted_refinements,
+        ids: emitted_refinement_ids,
+        step_rows,
+    })
+}
+
+/// The selected-row sidecars known before structural ids are final: each is
+/// keyed by the node key its row anchors to.
+struct SelectedRowDrafts {
+    operation_members: Vec<(NodeKey, filament_contract_model::SelectedOperationMemberRow)>,
+    tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    model_enum_declarations: Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
+    model_enum_members: Vec<(
+        NodeKey,
+        NodeKey,
+        filament_contract_model::SelectedModelEnumMemberRow,
+    )>,
+}
+
+/// The selected-row sidecars resolved to the final structural ids.
+struct ResolvedSelectedRows {
+    operation_members: Vec<filament_contract_model::SelectedOperationMemberRow>,
+    tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow>,
+    model_enum_declarations: Vec<filament_contract_model::SelectedModelEnumDeclarationRow>,
+    model_enum_members: Vec<filament_contract_model::SelectedModelEnumMemberRow>,
+}
+
+impl SelectedRowDrafts {
+    /// The drafts of every row whose anchor is an emitted node.
+    fn of(ids: &StructuralIds, graph: &CheckedGraph, emitted_keys: &HashSet<NodeKey>) -> Self {
+        let operation_members: Vec<(NodeKey, filament_contract_model::SelectedOperationMemberRow)> =
+            graph
+                .semantic_graph()
+                .selected_operation_members()
+                .filter(|(anchor, _)| emitted_keys.contains(*anchor))
+                .map(|(anchor, member)| {
+                    (
+                        anchor.clone(),
+                        filament_contract_model::SelectedOperationMemberRow {
+                            anchor: node_id(ids, anchor),
+                            selected_document: member.selected_document.clone(),
+                            declaring_form: member.declaring_form,
+                            original_model_identity: member.original_model_identity.clone(),
+                            original_operation_identity: member.original_operation_identity.clone(),
+                            selected_operation_identity: member.selected_operation_identity.clone(),
+                        },
+                    )
+                })
+                .collect();
+        let tuple_declarations: Vec<filament_contract_model::SelectedTupleDeclarationRow> = graph
+            .selected_tuple_declaration_rows()
+            .iter()
+            .filter(|row| emitted_keys.contains(&row.node_key))
+            .cloned()
+            .collect();
+        let model_enum_declarations: Vec<filament_contract_model::SelectedModelEnumDeclarationRow> =
+            graph
+                .semantic_graph()
+                .selected_model_enum_declarations()
+                .filter(|(key, _)| emitted_keys.contains(*key))
+                .map(|(key, selected)| {
+                    filament_contract_model::SelectedModelEnumDeclarationRow::new(
+                        node_id(ids, key),
+                        selected.selected_document.clone(),
+                        selected.original_identity.clone(),
+                        key.clone(),
+                    )
+                })
+                .collect();
+        let model_enum_members: Vec<(
+            NodeKey,
+            NodeKey,
+            filament_contract_model::SelectedModelEnumMemberRow,
+        )> = graph
+            .semantic_graph()
+            .selected_model_enum_members()
+            .filter(|(key, _)| emitted_keys.contains(*key))
+            .map(|(key, selected)| {
+                (
+                    key.clone(),
+                    selected.declaration_key.clone(),
+                    filament_contract_model::SelectedModelEnumMemberRow::new(
+                        node_id(ids, key),
+                        node_id(ids, &selected.declaration_key),
+                        selected.selected_document.clone(),
+                        selected.enum_original_identity.clone(),
+                        selected.member_original_identity.clone(),
+                        selected.case.clone(),
+                        key.clone(),
+                    ),
+                )
+            })
+            .collect();
+        Self {
+            operation_members,
+            tuple_declarations,
+            model_enum_declarations,
+            model_enum_members,
+        }
+    }
+
+    /// Joins each draft to its node's final structural id.
+    fn resolve(
+        self,
+        emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    ) -> Result<ResolvedSelectedRows, EmitRefusal> {
+        let selected_operation_member_rows = self
+            .operation_members
+            .into_iter()
+            .map(|(key, mut row)| {
+                row.anchor = emitted_node_ids
+                    .get(&key)
+                    .cloned()
+                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>, EmitRefusal>>()?;
+        let selected_tuple_declaration_rows = self
+            .tuple_declarations
+            .into_iter()
+            .map(|mut row| {
+                row.structural_node = emitted_node_ids
+                    .get(&row.node_key)
+                    .cloned()
+                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>, EmitRefusal>>()?;
+        let selected_model_enum_declaration_rows = self
+            .model_enum_declarations
+            .into_iter()
+            .map(|mut row| {
+                row.structural_node = emitted_node_ids
+                    .get(&row.node_key)
+                    .cloned()
+                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>, EmitRefusal>>()?;
+        let selected_model_enum_member_rows = self
+            .model_enum_members
+            .into_iter()
+            .map(|(key, declaration_key, mut row)| {
+                row.structural_node = emitted_node_ids
+                    .get(&key)
+                    .cloned()
+                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                row.declaration_node = emitted_node_ids
+                    .get(&declaration_key)
+                    .cloned()
+                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>, EmitRefusal>>()?;
+        Ok(ResolvedSelectedRows {
+            operation_members: selected_operation_member_rows,
+            tuple_declarations: selected_tuple_declaration_rows,
+            model_enum_declarations: selected_model_enum_declaration_rows,
+            model_enum_members: selected_model_enum_member_rows,
+        })
+    }
+}
+
+/// Which candidates the emitter omits and why, and the dimension packages
+/// the model selections name.
+struct OmissionPlan<'p> {
+    selected_dimension_packages: BTreeSet<&'p str>,
+    causes: HashMap<NodeKey, OmissionCause>,
+    keys: HashSet<NodeKey>,
+    dropped: HashSet<usize>,
+    omitted: Vec<OmittedNode>,
+}
+
+/// Decides the omissions among `candidates` and refuses a stale protocol
+/// reference to a dropped candidate.
+fn plan_omissions<'p>(
+    ids: &StructuralIds,
+    package: &'p CheckedPackage,
+    candidates: &Candidates<'_>,
+    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
+) -> Result<OmissionPlan<'p>, EmitRefusal> {
+    let graph = package.graph();
+    // Nodes the emitter writes beside the graph's own: each model root, and
+    // each model-owned time unit node a `duration` window is typed by.
+    let mut external: HashSet<NodeKey> = graph
+        .model_roots()
+        .map(|(_, key)| key)
+        .chain(graph.temporal_clauses().iter().flat_map(|temporal| {
+            temporal
+                .clause()
+                .duration_window_model_nodes()
+                .map(|nominal| nominal.key.clone())
+        }))
+        .collect();
+    let mut selected_models: BTreeSet<&str> = graph
+        .model_roots()
+        .map(|(selection, _)| selection.identity.as_str())
+        .collect();
+    let mut selected_dimension_packages: BTreeSet<&str> = graph
+        .model_selections()
+        .iter()
+        .map(|selection| selection.identity.as_str())
+        .collect();
+    collect_dependency_model_selections(
+        package,
+        &mut selected_models,
+        &mut selected_dimension_packages,
+        &mut external,
+    );
+    let omitted = omissions(
+        ids,
+        candidates,
+        graph.source(),
+        decodes,
+        &external,
+        &selected_models,
+        &|| value_validity_requirements::record_names(graph),
+    )?;
+    let causes: HashMap<NodeKey, OmissionCause> = omitted
+        .iter()
+        .map(|(position, omission)| {
+            (
+                candidates.order[*position].key.clone(),
+                omission.cause.clone(),
+            )
+        })
+        .collect();
+    let keys = causes.keys().cloned().collect::<HashSet<_>>();
+    let dropped: HashSet<usize> = omitted.iter().map(|(position, _)| *position).collect();
+    let omitted: Vec<OmittedNode> = omitted.into_iter().map(|(_, omission)| omission).collect();
+    stale_protocol_reference(ids, candidates, &dropped)?;
+    Ok(OmissionPlan {
+        selected_dimension_packages,
+        causes,
+        keys,
+        dropped,
+        omitted,
+    })
 }
 
 /// FR-092 "Source enum identity rows": one declaration row per emitted
@@ -13150,7 +13721,7 @@ fn write_operand_slots_with_probe(
             probe.event(EmitProbeEvent::OperandNodeBuffer(0));
             entries
         } else {
-            let bytes = quire_canonical::to_vec(&*node, limits.canonical())?;
+            let bytes = filament_canonical::to_vec(&*node, limits.canonical())?;
             probe.event(EmitProbeEvent::OperandNodeBuffer(bytes.len()));
             let mut seen = HashSet::new();
             operand_entries(&bytes, limits)?

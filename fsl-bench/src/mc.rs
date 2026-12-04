@@ -1125,9 +1125,9 @@ mod tests {
         let system = ModelSystem::new(world.simulation()).expect("model admits");
         let state = system.initial().remove(0);
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let expected = quire_canonical::to_vec(
+        let expected = filament_canonical::to_vec(
             &system.key(&state),
-            quire_canonical::Limits::new(identity.input_bytes),
+            filament_canonical::Limits::new(identity.input_bytes),
         )
         .expect("reference identity encodes");
         let first = system.state_key(&state, identity).expect("cold identity");

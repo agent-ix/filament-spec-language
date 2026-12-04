@@ -437,24 +437,25 @@ pub(super) fn formula_monitor_identity(
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
 ) -> Result<Option<Vec<u8>>, ProbabilityDocumentError> {
-    let parsed = quire_canonical::read_bounded(key.as_bytes(), limits.bytes, limits.storage_bytes)
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let quire_canonical::Node::Array(parts) = parsed.root().node() else {
+    let parsed =
+        filament_canonical::read_bounded(key.as_bytes(), limits.bytes, limits.storage_bytes)
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let filament_canonical::Node::Array(parts) = parsed.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
     let parts = parts.collect::<Vec<_>>();
     let monitor = parts.get(5).ok_or(ProbabilityDocumentError::Malformed)?;
-    let quire_canonical::Node::Array(fields) = monitor.node() else {
+    let filament_canonical::Node::Array(fields) = monitor.node() else {
         return Ok(None);
     };
     let fields = fields.collect::<Vec<_>>();
     if !matches!(
         fields.first().map(|field| field.node()),
-        Some(quire_canonical::Node::String("formula"))
+        Some(filament_canonical::Node::String("formula"))
     ) {
         return Ok(None);
     }
-    quire_canonical::to_vec(monitor, quire_canonical::Limits::new(limits.bytes))
+    filament_canonical::to_vec(monitor, filament_canonical::Limits::new(limits.bytes))
         .map(Some)
         .map_err(|_| ProbabilityDocumentError::Malformed)
 }

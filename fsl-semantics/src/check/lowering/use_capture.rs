@@ -247,12 +247,10 @@ pub(super) struct Edge {
     pub(super) interval: Option<IntervalCapture>,
 }
 
-/// The written interval site of one temporal operator and the operator's
-/// node ordinal in the original source formula arena.
+/// The written interval site of one temporal operator.
 #[derive(Clone)]
 pub(super) struct IntervalCapture {
     pub(super) location: Location,
-    pub(super) source_ordinal: u64,
 }
 
 #[derive(Clone)]

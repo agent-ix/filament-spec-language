@@ -121,6 +121,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         self
     }
 
+    /// Key states by the visited identity of the checked-item search, which
+    /// drops the occurrence ordinals of unread effect nodes (FR-205-AC-16).
+    /// The certificate checker selects this so its recomputed closure keys
+    /// equal the search's. Its read set is the item's, so the checker must
+    /// be given the same [`CycleReads`] the search ran with (today both are
+    /// the unread set).
+    #[must_use]
+    pub fn with_visited_quotient(mut self) -> Self {
+        self.visited_quotient = true;
+        self
+    }
+
     /// Set which business-effect identities remain in cycle keys.
     /// Unread effect ordinals are omitted from the quotient while concrete
     /// execution state and transition receipts retain their original values.
@@ -245,12 +257,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             delivery_reads,
             identity,
         )?;
-        for instance in canonical.instances.values_mut() {
+        self.forget_unread_effect_ordinals(&mut canonical);
+        self.encoded_state_key(&canonical, identity)
+    }
+
+    /// FR-205-AC-16: drop the occurrence ordinals of every effect node the
+    /// checked item does not read.
+    fn forget_unread_effect_ordinals(&self, state: &mut ProtocolState<M>) {
+        for instance in state.instances.values_mut() {
             instance
                 .effect_ordinals
                 .retain(|(node, _), _| self.effect_reads.reads(*node));
         }
-        self.encoded_state_key(&canonical, identity)
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]

@@ -2,8 +2,8 @@
 //! FR-230's place/v2 grammar. Declaration authentication belongs to the
 //! checked-source and admitted-package adapters, not to decoded strings.
 
+use filament_canonical::{Encode, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::Integer;
-use quire_canonical::{Encode, Limits, Node, NodeRef, Sink, Writer};
 
 /// A canonical nonnegative decimal string. No JSON number conversion occurs.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -224,10 +224,10 @@ pub enum IdentityError {
     Malformed,
     /// The shared canonical JSON writer refused, retaining its resource cause.
     #[error(transparent)]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// The shared flat JSON reader refused, retaining its resource cause.
     #[error(transparent)]
-    Read(#[from] quire_canonical::ReadError),
+    Read(#[from] filament_canonical::ReadError),
 }
 
 impl PlaceIdentity {
@@ -235,11 +235,11 @@ impl PlaceIdentity {
     pub fn encode(&self, limits: Limits) -> Result<String, IdentityError> {
         self.validate_indices()?;
         let components = [
-            quire_canonical::to_vec(&self.population, limits)?,
-            quire_canonical::to_vec(&self.owner, limits)?,
-            quire_canonical::to_vec(&self.template.scope, limits)?,
-            quire_canonical::to_vec(&Path(&self.template.path), limits)?,
-            quire_canonical::to_vec(&Indices(&self.indices), limits)?,
+            filament_canonical::to_vec(&self.population, limits)?,
+            filament_canonical::to_vec(&self.owner, limits)?,
+            filament_canonical::to_vec(&self.template.scope, limits)?,
+            filament_canonical::to_vec(&Path(&self.template.path), limits)?,
+            filament_canonical::to_vec(&Indices(&self.indices), limits)?,
         ];
         let mut text = String::from("place/v2");
         for component in components {
@@ -331,8 +331,8 @@ fn check_bytes(required: usize, limits: Limits) -> Result<(), IdentityError> {
     let required = u64::try_from(required).unwrap_or(u64::MAX);
     if required > limits.max_bytes() {
         return Err(
-            quire_canonical::Error::Limit(quire_canonical::LimitExceeded {
-                kind: quire_canonical::LimitKind::CanonicalBytes,
+            filament_canonical::Error::Limit(filament_canonical::LimitExceeded {
+                kind: filament_canonical::LimitKind::CanonicalBytes,
                 bound: limits.max_bytes(),
                 required,
             })
@@ -342,7 +342,10 @@ fn check_bytes(required: usize, limits: Limits) -> Result<(), IdentityError> {
     Ok(())
 }
 
-fn read_component(text: &str, limits: Limits) -> Result<quire_canonical::Document, IdentityError> {
+fn read_component(
+    text: &str,
+    limits: Limits,
+) -> Result<filament_canonical::Document, IdentityError> {
     let mut bytes = Vec::new();
     let mut digits = text.bytes();
     while let Some(high) = digits.next() {
@@ -354,7 +357,7 @@ fn read_component(text: &str, limits: Limits) -> Result<quire_canonical::Documen
         };
         bytes.push((digit(high)? << 4) | digit(low)?);
     }
-    Ok(quire_canonical::read(&bytes, limits.max_bytes())?)
+    Ok(filament_canonical::read(&bytes, limits.max_bytes())?)
 }
 
 fn array<'d>(node: NodeRef<'d>) -> Result<Vec<NodeRef<'d>>, IdentityError> {
@@ -396,7 +399,7 @@ impl Encode for DeclarationScope {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
             Self::Source {
@@ -426,7 +429,7 @@ impl CollectionShape {
     fn write_fields<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.string(self.kind.text())?;
         writer.string(self.minimum.as_str())?;
         match &self.maximum {
@@ -456,7 +459,7 @@ impl Encode for Carrier {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         for layer in &self.layers {
             writer.begin_array()?;
             match layer {
@@ -528,7 +531,7 @@ impl Encode for Path<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for entry in self.0 {
             writer.begin_array()?;
@@ -602,7 +605,7 @@ impl Encode for Indices<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for index in self.0 {
             writer.begin_array()?;
@@ -710,12 +713,12 @@ mod tests {
             PlaceIdentity::decode(&text, Limits::new(bytes)).expect("exact selector readback"),
             identity
         );
-        let Err(IdentityError::Canonical(quire_canonical::Error::Limit(limit))) =
+        let Err(IdentityError::Canonical(filament_canonical::Error::Limit(limit))) =
             identity.encode(Limits::new(bytes - 1))
         else {
             panic!("one byte short must retain the canonical limit refusal");
         };
-        assert_eq!(limit.kind, quire_canonical::LimitKind::CanonicalBytes);
+        assert_eq!(limit.kind, filament_canonical::LimitKind::CanonicalBytes);
         assert_eq!(limit.bound, bytes - 1);
         assert_eq!(limit.required, bytes);
     }
@@ -851,7 +854,9 @@ mod tests {
         );
         assert!(matches!(
             vector().encode(Limits::new(1)),
-            Err(IdentityError::Canonical(quire_canonical::Error::Limit(_)))
+            Err(IdentityError::Canonical(filament_canonical::Error::Limit(
+                _
+            )))
         ));
     }
 }

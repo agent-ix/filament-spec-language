@@ -6,12 +6,12 @@ use std::any::Any;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
+use filament_canonical::Encode;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::exit_category_of;
 use ix_trace_rs::implements;
-use quire_canonical::Encode;
 
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
@@ -36,8 +36,8 @@ pub trait TransitionSystem {
     type State;
     /// The identity of one authored transition, stable across states, and
     /// encodable to its own typed canonical form so the engine can order it.
-    /// A fixed-shape identity encodes through `quire_canonical::FixedShape`;
-    /// one whose depth follows its value writes `quire-canonical`'s events
+    /// A fixed-shape identity encodes through `filament_canonical::FixedShape`;
+    /// one whose depth follows its value writes `filament-canonical`'s events
     /// from an explicit stack (ADR-030 D-4.7).
     type TransitionId: Clone + Eq + std::fmt::Debug + Encode;
     /// The typed canonical view of one state, encodable so the engine can
@@ -106,6 +106,22 @@ pub trait TransitionSystem {
         identity: IdentityLimits,
     ) -> Result<StateKey, EncodingRefusal> {
         crate::simulation::key::canonical_state_key(&self.key(state), identity)
+    }
+
+    /// The bytes identifying `state` in a checked-item search's visited set.
+    /// A system whose states carry identities the checked item may not read
+    /// quotients them here; the state itself, [`Self::key`] and every reported
+    /// or replayed key stay concrete. By default this is
+    /// [`Self::encoded_state_key`].
+    ///
+    /// # Errors
+    /// An identity with no canonical encoding or beyond the caller's byte bound.
+    fn visited_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<StateKey, EncodingRefusal> {
+        self.encoded_state_key(state, identity)
     }
 
     /// Canonical transition-order bytes under the caller's byte bound.

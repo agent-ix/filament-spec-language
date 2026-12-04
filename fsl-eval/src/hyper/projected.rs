@@ -94,7 +94,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     pub fn reconstruction_data(
         &self,
         state: &HyperState,
-    ) -> Result<super::HyperReconstruction, quire_canonical::Error> {
+    ) -> Result<super::HyperReconstruction, filament_canonical::Error> {
         super::HyperReconstruction::capture(&self.joint.systems, state)
     }
 

@@ -458,9 +458,9 @@ impl From<fsl_eval::simulation::ExpansionStop> for ProductClosureRefusal {
 ///
 /// Refuses a key that has no bounded canonical encoding.
 pub fn product_state_key(key: &HyperKey) -> Result<ProductStateKey, ProductClosureRefusal> {
-    let bytes = quire_canonical::to_vec(
+    let bytes = filament_canonical::to_vec(
         key,
-        quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
     )
     .map_err(|_| ProductClosureRefusal::Recompute("product-key"))?;
     Ok(ProductStateKey(StateKey::from_canonical_bytes(bytes)))

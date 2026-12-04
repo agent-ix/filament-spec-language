@@ -94,8 +94,8 @@ fn bounded_fair_records_equal_the_checker_documents() {
         .iter()
         .map(|record| {
             let text = serde_json::to_vec(record).unwrap();
-            let parsed = quire_canonical::read(&text, u64::MAX).unwrap();
-            quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(u64::MAX)).unwrap()
+            let parsed = filament_canonical::read(&text, u64::MAX).unwrap();
+            filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(u64::MAX)).unwrap()
         })
         .collect();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
@@ -236,9 +236,9 @@ fn timed_fair_writer_carries_the_records() {
     );
     let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     let octets = serde_json::to_vec(&written["objective"]["fairness"][0]).unwrap();
-    let octets = quire_canonical::to_vec(
-        &quire_canonical::read(&octets, u64::MAX).unwrap(),
-        quire_canonical::Limits::new(u64::MAX),
+    let octets = filament_canonical::to_vec(
+        &filament_canonical::read(&octets, u64::MAX).unwrap(),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(

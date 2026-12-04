@@ -225,7 +225,7 @@ identifiers. `<unit>` is the declared quantity type's unit identity text; for a 
 
 **Decode.** The binding type of a parameter with a witness value text is
 `WitnessValueType::Canonical`. `decode` SHALL unescape a `Canonical`
-binding's entry and read the value text through `quire-canonical`'s shared
+binding's entry and read the value text through `filament-canonical`'s shared
 reader, on an explicit heap stack and at any nesting depth
 ([FR-261](FR-261-read-other-untrusted-json-at-any-depth.md)), into one
 `WitnessValue` tree. It checks the value's form only. The value's declared

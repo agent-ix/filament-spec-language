@@ -501,6 +501,7 @@ fn guarantee_slot(
         operation,
         premise_subject: None,
         peer_clause: None,
+        peer_occurrence: None,
         source: Some(regions.region(slot.source)?),
     })
 }
@@ -632,6 +633,26 @@ impl CompositionContext<'_> {
         Ok(subject_text(&component.subject.to_string(), &[])?)
     }
 
+    /// The item occurrence of the declared peer guarantee, when that clause
+    /// has a component-guarantee slot in this composition.
+    #[implements("FR-530-AC-2")]
+    fn peer_occurrence(&self, reference: &ClauseRef) -> Option<OccurrenceKey> {
+        self.slots.iter().find_map(|slot| {
+            if slot.role != SemRole::ComponentGuarantee {
+                return None;
+            }
+            let Some(CompositionSlotKey::ComponentGuarantee(key)) = &slot.key else {
+                return None;
+            };
+            (key.key.claim == reference.node).then(|| {
+                OccurrenceKey::new(
+                    reference.node.clone(),
+                    Origin::new(Role::new("claim"), u64::from(key.key.ordinal)),
+                )
+            })
+        })
+    }
+
     #[implements("FSpec-FR-491-AC-9")]
     fn guarantee_item(&self, key: &ComponentGuaranteeKey) -> Result<ItemKey, DeclarationRefusal> {
         let assumptions = assumption_slot_indices(&key.peers, self.slots)?;
@@ -653,6 +674,7 @@ impl CompositionContext<'_> {
             operation: None,
             premise_subject: None,
             peer_clause: None,
+            peer_occurrence: None,
             source: Some(self.regions.region(slot.source)?),
         };
         match (slot.role, &slot.key) {
@@ -667,6 +689,7 @@ impl CompositionContext<'_> {
                 derived.key = local(role, vec![guarantee.to_string(), on.to_string()]);
                 derived.premise_subject = Some(self.peer_subject(on)?);
                 derived.peer_clause = Some(on.node.clone());
+                derived.peer_occurrence = self.peer_occurrence(on);
             }
             (SemRole::Fairness, _) => {
                 let constraint = slot

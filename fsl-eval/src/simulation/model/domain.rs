@@ -2906,9 +2906,9 @@ mod tests {
         .expect("no stop")
         .expect("a finite domain");
         assert_eq!(values.len(), 2 + 4 + 1);
-        let written = quire_canonical::to_vec(
+        let written = filament_canonical::to_vec(
             &typed(&values[1], &types),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("encodes");
         assert_eq!(
@@ -3068,9 +3068,9 @@ mod tests {
         .expect("no stop")
         .expect("a finite domain")
         .remove(0);
-        let written = quire_canonical::to_vec(
+        let written = filament_canonical::to_vec(
             &typed(&first, &types),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("encodes");
         assert_eq!(

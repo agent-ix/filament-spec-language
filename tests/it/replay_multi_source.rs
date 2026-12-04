@@ -77,10 +77,10 @@ fn with_sources(bytes: &[u8], sources: Vec<(String, String)>) -> fsl_replay::Rep
             .collect(),
     );
     let encoded = serde_json::to_vec(&package).unwrap();
-    let document = quire_canonical::read(&encoded, ReplayLimits::default().input_bytes).unwrap();
-    let bytes = quire_canonical::to_vec(
+    let document = filament_canonical::read(&encoded, ReplayLimits::default().input_bytes).unwrap();
+    let bytes = filament_canonical::to_vec(
         &document.root(),
-        quire_canonical::Limits::new(ReplayLimits::default().input_bytes),
+        filament_canonical::Limits::new(ReplayLimits::default().input_bytes),
     )
     .unwrap();
     fsl_replay::ReplayPackage::read(&bytes, ReplayLimits::default().input_bytes).unwrap()

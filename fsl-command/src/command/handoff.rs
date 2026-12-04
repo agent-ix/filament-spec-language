@@ -240,8 +240,9 @@ struct Pending {
 // Lock inspection schedules strict admission only. No graph or semantic value
 // is derived here; every package is subsequently validated by the IR reader.
 fn header(bytes: &[u8]) -> (Option<String>, Vec<String>) {
-    use quire_canonical::Node;
-    let Ok(document) = quire_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+    use filament_canonical::Node;
+    let Ok(document) =
+        filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX))
     else {
         return (None, Vec::new());
     };
@@ -272,10 +273,10 @@ fn header(bytes: &[u8]) -> (Option<String>, Vec<String>) {
 }
 
 fn member<'document>(
-    value: quire_canonical::NodeRef<'document>,
+    value: filament_canonical::NodeRef<'document>,
     name: &str,
-) -> Option<quire_canonical::NodeRef<'document>> {
-    let quire_canonical::Node::Object(members) = value.node() else {
+) -> Option<filament_canonical::NodeRef<'document>> {
+    let filament_canonical::Node::Object(members) = value.node() else {
         return None;
     };
     members

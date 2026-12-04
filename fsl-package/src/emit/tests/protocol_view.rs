@@ -1600,7 +1600,7 @@ fn the_dependency_graph_holds_no_filament_protocol_and_the_views_read_no_bytes()
         "read_checked_package",
         "from_slice",
         "from_str",
-        "quire_canonical",
+        "filament_canonical",
         "CheckedPackageV2::read",
     ] {
         assert!(!text.contains(reader), "protocol_view.rs names {reader}");

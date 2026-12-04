@@ -217,7 +217,7 @@ mod tests {
             operation,
             Some(receiver),
             arguments,
-            quire_canonical::Limits::new(1 << 16),
+            filament_canonical::Limits::new(1 << 16),
         )
         .expect("the texts are canonical JSON and retain their input capacity");
         assert!(

@@ -370,7 +370,7 @@ mod tests {
         let declaration_bound = u64::try_from(
             encode::declaration_text(
                 &population,
-                quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+                filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
             )
             .expect("complete declaration text")
             .len(),

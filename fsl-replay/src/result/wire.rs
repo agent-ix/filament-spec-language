@@ -12,6 +12,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::{Origin, Role, Value};
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::{
@@ -26,7 +27,6 @@ use fsl_foundation::witness::{
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
 use ix_trace_rs::{implements, string_edge};
-use quire_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
@@ -70,10 +70,10 @@ pub enum CauseCodecError {
     MissingIndex,
     /// The document is not well-formed JSON the shared reader admits.
     #[error("the cause document is not readable JSON: {0}")]
-    Read(#[from] quire_canonical::ReadError),
-    /// `quire-canonical` refused to write or re-write a form.
+    Read(#[from] filament_canonical::ReadError),
+    /// `filament-canonical` refused to write or re-write a form.
     #[error("the cause document does not encode canonically: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// A deciding element's document is not one of the typed forms: a form
     /// that is no object, or lacks, repeats or adds a member.
     #[error("the deciding element is malformed: {0}")]
@@ -140,12 +140,12 @@ impl DisagreementCause {
         // are read by serde from that document with each deciding element
         // replaced by its index, and each element is decoded from its
         // document node on an explicit stack.
-        let document = quire_canonical::read(text.as_bytes(), u64::MAX)?;
+        let document = filament_canonical::read(text.as_bytes(), u64::MAX)?;
         let splice = Splice {
             document: &document,
             elements: RefCell::new(Vec::new()),
         };
-        let bytes = quire_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
+        let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
         let wire = serde_json::from_slice::<CauseWire<ElementSlot>>(&bytes)?;
         let keys = Keys::new(package);
         let mut elements = splice
@@ -173,7 +173,7 @@ impl Encode for Splice<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let root = self.document.root();
         let Node::Object(members) = root.node() else {
             return root.encode_into(writer);
@@ -918,12 +918,13 @@ impl RecordWire<Box<RawValue>> {
                 for occurrence in path {
                     occurrence.clone().read()?;
                 }
-                let value = quire_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
-                    .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
+                let value =
+                    filament_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
+                        .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
                 validate_boolean_element_shape(value.root())
                     .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
                 for operand in operands {
-                    let value = quire_canonical::read(operand.get().as_bytes(), u64::MAX)
+                    let value = filament_canonical::read(operand.get().as_bytes(), u64::MAX)
                         .map_err(|_| CauseCodecError::Shape("operands"))?;
                     validate_element_shape(value.root())
                         .map_err(|_| CauseCodecError::Shape("operands"))?;
@@ -938,8 +939,9 @@ impl RecordWire<Box<RawValue>> {
                     .clone()
                     .ok_or(CauseCodecError::Shape("quantifier"))?
                     .read()?;
-                let value = quire_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
-                    .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
+                let value =
+                    filament_canonical::read(self.deciding_element.get().as_bytes(), u64::MAX)
+                        .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
                 validate_element_shape(value.root())
                     .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
             }
@@ -972,9 +974,9 @@ impl RecordWire<Box<RawValue>> {
                 let [left, right] = values.as_slice() else {
                     return Err(CauseCodecError::Shape("operands"));
                 };
-                let left = quire_canonical::read(left.get().as_bytes(), u64::MAX)
+                let left = filament_canonical::read(left.get().as_bytes(), u64::MAX)
                     .map_err(|_| CauseCodecError::Shape("operands"))?;
-                let right = quire_canonical::read(right.get().as_bytes(), u64::MAX)
+                let right = filament_canonical::read(right.get().as_bytes(), u64::MAX)
                     .map_err(|_| CauseCodecError::Shape("operands"))?;
                 Ok([
                     decode_element(left.root(), keys)?,
@@ -1015,7 +1017,7 @@ pub(crate) fn validate_state_element(node: NodeRef<'_>) -> Result<(), CauseCodec
 
 /// FR-269's element encoding of `value`, as the canonical JSON text a carried
 /// clause state writes a capture in (FR-820 "Bytes"); `None` when a
-/// `quire-canonical` limit or number bound refuses it.
+/// `filament-canonical` limit or number bound refuses it.
 pub(crate) fn encode_state_value(value: &Value) -> Option<String> {
     encode_element(value).ok().map(|raw| raw.get().to_owned())
 }
@@ -1023,7 +1025,7 @@ pub(crate) fn encode_state_value(value: &Value) -> Option<String> {
 /// The value [`encode_state_value`] wrote, read against `package`'s admitted
 /// declarations; `None` for text that is not one closed element form.
 pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option<Value> {
-    let document = quire_canonical::read(text.as_bytes(), u64::MAX).ok()?;
+    let document = filament_canonical::read(text.as_bytes(), u64::MAX).ok()?;
     validate_element_shape(document.root()).ok()?;
     decode_element(document.root(), Keys::new(package)).ok()
 }
@@ -1202,9 +1204,9 @@ fn decode_operands(
     let [left, right] = values.as_slice() else {
         return Err(CauseCodecError::Shape("operands"));
     };
-    let left = quire_canonical::read(left.get().as_bytes(), u64::MAX)
+    let left = filament_canonical::read(left.get().as_bytes(), u64::MAX)
         .map_err(|_| CauseCodecError::Shape("operands"))?;
-    let right = quire_canonical::read(right.get().as_bytes(), u64::MAX)
+    let right = filament_canonical::read(right.get().as_bytes(), u64::MAX)
         .map_err(|_| CauseCodecError::Shape("operands"))?;
     Ok([
         decode_element(left.root(), keys)?,

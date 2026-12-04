@@ -403,7 +403,7 @@ admission points and after an invoked helper returns, before the next mutation.
 
 Every independently returned reference carrier wire value SHALL fit the
 canonical UTF-8 byte ceiling supplied to its `ReferenceScope`. The scope's
-current caller contract is the explicit `quire_canonical::Limits` argument and
+current caller contract is the explicit `filament_canonical::Limits` argument and
 the existing `identity.input_bytes` setting/error mapping (FR-259); this
 amendment adds no setting, default or implementation ceiling. One complete
 outer carrier SHALL be encoded by the existing canonical writer before its

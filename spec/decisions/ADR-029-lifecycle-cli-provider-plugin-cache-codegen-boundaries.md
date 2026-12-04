@@ -614,7 +614,7 @@ to the caller's byte limit and shown to people only; nothing parses it
 
 **PL-3 Framing.** A frame is an unsigned 64-bit big-endian length followed by
 that many bytes of one RFC 8785 (JCS) JSON value, encoded with
-`quire-canonical`. A reader re-encodes each value and refuses it if the
+`filament-canonical`. A reader re-encodes each value and refuses it if the
 bytes differ, so a frame has exactly one encoding. The caller sets the
 maximum frame length and the maximum total bytes per run. A frame above
 either limit fails the plugin (PL-7).

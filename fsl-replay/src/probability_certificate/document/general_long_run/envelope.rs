@@ -207,9 +207,9 @@ pub(in super::super) fn identity_with_budget(
     let wire: RawEnvelope =
         serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
     wire.check_members()?;
-    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+    let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    if quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+    if filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
         .map_err(|_| ProbabilityDocumentError::Malformed)?
         != bytes
     {
@@ -297,14 +297,14 @@ impl Context<'_> {
                 let (source, _) =
                     super::super::key::reset_source_key_with_scope(&key, root_count, &scope)?;
                 let parsed = scope.read(source.as_bytes())?;
-                let quire_canonical::Node::Array(parts) = parsed.root().node() else {
+                let filament_canonical::Node::Array(parts) = parsed.root().node() else {
                     return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
                         "reset waiting key",
                     ));
                 };
                 if !matches!(
                     parts.clone().nth(3).map(|part| part.node()),
-                    Some(quire_canonical::Node::String("waiting"))
+                    Some(filament_canonical::Node::String("waiting"))
                 ) {
                     return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
                         "reset waiting key",
@@ -769,12 +769,12 @@ fn map_parts<A, B>(
 fn canonical_part(bytes: &[u8], cx: &mut Context<'_>) -> Result<(), ProbabilityDocumentError> {
     cx.work(bytes.len())?;
     cx.reserve(bytes.len())?;
-    let parsed = quire_canonical::read_bounded(bytes, cx.limits.bytes, cx.limits.storage_bytes)
+    let parsed = filament_canonical::read_bounded(bytes, cx.limits.bytes, cx.limits.storage_bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("conditional"))?;
-    if !matches!(parsed.root().node(), quire_canonical::Node::Object(_)) {
+    if !matches!(parsed.root().node(), filament_canonical::Node::Object(_)) {
         return Err(ProbabilityDocumentError::MalformedMember("conditional"));
     }
-    if quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(cx.limits.bytes))
+    if filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(cx.limits.bytes))
         .map_err(|_| ProbabilityDocumentError::MalformedMember("conditional"))?
         != bytes
     {
@@ -923,8 +923,9 @@ fn write_role(
     let mut fairness_rows = Vec::with_capacity(certificate.fairness.len());
     for record in &certificate.fairness {
         cx.work(1)?;
-        let bytes = quire_canonical::to_vec(record, quire_canonical::Limits::new(limits.bytes))
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("fairness"))?;
+        let bytes =
+            filament_canonical::to_vec(record, filament_canonical::Limits::new(limits.bytes))
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("fairness"))?;
         cx.reserve(bytes.len())?;
         fairness_rows.push(
             RawValue::from_string(

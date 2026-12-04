@@ -21,7 +21,7 @@ use filament_contract_model::{
 use filament_exact::Cancel;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
-use quire_canonical::Node;
+use filament_canonical::Node;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;

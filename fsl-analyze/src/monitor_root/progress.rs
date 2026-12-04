@@ -188,7 +188,7 @@ pub struct PlanAuthorityValidationCaps {
     /// read storage use the caller's native budget, not a second allowance.
     pub read: CheckedPackageReadLimits,
     /// Bounds for the canonical model-step order value.
-    pub order: quire_canonical::Limits,
+    pub order: filament_canonical::Limits,
 }
 
 /// Stable family of a complete plan-authority refusal.

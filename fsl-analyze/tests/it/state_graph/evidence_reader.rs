@@ -24,7 +24,7 @@ fn written() -> (World, Value) {
 }
 
 fn canonical(value: &Value) -> Vec<u8> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX)).expect("canonical")
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX)).expect("canonical")
 }
 
 fn read(world: &World, document: Vec<u8>) -> Result<GraphReplaySettlement, ReplayRefusal> {

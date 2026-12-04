@@ -11,6 +11,7 @@
 //! declaration-key, identity and encoding step, and its storage per retained
 //! record. It does no round-based analysis.
 
+use filament_canonical::{Encode, Sink, Writer};
 use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
@@ -24,7 +25,6 @@ use fsl_semantics::check::{
     TemporalProfile, UnaryTemporal,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Sink, Writer};
 
 use super::model_graph::poll;
 
@@ -266,7 +266,7 @@ impl Encode for RecordOctets<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         out: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         out.begin_object()?;
         out.name("fairness_kind")?;
         out.string(match self.kind {
@@ -354,23 +354,26 @@ impl Charges<'_> {
         let bytes = self.limits.bytes;
         let mut admission = self.admission();
         struct Charged<'a, 'b>(&'a mut ProbabilityKeyAdmission<'b>);
-        impl quire_canonical::Reservation for Charged<'_, '_> {
-            fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+        impl filament_canonical::Reservation for Charged<'_, '_> {
+            fn reserve(
+                &mut self,
+                bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
                 filament_exact::IntegerDecimalBudget::work(
                     self.0,
                     u64::try_from(bytes).unwrap_or(u64::MAX),
                 )
-                .map_err(|_| quire_canonical::ReservationDenied)?;
+                .map_err(|_| filament_canonical::ReservationDenied)?;
                 filament_exact::Reservation::reserve(self.0, bytes)
-                    .map_err(|_| quire_canonical::ReservationDenied)
+                    .map_err(|_| filament_canonical::ReservationDenied)
             }
         }
         super::keys::encode_charged(value, bytes, &mut Charged(&mut admission)).map_err(|error| {
             match error {
-                quire_canonical::Error::ReservationDenied { .. } => {
+                filament_canonical::Error::ReservationDenied { .. } => {
                     admission.refusal(ModelKeyError::Denied)
                 }
-                quire_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
+                filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
                     limit: ProbabilityDocumentLimit::Bytes,
                     bound: limit.bound,
                     actual: limit.required,

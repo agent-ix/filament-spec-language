@@ -997,7 +997,7 @@ fn an_authored_operation_constraint_joins_the_scheduler_constraints() {
     let keys: Vec<Vec<u8>> = fairness
         .iter()
         .map(|member| {
-            quire_canonical::to_vec(member, quire_canonical::Limits::new(4096))
+            filament_canonical::to_vec(member, filament_canonical::Limits::new(4096))
                 .expect("a member encodes")
         })
         .collect();

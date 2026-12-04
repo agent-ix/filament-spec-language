@@ -1323,11 +1323,10 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
 /// effect keeps the effect ordinals apart in the cycle key
 /// ([`ProtocolSystem::with_cycle_reads`], the setter every production check
 /// site uses), and an item that reads nothing still canonicalizes them. The
-/// production check over this unbounded repeat does not close even with an
-/// empty read set (709318 product states, `AnalysisRetainedBytes` 4 GiB), so
-/// the closed side is asserted on the cycle keys and the read side also
-/// through `check_protocol_with_cycle_reads`, as a never-proved guard that does
-/// not distinguish read from unread (an empty set also ends `BoundReached`). The read
+/// production check keys its visited states by the same read-aware identity, so
+/// the closed side is asserted on the cycle keys here and the read side also
+/// through `check_protocol_with_cycle_reads` as a never-proved guard (the
+/// production closure itself is the next two tests). The read
 /// set is supplied; deriving it from a clause and the `on each` capture of the
 /// criterion's own claim are not covered here.
 #[trace("TC-650", "FR-205-AC-17")]
@@ -1430,11 +1429,8 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
         );
     }
 
-    // Through the production consumer: a guard, not a discriminator. The
-    // product search does not close this fixture for any read set (an empty
-    // one also ends `BoundReached` at this depth), so this only shows that a
-    // supplied read set is accepted and never yields a proof. The cycle-key
-    // assertions above are what tell a read effect from an unread one.
+    // Through the production consumer: a supplied read set is accepted and
+    // never yields a proof.
     for reads in [read(), all()] {
         let request = ProtocolCheckRequest {
             fingerprint: None,
@@ -2415,4 +2411,159 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
         panic!("the walked states end at a bad state");
     };
     assert_eq!(at.automaton_state, rejecting);
+}
+
+/// FR-205-AC-16: EN-1 explores finitely many product states for an
+/// unbounded `repeat` whose business-effect ordinals no clause reads, and
+/// settles `Holds`. The product search keys its visited states by the
+/// read-aware cycle identity, so the loop closes after one iteration. Before
+/// that the concrete key held the effect ordinals and every loop step was a
+/// new product state (709318 states, request r12013). `max_states` is capped
+/// at 2000, far above any finite closure of this fixture.
+#[trace("TC-650", "FR-205-AC-16")]
+#[test]
+fn an_unread_effect_loop_settles_holds_in_the_production_check() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("always holds(k.v = 0)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let letters = CellV(|value| value == 0);
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2000;
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: &case.temporal_clock_selections,
+        subject: case.subject("Charge"),
+        item: ModelCheckItem::Clause {
+            clause: case.clause(),
+            letters: &letters,
+        },
+        constraint: None,
+        max_depth: None,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+        limits,
+        ignore_memory_constraints: false,
+    };
+    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        .expect("the protocol checks");
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "an unread effect loop closes and is proved: {outcome:?}"
+    );
+}
+
+/// FR-205-AC-16 and AC-17, the opposite direction of
+/// `an_unread_effect_loop_settles_holds_in_the_production_check`: the same
+/// unbounded `repeat` over a read set that names the `Paid` effect keeps each
+/// loop step's ordinal apart, so the search never closes the loop and never
+/// proves the claim. The run is capped at the depth bound 8 : the `Paid`
+/// ordinal grows with every iteration, so no two states on a path share a
+/// visited key and the search ends `BoundReached`; with the effect unread the
+/// same run closes after one iteration and settles `Holds`. The
+/// read set is supplied, not derived from a clause.
+#[trace("TC-650", "FR-205-AC-16", "FR-205-AC-17")]
+#[test]
+fn a_read_effect_loop_is_never_proved_in_the_production_check() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("always holds(k.v = 0)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let letters = CellV(|value| value == 0);
+    let effect = case
+        .checked
+        .graph()
+        .protocol("Charge")
+        .expect("the protocol checks")
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .expect("the Paid effect node checks")
+        .node;
+    let check = |reads: CycleReads| {
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 2000;
+        let request = ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject: case.subject("Charge"),
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            constraint: None,
+            max_depth: Some(8),
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits,
+            ignore_memory_constraints: false,
+        };
+        check_protocol_with_cycle_reads(request, &reads, &Cancel::new())
+            .expect("the protocol checks")
+    };
+    let read = CycleReads {
+        effect: EffectReads::Nodes(std::collections::BTreeSet::from([effect])),
+        ..CycleReads::unread()
+    };
+    let outcome = check(read);
+    assert!(
+        matches!(outcome, ModelCheckOutcome::BoundReached { .. }),
+        "a read effect keeps its ordinals apart, so the loop does not close: {outcome:?}"
+    );
+    let outcome = check(CycleReads::unread());
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "an unread effect closes the loop and is proved: {outcome:?}"
+    );
+}
+
+/// FR-205-AC-16 and FR-205 "preserve concrete occurrence keys for replay and
+/// lasso output": the search's visited key forgets the unread `Paid` ordinal,
+/// but a counterexample that passes through the effect carries the concrete
+/// post-states, so the production replay accepts it. The protocol runs `Pay`
+/// and `Paid` once and ends; `eventually holds(k.v = 3)` never holds on the
+/// cell (`v` stays 0), so the claim is refuted at the terminal stutter after
+/// the effect.
+#[trace("TC-650", "FR-205-AC-16")]
+#[test]
+fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
+    let run = "sequence Main { sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("eventually holds(k.v = 3)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let letters = CellV(|value| value == 3);
+    let outcome = case.check("Charge", &letters);
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        panic!("the claim is refuted: {outcome:?}");
+    };
+    assert!(
+        counterexample
+            .prefix
+            .iter()
+            .any(|step| step.transition.business_effect().is_some()),
+        "the counterexample passes through the Paid effect: {counterexample:?}"
+    );
+    assert_eq!(
+        case.label("Charge", &letters, &outcome),
+        ResultLabel::Refuted
+    );
 }

@@ -4,6 +4,7 @@
 //! no successor, runs nothing for a system with nothing to evaluate, and
 //! never changes how the walk ended.
 
+use filament_canonical::FixedShape;
 use filament_exact::{Meter, NodeKey, ScalarLimits, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -12,7 +13,6 @@ use fsl_eval::simulation::{
     ExpansionStop, TransitionSystem, CANCELLED_STOP,
 };
 use ix_trace_rs::trace;
-use quire_canonical::FixedShape;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, FixedShape)]
