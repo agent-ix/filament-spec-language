@@ -4613,7 +4613,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             // FR-308: the value of a protocol reference is the value of its
             // protocol clause, which nothing evaluates.
-            NodeKind::ProtocolReference { .. } => {
+            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
                 ))));
