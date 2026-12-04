@@ -1597,10 +1597,12 @@ pub fn analyze_with_limits(
 /// [`analyze`] with the caller's started process providers (FR-635 "One rule
 /// for every provider-routing entry"): each an [`Engine::external`] engine
 /// over its `Process` descriptor and the handle its items are sent over.
-/// They register beside `Engines::fsl()` before any item is negotiated, so
-/// an item reaches one only by negotiation. An empty `providers` is
-/// [`analyze`]. `options` carries the run's FSpec FR-462 limits, which every
-/// provider request carries (FR-964).
+/// Before negotiation, the providers register in the starting registry
+/// selected by `options.engine_set` (FR-964). The default [`EngineSet::Linked`]
+/// starts with `Engines::fsl()`, so default options and no providers give
+/// the same registry as [`analyze`]. [`EngineSet::Empty`] starts with no
+/// preloaded engine. Every provider request carries the run's FSpec FR-462
+/// limits from `options`.
 ///
 /// # Errors
 ///
@@ -1882,7 +1884,7 @@ pub(super) fn apply_certification_override(
 }
 
 /// The run's registry: the engines `options.engine_set` selects with the
-/// caller's process providers registered beside them, under the run's provider
+/// caller's providers registered beside them, under the run's provider
 /// `options`.
 #[implements("FR-964-AC-3")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {

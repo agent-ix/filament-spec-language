@@ -2423,9 +2423,10 @@ pub fn export_with_limits_and_overrides(
 /// FSL's run-side provider entry (FR-961): run the call the native-run/1
 /// request at `path` names as FR-100 does and, when the call carries
 /// `requirements` (FR-960), settle its requirement items against
-/// `Engines::fsl()` with `providers` registered beside it, each item
-/// negotiated by `negotiate` before any provider is called, and every
-/// provider request carrying `options`' limits (FR-964). `cancel` governs
+/// the starting registry selected by `options.engine_set` (FR-964) with
+/// `providers` registered beside it. The default starts with `Engines::fsl()`.
+/// Each item is negotiated by `negotiate` before a provider is called, and
+/// every provider request carries `options`' limits. `cancel` governs
 /// the settlement: once it fires no further request is sent and every
 /// unsettled item settles `incomplete`. The call's own evaluation is the
 /// same with and without `requirements`, `providers` and `options`.

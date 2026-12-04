@@ -255,8 +255,8 @@ pub enum EngineSet {
     /// `temporal-satisfaction`, so an infinite-trace item has a candidate.
     #[default]
     Linked,
-    /// No linked engine: the registry holds exactly the caller's providers,
-    /// so with none an infinite-trace item has no candidate and settles
+    /// No preloaded engine: the registry holds exactly the caller's providers.
+    /// With none, an infinite-trace item has no candidate and settles
     /// `unsupported`, naming `temporal-satisfaction` (FR-332).
     Empty,
 }
