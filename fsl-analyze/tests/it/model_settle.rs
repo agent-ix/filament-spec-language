@@ -1022,7 +1022,7 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
 /// FR-237-AC-15: the FR-364 document of a native undefined-guard refutation,
 /// read as a wire and replayed over the checked item's own subject, settles as
 /// the typed replay does; a post-state of one step replaced by another's is
-/// refused at its pointer.
+/// refused at that step.
 #[trace("FR-237-AC-15")]
 #[test]
 fn an_undefined_guard_wire_replays_over_the_native_subject() {
@@ -1069,11 +1069,9 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
         &NO_ATOMS,
     );
     match refusal {
-        Err(ReplayRefusal::ModelTrace(refusal)) => assert_eq!(
-            *refusal,
-            ModelTraceRefusal::NativeWire {
-                pointer: "/prefix/1/post_state".to_owned()
-            }
+        Err(ReplayRefusal::ModelTrace(refusal)) => assert!(
+            matches!(*refusal, ModelTraceRefusal::PostState { step: 1, .. }),
+            "{refusal:?}"
         ),
         other => panic!("expected the native-wire refusal, got {other:?}"),
     }
