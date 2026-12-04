@@ -38,6 +38,7 @@ mod window;
 pub use admission::timed_certificate_route;
 
 #[implements(
+    "FR-921-AC-3",
     "FR-203-AC-30",
     "FR-204-AC-21",
     "FR-921-AC-16",
@@ -382,7 +383,7 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     if graph.states.len() != document.values.len() {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        return document_admission_error(ProbabilityDocumentError::MalformedMember("values"));
     }
     let mut formula_monitors = BTreeSet::new();
     for key in graph.states.keys() {
@@ -408,7 +409,7 @@ pub(super) fn check(
     for row in &document.values {
         super::observe_product_key_membership_check();
         if !graph.states.contains_key(&row.state) {
-            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+            return document_admission_error(ProbabilityDocumentError::MalformedMember("values"));
         }
     }
     let certificate = ExactProbabilityCertificate {
