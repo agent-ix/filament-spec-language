@@ -2314,7 +2314,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// source route's `resolve_one` resolves an authored clause: its claim
     /// occurrence from the clause's name row, the record's kind, extent and
     /// candidates from the package form's claim.
-    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3", "FR-940-AC-64")]
     fn clause(
         &self,
         index: RequestIndex,
@@ -2403,6 +2403,23 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             // A temporal clause's one record is `temporal-satisfaction`.
             None => Capability::TemporalSatisfaction,
         };
+        // As the source route: a `composition` request over a clause that is
+        // not a composition cannot be serialized as a typed composition item,
+        // so it settles `inapplicable-kind` before the request echo is built.
+        if kind == Capability::Composition {
+            let family = temporal
+                .item_kind
+                .and_then(|item_kind| crate::claim_family::kind_family(item_kind.kind()))
+                .unwrap_or(DeclarationFamily::TemporalTrace);
+            if !kind.applies_to_declaration(family) {
+                return Ok(Resolution::Settled(super::inapplicable_kind(
+                    index,
+                    Some(name),
+                    kind,
+                    Some(family),
+                )));
+            }
+        }
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if kind.applies_to_declaration(DeclarationFamily::TemporalTrace) {
