@@ -3427,6 +3427,81 @@ impl Emitter<'_, '_, '_> {
                     Ok((handle, Ty::Opaque))
                 }
             },
+            NodeKind::Local(slot) => self
+                .slots
+                .get(slot)
+                .copied()
+                .ok_or_else(|| self.unsupported(node)),
+            NodeKind::Let {
+                slot, value, body, ..
+            } => {
+                let bound = self.emit(node.at(*value), depth + 1)?;
+                let previous = self.slots.insert(*slot, bound);
+                let result = if tail_position {
+                    self.emit_tail(node.at(*body), depth + 1)
+                } else {
+                    self.emit(node.at(*body), depth + 1)
+                };
+                match previous {
+                    Some(previous) => self.slots.insert(*slot, previous),
+                    None => self.slots.remove(slot),
+                };
+                result
+            }
+            NodeKind::If {
+                condition,
+                then,
+                otherwise,
+            } => self.emit_if(node, (*condition, *then, *otherwise), depth, tail_position),
+            NodeKind::Record { .. } | NodeKind::Tuple { .. } | NodeKind::Collection { .. } => {
+                self.emit_composite_construction(node, depth)
+            }
+            NodeKind::Arithmetic(..)
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..) => {
+                self.emit_numeric_arithmetic(node, depth, tail_position)
+            }
+            NodeKind::Size(_)
+            | NodeKind::Field { .. }
+            | NodeKind::Contains(..)
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Flatten(_)
+            | NodeKind::ConvertCollection { .. } => self.emit_reads_and_collections(node, depth),
+            NodeKind::ConvertDecimal(..)
+            | NodeKind::ConvertText(..)
+            | NodeKind::ConvertScalar(..) => self.emit_conversions(node, depth),
+            NodeKind::Query { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::AllInstances { .. } => self.emit_query_population(node, depth),
+            NodeKind::Fold { .. } => self.emit_fold(node, depth),
+            NodeKind::Negate(_)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Divide { .. }
+            | NodeKind::Order(..)
+            | NodeKind::Coerce(..)
+            | NodeKind::Equality(..)
+            | NodeKind::Not(_)
+            | NodeKind::Connective(..) => self.emit_logic_and_integer(node, depth),
+            NodeKind::Call { .. } => self.emit_call(node, depth, tail_position),
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Record, tuple and collection construction.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_composite_construction(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Record { declaration, slots } => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let builder = match self.evaluation_state(node, EvaluationStateKind::Builder) {
@@ -3542,32 +3617,21 @@ impl Emitter<'_, '_, '_> {
                 );
                 Ok((result, Ty::Opaque))
             }
-            NodeKind::Local(slot) => self
-                .slots
-                .get(slot)
-                .copied()
-                .ok_or_else(|| self.unsupported(node)),
-            NodeKind::Let {
-                slot, value, body, ..
-            } => {
-                let bound = self.emit(node.at(*value), depth + 1)?;
-                let previous = self.slots.insert(*slot, bound);
-                let result = if tail_position {
-                    self.emit_tail(node.at(*body), depth + 1)
-                } else {
-                    self.emit(node.at(*body), depth + 1)
-                };
-                match previous {
-                    Some(previous) => self.slots.insert(*slot, previous),
-                    None => self.slots.remove(slot),
-                };
-                result
-            }
-            NodeKind::If {
-                condition,
-                then,
-                otherwise,
-            } => self.emit_if(node, (*condition, *then, *otherwise), depth, tail_position),
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Arithmetic, rational and decimal arms.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_numeric_arithmetic(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+        tail_position: bool,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Arithmetic(operator, left, right) => {
                 let left_call = match node.at(*left).kind() {
                     NodeKind::Call { function, .. } => Some(*function),
@@ -3746,6 +3810,20 @@ impl Emitter<'_, '_, '_> {
                     self.shim_call(node, OpKind::DecimalNegate(target.clone()), value, zero);
                 Ok((result, Ty::Opaque))
             }
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Size, field, containment, projection, indexing and collection-shaping arms.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_reads_and_collections(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Size(operand) => {
                 let (value, value_ty) = self.emit(node.at(*operand), depth + 1)?;
                 if value_ty != Ty::Opaque {
@@ -3942,6 +4020,20 @@ impl Emitter<'_, '_, '_> {
                 );
                 Ok((result, Ty::Opaque))
             }
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Decimal, text and scalar conversion arms.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_conversions(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::ConvertDecimal(operand, target) => {
                 let (value, value_ty) = self.emit(node.at(*operand), depth + 1)?;
                 if value_ty != Ty::Opaque {
@@ -4012,6 +4104,20 @@ impl Emitter<'_, '_, '_> {
                     },
                 ))
             }
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Query, population-objects and all-instances arms.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_query_population(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Query {
                 visit,
                 slot,
@@ -4230,6 +4336,16 @@ impl Emitter<'_, '_, '_> {
                 );
                 Ok((result, Ty::Opaque))
             }
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Fold arm.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_fold(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Fold {
                 accumulator,
                 binder,
@@ -4445,6 +4561,20 @@ impl Emitter<'_, '_, '_> {
                     },
                 ))
             }
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Negation, integer division, ordering, equality and boolean arms.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_logic_and_integer(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Negate(operand) => {
                 if let NodeKind::Call { function, .. } = node.at(*operand).kind() {
                     if self.is_recursive_call(*function)
@@ -4640,6 +4770,21 @@ impl Emitter<'_, '_, '_> {
             NodeKind::Connective(connective, _, left, right) => {
                 self.emit_connective(node, (*connective, *left, *right), depth)
             }
+            _ => Err(self.unsupported(node)),
+        }
+    }
+
+    /// Call arm.
+    ///
+    /// One group of `emit_position_inner`'s node arms, moved out unchanged;
+    /// `emit_position_inner` dispatches only the variants of this group here.
+    fn emit_call(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+        tail_position: bool,
+    ) -> Result<(Clif, Ty), Failure> {
+        match node.kind() {
             NodeKind::Call {
                 function,
                 arguments,
