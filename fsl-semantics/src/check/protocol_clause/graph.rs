@@ -21,7 +21,8 @@ use super::refusal;
 use super::types::{
     CausalEdge, CheckedControl, CheckedControlTree, EdgeKind, Port, PortRef, ProtocolNodeId,
 };
-use crate::check::refusal::{CheckCause, KeyFault, ProtocolAnchorCause, SemanticCheckRefusal};
+use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
+use crate::fault::protocol_clause_graph as fault;
 
 /// What [`compile`] builds: the control tree and its edge relation.
 pub(super) struct Compiled {
@@ -52,20 +53,6 @@ fn is_leaf(kind: ProtocolNodeKind) -> bool {
         | K::Finish
         | K::CompensateTemplate => false,
     }
-}
-
-fn fault(invariant: &'static str) -> Vec<(Span, SemanticCheckRefusal)> {
-    vec![(
-        Span { start: 0, end: 0 },
-        SemanticCheckRefusal {
-            location: filament_semantic_value::location::ExpressionLocation::root(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-            ),
-            cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                filament_semantic_value::catalog::InternalFault::new("check.protocol", invariant),
-            )))),
-        },
-    )]
 }
 
 /// The child of the `repeat` control `control` (declared by `form`) that is

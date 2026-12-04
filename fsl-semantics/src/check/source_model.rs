@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::fault::source_object as fault;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Presence;
 use fsl_forms::{
@@ -202,13 +203,6 @@ fn ambiguous(name: &str, candidates: Vec<Span>, span: Span) -> AssemblyError {
             candidates,
             native: false,
         },
-        span,
-    }
-}
-
-fn fault(fault: SourceObjectFault, span: Span) -> AssemblyError {
-    AssemblyError {
-        cause: AssemblyCause::SourceObject(fault),
         span,
     }
 }

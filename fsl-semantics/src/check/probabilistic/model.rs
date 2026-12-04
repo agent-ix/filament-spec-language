@@ -13,6 +13,7 @@
 //! quantity.
 
 use crate::check::Edge;
+use crate::fault::probabilistic_model as fault;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use std::collections::BTreeMap;
 
@@ -33,7 +34,7 @@ use ix_trace_rs::implements;
 use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::ir::{CheckedBody, CheckedNode, DispatchTable};
-use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::super::time_units::TimeUnits;
@@ -1149,15 +1150,6 @@ pub(super) fn literal(node: CheckedNode<'_>) -> Option<CheckedLiteral> {
 }
 
 /// A broken invariant of this check, never a refusal of the input.
-fn fault(location: Location, invariant: &'static str) -> SemanticCheckRefusal {
-    SemanticCheckRefusal {
-        location,
-        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-            filament_semantic_value::catalog::InternalFault::new("S3", invariant),
-        )))),
-    }
-}
-
 /// The checks of one pass, and what they recorded.
 pub(crate) struct Checked {
     pub(crate) model: CheckedProbabilisticModel,

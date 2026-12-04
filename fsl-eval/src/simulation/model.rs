@@ -15,6 +15,7 @@
 //! probabilistic structure of a state's successors.
 
 mod application;
+pub(super) use crate::fault::admission_failure as fault;
 mod behaviours;
 mod clock_domain;
 pub use clock_domain::ClockDomainRefusal;
@@ -1737,13 +1738,6 @@ fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) ->
     }
 }
 
-fn fault(invariant: &'static str) -> AdmissionFailure {
-    AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
-        "model-simulation",
-        invariant,
-    ))
-}
-
 impl<'a> ModelSystem<'a> {
     /// The actual admitted model used by this system's reference operations.
     /// Borrowing this owner preserves the connection to native state identity.
@@ -2338,10 +2332,9 @@ impl<'a> ModelSystem<'a> {
             Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
                 request.input.types,
-                request
-                    .input
-                    .normalized_models()
-                    .ok_or_else(|| fault("missing-prepared-model-owners"))?,
+                request.input.normalized_models().ok_or_else(|| {
+                    crate::fault::admission_failure("missing-prepared-model-owners")
+                })?,
             )?)
         } else {
             None
@@ -2400,7 +2393,7 @@ impl<'a> ModelSystem<'a> {
             types,
             input
                 .normalized_models()
-                .ok_or_else(|| fault("missing-prepared-model-owners"))?,
+                .ok_or_else(|| crate::fault::admission_failure("missing-prepared-model-owners"))?,
         )?;
         let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
@@ -2522,7 +2515,9 @@ impl<'a> ModelSystem<'a> {
                         .flatten()
                     {
                         let Some(type_key) = model.type_key(object.object_type().clone()) else {
-                            return Err(fault("admitted-universe-object-type"));
+                            return Err(crate::fault::admission_failure(
+                                "admitted-universe-object-type",
+                            ));
                         };
                         let key = (population.key.clone(), object.object().as_str().to_owned());
                         if supplied_types
@@ -2578,7 +2573,7 @@ impl<'a> ModelSystem<'a> {
             };
             let declared = model
                 .fields(&type_key)?
-                .ok_or_else(|| fault("type-fields"))?;
+                .ok_or_else(|| crate::fault::admission_failure("type-fields"))?;
             fields.insert(type_key, declared);
             applications.insert(
                 identity.clone(),
@@ -2723,7 +2718,7 @@ impl<'a> ModelSystem<'a> {
         input
             .terminals
             .as_ref()
-            .map_err(|_| fault("terminal-nodes-resolve"))?;
+            .map_err(|_| crate::fault::admission_failure("terminal-nodes-resolve"))?;
         let clauses = Self::clauses_of(&input.state_clauses)?;
         let probabilistic = probabilistic::Tables::of(
             input.probabilistic,
@@ -3743,13 +3738,13 @@ impl<'a> ModelSystem<'a> {
             };
             let owner = model
                 .type_key(declaring.clone())
-                .ok_or_else(|| fault("operation-owner"))?;
+                .ok_or_else(|| crate::fault::admission_failure("operation-owner"))?;
             let key = DeclarationKey {
                 package: owner.package.clone(),
                 node: format!("{}/{name}", owner.node),
             };
             let text = declaration_text(&key, CanonicalLimits::new(u64::MAX))
-                .map_err(|_| fault("operation-identity-text"))?;
+                .map_err(|_| crate::fault::admission_failure("operation-identity-text"))?;
             applications.push(Application {
                 key,
                 name,
@@ -3768,7 +3763,7 @@ impl<'a> ModelSystem<'a> {
             let info = ClauseInfo {
                 name: clause.name.clone(),
                 qualified: QualifiedName::unqualified(&clause.name)
-                    .map_err(|_| fault("clause-name"))?,
+                    .map_err(|_| crate::fault::admission_failure("clause-name"))?,
                 identity: clause.identity.clone(),
                 context: clause.context.clone(),
                 operation: clause.operation.clone(),

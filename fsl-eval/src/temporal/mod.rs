@@ -59,15 +59,6 @@ mod timed_idle;
 mod timed_measure;
 mod tuple;
 
-/// Builds a stage and invariant identity for a temporal evaluator fault.
-/// Fault constructors across temporal readers share this path so catalog
-/// identity stays uniform.
-fn fault_identity(
-    stage: &'static str,
-    invariant: &'static str,
-) -> filament_semantic_value::catalog::InternalFault {
-    filament_semantic_value::catalog::InternalFault::new(stage, invariant)
-}
 mod window;
 
 pub use covered::CoveredList;

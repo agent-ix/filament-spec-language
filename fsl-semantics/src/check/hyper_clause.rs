@@ -19,6 +19,7 @@ use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, Node
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use crate::fault::hyper_clause as fault;
 use crate::model::clause_observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
@@ -1953,10 +1954,6 @@ impl Found {
             cause: Box::new(cause),
         })
     }
-}
-
-fn fault(invariant: &'static str) -> StageFailure<SemanticCheckRefusal> {
-    StageFailure::Fault(InternalFault::new(STAGE, invariant))
 }
 
 /// The earliest refusal of `found`, as a failure; `Ok` when there is none.

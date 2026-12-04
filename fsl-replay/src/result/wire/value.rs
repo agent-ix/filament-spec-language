@@ -35,7 +35,8 @@ use quire_canonical::{FixedShape, Limits, Node, NodeRef, Sink, Writer};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use super::{malformed, present, spelled, CauseCodecError};
+use super::{present, spelled, CauseCodecError};
+use crate::fault::malformed_cause as malformed;
 
 #[cfg(test)]
 mod tests {

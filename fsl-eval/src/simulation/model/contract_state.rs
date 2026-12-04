@@ -564,10 +564,6 @@ pub struct ReadStateRecord {
     pub links: Vec<Vec<ReadLink>>,
 }
 
-fn malformed() -> super::ModelRestoreError {
-    super::ModelRestoreError::Malformed("contract state record")
-}
-
 impl<'a> ModelSystem<'a> {
     /// The object an FR-181 `reference` of a state record names, its identity
     /// read back from the hexadecimal FR-181-AC-21 spells it in.
@@ -641,22 +637,24 @@ impl<'a> ModelSystem<'a> {
         let members = self
             .model
             .members_declaring(context)
-            .ok_or_else(malformed)?;
+            .ok_or_else(crate::fault::malformed_contract_state)?;
         if read.populations.len() != members.populations.len()
             || read.links.len() != members.relationships.len()
         {
-            return Err(malformed());
+            return Err(crate::fault::malformed_contract_state());
         }
         let mut populations = BTreeMap::new();
         for (population, entries) in members.populations.iter().zip(&read.populations) {
             let universe = self.universes.get(&population.key);
             let mut objects = BTreeMap::new();
             for (key, record) in entries {
-                let reference = self.contract_reference_of(key).ok_or_else(malformed)?;
+                let reference = self
+                    .contract_reference_of(key)
+                    .ok_or_else(crate::fault::malformed_contract_state)?;
                 let object_type = self
                     .model
                     .type_key(reference.object_type().clone())
-                    .ok_or_else(malformed)?
+                    .ok_or_else(crate::fault::malformed_contract_state)?
                     .clone();
                 let identity = reference.object().as_str();
                 if self.model.object_reference(&object_type, identity).ok()
@@ -664,25 +662,31 @@ impl<'a> ModelSystem<'a> {
                     || self.model.is_abstract(&object_type)
                     || universe.is_some_and(|keys| !keys.iter().any(|key| key == identity))
                 {
-                    return Err(malformed());
+                    return Err(crate::fault::malformed_contract_state());
                 }
-                let declared = self.fields.get(&object_type).ok_or_else(malformed)?;
+                let declared = self
+                    .fields
+                    .get(&object_type)
+                    .ok_or_else(crate::fault::malformed_contract_state)?;
                 let rows = record
                     .get("fields")
                     .and_then(Json::as_array)
                     .filter(|rows| rows.len() == declared.len())
-                    .ok_or_else(malformed)?;
+                    .ok_or_else(crate::fault::malformed_contract_state)?;
                 let mut fields = BTreeMap::new();
                 for (row, field) in rows.iter().zip(declared) {
                     if row.get("name").and_then(Json::as_str) != Some(field.name.as_str()) {
-                        return Err(malformed());
+                        return Err(crate::fault::malformed_contract_state());
                     }
-                    let value = row.get("value").ok_or_else(malformed)?;
+                    let value = row
+                        .get("value")
+                        .ok_or_else(crate::fault::malformed_contract_state)?;
                     if value.is_null() && field.optional {
                         continue;
                     }
                     let mut value = value.clone();
-                    unspell_references(&mut value).map_err(|_| malformed())?;
+                    unspell_references(&mut value)
+                        .map_err(|_| crate::fault::malformed_contract_state())?;
                     fields.insert(
                         field.key.clone(),
                         self.restore_typed_value(&value, &field.value_type)?,
@@ -693,7 +697,7 @@ impl<'a> ModelSystem<'a> {
                     fields,
                 });
                 if objects.insert(Arc::<str>::from(identity), held).is_some() {
-                    return Err(malformed());
+                    return Err(crate::fault::malformed_contract_state());
                 }
             }
             populations.insert(population.key.clone(), Arc::new(objects));
@@ -705,10 +709,10 @@ impl<'a> ModelSystem<'a> {
                 instances.push(RelationshipInstance {
                     source: self
                         .contract_reference_of(&link.source)
-                        .ok_or_else(malformed)?,
+                        .ok_or_else(crate::fault::malformed_contract_state)?,
                     target: self
                         .contract_reference_of(&link.target)
-                        .ok_or_else(malformed)?,
+                        .ok_or_else(crate::fault::malformed_contract_state)?,
                     positions: RelationshipPositions {
                         source: link.source_position,
                         target: link.target_position,
@@ -727,7 +731,7 @@ impl<'a> ModelSystem<'a> {
         };
         self.model
             .observation(&state, super::state_document())
-            .map_err(|_| malformed())?;
+            .map_err(|_| crate::fault::malformed_contract_state())?;
         Ok(state)
     }
 }

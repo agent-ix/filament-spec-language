@@ -76,10 +76,6 @@ fn timed(pointer: String) -> Expected {
     reader("invalid_package", Some("timed-node-reference"), pointer)
 }
 
-fn malformed(pointer: String) -> Expected {
-    reader("malformed_wire", None, pointer)
-}
-
 /// One mutation of the base package and the refusal it must get.
 struct Made {
     value: Value,
@@ -558,7 +554,10 @@ fn clock_timestamp_unit(v: &Value) -> Option<Made> {
 fn remove_member(v: &Value, member: &str) -> Option<Made> {
     let mut w = clone(v);
     clock_mut(&mut w, 0)?.remove(member)?;
-    ok(w, malformed("/temporal_bindings/0/clock".into()))
+    ok(
+        w,
+        super::fault::corpus_malformed("/temporal_bindings/0/clock".into()),
+    )
 }
 
 fn rename_member(v: &Value, member: &str, to: &str) -> Option<Made> {
@@ -611,7 +610,10 @@ fn clock_name_differs(v: &Value) -> Option<Made> {
 fn clock_name_empty(v: &Value) -> Option<Made> {
     let mut w = clone(v);
     *row_mut(&mut w, 0)?.get_mut("clock_name")? = json!("");
-    ok(w, malformed("/temporal_bindings/0/clock_name".into()))
+    ok(
+        w,
+        super::fault::corpus_malformed("/temporal_bindings/0/clock_name".into()),
+    )
 }
 
 /// The corpus table, in table order.
