@@ -106,10 +106,10 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
-    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
-    WeakAccessShape,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, CycleReads, DataRace,
+    MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError,
+    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    UnboundCapacity, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -1591,6 +1591,30 @@ pub(crate) fn check_protocol_retaining(
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    let reads = super::cycle_reads::of_item(&request.item);
+    check_protocol_reading(request, reductions, &reads, cancel, retained)
+}
+
+/// [`check_protocol`] with the item's identity reads supplied rather than
+/// derived from the item, for a caller that holds a read set the item does
+/// not yet express.
+pub fn check_protocol_with_cycle_reads(
+    request: ProtocolCheckRequest<'_>,
+    reads: &CycleReads,
+    cancel: &Cancel,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    let retained = published_budget(&request.subject.model, cancel);
+    check_protocol_reading(request, &Reductions::default(), reads, cancel, &retained)
+}
+
+fn check_protocol_reading(
+    request: ProtocolCheckRequest<'_>,
+    reductions: &Reductions,
+    reads: &CycleReads,
+    cancel: &Cancel,
+    retained: &Budget,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     reject_unsupported_search_options(
         request.item,
@@ -1613,6 +1637,7 @@ pub(crate) fn check_protocol_retaining(
                 request,
                 constraint,
                 reductions.partial_order,
+                reads,
                 cancel,
                 retained,
             );
@@ -1764,7 +1789,7 @@ pub(crate) fn check_protocol_retaining(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_keys(BTreeSet::new()),
+                                .with_cycle_reads(reads.clone()),
                             automaton,
                             bound,
                         )
@@ -1784,7 +1809,7 @@ pub(crate) fn check_protocol_retaining(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_keys(BTreeSet::new()),
+                                .with_cycle_reads(reads.clone()),
                             automaton,
                             Some(bound),
                         )
@@ -1803,7 +1828,7 @@ pub(crate) fn check_protocol_retaining(
                             &system
                                 .with_channel_message_bound(channel_bound)
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_keys(BTreeSet::new()),
+                                .with_cycle_reads(reads.clone()),
                             automaton,
                             Some(bound),
                         )
@@ -1851,6 +1876,7 @@ fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     partial_order: bool,
+    reads: &CycleReads,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1925,7 +1951,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_keys(BTreeSet::new()),
+                        .with_cycle_reads(reads.clone()),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -1956,7 +1982,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_keys(BTreeSet::new()),
+                        .with_cycle_reads(reads.clone()),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -1982,7 +2008,7 @@ fn check_protocol_liveness(
                 &system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
-                    .with_cycle_keys(BTreeSet::new()),
+                    .with_cycle_reads(reads.clone()),
                 None,
                 request.item,
                 request.temporal_clock_selections,

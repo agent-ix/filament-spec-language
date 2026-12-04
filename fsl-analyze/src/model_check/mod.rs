@@ -14,6 +14,7 @@
 mod ample;
 mod check;
 mod concretise;
+mod cycle_reads;
 pub mod digital;
 pub(crate) mod digitisable;
 pub(crate) mod fair_summary;
@@ -49,8 +50,8 @@ pub use check::check_model_with_probe_counters;
 #[cfg(feature = "test-support")]
 pub use check::choose_protocol_ample_for_test;
 pub use check::{
-    check_model, check_protocol, protocol_certificate_request, ModelCheckRefusal,
-    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_protocol, check_protocol_with_cycle_reads, protocol_certificate_request,
+    ModelCheckRefusal, ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 pub(crate) use check::{
     check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
