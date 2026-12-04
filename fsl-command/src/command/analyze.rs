@@ -2077,15 +2077,15 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
-/// Whether `items` select only relation, refinement, universal hyper,
-/// protocol and loop-proof claims of `package` and name nothing the admitted
-/// package route reads differently: the families whose admitted forms qualify
-/// the program route for the package settlement (FR-940-AC-65).
+/// Whether `items` select only relation, refinement, universal hyper and
+/// loop-proof claims of `package` and name nothing the admitted package route
+/// reads differently: the families whose admitted forms qualify the program
+/// route for the package settlement (FR-940-AC-65).
 ///
-/// A loop-proof item qualifies only with a caller-selected named
-/// invocation: the admitted package settlement refuses every protocol freedom
-/// and loop-proof item without one, where the source settlement runs those
-/// without it, so routing them would narrow the source capability.
+/// A loop-proof item also needs a caller-selected named invocation: the
+/// package settlement refuses a protocol item without one, where the source
+/// settlement runs a loop proof without it.
+#[implements("FR-940-AC-65")]
 fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
@@ -2098,7 +2098,7 @@ fn selects_only_admitted_families(
     graph.source_packages().is_empty()
         && items.iter().all(|item| {
             relation_refinement_or_hyper_item(graph, item)
-                || (invocation_named && protocol_or_loop_proof_item(graph, item))
+                || (invocation_named && loop_proof_item(graph, item))
         })
 }
 
@@ -2152,30 +2152,58 @@ fn relation_refinement_or_hyper_item(
         && item.simulation.is_none()
 }
 
-/// Whether `item` selects a repeat loop proof (invariant or termination) of a
-/// declared protocol (`Protocol::path`). Protocol analysis, freedom and
-/// supplied-replay items keep the source settlement until their package forms
-/// settle as the source route does. A request the admitted forms do not cover settles
-/// as a pending package form and falls back to the source settlement
-/// ([`admitted_forms_do_not_cover`]), so no source capability narrows.
-fn protocol_or_loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
+/// Whether `item` selects the loop proof (invariant or termination) of a
+/// repeat of a declared protocol (`Protocol::path`), as the source resolution
+/// does: the named control is a repeat that carries a loop proof, a
+/// termination item names an unbounded repeat, and no `max_depth` is set.
+///
+/// The package settlement builds the whole protocol's program and writes a
+/// refusal of any of its controls as a finished item, with no fallback, where
+/// the source settlement runs the protocol. A protocol with a predicate join
+/// or a `relationship` correlation therefore stays on the source settlement.
+/// Protocol analysis, freedom and supplied-replay items stay there too.
+#[implements("FR-940-AC-65")]
+fn loop_proof_item(graph: &fsl_semantics::CheckedGraph, item: &ItemSelection) -> bool {
     use fsl_analyze::analyze::document::ItemKindSelection;
-    let Some(claim) = item.claim.as_deref() else {
+    use fsl_semantics::check::CheckedJoinPolicy;
+    let Some((owner, path)) = item
+        .claim
+        .as_deref()
+        .and_then(|claim| claim.split_once("::"))
+    else {
         return false;
     };
-    let protocol = claim
-        .split_once("::")
-        .map_or(claim, |(protocol, _)| protocol);
-    if graph.protocol(protocol).is_none() {
+    let Some(temporal) = item.temporal.as_ref() else {
         return false;
-    }
-    let names_kind = matches!(
-        item.temporal
-            .as_ref()
-            .and_then(|temporal| temporal.item_kind),
-        Some(ItemKindSelection::LoopInvariant | ItemKindSelection::LoopTermination)
-    );
-    names_kind
+    };
+    let Some(kind @ (ItemKindSelection::LoopInvariant | ItemKindSelection::LoopTermination)) =
+        temporal.item_kind
+    else {
+        return false;
+    };
+    let Some(checked) = graph.protocol(owner) else {
+        return false;
+    };
+    let path = path.split("::").collect::<Vec<_>>();
+    let Some(control) = checked.controls.at_path(&path) else {
+        return false;
+    };
+    let Some(repeat) = checked
+        .slots
+        .repeats
+        .iter()
+        .find(|repeat| repeat.node == control.node && repeat.loop_proof.is_some())
+    else {
+        return false;
+    };
+    (kind == ItemKindSelection::LoopInvariant || repeat.max.is_none())
+        && temporal.max_depth.is_none()
+        && checked
+            .slots
+            .parallels
+            .iter()
+            .all(|parallel| !matches!(parallel.policy, CheckedJoinPolicy::Predicate { .. }))
+        && checked.slots.relationships.is_empty()
         && item.probabilistic.is_none()
         && item.hybrid.is_none()
         && item.reductions.is_none()

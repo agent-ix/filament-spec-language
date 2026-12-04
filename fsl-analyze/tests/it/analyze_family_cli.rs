@@ -1838,7 +1838,7 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
 
 /// `unit` plus a temporal declaration no item uses, whose clock selection a
 /// request supplies or leaves out.
-pub(crate) fn with_unused_temporal(unit: &str) -> String {
+fn with_unused_temporal(unit: &str) -> String {
     let at = unit.find("profile ").expect("a unit with a profile header");
     let end = at + unit[at..].find('\n').expect("a header line end") + 1;
     format!(

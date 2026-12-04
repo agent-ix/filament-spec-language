@@ -34,12 +34,7 @@ pub(crate) fn package_without_sources(ws: &Workspace, path: &Path) -> Run {
     )
 }
 
-pub(crate) fn request(
-    ws: &Workspace,
-    body: &str,
-    protocol: &str,
-    roles: &[&str],
-) -> std::path::PathBuf {
+fn request(ws: &Workspace, body: &str, protocol: &str, roles: &[&str]) -> std::path::PathBuf {
     let mut documents = crate::fill::Documents::new();
     documents.start("s0", &[("c", 0)]);
     let roles = roles

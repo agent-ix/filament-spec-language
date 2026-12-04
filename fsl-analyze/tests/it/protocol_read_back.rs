@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-940-AC-65, FR-940-AC-66: a program request that selects protocol and
-//! loop-proof items settles over the one strict read-back of the program's own
-//! emission, through the package settlement a package selection reaches; the
-//! unit whose emission only its graph survives settles the same item over the
-//! checked source.
+//! FR-940-AC-65, FR-940-AC-66: a program request that selects a repeat's loop
+//! proof settles over the one strict read-back of the program's own emission,
+//! through the package settlement a package selection reaches. A unit whose
+//! emission only its graph survives, and a protocol the package program does
+//! not build, settle the same item over the checked source.
 
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -11,16 +11,12 @@ use serde_json::json;
 use crate::analyze_cli_support::{label, request_over, Workspace};
 use crate::analyze_family_cli::analyze_with_unused_temporal;
 
-/// A one-repeat protocol with a loop proof, over the item `kind` of its
-/// repeat.
-fn loop_request(ws: &Workspace, invariant: &str, kind: &str) -> std::path::PathBuf {
-    let run = format!(
-        "sequence Main {{ repeat Retry by w visible () max 1 invariant {{ {invariant} }} \
-         variant {{ 1 }} while {{ true }} sequence Body {{ {} }} \
-         exhausted sequence Exhausted {{ }} }}",
-        crate::fill::attempt("Touch", "touch", "TouchPre", "t", "true")
-    );
-    let body = crate::fill::contracts("self.v = 0") + &crate::fill::protocol("P", "", &run, "d");
+/// A protocol `P` whose `Main` sequence is `run`, with the item `kind` over
+/// `claim`.
+fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::PathBuf {
+    let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
+    let body =
+        crate::fill::contracts("self.v = 0") + function + &crate::fill::protocol("P", "", run, "d");
     let mut documents = crate::fill::Documents::new();
     documents.start("s0", &[("c", 0)]);
     request_over(
@@ -33,66 +29,155 @@ fn loop_request(ws: &Workspace, invariant: &str, kind: &str) -> std::path::PathB
         "subject": {"protocol": {"protocol": "P",
         "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
         "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},
-        "items": [{"claim": "P::Main::Retry", "temporal": {"item_kind": kind}}]}),
+        "items": [{"claim": claim, "temporal": {"item_kind": kind}}]}),
     )
 }
 
-/// Each case settles over the program's read-back when its emission is
-/// complete and over the checked source when only its graph survives; the two
-/// items are equal in every published member, and only the complete emission
-/// starts the one strict read.
+fn touch(node: &str) -> String {
+    crate::fill::attempt(node, "touch", "TouchPre", "t", "true")
+}
+
+/// A bounded repeat with the loop proof `invariant` / variant `1`.
+fn bounded_repeat(invariant: &str) -> String {
+    format!(
+        "sequence Main {{ repeat Retry by w visible () max 1 invariant {{ {invariant} }} \
+         variant {{ 1 }} while {{ true }} sequence Body {{ {} }} \
+         exhausted sequence Exhausted {{ }} }}",
+        touch("Touch")
+    )
+}
+
+/// An unbounded repeat with a loop proof, which a termination item names.
+fn unbounded_repeat() -> String {
+    format!(
+        "sequence Main {{ repeat Retry by w visible () invariant {{ true }} \
+         variant {{ 1 }} while {{ true }} sequence Body {{ {} }} }}",
+        touch("Touch")
+    )
+}
+
+/// A repeat without a loop proof: no `loop-invariant` item exists for it.
+fn repeat_without_proof() -> String {
+    format!(
+        "sequence Main {{ repeat Retry by w visible () max 1 while {{ true }} \
+         sequence Body {{ {} }} exhausted sequence Exhausted {{ }} }}",
+        touch("Touch")
+    )
+}
+
+/// A predicate join before a repeat with a loop proof: the package program
+/// refuses the join, so the item stays with the source settlement.
+fn predicate_join_then_repeat() -> String {
+    format!(
+        "sequence Main {{ parallel Both {{ branch a {} branch b {} }} \
+         join predicate(f) [a, b] outstanding cancel; \
+         repeat Retry by w visible () max 1 invariant {{ true }} variant {{ 1 }} \
+         while {{ true }} sequence Body {{ {} }} exhausted sequence Exhausted {{ }} }}",
+        touch("TA"),
+        touch("TB"),
+        touch("Touch")
+    )
+}
+
+/// Which route settled a request: the one strict read the settlement reuses
+/// happens only when the request is routed over the admitted read-back, so
+/// the count tells a request that settled there from one the gate kept on the
+/// source settlement.
+const ADMITTED: usize = 1;
+const SOURCE: usize = 0;
+
+/// Each case, with a clock supplied (complete emission) and without (only the
+/// graph survives): its result and which route settled it.
 #[trace("FR-940-AC-65", "FR-940-AC-66")]
 #[test]
 fn loop_proof_items_settle_over_the_program_read_back() {
-    type Prepare = Box<dyn Fn(&Workspace) -> std::path::PathBuf>;
-    let cases: [(&str, &str, Prepare); 2] = [
+    // (case, run, claim, kind, result, reads with a complete emission)
+    let cases: [(&str, String, &str, &str, &str, usize); 6] = [
         (
-            "loop-invariant-true",
+            "invariant-true",
+            bounded_repeat("true"),
+            "P::Main::Retry",
+            "loop-invariant",
             "proved",
-            Box::new(|ws| loop_request(ws, "true", "loop-invariant")),
+            ADMITTED,
         ),
         (
-            "loop-invariant-false",
+            "invariant-false",
+            bounded_repeat("false"),
+            "P::Main::Retry",
+            "loop-invariant",
             "refuted",
-            Box::new(|ws| loop_request(ws, "false", "loop-invariant")),
+            ADMITTED,
+        ),
+        (
+            "termination",
+            unbounded_repeat(),
+            "P::Main::Retry",
+            "loop-termination",
+            "",
+            ADMITTED,
+        ),
+        // The source settlement names a bounded repeat inapplicable to
+        // termination; the gate leaves it there.
+        (
+            "termination-of-a-bounded-repeat",
+            bounded_repeat("true"),
+            "P::Main::Retry",
+            "loop-termination",
+            "",
+            SOURCE,
+        ),
+        (
+            "repeat-without-a-proof",
+            repeat_without_proof(),
+            "P::Main::Retry",
+            "loop-invariant",
+            "",
+            SOURCE,
+        ),
+        (
+            "predicate-join",
+            predicate_join_then_repeat(),
+            "P::Main::Retry",
+            "loop-invariant",
+            "proved",
+            SOURCE,
         ),
     ];
-    for (case, expected, prepare) in &cases {
-        let complete_ws = Workspace::new(&format!("protocol-read-back-{case}-complete"));
-        let request = prepare(&complete_ws);
-        let (complete, complete_reads) = analyze_with_unused_temporal(&complete_ws, &request, true);
-        assert_eq!(
-            label(&complete.item(0)),
-            *expected,
-            "{case}: {}",
-            complete.document()
-        );
-        assert_eq!(
-            complete_reads, 1,
-            "{case}: one strict read, reused by the settlement"
-        );
-
-        // A refuted item replays its counterexample over the emitted package, so a
-        // unit whose emission only its graph survives cannot settle one on the
-        // source route (it ends `failed`, last stage S6c; the source route is
-        // unchanged here); the graph-only comparison applies to proved items.
-        if *expected == "refuted" {
-            continue;
+    for (case, run, claim, kind, expected, reads) in &cases {
+        let complete_ws = Workspace::new(&format!("loop-read-back-{case}-complete"));
+        let path = request(&complete_ws, run, claim, kind);
+        let (complete, complete_reads) = analyze_with_unused_temporal(&complete_ws, &path, true);
+        assert_eq!(complete_reads, *reads, "{case}: {}", complete.document());
+        if !expected.is_empty() {
+            assert_eq!(
+                label(&complete.item(0)),
+                *expected,
+                "{case}: {}",
+                complete.document()
+            );
         }
-        let graph_ws = Workspace::new(&format!("protocol-read-back-{case}-graph-only"));
-        let request = prepare(&graph_ws);
-        let (graph_only, graph_only_reads) =
-            analyze_with_unused_temporal(&graph_ws, &request, false);
-        assert_eq!(
-            label(&graph_only.item(0)),
-            *expected,
-            "{case} (graph-only): {}",
-            graph_only.document()
-        );
+
+        let graph_ws = Workspace::new(&format!("loop-read-back-{case}-graph-only"));
+        let path = request(&graph_ws, run, claim, kind);
+        let (graph_only, graph_only_reads) = analyze_with_unused_temporal(&graph_ws, &path, false);
         assert_eq!(
             graph_only_reads, 0,
             "{case}: no admitted read, the source graph settles"
         );
+        if complete.item(0)["record"]["result"] == "refuted" {
+            // A refuted item replays its counterexample over the emitted
+            // package, so a unit whose emission only its graph survives ends
+            // `failed` at S6c on the source route. This is an existing source
+            // capability gap the shared front end does not change.
+            assert_eq!(
+                label(&graph_only.item(0)),
+                "failed",
+                "{case} (graph-only): {}",
+                graph_only.document()
+            );
+            continue;
+        }
         assert_eq!(graph_only.exit, complete.exit, "{case}");
         for member in ["record", "counterexample", "replay", "exploration"] {
             assert_eq!(
