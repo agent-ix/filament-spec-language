@@ -6318,7 +6318,7 @@ pub(super) fn stage_hybrid_and_requirement_records(
 pub(super) fn stage_assemble_graph(
     cx: &mut Cx<'_>,
 ) -> Result<FslCheckedGraph, Vec<SemanticCheckRefusal>> {
-    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,evaluator_type_invariants,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
+    checkout!(cx; checked_hybrid_claim_list,checked_hybrid_models,checked_hybrid_syntheses,checked_node_keys,checked_protocols,checked_relations,checked_syntheses,checked_task_sets,clause_declaration_spans,contract_diagnostics,contract_meter,declaration_keys,dispatch_producer_decisions,dispatch_tables,drafts,embedding,equality_producer_data,equality_producer_identities,evaluation_units,evaluator_type_invariants,extension_definitions,extension_selections,finite_hyper_nodes,form_spans,function_check_modes,function_formed,header_layers,hybrid_claim_sites,hyper_nodes,identities,limits,lowered_protocol_members,lowered_relations,lowered_syntheses,model_correspondence,model_names,model_non_owners,model_objects,model_owners,model_populations,model_root_locations,model_roots,model_selections,models,object_nodes,object_types,occurrences,operation_bodies,operation_clauses,operation_effects,operation_frames,owner_types,package_name,parameter_spans,population_bounds,population_keys,predicate_names,probabilistic_model,protocol_bindings,protocol_check_refusals,protocol_places,protocol_population_types,refinements,regions,requirements,reward_evaluator,scope,self_abstractions,self_compositions,self_emit_unwritten_refinements,self_emit_unwritten_timed_members,self_function_sources,self_guarantees,self_inductions,self_profile_selections,self_protocols,self_refinements,self_selected_exact_identity_rows,self_selected_tuple_declaration_rows,self_selected_views,self_source_owners,self_sources,self_time_sources,self_unit_alias_names,self_verification_plans,semantic_graph,site_spans,source,source_object_identity_fields,source_packages,source_parameter_nodes,state_clauses,state_graph_nodes,synthesized_spans,temporal_clauses,temporal_subject_aliases,terminals,time_units,timed_models,type_invariants,type_nodes,type_spans,unit_refusals,use_captures);
     let functions = CheckedFunctions::new(
         drafts
             .into_iter()
@@ -6710,6 +6710,8 @@ pub(super) fn stage_assemble_graph(
         abstractions: self_abstractions,
         guarantee_forms: self_guarantees,
         guarantees: Vec::new(),
+        induction_forms: self_inductions,
+        inductions: Vec::new(),
         composition_forms: self_compositions,
         compositions: Vec::new(),
         verification_plans: self_verification_plans,
@@ -6810,6 +6812,22 @@ pub(super) fn stage_assemble_graph(
                     location: graph.guarantee_location(index),
                     cause: Box::new(CheckCause::Abstraction(Box::new(
                         AbstractionRefusal::Guarantee(Box::new(refusal)),
+                    ))),
+                })
+                .collect());
+        }
+    }
+    // FR-1064: the unit's `induction` declarations check against the
+    // unit's own functions.
+    match graph.check_declared_inductions() {
+        Ok(inductions) => graph.inductions = inductions,
+        Err(found) => {
+            return Err(found
+                .into_iter()
+                .map(|(index, refusal)| SemanticCheckRefusal {
+                    location: graph.induction_location(index),
+                    cause: Box::new(CheckCause::Abstraction(Box::new(
+                        AbstractionRefusal::Induction(Box::new(refusal)),
                     ))),
                 })
                 .collect());

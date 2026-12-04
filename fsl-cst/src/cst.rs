@@ -338,6 +338,10 @@ productions! {
     GuaranteeProgress,
     #[doc = "`environment <identifier> by <string> (<fairness> | assumes <qualified-name> ;)`: one environment premise."]
     GuaranteeEnvironment,
+    #[doc = "`induction <identifier> of <identifier> { <induction-member>* }`: an induction declaration naming a property and its base case, inductive step and well-founded order (FR-1064); `induction` is a keyword only as a declaration's first token."]
+    InductionDeclaration,
+    #[doc = "`(base | step | order) <identifier> ;`: one member of an induction declaration, naming the declaration that supplies it."]
+    InductionMember,
     #[doc = "`compose <identifier> rule <composition-rule> { <component>{2,} <composition-member>* }`: a component composition declaration (FSpec FR-491); `compose` is a keyword only as a declaration's first token."]
     CompositionDeclaration,
     #[doc = "`component <identifier> from <identifier> using <identifier> ;`: one component of a composition."]

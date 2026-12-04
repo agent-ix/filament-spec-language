@@ -471,6 +471,9 @@ impl DeclarationRegions {
                         None => self.region(&refusal.location),
                     }
                 }
+                super::abstraction::AbstractionRefusal::Induction(induction) => {
+                    region(&self.source, self.embedding.as_deref(), induction.span())
+                }
                 super::abstraction::AbstractionRefusal::Composition(composition) => {
                     match composition.span() {
                         Some(span) => region(&self.source, self.embedding.as_deref(), span),

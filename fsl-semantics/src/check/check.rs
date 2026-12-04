@@ -582,6 +582,9 @@ pub struct PackageDeclarations {
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
     /// order, each as S2 built it, for `FslCheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
+    /// FR-1064: the unit's `induction` declarations in declaration order,
+    /// each as S2 built it, for `FslCheckedGraph::inductions`.
+    pub inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
     /// each as S2 built it, for `FslCheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
@@ -884,6 +887,7 @@ impl PackageDeclarations {
             temporal_clauses: Vec::new(),
             abstractions: Vec::new(),
             guarantees: Vec::new(),
+            inductions: Vec::new(),
             compositions: Vec::new(),
             probabilistic: Vec::new(),
             state_graph_claims: Vec::new(),

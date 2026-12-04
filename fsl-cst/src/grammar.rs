@@ -824,6 +824,7 @@ fn source_and_types(g: &mut Grammar) {
         r(P::VerificationPlan),
         r(P::AbstractionDeclaration),
         r(P::GuaranteeDeclaration),
+        r(P::InductionDeclaration),
         r(P::CompositionDeclaration),
     ];
     let mut declarations = declarations;
@@ -3712,6 +3713,7 @@ fn abstraction(g: &mut Grammar) {
     );
     g.insert(P::ParameterBinding, s(vec![member(), x("to"), text()]));
     guarantee(g);
+    induction(g);
     composition(g);
 }
 
@@ -3761,6 +3763,32 @@ fn guarantee(g: &mut Grammar) {
                 r(P::Fairness),
                 s(vec![literal("assumes"), r(P::QualifiedName), x(";")]),
             ]),
+        ]),
+    );
+}
+
+/// FR-1064's `induction-decl`. Every word it introduces is a contextual word
+/// spelled only in its position. The grammar admits each member any number of
+/// times, so S3 refuses a missing or repeated member by name.
+fn induction(g: &mut Grammar) {
+    g.insert(
+        P::InductionDeclaration,
+        s(vec![
+            literal("induction"),
+            ident(),
+            x("of"),
+            ident(),
+            x("{"),
+            star(r(P::InductionMember)),
+            x("}"),
+        ]),
+    );
+    g.insert(
+        P::InductionMember,
+        s(vec![
+            c(vec![literal("base"), literal("step"), literal("order")]),
+            ident(),
+            x(";"),
         ]),
     );
 }

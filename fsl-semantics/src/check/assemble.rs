@@ -1026,6 +1026,8 @@ struct Unit {
     abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// Each `guarantee` declaration (FSpec FR-490), in source order.
     guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
+    /// Each `induction` declaration (FR-1064), in source order.
+    inductions: Vec<fsl_forms::InductionDeclarationForm>,
     /// Each `compose` declaration (FSpec FR-491), in source order.
     compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// Each `hyper` clause and `relation`, in source order, for
@@ -1116,6 +1118,7 @@ impl Unit {
             temporal_clauses: Vec::new(),
             abstractions: Vec::new(),
             guarantees: Vec::new(),
+            inductions: Vec::new(),
             compositions: Vec::new(),
             hyper_clauses: Vec::new(),
             probabilistic: Vec::new(),
@@ -1166,6 +1169,7 @@ impl Unit {
                 }
                 DeclarationForm::Abstraction(abstraction) => unit.abstractions.push(*abstraction),
                 DeclarationForm::Guarantee(guarantee) => unit.guarantees.push(*guarantee),
+                DeclarationForm::Induction(induction) => unit.inductions.push(*induction),
                 DeclarationForm::Composition(composition) => {
                     unit.compositions.push(*composition);
                 }
@@ -7264,6 +7268,13 @@ impl PackageDeclarations {
             )
         }));
         package.guarantees = unit.guarantees;
+        declared_type_spans.extend(unit.inductions.iter().map(|induction| {
+            (
+                super::induction::declaration_origin(&induction.name.name),
+                induction.name.span,
+            )
+        }));
+        package.inductions = unit.inductions;
         declared_type_spans.extend(unit.compositions.iter().map(|composition| {
             (
                 super::composition::declaration_origin(&composition.name.name),

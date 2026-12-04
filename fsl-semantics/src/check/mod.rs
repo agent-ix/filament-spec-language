@@ -84,6 +84,7 @@ mod dispatch_link;
 pub mod evaluator;
 pub mod footprint;
 mod guarantee;
+mod induction;
 mod numeric_conversion;
 mod rust_syntax;
 pub use abstraction::{
@@ -112,6 +113,7 @@ pub use guarantee::{
     MeasureValue, MemberValues, ProgressMeasure, ProgressMember, ReadEnvironment, ReadGuarantee,
     ReadProgress, RustMember, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
 };
+pub use induction::{CheckedInduction, InductionName, InductionRefusal};
 pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
@@ -1239,6 +1241,11 @@ pub struct FslCheckedGraph {
     /// FSpec FR-490: the checked `guarantee` declarations, in declaration
     /// order.
     guarantees: Vec<guarantee::CheckedImplementationGuarantee>,
+    /// FR-1064: the unit's `induction` declarations, in declaration order,
+    /// checked into [`Self::inductions`].
+    induction_forms: Vec<fsl_forms::InductionDeclarationForm>,
+    /// FR-1064: the checked `induction` declarations, in declaration order.
+    inductions: Vec<induction::CheckedInduction>,
     /// FSpec FR-491: the unit's `compose` declarations, in declaration
     /// order, checked into [`Self::compositions`].
     composition_forms: Vec<fsl_forms::CompositionDeclarationForm>,
@@ -1450,6 +1457,8 @@ impl DebugWith for FslCheckedGraph {
             abstraction,
             guarantee_forms,
             guarantees,
+            induction_forms,
+            inductions,
             composition_forms,
             compositions,
             verification_plans,
@@ -1600,6 +1609,8 @@ impl DebugWith for FslCheckedGraph {
             .field("abstraction", &Maybe(abstraction, table))
             .field("guarantee_forms", &guarantee_forms)
             .field("guarantees", &guarantees)
+            .field("induction_forms", &induction_forms)
+            .field("inductions", &inductions)
             .field("composition_forms", &composition_forms)
             .field("compositions", &compositions)
             .field("verification_plans", &verification_plans)

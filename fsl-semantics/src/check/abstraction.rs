@@ -443,6 +443,8 @@ pub enum AbstractionRefusal {
     /// A `compose` declaration refused (FSpec FR-491), a `Relation` family
     /// declaration beside the relation.
     Composition(Box<super::composition::CompositionRefusal>),
+    /// An `induction` declaration refused (FR-1064).
+    Induction(Box<super::induction::InductionRefusal>),
     /// The relation checks but has no nodes, which a step relation reading it
     /// needs.
     RelationNodes(Box<AbstractionNodeRefusal>),
@@ -472,6 +474,7 @@ impl AbstractionRefusal {
             Self::Internal(_) => Code::RuntimeInvariant,
             Self::Guarantee(refusal) => refusal.code(),
             Self::Composition(refusal) => refusal.code(),
+            Self::Induction(refusal) => refusal.code(),
         }
     }
 
@@ -488,6 +491,7 @@ impl AbstractionRefusal {
             Self::Internal(_) => "established-invariant-broken",
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
+            Self::Induction(refusal) => refusal.cause(),
         }
     }
 }

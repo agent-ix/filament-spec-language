@@ -446,6 +446,16 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
         "FR-710-AC-3",
     ),
     (
+        "InductionDeclaration",
+        "FSL-owned form (FR-1064): carries FSpec FR-347's base, step and order, for which the shared grammar has no production; FR-1064-AC-1",
+        "FR-1064-AC-1",
+    ),
+    (
+        "InductionMember",
+        "FSL-owned form (FR-1064): one member of an induction declaration; FR-1064-AC-1",
+        "FR-1064-AC-1",
+    ),
+    (
         "EnumValue",
         "parser-internal helper: an enum member reference, written in place by the standard (FR-600 Behavior); FR-313-AC-2",
         "FR-313-AC-2",
