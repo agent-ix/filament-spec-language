@@ -1374,6 +1374,7 @@ fn clock_reference_enumeration_on_the_source_route() {
         )
         .expect("source Clock-reference data members construct");
         let (result, identities) = result;
+        let source_domain = domain_texts(&identities);
         if bounded {
             assert!(result.is_ok(), "{result:?}");
             let mut found: Vec<String> = identities
@@ -1443,26 +1444,19 @@ fn clock_reference_enumeration_on_the_source_route() {
                 },
                 &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
             )
-            .expect("the admitted supply joins");
+            .expect("the admitted supply joins")
+            .with_call_model(&world.packages, ModelNormalizationLimits::default());
         let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
             &bare,
             &world.packages,
             ModelNormalizationLimits::default(),
         )
         .expect("actual bare model input");
-        // Source-owned Bare raw object materialization remains the separate
-        // FR-106 boundary (QSL-2178), independent of Clock enumeration.
-        let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) =
-            bounds(&world, input.input())
-        else {
-            panic!("the Bare route keeps its materialization boundary");
-        };
-        assert_eq!(record.catalog.code(), "unknown_required_feature");
-        assert_eq!(record.catalog.cause(), "unsupported-feature");
-        assert_eq!(
-            record.fields.get("reason").map(String::as_str),
-            Some("missing-type-representation")
-        );
+        // The Bare route enumerates the same Clock-reference domain as the
+        // Source route (QSL-2776).
+        let (_, bare_identities) =
+            bounds(&world, input.input()).expect("Bare Clock-reference data members construct");
+        assert_eq!(domain_texts(&bare_identities), source_domain);
     }
 }
 
@@ -1471,6 +1465,76 @@ fn clock_reference_enumeration_on_the_source_route() {
 #[trace("FR-106-AC-72", "TC-3084")]
 #[test]
 fn source_clock_reference_admission_retains_values_per_owner() {
+    let world = transported_clock_world();
+    let system = system_over(&world, &["c1", "c2"]);
+    let initial = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
+    assert_transported_clock_values(initial.state());
+}
+
+/// FR-106 AC-72: the Bare model-check route retains the same transported
+/// clock-place identities the Source route does (QSL-2776).
+#[trace("FR-106-AC-72")]
+#[test]
+fn bare_clock_reference_admission_retains_values_per_owner() {
+    let world = transported_clock_world();
+    let read = fsl_package::read_evaluation_package(
+        &world.package,
+        fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+            .expect("actual package name"),
+        &world.packages,
+        fsl_package::V2ReadLimits::fixture(),
+        fsl_package::EmitLimits::fixture(),
+    )
+    .expect("the actual emitted package is admitted");
+    let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+        .expect("emits");
+    let rows = emission
+        .identity_rows(
+            read.admitted(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("actual identity rows");
+    let equality = emission
+        .equality_witness(
+            read.admitted(),
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("actual equality witness");
+    let bare = fsl_package::BarePackage::new(read.admitted())
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &rows,
+                equality: Some(&equality),
+            },
+            &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("the admitted supply joins")
+        .with_call_model(&world.packages, ModelNormalizationLimits::default());
+    let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
+        &bare,
+        &world.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("actual bare model input");
+    let request = ModelSimulationRequest {
+        input: input.input(),
+        ..model_request(&world, &["c1", "c2"], 1_000_000, METER)
+    };
+    let system = ModelSystem::new(request).unwrap_or_else(|failure| {
+        panic!("the Bare route admits transported clock data: {failure:?}")
+    });
+    let initial = &system
+        .initial_states()
+        .expect("the Bare native initial domain constructs")[0];
+    assert_transported_clock_values(initial.state());
+}
+
+/// The `Call` world whose `c1` and `c2` store the actual `place/v2`
+/// identities of their own `x` and `y` in scalar, optional and sequence
+/// `Reference<Clock>` fields.
+fn transported_clock_world() -> World {
     let mut document: Json = serde_json::from_slice(&clocked_document(true, &["y"])).expect("JSON");
     let mut reference = wire_type(
         &ident("ClockRef"),
@@ -1515,18 +1579,15 @@ fn source_clock_reference_admission_retains_values_per_owner() {
             }))
         })
     };
-    let world = world_of(
+    world_of(
         serde_json::to_vec(&document).expect("JSON"),
         "",
         &only(&["point"], ""),
         json!([object("c1"), object("c2")]),
-    );
-    let system = system_over(&world, &["c1", "c2"]);
-    let initial = &system
-        .initial_states()
-        .expect("the fixture native initial domain constructs")[0];
-    let state = initial.state();
+    )
+}
 
+fn assert_transported_clock_values(state: &fsl_semantics::model::state::ModelState) {
     let text = |value: &filament_exact::Value| match value {
         filament_exact::Value::ClockReference(reference) => reference.text().to_owned(),
         filament_exact::Value::Reference(reference) => reference.object().as_str().to_owned(),
@@ -8446,4 +8507,29 @@ fn symbolic_subjects_refuse_an_unbounded_clock_reference_domain_by_name() {
             parameter: "result".to_owned(),
         }),
     );
+}
+
+/// A Clock-reference domain as sorted identity texts, or its refusal.
+fn domain_texts(
+    domain: &Result<
+        std::sync::Arc<Vec<filament_exact::ObjectReference>>,
+        fsl_eval::simulation::model::ClockDomainRefusal,
+    >,
+) -> Result<Vec<String>, String> {
+    domain
+        .as_ref()
+        .map(|references| {
+            let mut texts: Vec<String> = references
+                .iter()
+                .map(|reference| reference.object().as_str().to_owned())
+                .collect();
+            texts.sort();
+            texts
+        })
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::model::ClockDomainRefusal::UnboundedSlot { slot, .. } => {
+                format!("unbounded slot {slot}")
+            }
+            other => format!("{other:?}"),
+        })
 }
