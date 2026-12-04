@@ -115,10 +115,10 @@ fn a_region_product_builds_no_idle_ready_or_idle_delayed_state() {
         "QuantileAtMost",
         "QuantileAtLeast",
     ] {
-        if let Some(keys) = keys(&world, claim) {
-            assert!(!has(&keys, "idle-ready"), "{claim}: an idle-ready state");
-            assert!(!has(&keys, "idle-delayed"), "{claim}: an idle-delayed state");
-        }
+        let keys = keys(&world, claim).unwrap_or_else(|| panic!("{claim}: a product"));
+        assert!(!keys.is_empty(), "{claim}");
+        assert!(!has(&keys, "idle-ready"), "{claim}: an idle-ready state");
+        assert!(!has(&keys, "idle-delayed"), "{claim}: an idle-delayed state");
     }
     for claim in ["ElapsedEvent", "StepsTimed"] {
         let record = settle(&world, claim);
@@ -131,7 +131,7 @@ fn a_region_product_builds_no_idle_ready_or_idle_delayed_state() {
 
 /// FR-196-AC-33: the region product of an expected elapsed time over a target
 /// that reads no clock, of an elapsed quantile and of a labelled formula has no
-/// tail state: no `EnterIdleTail` entry key,.
+/// tail state: no tail-entry key.
 #[trace("FR-196-AC-33")]
 #[test]
 fn the_idempotent_monitors_build_no_tail_state() {

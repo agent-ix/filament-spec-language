@@ -6000,6 +6000,11 @@ fn next_symbolic_delay(
     cancel: &Cancel,
 ) -> Result<Option<(ProbabilityProductKey, RegionState)>, ProbabilityDocumentError> {
     poll(cancel)?;
+    // `TimedSystem::delay` admits no delay under a tick source; the region route
+    // is dense time only, and the delay below is built here, so say so.
+    if timed.source().source != fsl_semantics::check::TimeSourceKind::Dense {
+        return Ok(None);
+    }
     let region = state_region(current, caps, base_scale, subdivisions, scale, deadline)?;
     let next = region.successor();
     if next == region

@@ -480,47 +480,6 @@ impl CheckerRegion {
         Some(self.clone().append_race_clock(cap))
     }
 
-    /// The same native race-clock append with original caller admission before
-    /// either enlarged vector is allocated.
-    #[allow(
-        dead_code,
-        reason = "its callers are the long-run planner's ready-frame items that no route calls yet"
-    )]
-    #[implements("FR-204-AC-9", "FR-204-AC-45")]
-    pub(super) fn with_race_clock_with_budget(
-        &self,
-        cap: u64,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
-        use fsl_eval::simulation::model::ModelKeyError;
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            budget,
-            cancel,
-        );
-        scope.poll()?;
-        if cap == 0 {
-            return Ok(None);
-        }
-        scope.work(self.cells.len())?;
-        let mut caps = scope.vector(
-            self.caps
-                .len()
-                .checked_add(1)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
-        caps.extend_from_slice(&self.caps);
-        let mut cells = scope.vector(
-            self.cells
-                .len()
-                .checked_add(1)
-                .ok_or(ModelKeyError::SizeOverflow)?,
-        )?;
-        cells.extend_from_slice(&self.cells);
-        Ok(Some(Self { caps, cells }.append_race_clock(cap)))
-    }
-
     #[implements("FR-204-AC-9")]
     fn append_race_clock(mut self, cap: u64) -> Self {
         self.caps.push(cap);
