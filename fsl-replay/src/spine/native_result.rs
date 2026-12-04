@@ -2623,7 +2623,7 @@ impl Disposition {
         selection: Option<&super::ClauseRunSelection>,
         refused_at: Option<u64>,
     ) -> Result<Self, NativeRunResultError> {
-        let mut result = Self::new(value.stage(), Category::of(value.category()));
+        let mut result = Self::new(value.stage(), Category::of(value.category()), None);
         result.truth = value.truth();
         match value.semantic() {
             ClauseDisposition::ConsumingSlot { .. } => {
@@ -3457,7 +3457,11 @@ pub fn temporal_disposition_json(
     };
     // The member list is the declared `Disposition`'s; `basis` is the
     // analyze item's own member, read back into its `axes.settlement`.
-    let mut disposition = Disposition::new(super::ClauseRunStage::Evaluate, Category::of(category));
+    let mut disposition = Disposition::new(
+        super::ClauseRunStage::Evaluate,
+        Category::of(category),
+        None,
+    );
     disposition.truth = truth;
     disposition.outcome = outcome;
     disposition.temporal = Some(temporal);
@@ -3507,6 +3511,7 @@ pub fn item_run_result_value(
                 } else {
                     Category::Violation
                 },
+                None,
             );
             disposition.truth = Some(*holds);
             disposition.outcome = Some(Outcome::Completed {
@@ -3540,7 +3545,7 @@ pub fn item_run_result_value(
                 Code::category,
             );
             let mut disposition =
-                Disposition::new(super::ClauseRunStage::Admit, Category::of(category));
+                Disposition::new(super::ClauseRunStage::Admit, Category::of(category), None);
             disposition.refusal =
                 Some(RefusalRecord::new(code, Some(cause)).fields(fields.clone()));
             (

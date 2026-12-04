@@ -2316,6 +2316,7 @@ mod family_incomplete_reader_tests {
         let disposition = super::super::wire::Disposition::new(
             crate::ClauseRunStage::Evaluate,
             super::Category::Incomplete,
+            None,
         );
         super::validate_temporal(
             &disposition,

@@ -1091,13 +1091,17 @@ pub(super) struct Disposition {
 
 impl Disposition {
     /// An empty disposition at `stage` with the catalog `category`.
-    pub(super) fn new(stage: super::super::ClauseRunStage, category: Category) -> Self {
+    pub(super) fn new(
+        stage: super::super::ClauseRunStage,
+        category: Category,
+        fault: Option<&fsl_foundation::diagnostic::FaultEnvelope>,
+    ) -> Self {
         Self {
             stage: Stage::of(stage),
             category,
             truth: None,
             outcome: None,
-            internal_fault: None,
+            internal_fault: fault.map(InternalFault::from_envelope),
             refusal: None,
             temporal: None,
             operation_contract: None,
