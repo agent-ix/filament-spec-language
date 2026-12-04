@@ -1211,7 +1211,7 @@ fn a_state_clause_reading_reaches_over_a_package_refuses_typed() {
         json!({"clause": graph_clause("Forward", "a")}),
     );
     assert_eq!(from_source.0, 0, "{from_source:?}");
-    assert_eq!(from_package.0, 20, "{from_package:?}");
+    assert_eq!(from_package.0, 21, "{from_package:?}");
     assert_eq!(from_package.1["code"], "unknown_required_feature", "{from_package:?}");
     let message = from_package.1["message"].as_str().unwrap();
     assert!(message.contains("filament.op.model.reaches"), "{message}");
