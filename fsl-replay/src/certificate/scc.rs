@@ -2179,7 +2179,7 @@ mod tests {
     /// component without 0 leaves state 1 alone with no step: no fair state.
     /// State 2 loops on itself, enables nothing and is the only fair state.
     #[test]
-    #[trace("FR-1051-AC-2", "FR-130-AC-5")]
+    #[trace("FR-130-AC-5")]
     fn fair_component_vertices_collects_only_the_fair_components() {
         let edge = EdgeLabel::Stutter;
         let graph = literal_cycle_graph(

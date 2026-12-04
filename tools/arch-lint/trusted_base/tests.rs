@@ -2028,7 +2028,7 @@ fn the_removed_rows_leave_no_sharing_of_their_items() {
     };
     let report = check(repository(), &policy).unwrap().report();
     for item in [
-        "progress::ZeroProgress",
+        "fsl_eval::simulation::progress::ZeroProgress",
         "counterexample::undefined_finding",
         "ClauseIdentity::of_admitted",
         "HyperIdentity::resolve",

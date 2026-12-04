@@ -62,7 +62,7 @@ mod tests {
     /// later protocol expression wins, and a refused finding alone names no
     /// undefined site.
     #[test]
-    #[trace("FR-1051-AC-2")]
+    #[trace("FR-187-AC-7", "FR-187-AC-8")]
     fn the_first_undefined_finding_in_expansion_order_is_the_site() {
         let undefined = |clause| {
             contract(

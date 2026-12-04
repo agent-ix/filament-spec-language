@@ -2316,3 +2316,56 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
     };
     assert_eq!(at.automaton_state, rejecting);
 }
+
+/// The closure checker runs its own zero-progress search (FR-338-AC-6): the
+/// proof EN-1 writes when the thread at `A` can leave the uncounted cycle is
+/// `Accepted` against its own claim, and the same certificate presented for
+/// the `scheduling adversarial` claim, where that cycle is a fair behaviour
+/// that keeps the interval open, is not accepted.
+#[trace("TC-658", "FR-338-AC-6")]
+#[test]
+fn a_proof_that_relies_on_the_scheduler_is_not_accepted_for_the_adversarial_claim() {
+    let letters = CellV(|value| value == 1);
+    let request_for = |case: &Case| {
+        fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("P"),
+            &case.temporal_clock_selections,
+            ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the source package names its clause")
+    };
+    let check = |case: &Case, certificate: &_| {
+        check_protocol_closure(
+            &request_for(case),
+            certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the package's own subject admits")
+    };
+    let fair = lossy_channel("");
+    let outcome = fair.check("P", &letters);
+    let ModelCheckOutcome::Holds {
+        certificate: ProofCertificate::Closure(certificate),
+        ..
+    } = &outcome
+    else {
+        panic!("the thread can leave the cycle, so the claim holds: {outcome:?}");
+    };
+    assert_eq!(
+        check(&fair, certificate),
+        TemporalCertificateCheck::Accepted
+    );
+    let adversarial = lossy_channel("scheduling adversarial;");
+    assert_ne!(
+        check(&adversarial, certificate),
+        TemporalCertificateCheck::Accepted
+    );
+}

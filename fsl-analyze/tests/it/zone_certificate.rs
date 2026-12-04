@@ -75,7 +75,10 @@ pub(crate) fn node(index: usize) -> CertificateLocus {
 #[test]
 fn a_node_zone_that_is_not_its_own_closure_is_malformed_at_its_node() {
     let (world, certificate) = no_late_reply();
-    assert_eq!(verdict(&world, &certificate), ZoneCertificateVerdict::Accepted);
+    assert_eq!(
+        verdict(&world, &certificate),
+        ZoneCertificateVerdict::Accepted
+    );
     let target = certificate.nodes.len() - 1;
     let mut forged = certificate.clone();
     let zone = &mut forged.nodes[target].zone;
