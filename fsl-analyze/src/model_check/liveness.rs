@@ -108,7 +108,8 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity}
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
-    translate, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId, SubjectKind,
+    translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId,
+    SubjectKind,
 };
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
@@ -194,6 +195,7 @@ pub enum LivenessRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it,
 /// and [`LivenessRefusal`] for a clause this engine does not decide yet.
 #[implements("FR-126-AC-34", "FR-940-AC-61")]
+#[implements("FR-126-AC-35")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -719,6 +721,13 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         name: &str,
     ) -> Result<ConstraintValue, ExpansionStop>;
 
+    /// Whether an edge advances counted interval distance. Model steps all
+    /// count; protocol subjects may exclude scheduler and memory transitions.
+    #[implements("FR-126-AC-35")]
+    fn counts_step(&self, _transition: &Tr<Self>) -> bool {
+        true
+    }
+
     /// The steps `cut` left unexpanded, which fairness reads as enabled
     /// (ADR-025 MF-4): a bound never makes an unfair lasso fair. A model
     /// subject cuts none.
@@ -982,6 +991,11 @@ where
     M::Component: Send + Sync,
 {
     type Reconstruction = Self::State;
+
+    #[implements("FR-126-AC-35")]
+    fn counts_step(&self, transition: &ProtocolTransition) -> bool {
+        SubjectSystem::counts_step(self, transition)
+    }
 
     #[implements("FR-255-AC-42")]
     #[implements("FR-259-AC-7")]
@@ -1878,7 +1892,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     anchor_reads: Option<BTreeSet<AnchorName>>,
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
-    readings: RefCell<BTreeMap<(StateKey, bool), Reading>>,
+    readings: RefCell<BTreeMap<(StateKey, bool, bool), Reading>>,
     /// One worker batch of raw expansions, consumed by model-state identity.
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
     /// Exact raw expansions by model key, shared by all bindings and monitor
@@ -2214,25 +2228,33 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// The letter of `state`, `initial` when it is position 0 of the trace.
     /// Only an `on origin` clause's captures read differently there.
+    #[implements("FR-126-AC-35")]
     fn reading_at(
         &self,
         state: &S::State,
         initial: bool,
+        counted: bool,
     ) -> Result<(StateKey, Reading), ExpansionStop> {
-        self.reading_at_with_key(state, initial, None)
+        self.reading_at_with_key(state, initial, counted, None)
     }
 
+    #[implements("FR-126-AC-35")]
     fn reading_at_with_key(
         &self,
         state: &S::State,
         initial: bool,
+        counted: bool,
         known_key: Option<&StateKey>,
     ) -> Result<(StateKey, Reading), ExpansionStop> {
         let state_key = match known_key {
             Some(state_key) => state_key.clone(),
             None => self.state_key_of(state)?,
         };
-        let key = (state_key, initial && self.captured == CaptureSite::Origin);
+        let key = (
+            state_key,
+            initial && self.captured == CaptureSite::Origin,
+            counted,
+        );
         if let Some(known) = self.readings.borrow().get(&key) {
             return Ok((key.0.clone(), known.clone()));
         }
@@ -2321,6 +2343,11 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 }
             }
         }
+        if !counted {
+            if let Some(uncounted) = self.automaton.borrow().uncounted() {
+                letter = letter.with(uncounted);
+            }
+        }
         let reading = reading.unwrap_or(Reading::Defined(letter));
         self.readings
             .borrow_mut()
@@ -2389,7 +2416,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     return Err(self.record(Halt::Refusal(ModelCheckRefusal::Protocol(refusal))));
                 }
             };
-            let (model_key, reading) = self.reading_at(&model, true)?;
+            let (model_key, reading) = self.reading_at(&model, true, true)?;
             let properties = self.step(Before::Start, &reading)?;
             if properties.is_empty() {
                 self.dead.borrow_mut().push(DeadRoot {
@@ -2697,8 +2724,16 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         let mut successors = Vec::new();
         let mut observed_keys = Vec::with_capacity(model_successor_count);
         for (transition, model, known_key) in steps {
-            let (model_key, reading) =
-                self.reading_at_with_key(&model, false, known_key.as_ref())?;
+            let counted = match &transition {
+                ProductTransition::Model(step) => LiveSubject::counts_step(self.system, step),
+                ProductTransition::TerminalStutter | ProductTransition::StutterClosure => true,
+            };
+            let (model_key, reading) = self.reading_at_with_key(
+                &model,
+                false,
+                counted,
+                known_key.as_ref(),
+            )?;
             if matches!(transition, ProductTransition::Model(_)) {
                 observed_keys.push(model_key.clone());
             }
@@ -3857,8 +3892,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         totals: &mut Totals,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause.evaluator_view();
-        let mut automaton = translate(&evaluator_clause, self.request.limits.max_automaton_states)
-            .map_err(LivenessRefusal::from)?;
+        let mut automaton =
+            translate_counted(&evaluator_clause, self.request.limits.max_automaton_states)
+                .map_err(LivenessRefusal::from)?;
         if automaton.kind() != AutomatonKind::Liveness {
             return Err(fault(
                 "a-liveness-clause-translates-to-a-liveness-automaton",
@@ -4280,7 +4316,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 stop(&mut phase)?;
                 return Ok(phase);
             }
-            let (_, reading) = match run.product.reading_at(&model, false) {
+            let (_, reading) = match run.product.reading_at(&model, false, true) {
                 Ok(reading) => reading,
                 Err(_) => {
                     stop(&mut phase)?;
@@ -4433,7 +4469,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     let undefined =
                         match run
                             .product
-                            .reading_at_with_key(&next, false, Some(&next_key))
+                            .reading_at_with_key(&next, false, true, Some(&next_key))
                         {
                             Ok((_, reading)) => matches!(reading, Reading::Undefined { .. }),
                             Err(_) => {
