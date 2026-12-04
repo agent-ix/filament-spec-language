@@ -947,10 +947,14 @@ mod tests {
     fn a_tampered_post_state_does_not_reproduce_and_the_item_conflicts() {
         with_model_item(fsl_replay::CallerLimits::default(), |driver, item, wire| {
             let mut tampered = wire.clone();
-            let text = tampered.to_string();
-            assert!(text.contains("\"2\""), "the counterexample reaches value 2: {text}");
-            // The last step's post-state claims a value no step reaches.
-            tampered = serde_json::from_str(&text.replacen("\"2\"", "\"1\"", 1)).unwrap();
+            let steps = tampered["prefix"].as_array_mut().expect("a finite prefix");
+            assert!(steps.len() >= 2, "{wire}");
+            // Two steps swap their post-states: each is a real state, but no
+            // longer the one its step reaches.
+            let (first, last) = (0, steps.len() - 1);
+            let held = steps[first]["post_state"].clone();
+            steps[first]["post_state"] = steps[last]["post_state"].clone();
+            steps[last]["post_state"] = held;
             assert_ne!(tampered, wire);
             let mut honest = refuted("en-1", wire);
             honest.replay = Some(driver.replay(item, &honest));
@@ -973,9 +977,9 @@ mod tests {
     #[test]
     #[trace("TC-1193", "FR-448-AC-9")]
     #[implements("FR-448-AC-9")]
-    fn a_zero_replay_limit_refuses_the_replay_and_the_item_is_not_compared() {
+    fn a_zero_accounting_limit_refuses_the_replay_and_the_item_is_not_compared() {
         let mut limits = fsl_replay::CallerLimits::default();
-        limits.replay = fsl_replay::ReplayLimits::default().with_input_bytes(0);
+        limits.accounting.0.work_units = 0;
         with_model_item(limits, |driver, item, wire| {
             let mut backends = ["en-1", "other"].map(|name| {
                 let mut candidate = refuted(name, wire.clone());

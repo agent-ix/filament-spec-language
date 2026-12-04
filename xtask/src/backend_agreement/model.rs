@@ -4,20 +4,20 @@
 //! The arm is chosen from the gate's own resolved item (`is_model_formula`),
 //! never from the counterexample a backend wrote. The counterexample is read
 //! with `fsl-replay`'s FR-364 reader and replayed over the gate's own checked
-//! source, subject and limits through the public FR-128 executors; nothing a
-//! backend supplied identifies the claim or the subject.
+//! package, subject and limits through `replay_model_wire`; nothing a backend
+//! supplied identifies the claim or the subject.
 
-use fsl_analyze::analyze::{
-    AnalyzeLimits, ClauseLimits, ClauseSubject, DeadlineSupply, RunInput, SourceProvision,
-    TemporalItem,
+use fsl_analyze::analyze::TemporalItem;
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
 };
-use fsl_eval::simulation::model::{ModelCheckInput, ModelSimulationRequest, ModelSystem};
 use fsl_replay::{
-    read_temporal_counterexample_in, ModelTraceSettlement, ModelTransition, OperationIdentities,
-    ReplayRefusal,
+    read_model_counterexample_wire, replay_model_wire, CheckedItemSource, ModelTraceSettlement,
+    ModelTraceSubject, OperationIdentities, ReplayRefusal,
 };
 use fsl_route::request::ItemKind;
 use ix_trace_rs::implements;
+use serde_json::Value;
 
 use super::{CandidateRecord, Item, Recheck};
 
@@ -39,7 +39,7 @@ fn refused(code: &str, cause: &str) -> Recheck {
 
 /// A replay refusal as the gate records it: a fault is a fault, every other
 /// refusal keeps its catalog code and typed cause.
-fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
+pub(super) fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
     match refusal {
         ReplayRefusal::Fault(fault) => Recheck::Fault {
             detail: format!("{fault:?}"),
@@ -51,15 +51,16 @@ fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
     }
 }
 
-/// The limits the gate's replay runs under: the published analysis limits with
-/// the call's accounting, observation and replay-read limits, the same
-/// `CallerLimits` every backend ran under.
-fn replay_limits(item: &Item<'_>) -> AnalyzeLimits {
-    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.accounting = item.limits.accounting.0;
-    limits.observation = item.limits.observation;
-    limits.replay = item.limits.replay;
-    limits
+/// Whether the document spells a delay: a timed counterexample replays over a
+/// timed subject, which this arm does not build.
+fn spells_delay(document: &Value) -> bool {
+    document.get("final_delay").is_some()
+        || ["prefix", "loop"].iter().any(|member| {
+            document
+                .get(*member)
+                .and_then(Value::as_array)
+                .is_some_and(|steps| steps.iter().any(|step| step.get("delay").is_some()))
+        })
 }
 
 /// Re-check a reported model refutation (FR-448-AC-4, FR-448-AC-9).
@@ -82,8 +83,15 @@ pub(super) fn recheck_model(
         return Recheck::Inconclusive;
     };
     let package = item.checked.package();
-    let source = item.checked.source();
-    let limits = replay_limits(item);
+    let key = &item.claim.item.claim;
+    let Some(node) = package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.identity() == *key.node() && node.claim() == key.origin())
+    else {
+        return refused("evaluator_unsupported", "clause-not-selectable");
+    };
     let binding = match item.claim.subject.binding_with_source_packages(
         item.packages,
         item.documents,
@@ -92,49 +100,54 @@ pub(super) fn recheck_model(
         Ok(binding) => binding,
         Err(_) => return refused("evaluator_unsupported", "ambiguous-source-population"),
     };
-    let system = match ModelSystem::new(ModelSimulationRequest {
-        input: ModelCheckInput::source(package),
-        packages: binding.packages,
-        normalization: limits.normalization,
-        snapshots: binding.snapshots,
+    let subject = ModelTraceSubject {
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
+        expansion: ExpansionLimits {
+            max_candidates: form.max_candidates,
+        },
+        timed: None,
+        stutter_closure: form.stutter_closure == Some(true),
+    };
+    let limits = item.limits;
+    let system = match ModelSystem::new(ModelSimulationRequest {
+        input: ModelCheckInput::source(package),
+        packages: item.packages,
+        normalization: limits.spine.model,
+        snapshots: item.documents,
+        initial: subject.initial.clone(),
+        universes: subject.universes.clone(),
         observation: limits.observation,
-        expansion: limits.expansion,
-        meter: limits.accounting,
-        emit: limits.emit,
+        expansion: subject.expansion,
+        meter: limits.accounting.0,
+        emit: limits.spine.package.emit(),
     }) {
         Ok(system) => system,
         Err(failure) => return from_refusal(&ReplayRefusal::Admission(failure)),
     };
     let operations = OperationIdentities::from_identity_texts(system.operation_identity_texts());
-    let Ok(payload) = read_temporal_counterexample_in::<ModelTransition>(counterexample, &operations)
-    else {
+    let Ok(wire) = read_model_counterexample_wire(counterexample, &operations) else {
         return Recheck::Inconclusive;
     };
-    // A timed counterexample replays over a timed subject, which this arm does
-    // not build: say so rather than replay it as untimed.
-    if payload.final_delay.is_some() || payload.prefix.iter().any(|step| step.delay.is_some()) {
+    if spells_delay(counterexample) {
         return refused("evaluator_unsupported", "timed-model-replay");
     }
-    let provision = SourceProvision::single(source.reference(), source.text().as_bytes());
-    let subject = match ClauseSubject::from_provision(
-        &RunInput::source(package),
-        binding.clone(),
-        limits,
-        &provision,
-        &item.claim.item.claim,
-        ClauseLimits {
-            limits: form.limits.limits,
-            max_depth: form.max_depth,
-            max_candidates: form.max_candidates,
-        },
-        form.proof_bounds.clone(),
-    ) {
-        Ok(subject) => subject.configured(form.clone()),
-        Err(_) => return refused("evaluator_unsupported", "clause-not-selectable"),
+    let Ok(letters) = system.clause_letters_with_identity(node, system.identity_limits()) else {
+        return Recheck::Fault {
+            detail: "clause-letters".to_owned(),
+        };
     };
-    match subject.replay_counterexample(&payload) {
+    let source = CheckedItemSource {
+        package,
+        packages: item.packages,
+        snapshots: item.documents,
+        limits,
+    };
+    let replayed = replay_model_wire(&source, &subject, &wire, key, &letters);
+    if letters.take_use_failure().is_some() {
+        return refused("evaluator_unsupported", "consuming-use-source-projection");
+    }
+    match replayed {
         Ok(result) => match result.settlement {
             ModelTraceSettlement::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,
             ModelTraceSettlement::Inconclusive(_) => Recheck::Inconclusive,
@@ -146,7 +159,6 @@ pub(super) fn recheck_model(
                 code: "resource_exhausted".to_owned(),
                 cause: reached.limit.setting().to_owned(),
             },
-            _ => refused("evaluator_unsupported", "replay-undecided"),
         },
         Err(refusal) => from_refusal(&refusal),
     }
