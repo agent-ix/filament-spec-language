@@ -2077,7 +2077,8 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
-/// Whether `items` select only relation, refinement, universal hyper and
+/// Whether `items` select only relation, refinement, universal hyper, exact
+/// probabilistic and
 /// loop-proof claims of `package` and name nothing the admitted package route
 /// reads differently: the families whose admitted forms qualify the program
 /// route for the package settlement (FR-940-AC-65).
@@ -2103,8 +2104,8 @@ fn selects_only_admitted_families(
 }
 
 /// Whether `item` selects a refinement, a step relation, a universal hyper or an exact
-/// probabilistic
-/// claim of `graph` that the admitted package route reads as the source does.
+/// probabilistic claim
+/// of `graph` that the admitted package route reads as the source does.
 fn relation_refinement_or_hyper_item(
     graph: &fsl_semantics::CheckedGraph,
     item: &ItemSelection,
