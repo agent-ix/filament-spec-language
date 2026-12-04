@@ -67,7 +67,7 @@ pub use prove::{
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
-pub use tl::{record as tl_record, AtomMapping, TlRecord};
+pub use tl::{record as tl_record, AtomMapping, TlLoweringError, TlRecord};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
     read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,

@@ -744,7 +744,6 @@ fn root_span(value: &ExpressionForm) -> Span {
         .unwrap_or(Span { start: 0, end: 0 })
 }
 
-/// A checked value type in the core's `type-ref` spelling.
 /// Why a bare `Rational` or `Decimal` clause value has no type of that scalar.
 #[derive(Debug, thiserror::Error)]
 enum UnboundedMismatch {
@@ -756,6 +755,7 @@ enum UnboundedMismatch {
     Inferred(ValueType),
 }
 
+/// A checked value type in the core's `type-ref` spelling.
 fn spelling(value_type: &ValueType) -> String {
     // The `Option` layers are counted down the chain and written once around
     // the leaf, so the native stack does not grow with them and the text is

@@ -2515,13 +2515,14 @@ mod tests {
     #[test]
     fn a_component_key_index_out_of_range_names_its_member() {
         let held = library_key(19, "test/predicates using m");
-        assert_eq!(
-            component_key_structural(&library_graph(), Some(LIBRARY), &held, &[]),
-            Err(ComponentKeyRefusal::IndexOutOfRange {
-                pointer: "/claim/node/path/2/node".to_owned(),
-                index: 19,
-                len: 19,
-            })
+        let refusal = component_key_structural(&library_graph(), Some(LIBRARY), &held, &[]);
+        assert!(
+            matches!(
+                &refusal,
+                Err(ComponentKeyRefusal::IndexOutOfRange { pointer, index: 19, len: 19 })
+                    if pointer == "/claim/node/path/2/node"
+            ),
+            "{refusal:?}"
         );
     }
 
@@ -2533,11 +2534,11 @@ mod tests {
     fn a_component_key_of_another_package_is_refused_before_the_range_check() {
         let graph = library_graph();
         let foreign = library_key(19, "other using m");
-        assert_eq!(
+        assert!(matches!(
             component_key_structural(&graph, Some(LIBRARY), &foreign, &[]),
             Err(ComponentKeyRefusal::Package)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             component_key_structural(
                 &graph,
                 None,
@@ -2545,14 +2546,14 @@ mod tests {
                 &[]
             ),
             Err(ComponentKeyRefusal::Package)
-        );
+        ));
         let plain = serde_json::json!({"claim": {"node": {"package": LIBRARY, "ordinal": 0,
             "path": ["x"]}}, "temporal": {"subject": {"identity": "other using m"}}});
         assert!(!key_holds_index_segment(&plain));
-        assert_eq!(
+        assert!(matches!(
             check_component_key_package(Some(LIBRARY), &plain),
             Err(ComponentKeyRefusal::Package)
-        );
+        ));
     }
 
     /// FR-322-AC-520: the first out-of-range segment in canonical order is
