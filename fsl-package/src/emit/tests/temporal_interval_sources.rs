@@ -249,7 +249,7 @@ fn authored_interval_native_pairs_preserve_source_order_and_exact_brackets() {
                     assert!(cursor.next_location().unwrap().is_none());
                     retained.push(pair.source_ordinal);
                 }
-                assert_eq!(retained.len(), fixture.written[clause_index].len());
+                assert_eq!(retained.len(), fixture.written[clause_index].len(), "{formula} {identity} {:?}", form.temporal_intervals);
                 if reversed {
                     assert_eq!(retained, [4, 2], "formula visits differ from original arena ordinals");
                     let expected = fixture.written[clause_index].iter().min_by_key(|(ordinal, _, _)| *ordinal).unwrap();
