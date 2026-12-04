@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrow the original reader arena's actual native storage inputs.
 
-use filament_checked::{CheckedLiteral, NodeKind, RecordField};
+use filament_checked::node::{CheckedLiteral, RecordField};
+use filament_checked::NodeKind;
 use filament_exact::{NodeKey, Value, ValueType};
 use ix_trace_rs::implements;
 

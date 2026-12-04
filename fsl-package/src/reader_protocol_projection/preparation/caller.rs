@@ -718,9 +718,9 @@ impl ReaderProvision for Caller<'_> {
         members: &filament_semantic_value::enumeration::EnumMemberIndex,
     ) -> Result<(), AdmissionStopped> {
         self.admitted(|budget| {
-            budget
+            Ok(budget
                 .retain_enum_members_input(members)
-                .map_err(|_| WireGraphPreparationError::Denied)
+                .map_err(|_| WireGraphPreparationError::Denied)?)
         })
     }
 

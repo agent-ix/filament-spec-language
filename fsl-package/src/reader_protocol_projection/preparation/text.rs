@@ -43,7 +43,7 @@ fn storage_error(original: TextReservationError, caller: &dyn ReaderProvision) -
 /// The original factory retains Runtime provenance; no native value is rebuilt
 /// from a canonical encoding or a different authored provenance.
 #[implements("FR-226-AC-13")]
-pub(super) fn construct(
+pub(in crate::reader_protocol_projection) fn construct(
     original: &str,
     text_type: &TextType,
     meter: &mut Meter,
