@@ -276,49 +276,24 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
 #[trace("TC-2535", "FR-898-AC-4", "FSpec-FR-739-AC-1")]
 #[test]
 fn repeated_trace_identities_refuse_at_the_second_identity_even_when_records_match() {
-    let ws = Workspace::new("finite-hyper-identical-duplicate");
-    let identical = request(
-        &ws,
-        DET,
-        population(
-            "closed",
-            json!([trace("a", &[(0, 0)]), trace("a", &[(0, 0)])]),
-        ),
-    );
-    let item = identical.item(0);
-    assert_eq!(
-        item["record"]["cause"]["code"], "invalid_runtime_input",
-        "{item}"
-    );
-    assert_eq!(item["record"]["diagnostic"]["detail"]["trace"], "a");
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["pointer"],
-        "/traces/1/identity"
-    );
-
-    let ws = Workspace::new("finite-hyper-conflicting-duplicate");
-    let conflicting = request(
-        &ws,
-        DET,
-        population(
-            "closed",
-            json!([trace("a", &[(0, 0)]), trace("a", &[(0, 1)])]),
-        ),
-    );
-    let item = conflicting.item(0);
-    assert_eq!(
-        item["record"]["cause"]["code"], "invalid_runtime_input",
-        "{item}"
-    );
-    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["trace"], "a",
-        "the conflicting identity is named: {item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["detail"]["pointer"],
-        "/traces/1/identity"
-    );
+    for (name, second_res) in [
+        ("finite-hyper-identical-duplicate", "0"),
+        ("finite-hyper-conflicting-duplicate", "1"),
+    ] {
+        let ws = Workspace::new(name);
+        let repeated = request(
+            &ws,
+            DET,
+            population(
+                "closed",
+                json!([
+                    canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", "0")]),
+                    canonical_trace("a", vec![canonical_state(OBS_RUN_NAME, "0", second_res)]),
+                ]),
+            ),
+        );
+        assert_invalid_at(&repeated, "/traces/1/identity");
+    }
 }
 
 /// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.

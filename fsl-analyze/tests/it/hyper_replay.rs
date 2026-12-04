@@ -231,10 +231,15 @@ fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
     let mut forged = honest.clone();
     forged.traces[1] = forged.traces[0].clone();
     forged.traces[1].variable = "b".to_owned();
-    assert!(!matches!(
-        world.replay(&forged),
-        Ok(ModelTraceSettlement::Reproduced { .. })
-    ));
+    assert!(
+        matches!(
+            world.replay(&forged),
+            Ok(ModelTraceSettlement::Inconclusive(
+                DisagreementCause::Verdicts { .. }
+            ))
+        ),
+        "the body holds on the forged witness, so the verdicts disagree"
+    );
 }
 
 /// A hand-built `Lockstep` counterexample over the leaky vault with `a` and
