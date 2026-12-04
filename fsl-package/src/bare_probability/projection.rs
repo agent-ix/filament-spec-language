@@ -161,10 +161,7 @@ impl BarePackage<'_> {
                 TemporalProfile::Timed,
             ])?
         } else if matches!(form, ProbForm::LongRunFraction { .. }) {
-            reader.profile(&[
-                TemporalProfile::EventPositionFalseExtension,
-                TemporalProfile::InfiniteTrace,
-            ])?
+            reader.long_run_profile()?
         } else {
             let profile = TemporalProfile::InfiniteTrace.definition();
             DefinitionRef::new(profile.authority, profile.identity)
@@ -212,6 +209,20 @@ impl Reader<'_, '_> {
             node,
             projected.projection().frame_slots(),
         ))
+    }
+
+    /// The temporal profile the source chose for this `long_run_fraction`
+    /// claim, read from the claim node itself (FSpec FR-640-AC-16). No lock
+    /// row, lock order or default supplies it.
+    #[implements("FR-531-AC-79", "FR-640-AC-16")]
+    fn long_run_profile(&self) -> Result<DefinitionRef, BareClauseRefusal> {
+        let selected = self
+            .read
+            .temporal_profile
+            .as_ref()
+            .ok_or_else(|| self.pending("probabilistic-measure-profile"))?;
+        DefinitionRef::new(selected.authority.as_ref(), selected.identity.as_ref())
+            .map_err(|_| self.pending("probabilistic-measure-profile"))
     }
 
     #[implements("FR-940-AC-39")]
