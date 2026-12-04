@@ -696,6 +696,26 @@ mod dense_time {
         });
     }
 
+    /// The deep dense export's work-unit bound is tight: one unit less
+    /// refuses naming `i2.work_units`. No FR-255 criterion states a denied
+    /// work charge for this route, so this test carries no trace tag.
+    #[test]
+    fn the_deep_dense_export_work_unit_bound_is_tight() {
+        use crate::export_deep_nesting::{assert_work_bound_is_tight, DENSE_PREDICATE as N};
+        crate::export_deep_nesting::on_a_small_stack(N, || {
+            let conjunct = " and always holds(l.on or not l.on)";
+            let body = format!("always holds(l.on or not l.on){}", conjunct.repeat(1_000));
+            let (dir, path) = lamp_request(&body, Target::Tla, true);
+            let unit_path = dir.path().join("unit.native");
+            let unit = std::fs::read_to_string(&unit_path).unwrap().replace(
+                "when { self.on }",
+                &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
+            );
+            std::fs::write(unit_path, unit).unwrap();
+            assert_work_bound_is_tight(N, &path);
+        });
+    }
+
     /// ADR-030 D-1: a 1,000-deep time invariant is renamed to the quantified
     /// key and written, and 1,001 conjuncts of the temporal clause are each
     /// stated, on a 2 MiB thread.
@@ -3385,7 +3405,7 @@ fn a_deep_tableau_conjunction_reaches_the_closure_limit_refusal() {
 /// naming the setting.
 #[test]
 #[trace("FR-255-AC-51")]
-fn the_deep_tableau_conjunction_bounds_are_exact() {
+fn the_deep_tableau_conjunction_read_storage_bound_is_exact() {
     use crate::export_deep_nesting::{refused_on, run_at_limits, TABLEAU_CONJUNCTION as N};
     crate::export_deep_nesting::on_a_small_stack(N, || {
         let response = " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
@@ -3407,6 +3427,23 @@ fn the_deep_tableau_conjunction_bounds_are_exact() {
             refused_on(exit, &value, "i2.read_storage_bytes"),
             "{exit} {value}"
         );
+    });
+}
+
+/// The deep tableau conjunction's work-unit bound is tight: one unit less
+/// refuses naming `i2.work_units`. No FR-255 criterion states a denied work
+/// charge for this route, so this test carries no trace tag.
+#[test]
+fn the_deep_tableau_conjunction_work_unit_bound_is_tight() {
+    use crate::export_deep_nesting::{assert_work_bound_is_tight, TABLEAU_CONJUNCTION as N};
+    crate::export_deep_nesting::on_a_small_stack(N, || {
+        let response = " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
+        let formula = format!(
+            "(eventually always holds(l.safe)) and (always eventually holds(l.seen)){}",
+            response.repeat(1_000)
+        );
+        let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
+        assert_work_bound_is_tight(N, &path);
     });
 }
 
