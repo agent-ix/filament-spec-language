@@ -706,13 +706,14 @@ impl ProbabilisticParts {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let model = StateModel::new_retaining(
-            ModelSelections::new(&selections, &source.packages),
-            world.types(),
-            packages,
-            normalization,
-        )
-        .map_err(PendingPackageForm::Model)?;
+        let clock_table = package.clock_declaration_table().ok();
+        let model_inputs = ModelSelections::new(&selections, &source.packages);
+        let model_inputs = match clock_table.as_ref() {
+            Some(table) => model_inputs.with_clock_declaration_table(table),
+            None => model_inputs,
+        };
+        let model = StateModel::new_retaining(model_inputs, world.types(), packages, normalization)
+            .map_err(PendingPackageForm::Model)?;
         let declared = package
             .supply()
             .and_then(|supply| supply.equality)
@@ -825,6 +826,9 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<TimedModel>,
     time_sources: Vec<ModelTimeSource>,
+    /// The package's original clock declaration table, when it reads one.
+    clock_declarations:
+        Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
     reference_budget: Option<(
         std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
         filament_semantic_value::identity_limits::IdentityLimits,
@@ -1051,6 +1055,7 @@ impl<'p> PackageModelInput<'p> {
         let terminals = package
             .terminal_declarations()
             .map_err(PendingPackageForm::World)?;
+        let clock_declarations = package.clock_declaration_table().ok();
         Ok(Self {
             package,
             world,
@@ -1065,6 +1070,7 @@ impl<'p> PackageModelInput<'p> {
             timed_models,
             time_sources,
             reference_budget: None,
+            clock_declarations,
         })
     }
 
@@ -1419,7 +1425,8 @@ impl<'p> PackageModelInput<'p> {
                 .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
             && input.source_packages.is_empty()
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
-            && input.clock_declarations.is_none()
+            && input.clock_declarations.map(std::ptr::from_ref)
+                == self.clock_declarations.as_ref().map(std::ptr::from_ref)
             && std::ptr::eq(input.time_sources, self.time_sources.as_slice())
             && std::ptr::eq(input.probabilistic, &self.probabilistic)
             && input
@@ -1465,7 +1472,7 @@ impl<'p> PackageModelInput<'p> {
             model_selections: &self.model_selections,
             source_packages: &[],
             timed_models: &self.timed_models,
-            clock_declarations: None,
+            clock_declarations: self.clock_declarations.as_ref(),
             time_sources: &self.time_sources,
             probabilistic: &self.probabilistic,
             source_probabilistic: Some(&self.source_probabilistic),

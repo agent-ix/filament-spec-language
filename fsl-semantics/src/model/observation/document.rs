@@ -1456,13 +1456,13 @@ impl<'a> References<'a> {
     /// identity names a declared clock place of an object of the snapshot's own
     /// population. It is validated against the authenticated declaration table
     /// and the actual owner; no allocation ordinal or map key is consulted.
+    #[implements("FR-106-AC-72", "FR-106-AC-90")]
     fn resolve_clock(
         &mut self,
         reference: &SelectedObject,
     ) -> Result<ObjectReference, AdmissionRecord> {
         use crate::model::clock_reference::{
-            encode_identity, has_valid_selectors, identity::DeclarationScope,
-            is_declared_owner_scope, is_declared_template,
+            encode_identity, has_valid_selectors, is_declared_owner_scope, is_declared_template,
         };
         let missing_representation = || {
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
@@ -1499,9 +1499,6 @@ impl<'a> References<'a> {
                 .map_err(|_| missing_representation())?,
         };
         let scope = &scope;
-        if matches!(scope, DeclarationScope::Source { .. }) {
-            return Err(missing_representation());
-        }
         let dangling = || {
             admission_record(
                 Code::DanglingReference,
