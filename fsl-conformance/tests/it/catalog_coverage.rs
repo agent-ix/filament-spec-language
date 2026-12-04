@@ -898,6 +898,20 @@ fn source_map_entries_keep_their_shape_and_order_through_admission() {
             expected,
             "type first, then every operand in {body}"
         );
+        if body == "map[1 -> 2, 3 -> 4]" {
+            let values: Vec<_> = entries
+                .iter()
+                .flat_map(|entry| entry["members"].as_array().expect("entry pair"))
+                .map(|operand| {
+                    let target = nodes
+                        .iter()
+                        .find(|node| node["node_id"] == operand["target"])
+                        .expect("literal operand node");
+                    target["body"]["value"].as_str().expect("integer text")
+                })
+                .collect();
+            assert_eq!(values, ["1", "2", "3", "4"], "authored entry order");
+        }
         if body.contains("second") {
             assert_eq!(
                 entries[0]["members"][1]["target"], entries[1]["members"][1]["target"],
