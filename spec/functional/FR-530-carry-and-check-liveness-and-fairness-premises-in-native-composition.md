@@ -200,13 +200,14 @@ The planner SHALL validate all member results in a cyclic round before
 settlement. A valid `refuted` result SHALL win over other valid outcomes, with
 the lowest refuted slot supplying the counterexample. Without a refutation,
 the first `unsupported` or `incomplete` result by slot index SHALL supply its
-typed outcome and cause, including cancellation. Planner cancellation SHALL
-retain its typed incomplete outcome and cause. Otherwise, only `proved` results
+typed outcome and cause, including cancellation. A premise result's cancellation SHALL
+retain its typed incomplete outcome and cause; `max_work` and `input_bytes`
+are the only planner bounds, and `settle` takes no cancel parameter. Otherwise, only `proved` results
 add guarantees. A cyclic group SHALL settle `proved` only when its local set
 reaches all guarantees and an equality round confirms the least fixed point; a
 stable proper subset after valid nonterminal results SHALL keep the existing
 typed `unsupported` result. An acyclic singleton SHALL proceed only when its
-result is `proved`; `unsupported`, `incomplete` or cancellation retains its
+result is `proved`; `unsupported`, `incomplete` or a premise result's cancellation retains its
 typed outcome and cause, while any other non-proved result settles
 `inconclusive`/`premise-unproved` at that slot. Every terminal outcome stops
 later groups. Malformed evidence, applicable item limits, and exhaustion of
@@ -265,7 +266,7 @@ and Quoin consumes the result without validating the theorem anew.
 | FR-530-AC-10 | A `component-guarantee` slot key carries `assumptions`, the strictly ascending peer slot indices from the declaration (empty under every rule but `assume-guarantee`), and a premise result for the same guarantee checked under other assumptions or none is refused `invalid_runtime_input`/`invalid-value` at `/slots/<i>/result`. | Test (TC-1330) |
 | FR-530-AC-11 | A source `compose` declaration whose `using` alias selects `filament.composition.guarantee-powerset/v1` retains that exact DefinitionRef in the checked composition body and exactly one matching `composition_profile` lock selection; no selection emits null and authorizes no cycle, while a missing alias, wrong selection role, absent lock row, or mismatched body/lock identity cannot authorize fixed-point settlement. | Test (TC-1330) |
 | FR-530-AC-12 | For each selected cyclic assume-guarantee composition, the existing composition `discharge` record carries the exact profile DefinitionRef and one dependency-first group per SCC, including acyclic singleton groups, with deterministic lexicographic slot-vector tie-breaking. Each cyclic group records its local zero-based rounds and exact prior-round local assumption set; each result entry names its `scc` and slot. Request keys retain already-proved source-authorized peers outside the SCC and only prior-round proved peers inside it. Refuted evidence retains its exact FR-331 `counterexamples` value. Acyclic singleton groups have one round with empty local assumptions and retain the complete exact source-derived key. The planner derives sets and group order from the declaration and checked results, not caller summaries; malformed or changed group, round, slot or request evidence is refused at the first differing entry. | Test (TC-1330) |
-| FR-530-AC-13 | Each cyclic SCC settles `proved` only after all its guarantees enter the local set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. The planner validates the complete cyclic round before settlement; any valid refutation wins, with the lowest refuted slot supplying its counterexample. Without refutation the first typed `unsupported`/`incomplete` outcome by slot wins; cancellation retains its typed incomplete result. An acyclic singleton proceeds only when proved; unsupported/incomplete or cancellation retains its type, and every other non-proved result settles inconclusive at that slot. Terminal outcomes stop later SCC groups. Applicable limits and malformed evidence retain FR-489/FR-492 precedence. | Test (TC-1330) |
+| FR-530-AC-13 | Each cyclic SCC settles `proved` only after all its guarantees enter the local set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. The planner validates the complete cyclic round before settlement; any valid refutation wins, with the lowest refuted slot supplying its counterexample. Without refutation the first typed `unsupported`/`incomplete` outcome by slot wins; a premise result's cancellation retains its typed incomplete result. An acyclic singleton proceeds only when proved; unsupported/incomplete or a premise result's cancellation retains its type, and every other non-proved result settles inconclusive at that slot. Terminal outcomes stop later SCC groups. Applicable limits and malformed evidence retain FR-489/FR-492 precedence. | Test (TC-1330) |
 
 ## Dependencies
 
