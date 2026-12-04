@@ -486,9 +486,12 @@ mod smoke_tests {
                 .iter()
                 .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
                 .collect::<BTreeMap<_, _>>();
-            let independent =
-                admit_checked_package(&owner.bytes, &documents, V2ReadLimits::fixture())
-                    .expect("each owner's own original bytes strictly admit without source");
+            let independent = admit_checked_package(
+                &owner.bytes,
+                &documents,
+                V2ReadLimits::fixture(),
+            )
+            .expect("each owner's own original bytes strictly admit without source");
             assert_eq!(independent.name(), owner.identity);
             assert_eq!(independent.direct_dependencies().len(), 0);
             assert_eq!(

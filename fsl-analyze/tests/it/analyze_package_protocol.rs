@@ -350,7 +350,14 @@ fn workflow_role_parity(ws: &Workspace, path: &std::path::Path, expected: &str) 
 
 /// The complete replicated-role example has an empty run and an unused channel;
 /// its two spawn orders meet at the same state, and finish tears down both actors.
-#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-2", "FR-208-AC-3", "FR-850")]
+#[trace(
+    "TC-2958",
+    "FR-940-AC-6",
+    "FR-208-AC-2",
+    "FR-208-AC-3",
+    "FR-850"
+)]
+
 #[test]
 fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
     use fsl_eval::simulation::protocol::StepKind;
@@ -1122,7 +1129,16 @@ fn repeat_parity(ws: &Workspace, path: &std::path::Path) -> Value {
 }
 
 /// A received payload remains live across the repeat's entry and back edge.
-#[trace("TC-2958", "FR-940-AC-6", "FR-206-AC-5", "FR-383-AC-6", "FR-850")]
+#[trace(
+    "TC-2958",
+    "FR-940-AC-6",
+    "FR-206-AC-5",
+    "FR-383-AC-6",
+    "FR-850"
+)]
+
+
+
 #[test]
 fn package_repeat_reads_the_earlier_receive_on_entry_and_revisit() {
     for (name, guard, expected) in [

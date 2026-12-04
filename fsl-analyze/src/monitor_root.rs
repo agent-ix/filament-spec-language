@@ -19,7 +19,9 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
-use fsl_package::{emit_monitor_plan_over, CheckedPackage, Emission, EmitRefusal, MonitorPlanWire};
+use fsl_package::{
+    emit_monitor_plan_over, CheckedPackage, Emission, EmitRefusal, MonitorPlanWire,
+};
 use fsl_replay::spine::{
     check, refusal_or_fault, select, CheckedUnit, DependencyInput, ParseRequest, SpineLimits,
 };
@@ -236,8 +238,7 @@ pub fn emit_plan_root(
         return Err(PlanRootRefusal::EntriesChangedThePlan);
     }
 
-    let emitted =
-        crate::provider::emit_selected(combined.package(), &[], request.limits.package.emit())?;
+    let emitted = crate::provider::emit_selected(combined.package(), &[], request.limits.package.emit())?;
     let mut evidence = emitted.evidence().clone();
     for (identity, document) in request.packages {
         // A document the evidence already holds is the same document: the

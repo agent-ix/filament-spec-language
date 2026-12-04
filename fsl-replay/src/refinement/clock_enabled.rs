@@ -420,7 +420,7 @@ mod tests {
         vec![PlaceConstraint::new(place, op, whole(bound))]
     }
 
-    /// "Timed subjects": a clock the loop never resets is past every
+ /// "Timed subjects": a clock the loop never resets is past every
     /// constant, so a lower bound on it holds and an upper bound or an
     /// equality fails.
     #[trace("TC-2536")]

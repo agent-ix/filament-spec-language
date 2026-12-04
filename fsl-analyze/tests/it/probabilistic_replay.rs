@@ -10,11 +10,11 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError, ExactProbLimits,
-    ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilisticCounterexample, ProbabilisticValueSchema, ProbabilityUndefinedWitness,
-    ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError,
+    ExactProbLimits, ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit,
+    ModelCheckLimits, ProbabilisticCounterexample, ProbabilisticValueSchema,
+    ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay,
+    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
@@ -279,14 +279,12 @@ fn path_set_replay_selects_one_failing_initial() {
     delivered["delivered"] = serde_json::json!({"boolean": true});
     let multiple_initials = World::with_initials(&model, &[model.initial.clone(), delivered]);
     let witness = evidence(&multiple_initials, "TooMuch");
-    assert!(
-        mass(replay(
-            &multiple_initials,
-            &witness,
-            &ExactProbLimits::default(),
-            &Cancel::new()
-        )) > ratio(1, 2)
-    );
+    assert!(mass(replay(
+        &multiple_initials,
+        &witness,
+        &ExactProbLimits::default(),
+        &Cancel::new()
+    )) > ratio(1, 2));
 }
 
 /// FR-202-AC-48 (TC-637): path-set replay still rejects multiple `over` bindings.

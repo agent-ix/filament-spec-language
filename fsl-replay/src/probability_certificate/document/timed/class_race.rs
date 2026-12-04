@@ -868,6 +868,8 @@ fn reserve_temporary(
     Ok(())
 }
 
+
+
 struct RowGroup {
     probability: Rational,
     alternatives: Vec<usize>,
@@ -1538,14 +1540,8 @@ mod tests {
         let instants = [true, false, true, false, true, false, true];
         let enabled = vec![2, 3, 4, 5, 6];
         let mut one = Vec::new();
-        enumerate_classes(
-            &instants,
-            std::slice::from_ref(&enabled),
-            100,
-            &Cancel::new(),
-            &mut one,
-        )
-        .expect("one identity");
+        enumerate_classes(&instants, std::slice::from_ref(&enabled), 100, &Cancel::new(), &mut one)
+            .expect("one identity");
         assert_eq!(one.len().pow(2), 25);
         let mut two = Vec::new();
         enumerate_classes(

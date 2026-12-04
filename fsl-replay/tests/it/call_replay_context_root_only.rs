@@ -9,6 +9,7 @@
 //! item, so it stops compiling if the facade needs one. The ten
 //! non-constructible cases are `compile_fail` doctests on `CallReplayContext`.
 
+
 fn fixture_node(fill: u8) -> NodeKey {
     NodeKey::new(
         "fixture",

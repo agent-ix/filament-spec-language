@@ -300,7 +300,8 @@ pub use witness::{
 pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 pub(crate) use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
+    WitnessWork,
 };
 
 pub(crate) fn timed_region_route(
