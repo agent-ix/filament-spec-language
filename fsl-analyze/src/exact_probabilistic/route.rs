@@ -59,7 +59,7 @@ pub(crate) fn timed_route(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
-    route_of(system, timed, claim, limits, cancel, false, &mut |_, _, _| {})
+    timed_route_with_limits(system, timed, claim, limits, cancel, &mut |_, _, _| {})
 }
 
 /// The route of `claim` read as its fairness-free twin: FR-198 settles a
@@ -73,7 +73,15 @@ pub(crate) fn fairness_free_route(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
-    route_of(system, timed, claim, limits, cancel, true, &mut |_, _, _| {})
+    route_of(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        true,
+        &mut |_, _, _| {},
+    )
 }
 
 /// Preserve the actual optional time-lock search configuration and typed stop.

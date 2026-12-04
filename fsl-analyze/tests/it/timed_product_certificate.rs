@@ -4013,6 +4013,18 @@ fn fair_world(
     declarations: &str,
     claims: &str,
 ) -> World {
+    fair_world_over(&["c"], law, send_pre, send_post, extra, declarations, claims)
+}
+
+fn fair_world_over(
+    keys: &[&str],
+    law: &str,
+    send_pre: &str,
+    send_post: &str,
+    extra: &[(&str, &[&str])],
+    declarations: &str,
+    claims: &str,
+) -> World {
     let mut operations = vec![("send", &["late", "x"][..])];
     operations.extend_from_slice(extra);
     let mut document: Value =
@@ -4036,10 +4048,11 @@ fn fair_world(
          {declarations}{claims}",
         timed_world::DENSE,
     );
-    timed_world::world(
+    timed_world::world_over(
         &serde_json::to_vec(&document).expect("serializes"),
         PROFILES,
         &body,
+        keys,
     )
 }
 
@@ -4192,6 +4205,19 @@ fn premise_failures() -> Vec<(&'static str, World, &'static str)> {
                 LOSS_TENTH,
                 SEND_PRE,
                 "self.x = 0 ms and (lost implies not self.late)",
+                &[],
+                "",
+                &low("Probe"),
+            ),
+            "Probe",
+        ),
+        (
+            "a second instance whose operation stays enabled at the goal",
+            fair_world_over(
+                &["c", "d"],
+                LOSS_TENTH,
+                SEND_PRE,
+                SEND_POST,
                 &[],
                 "",
                 &low("Probe"),
