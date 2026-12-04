@@ -21,7 +21,8 @@ use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::quantity::UnitTable;
-use filament_semantic_value::unit::{NominalUnitForm, UnitGraph};
+use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode, UnitGraph};
+use ix_trace_rs::implements;
 
 use crate::check::assemble::{DimensionEquivalence, EquivalenceClasses};
 use crate::check::lowering::AdmittedModel;
@@ -43,6 +44,13 @@ pub(crate) enum ClockUnitRefusal {
 
 /// The name FR-230 fixes for the time dimension's base node.
 const TIME_DIMENSION: &str = "Time";
+
+/// The shared nominal test for the base dimension named Time.
+#[implements("FR-091-AC-79", "FR-230-AC-5")]
+pub(crate) fn is_base_time_dimension(node: &NominalUnitNode) -> bool {
+    matches!(node.form, NominalUnitForm::Dimension { base: true, .. })
+        && matches!(node.declaration.qualified_declaration.as_slice(), [name] if name == TIME_DIMENSION)
+}
 
 /// One declared unit, as FR-230 reads it.
 #[derive(Clone, Eq, PartialEq)]
@@ -175,6 +183,7 @@ impl TimeUnits {
     /// declaration span). The one place a
     /// declared dimension's spelling is read for FR-230's `Time` base.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-230-AC-5")]
     pub fn new(
         graph: &UnitGraph,
         spans: &BTreeMap<NodeKey, fsl_foundation::Span>,
@@ -245,8 +254,8 @@ impl TimeUnits {
                 continue;
             };
             match &node.form {
-                NominalUnitForm::Dimension { base, .. } => {
-                    if *base && name == TIME_DIMENSION {
+                NominalUnitForm::Dimension { .. } => {
+                    if is_base_time_dimension(node) {
                         time = Some(key.clone());
                     }
                 }

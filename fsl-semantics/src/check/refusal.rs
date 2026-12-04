@@ -3465,6 +3465,18 @@ pub enum CheckCause {
         /// The argument text as written (decoded).
         argument: String,
     },
+    /// FR-091-AC-56: a Bytes literal is not lowercase hexadecimal octets,
+    /// at the constructor call.
+    MalformedBytesLiteral {
+        /// The argument text as written (decoded).
+        argument: String,
+    },
+    /// FR-091-AC-56: a JsonObject literal is not canonical RFC 8785 text,
+    /// at the constructor call.
+    MalformedJsonObjectLiteral {
+        /// The argument text as written (decoded).
+        argument: String,
+    },
     /// `ill_typed` / `type-mismatch` (FR-056): the retained text literal is
     /// outside the expected `Text` domain, at the constructor call.
     TextLiteralOutsideBounds {
@@ -4432,6 +4444,7 @@ impl CheckCause {
     #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9", "FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
+    #[implements("FR-091-AC-56")]
     pub fn code(&self) -> Code {
         match self {
             Self::ProfileProhibitedOperator(_) | Self::LayerEquality { .. } => {
@@ -4469,6 +4482,8 @@ impl CheckCause {
             | Self::UnitMismatch
             | Self::IntegerOutsideI128(_)
             | Self::MalformedUuidLiteral { .. }
+            | Self::MalformedBytesLiteral { .. }
+            | Self::MalformedJsonObjectLiteral { .. }
             | Self::TextLiteralOutsideBounds { .. }
             | Self::UnknownField { .. }
             | Self::ReferenceLiteralTypeMismatch { .. }
@@ -4536,6 +4551,7 @@ impl CheckCause {
 
     /// The closed cause tag, where the code has one.
     #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9", "FSpec-FR-144-AC-35")]
+    #[implements("FR-091-AC-56")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::UntypedMember(_) => Some("operator-ineligible"),
@@ -4575,6 +4591,8 @@ impl CheckCause {
             Self::IdentityObservingForm(_) => Some("identity-observing-form"),
             Self::IntegerOutsideI128(_)
             | Self::MalformedUuidLiteral { .. }
+            | Self::MalformedBytesLiteral { .. }
+            | Self::MalformedJsonObjectLiteral { .. }
             | Self::TextLiteralOutsideBounds { .. }
             | Self::UnknownField { .. }
             | Self::UnitBound { .. }
