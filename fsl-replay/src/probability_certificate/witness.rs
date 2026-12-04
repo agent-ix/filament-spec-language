@@ -860,7 +860,7 @@ fn replay_probabilistic_witness_impl(
         )?
     {
         // FR-202: an unfair witness settles `inconclusive`, `replay-parity`.
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let mut transitions = 0usize;
     let mut mass = rational(0);
@@ -897,7 +897,7 @@ fn replay_probabilistic_witness_impl(
             )?
             .is_some()
             {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
             let ProductAction::Identity(schedule) = &step.choice else {
                 return Err(ProbabilityWitnessError::Refused);
@@ -1042,7 +1042,7 @@ fn replay_probabilistic_witness_impl(
         );
 
         if !accepting {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         for previous in &replayed {
             poll_cancel(cancel)?;
@@ -1059,7 +1059,7 @@ fn replay_probabilistic_witness_impl(
                 }
             }
             if prefix {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
         }
         bounded::retain(
@@ -1090,7 +1090,7 @@ fn replay_probabilistic_witness_impl(
         )?,
     };
     if mass <= threshold {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let evidence = witness.clone();
     poll_cancel(cancel)?;

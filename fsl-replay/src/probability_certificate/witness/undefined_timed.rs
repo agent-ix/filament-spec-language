@@ -128,7 +128,7 @@ pub(super) fn replay(
         rational(0),
         measure_started_at.as_ref(),
     )? {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     if path.steps.iter().any(|step| step.action.is_none()) {
         // The concrete time law alone does not prove a complete original
@@ -177,7 +177,7 @@ pub(super) fn replay(
         )
         .map_err(ProbabilityWitnessError::from)?
         {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
     }
     let mut current = current.clone();
@@ -206,7 +206,7 @@ pub(super) fn replay(
             return Err(ProbabilityWitnessError::Refused);
         }
         if matches!(claim.scheduler, ProbScheduler::Every) && !used.insert(source_key.clone()) {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         let actual_source = position == 0
             || path.steps.get(position - 1).is_some_and(|previous| {
@@ -226,7 +226,7 @@ pub(super) fn replay(
                 cancel,
             )?
         {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         let delayed = timed
             .delay(&current, &supplied.elapsed)
@@ -309,7 +309,7 @@ pub(super) fn replay(
         };
         bounded::admit_state(&supplied.post_key, &mut seen_product, &mut storage, limits)?;
         if matches!(claim.scheduler, ProbScheduler::Every) && used.contains(&supplied.post_key) {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         if let Some((from, until, _)) = elapsed_quantile {
             if let Some((from, until)) = elapsed_truths(
@@ -351,7 +351,7 @@ pub(super) fn replay(
             elapsed_total.clone(),
             measure_started_at.as_ref(),
         )? {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         mass = bounded::arithmetic(
             filament_exact::RationalArithmetic::Multiply(&mass, &probability),
@@ -411,10 +411,10 @@ pub(super) fn replay(
             .as_ref()
             .is_none_or(|point| point.stamp != elapsed_total || point.clocks != live_clocks)
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     if scheduler.keys().any(|key| !used.contains(*key)) {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     bounded::retain(raw.len(), &mut storage, limits)?;
     check_bits(&mass, limits.max_rational_bits)?;

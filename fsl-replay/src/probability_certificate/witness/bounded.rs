@@ -162,7 +162,7 @@ pub(super) fn replay(
                 monitor.state(control).map_err(monitor_error)?,
                 Verdict::Open { .. }
             ) {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
             if workload.is_none() && scheduler.get(&key).copied() != Some(&step.choice) {
                 return Err(ProbabilityWitnessError::Refused);
@@ -217,7 +217,7 @@ pub(super) fn replay(
                     })
                 })?;
             if !distributions.is_empty() {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
             verdict = monitor.terminal(control).map_err(monitor_error)?;
         }
@@ -225,7 +225,7 @@ pub(super) fn replay(
             (bound, verdict),
             (Bound::AtMost(_), Verdict::Accept) | (Bound::AtLeast(_), Verdict::Reject)
         ) {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         for previous in &cylinders {
             poll_cancel(cancel)?;
@@ -242,7 +242,7 @@ pub(super) fn replay(
                 }
             }
             if prefix {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
         }
         retain(
@@ -288,7 +288,7 @@ pub(super) fn replay(
     };
     check_bits(&threshold, limits.max_rational_bits)?;
     if mass <= threshold {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let evidence = witness.clone();
     poll_cancel(cancel)?;

@@ -160,7 +160,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         if let (Some(monitor), Some(control), false) = (monitor.as_ref(), control, swept) {
             if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, Verdict::Open { remaining } if remaining > 0)
             {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
         }
         let (raw, state_key) = system
@@ -283,7 +283,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             || offered_key != &pre_key
                             || scheduler.keys().any(|key| !used.contains(*key))
                         {
-                            return Ok(ProbabilityWitnessReplay::Parity);
+                            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
                         }
                         bounded::retain(pre_key.as_bytes().len(), &mut storage, limits)?;
                         check_bits(&mass, limits.max_rational_bits)?;
@@ -304,7 +304,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 let accepted = match monitor.state(control).map_err(bounded::monitor_error)? {
                     Verdict::Accept => true,
                     Verdict::Reject => false,
-                    _ => return Ok(ProbabilityWitnessReplay::Parity),
+                    _ => return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) },
                 };
                 let decision = monitor
                     .decision_key(accepted)
@@ -400,7 +400,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             }
         }
         if &key != offered_key {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         if decided {
             // Only a contract witness walks on from decided control.
@@ -408,22 +408,22 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 &witness.evaluation.site.locus,
                 crate::UndefinedLocus::Contract(_)
             ) {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
             swept = true;
         }
         if swept && !reads_step {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         if !seen.insert(key.clone()) && workload.is_none() {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         if seen.len() > limits.model.limits.max_states {
             return Err(ExactProbabilityGraphError::LimitReached.into());
         }
         bounded::retain(key.as_bytes().len(), &mut storage, limits)?;
         let Some(step) = path.steps.get(position) else {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         };
         if position >= limits.model.limits.max_transitions {
             return Err(ExactProbabilityGraphError::EdgeLimitReached.into());
@@ -533,10 +533,10 @@ fn contract_witness(
         .map_err(|stop| cancelled_expansion(stop, cancel))?;
     poll_cancel(cancel)?;
     let Err(undecided) = expansion else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     let Some(contract) = undecided.undefined else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     let evaluation = crate::UndefinedEvaluation {
         site: crate::UndefinedSite {
@@ -553,7 +553,7 @@ fn contract_witness(
         || product != &carried.witness.product_state
         || carried.scheduler_unused
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     bounded::retain(product.as_bytes().len(), storage, limits)?;
     check_bits(&carried.mass, limits.max_rational_bits)?;

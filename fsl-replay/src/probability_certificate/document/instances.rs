@@ -2728,10 +2728,10 @@ pub fn replay_on_each_witness_with_work_scope(
     }
     let subject = subject(system, claims, item, cancel)?;
     if &evidence.item != item || evidence.subsystem.is_some() {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let Some(named) = &evidence.instance else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     if u64::try_from(evidence.paths.len()).unwrap_or(u64::MAX) > max_paths {
         return Err(paths_limit(max_paths));
@@ -2763,7 +2763,7 @@ pub fn replay_on_each_witness_with_work_scope(
                     .ok()
                     .map(|(model, _)| model)
     }) else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
@@ -2782,7 +2782,7 @@ pub fn replay_on_each_witness_with_work_scope(
         let mut trail = Vec::new();
         for step in &path.steps {
             let Some(state) = root.walk.states.get(at) else {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             };
             let Some((index, edge)) = state.edges.iter().enumerate().find(|(_, edge)| {
                 edge.to == step.post_key
@@ -2796,7 +2796,7 @@ pub fn replay_on_each_witness_with_work_scope(
                     })
                     && step.elapsed == rational(0)
             }) else {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             };
             let named_state = system
                 .state_key(
@@ -2813,7 +2813,7 @@ pub fn replay_on_each_witness_with_work_scope(
                     .map(|(model, _)| model)
             });
             if !matches!((named_state, walked), (Ok(left), Some(Ok(right))) if left == right) {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
             probability = arith.apply(filament_exact::RationalArithmetic::Multiply(
                 &probability,
@@ -2833,21 +2833,21 @@ pub fn replay_on_each_witness_with_work_scope(
         let mass = match leaf {
             Some(Leaf::Violating) => &mut violating,
             Some(Leaf::NotActivated) => &mut not_activated,
-            Some(Leaf::Other) | None => return Ok(ProbabilityWitnessReplay::Parity),
+            Some(Leaf::Other) | None => return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) },
         };
         *mass = arith.apply(filament_exact::RationalArithmetic::Add(mass, &probability))?;
         if !trails.insert(trail) {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
     }
     // Sorted trails put every extension of a trail right after it, so a
     // trail that prefixes another is adjacent to one.
     let ordered: Vec<&Vec<(Key, usize)>> = trails.iter().collect();
     if ordered.windows(2).any(|pair| pair[1].starts_with(pair[0])) {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     if !refutes(subject.bound, &violating, &not_activated, &mut arith)? {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness::reproduced(evidence.clone(), violating),
@@ -2873,16 +2873,16 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
     let subject = subject(system, claims, item, cancel)?;
     let evidence = &witness.path;
     let Some(named) = evidence.instance.as_ref() else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     let [path] = evidence.paths.as_slice() else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     if evidence.item != *item
         || evidence.subsystem.is_some()
         || u64::try_from(evidence.paths.len()).unwrap_or(u64::MAX) > max_paths
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let instances = Instances::of(system, subject.claim)?;
     if !instances
@@ -2890,7 +2890,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         .iter()
         .any(|(_, reference)| reference == named)
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let over = match (&subject.claim.over, &evidence.binding) {
         (None, None) => None,
@@ -2902,11 +2902,11 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
                 .find(|(_, reference)| reference == binding)
                 .map(|(_, reference)| reference);
             let Some(found) = found else {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             };
             Some(found)
         }
-        _ => return Ok(ProbabilityWitnessReplay::Parity),
+        _ => return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) },
     };
     let initial = system.try_initial()?;
     let Some(start) = initial.iter().find(|state| {
@@ -2925,12 +2925,12 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
                 .ok()
                 .map(|(_, key)| key)
     }) else {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     };
     if start.anchor() != evidence.initial.anchor()
         || start.reached_by() != evidence.initial.reached_by()
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut spent = Spent::default();
@@ -2982,11 +2982,11 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
             cancel,
         )?;
         if position == 0 && current_key != evidence.initial_key {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         if active {
             match holds(system, &state, subject.target, binding.0, binding.1, cancel) {
-                Ok(true) => return Ok(ProbabilityWitnessReplay::Parity),
+                Ok(true) => return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) },
                 Ok(false) => {}
                 Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
                     return replay_undefined_read(
@@ -3030,7 +3030,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         )
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
         if step.choice != crate::ProductAction::Identity(schedule) {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         let available = moves(system, &state, subject.workload, cancel)?;
         let found = available.iter().find(|candidate| {
@@ -3056,7 +3056,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
                         .ok()
         });
         let Some(found) = found else {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         };
         let next_active = if active {
             true
@@ -3082,7 +3082,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
             cancel,
         )?;
         if expected_key != step.post_key {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         state = found.post.clone();
         active = next_active;
@@ -3106,7 +3106,7 @@ fn replay_undefined_read(
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
     if position != evidence.paths.first().map_or(0, |path| path.steps.len()) {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let state_key = system
         .state_key(
@@ -3138,7 +3138,7 @@ fn replay_undefined_read(
         || product_state != witness.product_state
         || (position == 0 && product_state != evidence.initial_key)
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness::reproduced_undefined(evidence.clone(), witness.clone()),

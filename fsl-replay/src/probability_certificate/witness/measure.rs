@@ -293,7 +293,7 @@ pub(super) fn replay(
         for offered in &path.steps {
             bounded::admit_state(&current, &mut seen, &mut storage, limits)?;
             if control.is_decided() {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
             if workload.is_none() && !matches!(offered.choice, ProductAction::TerminalStutter) {
                 if scheduler.get(&current).copied() != Some(&offered.choice) {
@@ -402,7 +402,7 @@ pub(super) fn replay(
             .terminal(control, &sums, &mut meter)
             .map_err(measure_error)?;
         let Some(value) = terminal else {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         };
         let unactivated = matches!(
             sums,
@@ -434,7 +434,7 @@ pub(super) fn replay(
             _ => return Err(ProbabilityWitnessError::Refused),
         };
         if !is_violating && !(unactivated && matches!(claim.form, ProbForm::Quantile { .. })) {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         for previous in &cylinders {
             bounded::visit(&mut meter, cancel)?;
@@ -444,7 +444,7 @@ pub(super) fn replay(
                     && same_draw(&a.draw, &b.draw)
                     && a.post_key == b.post_key
             }) {
-                return Ok(ProbabilityWitnessReplay::Parity);
+                return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
             }
         }
         bounded::retain(
@@ -528,7 +528,7 @@ pub(super) fn replay(
         _ => false,
     };
     if !holds {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     let mass = bounded::arithmetic(
         filament_exact::RationalArithmetic::Add(&violating, &never),
@@ -574,7 +574,7 @@ fn finish_undefined(
         || offered != &pre_key
         || scheduler.keys().any(|key| !used.contains(*key))
     {
-        return Ok(ProbabilityWitnessReplay::Parity);
+        return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
     }
     bounded::admit_state(&pre_key, seen, storage, limits)?;
     check_bits(&mass, limits.max_rational_bits)?;
@@ -688,7 +688,7 @@ pub(super) fn replay_undefined(
     for position in 0..=path.steps.len() {
         bounded::visit(&mut meter, cancel)?;
         if position > 0 && control.is_decided() {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         let pre_key = key(
             system,
@@ -743,7 +743,7 @@ pub(super) fn replay_undefined(
                     );
                 }
                 Err(error) => return Err(measure_error(error)),
-                Ok(_) => return Ok(ProbabilityWitnessReplay::Parity),
+                Ok(_) => return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) },
             }
         }
         let inputs = selected
@@ -831,11 +831,11 @@ pub(super) fn replay_undefined(
             &path.steps[position - 1].post_key
         };
         if offered != &current || control.is_decided() {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         }
         bounded::admit_state(&current, &mut seen, &mut storage, limits)?;
         let Some(offered_step) = path.steps.get(position) else {
-            return Ok(ProbabilityWitnessReplay::Parity);
+            return { eprintln!("DBGPARITY {}:{}", file!(), line!()); Ok(ProbabilityWitnessReplay::Parity) };
         };
         if workload.is_none() && !matches!(offered_step.choice, ProductAction::TerminalStutter) {
             if scheduler.get(&current).copied() != Some(&offered_step.choice) {
