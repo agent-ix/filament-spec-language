@@ -689,9 +689,11 @@ impl<'a> AnalyzeReadContext<'a> {
                     .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
             }
             Package::Admitted(_, _, _, native) => {
+                let function = fsl_package::AnalysisView::value_function(*native, name)
+                    .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
                 fsl_replay::value_check::ValueTarget::select_package(
                     native,
-                    name,
+                    &function,
                     &request.key.claim,
                 )
                 .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?

@@ -1136,7 +1136,26 @@ impl<'p> BarePackage<'p> {
         &self,
         name: &str,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        self.project_selected_function(FunctionSelector::Name(name))
+        match crate::AnalysisView::value_function(self, name) {
+            Some(function) => self.project_value_function(&function),
+            None => Ok(None),
+        }
+    }
+
+    /// [`Self::project_function`] for the function `AnalysisView::value_function`
+    /// resolved: selected by its node, never by a name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::project_function`].
+    pub fn project_value_function(
+        &self,
+        function: &crate::ValueFunction,
+    ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
+        let Some(key) = self.node_key(&function.node) else {
+            return Ok(None);
+        };
+        self.project_selected_function(FunctionSelector::Node(&key))
     }
 
     /// The body expression node of the named pure function and the
@@ -1153,6 +1172,25 @@ impl<'p> BarePackage<'p> {
         &self,
         name: &str,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
+        match crate::AnalysisView::value_function(self, name) {
+            Some(function) => self.value_function_body(&function),
+            None => Ok(None),
+        }
+    }
+
+    /// [`Self::function_body`] for the function `AnalysisView::value_function`
+    /// resolved: selected by its node, never by a name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::function_body`].
+    pub fn value_function_body(
+        &self,
+        function: &crate::ValueFunction,
+    ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
+        let Some(key) = self.node_key(&function.node) else {
+            return Ok(None);
+        };
         let (_, identities) = self.witness()?;
         let walker = BareWalker::new(
             self.package(),
@@ -1163,7 +1201,7 @@ impl<'p> BarePackage<'p> {
         )
         .map_err(SlotSelectionFailure::Fault)?;
         walker
-            .function_body(FunctionSelector::Name(name))
+            .function_body(FunctionSelector::Node(&key))
             .map_err(|failure| SlotSelectionFailure::Fault(failure).into())
     }
 
@@ -1240,7 +1278,7 @@ impl<'p> BarePackage<'p> {
                 || world.types().runtime_type(&result.value_type).is_none()
             {
                 return Err(BareSelectionFailure::FunctionResultType {
-                    function: function.label().to_owned(),
+                    function: walker.selected_function_name(function),
                     view: Box::new(UnsupportedView::missing_type(
                         self.package().name(),
                         result.function_node,

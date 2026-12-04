@@ -396,7 +396,7 @@ impl<'p> ValueTarget<'p> {
     /// project (its types or body have no evaluator form).
     pub fn select_package(
         package: &'p BarePackage<'p>,
-        function: &str,
+        function: &fsl_package::ValueFunction,
         claim: &OccurrenceKey,
     ) -> Result<Self, PackageSelection> {
         let fault = |invariant| {
@@ -406,17 +406,17 @@ impl<'p> ValueTarget<'p> {
             )))
         };
         let body = package
-            .function_body(function)
+            .value_function_body(function)
             .map_err(PackageSelection::Unread)?
             .ok_or(PackageSelection::Selection(Selection::NoForm))?;
         let projection = package
-            .project_function(function)
+            .project_value_function(function)
             .map_err(PackageSelection::Unread)?
             .ok_or(PackageSelection::Selection(Selection::NoForm))?;
         let selected = projection
             .selected_function()
             .ok_or_else(|| fault("projection-selects-its-function"))?;
-        let name = QualifiedName::unqualified(function)
+        let name = QualifiedName::unqualified(&function.name)
             .map_err(|_| fault("function-name-is-an-identifier"))?;
         let is_clause_key = *claim.node() == body.node
             && ["declaration", "claim"].contains(&claim.origin().role().as_str())

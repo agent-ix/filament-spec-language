@@ -1827,13 +1827,6 @@ impl<'wire> BareWalker<'wire> {
     /// The pure function `function` selects, when the package holds it.
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
-            FunctionSelector::Name(name) => self.index.nodes.values().copied().find(|node| {
-                has_form(node, WireTag::Function, WireForm::PureFunction)
-                    && node.declaration.as_ref().is_some_and(|declaration| {
-                        declaration.qualified_name.len() == 1
-                            && declaration.qualified_name[0].as_ref() == name
-                    })
-            }),
             FunctionSelector::Node(key) => self
                 .index
                 .ids
@@ -1841,6 +1834,14 @@ impl<'wire> BareWalker<'wire> {
                 .and_then(|id| self.index.node(id))
                 .filter(|node| has_form(node, WireTag::Function, WireForm::PureFunction)),
         }
+    }
+
+    /// The name a refusal gives the selected function: its declared name,
+    /// empty for a clause function.
+    pub(crate) fn selected_function_name(&self, function: FunctionSelector<'_>) -> String {
+        self.selected_function(function)
+            .and_then(function_label)
+            .unwrap_or_default()
     }
 
     /// Read the checked result type of a selected pure function without
@@ -5553,28 +5554,17 @@ fn function_label(node: &CheckedSemanticNodeV2) -> Option<String> {
     }
 }
 
-/// How a pure function is selected from a package's nodes.
+/// How a pure function is selected from a package's nodes: by its node's
+/// structural key, the only way (FR-940 "Claim names": a request name is
+/// resolved once, by `AnalysisView::value_function`, and the node it returns
+/// selects).
 #[derive(Clone, Copy)]
 pub(crate) enum FunctionSelector<'a> {
-    /// By its declared, unqualified name.
-    Name(&'a str),
-    /// By its node's structural key: the only way to select a clause function,
-    /// which has no declared name.
+    /// By its node's structural key.
     Node(&'a NodeKey),
 }
 
-impl FunctionSelector<'_> {
-    /// The name a refusal gives the function: the selecting name, or empty
-    /// for a clause function.
-    pub(crate) fn label(&self) -> &str {
-        match self {
-            Self::Name(name) => name,
-            Self::Node(_) => "",
-        }
-    }
-}
-
-fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
+pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &CheckedTerm)> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
