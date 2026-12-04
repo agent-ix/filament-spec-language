@@ -152,6 +152,21 @@ request echo carrying `package` where a source request carries `program`.
   cause `missing-file`, naming `/request/package/equality`, exit 20, and
   write no member outcome (the bytes-only `Equality(Missing)` refusal,
   FR-533). A package with no equality application runs from `{file}` alone.
+- A `clause` member over a package SHALL run a `clause`, a state-clause
+  selection with a snapshot path (`ClauseWithPath`), a
+  `function` claim and a temporal clause over a trace of record samples exactly as
+  the source route runs them: the same admission of the request's observation
+  documents against the package's model selections, the same evaluation of
+  the clause or function body, and the same report, its verdict, `basis`,
+  `witness`, `state_clause_counterexample` and `consequent_source_events`
+  included. A state clause is selected by its `claim_names` row, the model
+  world is the package's model world (FR-940), and a `{file}` selection
+  refuses as above. An empty or loop-less trace refuses as the source route
+  refuses it (`empty_trace`); the package route SHALL NOT refuse it as unimplemented.
+- An `items` member over a package SHALL admit the package once for the whole
+  request and run each selection (`call`, `clause`, `function`)
+  as the same selection runs on its own over that package, in
+  selection order; its outcome SHALL equal the source route's items outcome.
 
 ### Caller source provisions
 
@@ -379,6 +394,10 @@ reader refusal in the table.
 | FR-1039-AC-11 | A package call refusal and a refused source-native condition with a region locus render the same code, cause, fields and native source span as their source runs, with `file` equal to the caller-supplied authored path even when it differs from the compiler's path. An omitted or wrong native reference, a short source or a non-UTF-8-boundary endpoint gives the caller-source refusal in AC-10 at stage `call`, exit 20, with no rendered member outcome. Different valid formal metadata does not change native region matching or atom text. | Test |
 | FR-1039-AC-12 | A package TL lowering with absent `sources`, `[]` and valid caller sources produces the same canonical atom text from the package projections as FR-931 specifies. Caller sources neither change package evaluation nor supply libraries, imports or bindings; no adapter discovers handoff source bytes, compiles caller sources or authenticates caller labels against their bytes. | Test |
 | FR-1039-AC-13 | For `native-run/1` with `package` selected by `file`, a valid non-empty `libraries` selection refuses before any package, model or selected-library file is opened with outer code `invalid-request`, stage `request`, exit 20, and a message naming `libraries`; no member outcome is written. A present, valid `refinement_internals` member with the same package selection refuses the same way before any selected package or model file is opened, naming `refinement_internals`; malformed carrier decoding keeps its existing request rule. For each member independently, when the request also carries neither `call` nor FR-031's clause-run form, this package-member refusal takes precedence over FR-100-AC-25's no-call message. `libraries` absent or `[]` does not trigger this package-member refusal. | Test (TC-3019) |
+| FR-1039-AC-14 | FR-710-AC-2's `Forward` and `Backward` invariants (a model unit with a relationship) compiled to a package with an FR-517 handoff and selected as `package` `{"directory": D}`, with the program source removed, run through the `clause` member as a `clause` selection and as a `clause` selection with an `anchor`, over the observation of FR-710-AC-2 for the node keys `a`, `b` and `c`: each writes the report the source route writes for the same request (verdict, `basis`, `witness`, `state_clause_counterexample`, `consequent_source_events`, usage and exit), true and false verdicts both; the same request over `{"file": P}` refuses `invalid-request` with `details` `{"member": "clause", "requires": "directory"}`. | Test (TC-3019) |
+| FR-1039-AC-15 | A Boolean function of a unit compiled to a package, selected as `package` `{"directory": D}` with the program source removed, runs through the `clause` member as a `function` selection over a current snapshot with an object argument, and writes the report the source route writes for the same selection, for a true verdict, a false verdict and an undefined argument. | Test (TC-3019) |
+| FR-1039-AC-16 | An `items` request over a package whose `selections` hold a `call`, a `clause` and a `function` selection writes the `items` document the source route writes for the same selections, selection by selection and in selection order, with the source removed; the package is read once for the request. | Test (TC-3019) |
+| FR-1039-AC-17 | A `clause` run over a package of a `temporal` clause over a trace of record samples with no position, and of one over a lasso with no loop position, refuses as the source route refuses the same request (the FR-645 `empty_trace` and `empty_loop` trace refusals, exit 20), and does not refuse as "not implemented yet". | Test (TC-3019) |
 
 ## Dependencies
 
