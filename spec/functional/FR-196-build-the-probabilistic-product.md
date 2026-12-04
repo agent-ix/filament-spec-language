@@ -1082,6 +1082,39 @@ The `until` row's "`A` holds at every earlier position" is carried by the monito
 The producer and the checker each compute the value from the key alone and do
 not share the function (FR-921).
 
+#### Idle tails of the idempotent region monitors
+
+A region product of a form whose readings take the discrete state only
+(an unbounded reach or `until`, an elapsed measure, a steps measure, and an
+expected elapsed time whose target reads no clock) builds no tail state: no
+`EnterIdleTail`, no `"idle-entry"`, no `"idle-ready"` and no `"idle-delayed"`
+state. Every stutter of an idle tail repeats the quiescent letter of `q`, so
+a stutter reads what `q`'s position read and changes no phase; the tail adds
+nothing to the delay moves, which reach the unbounded region, whose time
+successor is itself and whose wait has a positive elapsed reward. Waiting for
+ever at a quiescent state is therefore that wait loop, and the values below
+follow from the phase alone. The plain deadline monitor and the window monitor
+are not in this list: a stutter placed while their window is reachable can
+decide them, so they keep `EnterIdleTail` and their tables above. An expected
+elapsed time whose target reads a clock has stutters that change the letter and
+is not decided on the region route (FR-204 Admission).
+
+| Monitor | `q`'s phase | Value after the delay moves |
+| --- | --- | --- |
+| `eventually p`, `p until b` (unbounded) | `p`, resp. `b`, false at `q` | 0 for the maximum and the minimum: no stutter reads the target true |
+| elapsed measure | inactive (`A` false at `q`) | stays unactivated: 0 (FR-877-AC-10) |
+| elapsed measure | active, the measure clock `z <= W` or `z > W`, `B` false at `q` | censored once `z` passes `W`, whichever side of `W` `z` is at `q`: `-q` (FR-877-AC-10) |
+| steps measure | active with count `n`, `B` false at `q` | censored at the window end with count `n`: the censored reading, whichever side of the window end the clock is |
+| expected elapsed time | target false in every region | +infinity: the unbounded wait's elapsed reward is positive each step and its partial sums diverge |
+
+Hand rows (arithmetic by hand). One clock `x`, largest constant 1, cap 2: its
+regions are `x = 0`, `0 < x < 1`, `x = 1` and `x > 1`, four regions, the last
+its own successor with a wait of positive elapsed reward, so a quiescent
+non-target state has expected time `1 + 1 + 1 + ...`, +infinity. For an elapsed
+measure with `within = 4 ms` and `q = 1/2`: active at `z = 3` gives `-1/2`;
+active at `z = 5` is already censored and gives `-1/2`; complete at `M = 2`
+against `<= 3` gives `[2 <= 3] - 1/2 = 1/2`.
+
 ### Worked canonical vectors
 
 Hold the actual rederived binding B, model form M, checked reward/model/unit
@@ -1507,6 +1540,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
 | FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
 | FR-196-AC-32 | A finite delay-weighted window preserves the predicate of the last actual position across private delay moves and adds each legal duration clipped to the remaining horizon to its exact total and, when that predicate holds, true sum. Send at 2 ms followed by reply at 12 ms has sums 3 and 5 ms for the phase-1 window `[0,5 ms]`; splitting the waiting intervals adds no observation or weight twice. A post at the endpoint adds zero duration. Scale-2 sums 3 and 5 ticks encode physical durations 3/2 and 5/2 in the authenticated time unit. Existing reward-array accumulators retain their bytes. | Test |
+| FR-196-AC-33 | The region product of an expected elapsed time over a target that reads no clock, of an elapsed quantile and of a labelled formula builds no key whose tail is `"idle-entry"`, `"idle-ready"` or `"idle-delayed"` and no tail-entry key. The values of the elapsed rows are FR-877-AC-10's (inactive 0, active `-q` on either side of `within`). | Test |
 
 ## Dependencies
 
