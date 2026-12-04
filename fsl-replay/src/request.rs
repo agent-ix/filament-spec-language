@@ -101,6 +101,8 @@ pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::TemporalEvidenceRequestBytes
             | Setting::TemporalEvidenceResultBytes
             | Setting::TemporalEvidenceMemberBytes
+            | Setting::GenerateOutputBytes
+            | Setting::GenerateWorkUnits
             | Setting::MonitorMaxWindowValues
             | Setting::MonitorRetainedPositions
             | Setting::MonitorRetainedIdentities
@@ -156,6 +158,8 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "temporal_evidence.request_bytes",
     "temporal_evidence.result_bytes",
     "temporal_evidence.member_bytes",
+    "generate.output_bytes",
+    "generate.work_units",
     "monitor.max_window_values",
     "monitor.retained_positions",
     "monitor.retained_identities",
