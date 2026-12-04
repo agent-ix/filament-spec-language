@@ -25,11 +25,11 @@ Each fixture holds the checker's four inputs:
 - an `unsafe-inventory.toml`.
 
 The base fixture is a closure of `filament-eval`, `filament-checked`,
-`filament-exact`, `filament-walk` and `quire-canonical`, each with a source tree
+`filament-exact`, `filament-walk` and `filament-canonical`, each with a source tree
 whose manifest declares `[lints.rust] unsafe_code = "forbid"` and whose
 shipped source holds no unsafe item. It also has the third-party crate `big`
 reached through `filament-exact` and the third-party crate `fmt` reached through
-`quire-canonical` (each with one scanned unsafe expression), the third-party
+`filament-canonical` (each with one scanned unsafe expression), the third-party
 crate `plain` reached through `filament-exact` (none), and well-formed entries
 for `big` and `fmt`. The scan also lists the proc-macro crate `derive` and
 the crate `tokens` reached only through it, neither of which is in the

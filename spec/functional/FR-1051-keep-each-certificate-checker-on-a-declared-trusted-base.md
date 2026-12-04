@@ -174,7 +174,7 @@ tests (AC-8).
 | --- | --- | --- | --- |
 | B-1 | Front end and checked package | `fsl_foundation`, `fsl_cst`, `fsl_source`, `fsl_forms`, `fsl_semantics`, `fsl_package`, `filament_checked`, `filament_contract_model`, `filament_semantic_value` | whole crate |
 | B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `fsl_walk_grow`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
-| B-3 | Canonical codec | `quire_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
+| B-3 | Canonical codec | `filament_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
 | B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
 | B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, state keys, expansion and limits) | module, except S-5 and S-10 |
 | B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |

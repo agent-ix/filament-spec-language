@@ -25,7 +25,7 @@ limit (ADR-030 D-4.6).
 ## Behavior
 
 1. **One read.** Intake SHALL read the document once, through
-   `quire-canonical`'s shared reader (FR-259), under `intake.input_bytes`.
+   `filament-canonical`'s shared reader (FR-259), under `intake.input_bytes`.
 2. **Arena tree.** Intake SHALL hold the reader's arena tree as the
    document's derived view (`PackageDocument::tree`) and pass that same tree
    to the semantic-IR crate's checks, so the document is parsed once.
@@ -69,14 +69,14 @@ limit (ADR-030 D-4.6).
   D-4.6 and D-8 overlap item O-4.
 - [FR-056](FR-056-admit-domain-package-model-declarations.md) defines
   intake.
-- [FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+- [FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
   defines the shared reader and event API FSL consumes.
 - [FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md) names
   `intake.input_bytes`.
 
 ## Overlap
 
-The semantic-IR crate's move onto `quire-canonical`'s reader tree, and
+The semantic-IR crate's move onto `filament-canonical`'s reader tree, and
 reporting every composite cycle whatever its length, are Filament-owned
 requirements (ADR-030 D-8 O-4); Filament designs them. FR-260-AC-3 tests the
 outcome through FSL's intake.

@@ -76,7 +76,7 @@ inputs.
    foreign cell, a TL artifact its owner reader rejects, and a noncanonical
    projection or join. Run every limit exactly at its value and one past it
    (FR-350-AC-6, FR-350-AC-8).
-7. Encode FR-350-AC-3's correspondence record with `quire-canonical`,
+7. Encode FR-350-AC-3's correspondence record with `filament-canonical`,
    then encode it again with its interval changed to `[[0, 2]]`,
    with its model binding's package changed to 64 `a`s and with its bridge
    definition changed to 64 `b`s, and read
