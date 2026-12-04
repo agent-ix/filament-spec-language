@@ -120,13 +120,6 @@ fn invalid(cause: &'static str) -> EngineReport {
     ))
 }
 
-fn fault() -> EngineReport {
-    EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-        "runtime_invariant",
-        "established-invariant-broken",
-    )))
-}
-
 fn found(artifact: ProtocolAnalysisArtifact) -> EngineReport {
     EngineReport::ProtocolAnalysis(Box::new(artifact))
 }
@@ -157,7 +150,7 @@ pub fn projection_item<'a>(
                 | ProjectionRefusal::Premises(_)
                 | ProjectionRefusal::Inconsistent(_)
                 | ProjectionRefusal::Structure(_),
-            ) => fault(),
+            ) => crate::fault::protocol_analysis_invariant(),
         },
     )
 }
@@ -186,7 +179,7 @@ pub(crate) fn projection_item_owned<'a>(
                 | ProjectionRefusal::Premises(_)
                 | ProjectionRefusal::Inconsistent(_)
                 | ProjectionRefusal::Structure(_),
-            ) => fault(),
+            ) => crate::fault::protocol_analysis_invariant(),
         },
     )
 }
@@ -223,7 +216,7 @@ pub fn realizability_item<'a>(
                 | RealizabilityRefusal::Protocol(_)
                 | RealizabilityRefusal::UnnamedNode(_)
                 | RealizabilityRefusal::Stopped(_),
-            ) => fault(),
+            ) => crate::fault::protocol_analysis_invariant(),
         },
     )
 }
@@ -257,7 +250,7 @@ pub(crate) fn realizability_item_owned<'a>(
                 | RealizabilityRefusal::Protocol(_)
                 | RealizabilityRefusal::UnnamedNode(_)
                 | RealizabilityRefusal::Stopped(_),
-            ) => fault(),
+            ) => crate::fault::protocol_analysis_invariant(),
         },
     )
 }

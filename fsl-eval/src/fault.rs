@@ -61,3 +61,8 @@ pub(crate) fn admission_failure(
 pub(crate) fn malformed_contract_state() -> crate::simulation::model::ModelRestoreError {
     crate::simulation::model::ModelRestoreError::Malformed("contract state record")
 }
+
+/// Builds the parser's unchanged malformed-number outcome.
+pub(crate) fn malformed_number() -> filament_semantic_value::stop::Stop {
+    filament_semantic_value::stop::Stop::Undefined(filament_exact::Undefined::MalformedNumber)
+}

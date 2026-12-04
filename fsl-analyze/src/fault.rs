@@ -20,3 +20,23 @@ pub(crate) fn statistical_identity(fault: InternalFault) -> StatisticalRefusal {
 pub(crate) fn plan(site: &'static str) -> StageFailure<PlanRefusal> {
     StageFailure::Fault(InternalFault::new("verification-plan", site))
 }
+
+/// Builds the protocol-analysis runtime-invariant report.
+pub(crate) fn protocol_analysis_invariant() -> crate::analyze::EngineReport {
+    use filament_semantic_value::catalog::CatalogCode;
+
+    crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Failed(CatalogCode::new(
+        "runtime_invariant",
+        "established-invariant-broken",
+    )))
+}
+
+/// Builds a product fault for the exact-probabilistic analyzer.
+pub(crate) fn exact_probability(
+    invariant: &'static str,
+) -> crate::exact_probabilistic::ProductRefusal {
+    crate::exact_probabilistic::ProductRefusal::Internal(InternalFault::new(
+        "exact-probabilistic",
+        invariant,
+    ))
+}

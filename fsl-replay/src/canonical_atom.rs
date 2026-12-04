@@ -691,10 +691,14 @@ impl Printer<'_> {
                         .1
                         .ok_or_else(|| "checker operand binder has a scope".to_owned())?;
                     let mut needed = self.reads.get(&inner).cloned().ok_or_else(|| {
-                        malformed("a checker operand binder outside an IEEE ordering")
+                        crate::fault::malformed_canonical_expression(
+                            "a checker operand binder outside an IEEE ordering",
+                        )
                     })?;
                     if !needed.remove(&own) {
-                        return Err(malformed("a checker operand binder no operand reads"));
+                        return Err(crate::fault::malformed_canonical_expression(
+                            "a checker operand binder no operand reads",
+                        ));
                     }
                     reads = Some(needed);
                     (body, body_precedence)
@@ -1072,7 +1076,7 @@ impl Printer<'_> {
         if needed.len()
             != usize::from(lesser_binder.is_some()) + usize::from(greater_binder.is_some())
         {
-            return Err(malformed(
+            return Err(crate::fault::malformed_canonical_expression(
                 "an IEEE ordering operand reading one binder twice",
             ));
         }
@@ -1109,10 +1113,6 @@ fn postfix_base(base: String, precedence: u8) -> String {
     } else {
         base
     }
-}
-
-fn malformed(what: &str) -> String {
-    format!("checked expression is malformed: {what}")
 }
 
 fn canonical_identity(key: &NodeKey) -> Result<String, String> {

@@ -16,10 +16,14 @@ fn prior_decode_key(
             || !matches!(parts[3].node(), Node::Null)
             || !matches!(parts[6].node(), Node::Null)
         {
-            return Err(malformed("values"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ));
         }
         let Node::Array(model) = parts[4].node() else {
-            return Err(malformed("values"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ));
         };
         let model = model.collect::<Vec<_>>();
         if model.len() != 2
@@ -29,12 +33,14 @@ fn prior_decode_key(
             )
             || !super::super::super::key::model_form(model[1])
         {
-            return Err(malformed("values"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ));
         }
         let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
-            .map_err(|_| malformed("values"))?;
-        let control: WireControl<Value> =
-            serde_json::from_slice(&raw).map_err(|_| malformed("values"))?;
+            .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
+        let control: WireControl<Value> = serde_json::from_slice(&raw)
+            .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
         let endpoint = match control {
             WireControl::Reset((tag, kind, _)) if tag == "delay-long-run" && kind == "reset" => {
                 false
@@ -50,17 +56,22 @@ fn prior_decode_key(
             {
                 let source = prior_decode_key(&source, limits)?;
                 let ProductAction::Identity(identity) =
-                    ProductAction::parse(&canonical(&identity, limits.bytes)?)
-                        .map_err(|_| malformed("values"))?
+                    ProductAction::parse(&canonical(&identity, limits.bytes)?).map_err(|_| {
+                        crate::fault::malformed_probability_document_member("values")
+                    })?
                 else {
-                    return Err(malformed("values"));
+                    return Err(crate::fault::malformed_probability_document_member(
+                        "values",
+                    ));
                 };
                 let natural = |value: String| {
                     value
                         .parse::<u64>()
                         .ok()
                         .filter(|number| number.to_string() == value)
-                        .ok_or_else(|| malformed("values"))
+                        .ok_or_else(|| {
+                            crate::fault::malformed_probability_document_member("values")
+                        })
                 };
                 let interval = ResetLongRunInterval {
                     lower: natural(interval.lower)?,
@@ -72,7 +83,11 @@ fn prior_decode_key(
                     "lower" => ResetLongRunSide::Lower,
                     "upper" => ResetLongRunSide::Upper,
                     "point" => ResetLongRunSide::Point,
-                    _ => return Err(malformed("values")),
+                    _ => {
+                        return Err(crate::fault::malformed_probability_document_member(
+                            "values",
+                        ))
+                    }
                 };
                 ResetLongRunControl::Endpoint {
                     held,
@@ -84,16 +99,24 @@ fn prior_decode_key(
                 .to_json()?;
                 true
             }
-            _ => return Err(malformed("values")),
+            _ => {
+                return Err(crate::fault::malformed_probability_document_member(
+                    "values",
+                ))
+            }
         };
         if !matches!(parts[7].node(), Node::Null) {
             if !endpoint {
-                return Err(malformed("values"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "values",
+                ));
             }
             // The pending payload is compared byte-for-byte with the existing
             // evaluator's drawn owner during independent reconstruction.
             let Node::Array(pending) = parts[7].node() else {
-                return Err(malformed("values"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "values",
+                ));
             };
             let pending = pending.collect::<Vec<_>>();
             if pending.len() != 3
@@ -101,7 +124,9 @@ fn prior_decode_key(
                 || !matches!(pending[1].node(), Node::Array(schedule) if schedule.len() == 3)
                 || !matches!(pending[2].node(), Node::Array(_))
             {
-                return Err(malformed("values"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "values",
+                ));
             }
         }
         Ok(())
@@ -257,11 +282,21 @@ fn reset_key_prechild_and_postchild_refusals_keep_their_order() {
             value[slot] = json!("foreign");
             value[5][3] = json!(noncanonical_child);
         });
-        assert_eq!(compare(&text, limits()), Err(malformed("values")));
+        assert_eq!(
+            compare(&text, limits()),
+            Err(crate::fault::malformed_probability_document_member(
+                "values"
+            ))
+        );
     }
     for malformed_control in [json!(1), json!(["delay-long-run", "endpoint", false])] {
         let text = offered(&endpoint, |value| value[5] = malformed_control);
-        assert_eq!(compare(&text, limits()), Err(malformed("values")));
+        assert_eq!(
+            compare(&text, limits()),
+            Err(crate::fault::malformed_probability_document_member(
+                "values"
+            ))
+        );
     }
     let invalid_interval_type = offered(&endpoint, |value| {
         value[5][3] = json!(noncanonical_child);
@@ -269,7 +304,9 @@ fn reset_key_prechild_and_postchild_refusals_keep_their_order() {
     });
     assert_eq!(
         compare(&invalid_interval_type, limits()),
-        Err(malformed("values"))
+        Err(crate::fault::malformed_probability_document_member(
+            "values"
+        ))
     );
 
     for corrupt in 0..5 {
@@ -305,11 +342,16 @@ fn reset_key_prechild_and_postchild_refusals_keep_their_order() {
     });
     assert_eq!(
         compare(&invalid_timed_interval, limits()),
-        Err(malformed("timed"))
+        Err(crate::fault::malformed_probability_document_member("timed"))
     );
     for key in [state(0), wrap(state(0), false)] {
         let text = offered(&key, |value| value[7] = json!(["drawn", [], []]));
-        assert_eq!(compare(&text, limits()), Err(malformed("values")));
+        assert_eq!(
+            compare(&text, limits()),
+            Err(crate::fault::malformed_probability_document_member(
+                "values"
+            ))
+        );
     }
 
     assert_eq!(
