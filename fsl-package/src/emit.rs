@@ -9984,6 +9984,7 @@ fn assemble_typed_graph<'a>(
 
 /// An analysis-only graph keeps the complete order and the unavailable causes
 /// re-keyed to the final canonical keys; no partial package bytes are encoded.
+#[implements("FR-277-AC-16")]
 fn retain_refused_graph(
     retained: &mut AnalysisGraphCapture,
     nodes: &[CheckedSemanticNodeV2],
@@ -10040,6 +10041,7 @@ fn agent_ix_selection(role: CheckedSelectionRole, identity: &str) -> CheckedSele
 
 /// The profile selections and laws the lock names: each selected composition,
 /// temporal, clock-control, probability, trace-set and assurance profile.
+#[implements("FR-530-AC-11")]
 fn lock_profile_selections(
     graph: &CheckedGraph,
     order: &[&Candidate<'_>],
