@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cyclic MDP certificates checked in a fresh analyzer-free process.
-use super::bounded::{alter_keys, document, mutate, request_with, request_with_accounting, run};
+use super::bounded::{
+    alter_keys, document, mutate, request_with, request_with_accounting, run, swap_source,
+};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -421,8 +423,7 @@ fn strict_rows_boundaries_and_quantitative_source_scope_are_closed() {
         assert_eq!(claim, "Likely");
         assert_eq!(*qualitative_form, Some(form));
         let mut outside = request.clone();
-        outside["source"]["content"] = json!(outside_source);
-        outside["byte_provision"][0][2] = json!(outside_source.as_bytes());
+        swap_source(&mut outside, &outside_source);
         assert_ne!(run(&outside).0, 0);
     }
 }

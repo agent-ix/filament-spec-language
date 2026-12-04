@@ -375,12 +375,24 @@ fn replace_source_once_rebinds_and_refuses_a_needle_that_is_not_unique() {
         .as_str()
         .unwrap()
         .contains("probability >= 0.5 ["));
-    assert_eq!(run(&edited).0, 0, "{:?}", run(&edited).1);
-    for needle in ["no such text in the source", "holds("] {
-        let outcome = std::panic::catch_unwind(|| {
+    let (code, output) = run(&edited);
+    assert_eq!(code, 0, "{output}");
+    // A needle that is absent and one that occurs twice are refused by the
+    // uniqueness check, before any compile of the edited source.
+    for needle in ["no such text in the source", "M::Msg"] {
+        let panic = std::panic::catch_unwind(|| {
             let mut copy = request.clone();
             super::bounded::replace_source_once(&mut copy, needle, "x");
-        });
-        assert!(outcome.is_err(), "{needle:?} must be refused");
+        })
+        .expect_err("a needle that is not unique is refused");
+        let message = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+            .unwrap_or_default();
+        assert!(
+            message.contains("replace_once:") && message.contains("expected exactly once"),
+            "{needle:?}: {message}"
+        );
     }
 }

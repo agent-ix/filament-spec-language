@@ -1036,8 +1036,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         );
         let mut stronger = request.clone();
         let source = source.replace(threshold, beyond);
-        stronger["source"]["content"] = json!(source);
-        stronger["byte_provision"][0][2] = json!(source.as_bytes());
+        swap_source(&mut stronger, &source);
         // The stronger bound is a different checked claim. Keep its actual
         // identity and monitor context while testing the same exact values.
         let (checked, _) = compile_source(&source);
@@ -1327,8 +1326,7 @@ fn bounded_always_extrema_workload_and_strict_policy_absence_are_independent() {
                 &format!("probability {operator}"),
                 &format!("probability {opposite}"),
             );
-            crossing["source"]["content"] = json!(source);
-            crossing["byte_provision"][0][2] = json!(source.as_bytes());
+            swap_source(&mut crossing, &source);
             let (code, result) = run(&crossing);
             assert_ne!(
                 code, 0,

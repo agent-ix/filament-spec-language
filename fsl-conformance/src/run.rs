@@ -408,6 +408,7 @@ fn front_end(
 /// and re-encoded by `quire_canonical`, the encoder whose byte meter the limit
 /// bounds (FR-255, FR-277-AC-1). When the unlimited emission or the read-back
 /// fails the limits stay at their defaults, so the case reports that failure.
+#[implements("FR-564-AC-2")]
 fn one_below_emitted(checked: &CheckedUnit) -> PackageLimits {
     let Ok(emitted) = package(checked, PackageLimits::default(), &Cancel::new()) else {
         return PackageLimits::default();

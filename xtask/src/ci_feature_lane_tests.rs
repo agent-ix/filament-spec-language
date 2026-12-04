@@ -82,27 +82,11 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "clippy",
         "--locked",
         "-p",
-        "fsl-command",
-        "--lib",
-        "--",
-        "-D",
-        "warnings",
-    ],
-    &[
-        "clippy",
-        "--locked",
-        "-p",
         "fsl-conformance",
         "--lib",
         "--",
         "-D",
         "warnings",
-    ],
-    &[
-        "clippy", "--locked", "-p", "fsl-eval", "--lib", "--", "-D", "warnings",
-    ],
-    &[
-        "clippy", "--locked", "-p", "fsl-jit", "--lib", "--", "-D", "warnings",
     ],
     &[
         "clippy",

@@ -3,13 +3,12 @@
 //! model subject's transition relation and of a temporal item's proof
 //! queries, over the `Counter` and `Slot` subjects.
 
-use crate::support::World;
+use crate::support::{UnitSource, World};
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::ScalarLimits;
-use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
@@ -17,12 +16,10 @@ use fsl_eval::smt::{
     encode_smt_query, Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtItem, SmtQueryKind,
 };
-use fsl_foundation::SourceIdentity;
-use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations, TemporalProfile};
+use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::intake::{meaning, package_input};
+use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -235,7 +232,6 @@ fn world_with_edited_graph(
     formulas: &[&str],
     start: &[(&str, Json)],
 ) -> SmtQuery {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
     let clauses: String = formulas
         .iter()
@@ -253,42 +249,16 @@ fn world_with_edited_graph(
          model M = \"{PACKAGE}\";\n\
          function Noop using v(): Boolean pure {{ true }}\n{contracts}{clauses}",
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "smt"),
-        "smt.native",
-        unit.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let mut graph = World::check_unit(
+        &unit,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "smt",
+            path: "smt.native",
+        },
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
-            &fsl_cst::ParserContext::new(),
-            text,
-            fsl_cst::Limits::default(),
-        )
-    })
-    .expect("the operation clauses parse");
-    let mut graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles")
-    .check(
         CheckMode::Linked,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
+        false,
     )
     .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
     edit(&mut graph);
@@ -303,32 +273,10 @@ fn world_with_edited_graph(
         .iter()
         .map(|(key, fields)| json!({"key": key, "type": ident(object), "fields": fields}))
         .collect();
-    let header = json!({"identity": PACKAGE});
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": "s0"},
-        "observation": "current", "model": header,
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{"population": ident("objects"), "complete": true,
-            "objects": objects}],
-    });
-    let bytes = snapshot.to_string().into_bytes();
     SmtQuery {
         keys: start.iter().map(|(key, _)| (*key).to_owned()).collect(),
         clauses,
-        world: World {
-            package: CheckedPackage::link(graph),
-            packages,
-            snapshots: BTreeMap::from([(
-                fsl_semantics::model::observation::document_reference(&bytes)
-                    .expect("a document names itself"),
-                bytes,
-            )]),
-            initial: DocumentRef {
-                authority: "test".to_owned(),
-                identity: "s0".to_owned(),
-            },
-        },
+        world: World::of_graph(graph, packages, PACKAGE, &ident("objects"), json!(objects)),
     }
 }
 

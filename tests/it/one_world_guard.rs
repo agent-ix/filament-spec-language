@@ -120,6 +120,8 @@ const OWN_PATH: &str = "tests/it/one_world_guard.rs";
 struct Found {
     world_files: BTreeSet<String>,
     replace_source: Vec<String>,
+    /// Every `fn replace*source*` or `fn swap*source*`, as `(name, file)`.
+    swap_helpers: Vec<(String, String)>,
 }
 
 fn walk(root: &Path, dir: &Path, found: &mut Found) {
@@ -156,6 +158,36 @@ fn walk(root: &Path, dir: &Path, found: &mut Found) {
     }
 }
 
+/// The name of a `fn` that swaps a request's source: `replace*source*` or
+/// `swap*source*`.
+fn source_swap_helper(line: &str) -> Option<String> {
+    let name = line.trim_start().split_once("fn ")?.1;
+    let name: String = name
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    let swaps =
+        (name.starts_with("replace") || name.starts_with("swap")) && name.contains("source");
+    // Only a function that takes a request to edit (`&mut Value`).
+    (swaps && line.contains("&mut ")).then_some(name)
+}
+
+/// The source-swap helpers that may exist, as `(file, name)`. `bounded.rs` holds
+/// the shared ones; `roundtrip.rs` keeps its own for its roundtrip
+/// certificates (see the doc on it).
+const SWAP_HELPERS: &[(&str, &str)] = &[
+    (BOUNDED, "replace_source"),
+    (BOUNDED, "replace_source_once"),
+    (BOUNDED, "swap_source"),
+    (BOUNDED, "replace_kernel_source_and_rebind"),
+    (BOUNDED, "replace_source_and_rebind_with_mode"),
+    (
+        "tools/fsl-probability-check/tests/it/roundtrip.rs",
+        "replace_checked_source",
+    ),
+];
+const BOUNDED: &str = "tools/fsl-probability-check/tests/it/bounded.rs";
+
 /// `struct World` as a definition: after the visibility, not a longer name.
 fn defines_world(line: &str) -> bool {
     let mut rest = line.trim_start();
@@ -175,6 +207,9 @@ fn scan(relative: &str, text: &str, found: &mut Found) {
         found.world_files.insert(relative.to_owned());
     }
     for line in text.lines() {
+        if let Some(name) = source_swap_helper(line) {
+            found.swap_helpers.push((name, relative.to_owned()));
+        }
         if line.contains(concat!("fn replace_", "source(")) {
             found.replace_source.push(relative.to_owned());
         }
@@ -203,6 +238,13 @@ fn findings(found: &Found, allowed: &[(&str, &str)]) -> Vec<String> {
         out.push(format!(
             "{path}: allowlisted but defines no `struct World`; remove the entry"
         ));
+    }
+    for (name, path) in &found.swap_helpers {
+        if !SWAP_HELPERS.contains(&(path.as_str(), name.as_str())) {
+            out.push(format!(
+                "{path}: `fn {name}` swaps a request source and is not a listed helper; use bounded::replace_source or swap_source"
+            ));
+        }
     }
     if found.replace_source.len() != 1 {
         out.push(format!(
@@ -252,12 +294,18 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     fs::write(root.join("target/ignored.rs"), "struct World {}\n").unwrap();
     fs::write(
         root.join("a/tests/helper.rs"),
-        "fn replace_source(x: u8) {}\n",
+        "fn replace_source(x: &mut Value) {}\n",
     )
     .unwrap();
     fs::write(
         root.join("a/tests/helper2.rs"),
-        "fn replace_source(x: u8) {}\n",
+        "fn replace_source(x: &mut Value) {}\n",
+    )
+    .unwrap();
+
+    fs::write(
+        root.join("a/tests/other.rs"),
+        "fn replace_checked_source(r: &mut Value, s: &str) {}\nfn swap_the_source(r: &mut Value) {}\nfn swapped_source() {}\n",
     )
     .unwrap();
 
@@ -269,10 +317,13 @@ fn the_guard_fails_on_a_stray_world_a_stale_entry_and_a_second_replace_source() 
     ];
     let findings = findings(&found, &allowed);
     let _ = fs::remove_dir_all(&root);
-    assert_eq!(findings.len(), 3, "{findings:#?}");
-    assert!(findings[0].contains("a/tests/stray.rs"), "{findings:#?}");
-    assert!(findings[1].contains("a/tests/gone.rs"), "{findings:#?}");
-    assert!(findings[2].contains("exactly once"), "{findings:#?}");
+    let has = |needle: &str| findings.iter().any(|finding| finding.contains(needle));
+    assert!(has("a/tests/stray.rs: defines"), "{findings:#?}");
+    assert!(has("a/tests/gone.rs: allowlisted"), "{findings:#?}");
+    assert!(has("fn replace_checked_source"), "{findings:#?}");
+    assert!(has("fn swap_the_source"), "{findings:#?}");
+    assert!(has("exactly once"), "{findings:#?}");
+    assert_eq!(findings.len(), 7, "{findings:#?}");
     // `target/` and `WorldView` were not counted.
     assert_eq!(found.world_files.len(), 2);
 }

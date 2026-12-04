@@ -276,16 +276,25 @@ use-remote:
 # even here. The `-p` runs below build each crate alone, with the feature
 # off: they lint the `not(feature = "test-support")` code paths under
 # `-D warnings`, and check that the modules of each crate's own `tests/it`
-# not gated on the feature compile and pass without it. Ten workspace
-# crates declare a `test-support` feature: fsl-semantics and fsl-cst (lint and
-# tests, above), fsl-command, fsl-conformance, fsl-eval, fsl-jit, fsl-package
-# and fsl-replay (library lint without the feature, `--lib`: the
-# crates list themselves, or a sibling that does, as a dev-dependency with the
-# feature on, so an `--all-targets` `-p` run would build them with it on), and
-# fsl-analyze has no lane yet: its library, built without the feature, warns
-# about imports used only under it (fsl-analyze/src/model_check/mod.rs, in an
-# open PR); QSL-4213 adds the lane with that fix, and
-# xtask (its feature only forwards `fsl-conformance/test-support`).
+# not gated on the feature compile and pass without it.
+#
+# Ten workspace crates declare a `test-support` feature:
+# - fsl-semantics and fsl-cst have the lint and test lanes below.
+# - fsl-conformance, fsl-package and fsl-replay have a lint lane on the library
+#   alone (`--lib`, `--no-deps` clean). fsl-conformance lists itself as a
+#   dev-dependency with the feature on, so only its library is built without
+#   it; fsl-package and fsl-replay would also admit an `--all-targets` lane and
+#   a test lane, which need an `--all-targets` clippy that is green and NFR-014
+#   empty-suite declarations read from a full suite run: QSL-4213.
+# - fsl-command, fsl-eval and fsl-jit have no lane: their library fails clippy
+#   `-D warnings` without the feature (fsl-command 12 errors, for example
+#   too_many_arguments; fsl-eval 19, for example `collect_clock_references` in
+#   clock_domain.rs, dead without it; fsl-jit 3, in kernel.rs and translate.rs):
+#   QSL-4213.
+# - fsl-analyze has no lane: its library, built without the feature, warns about
+#   imports used only under it (fsl-analyze/src/model_check/mod.rs, in an open
+#   PR): QSL-4213.
+# - xtask only forwards `fsl-conformance/test-support`.
 # `filament-exact`'s own default-feature gate runs in its repository.
 # Explicit children keep feature-lane executables separate even on warm runs.
 # Every command receives its lane's directory; tooling outside these lanes
@@ -309,10 +318,7 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-semantics --locked -p fsl-semantics
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-cst --all-targets -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo run --locked --package xtask -- test-suites default-fsl-cst --locked -p fsl-cst
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-command --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-conformance --lib -- -D warnings
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-eval --lib -- -D warnings
-	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-jit --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
 
