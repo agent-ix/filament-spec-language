@@ -1176,6 +1176,7 @@ fn an_export_over_a_source_package_reads_an_extension_form_against_the_supplied_
 
     let (exit, absent) = run(directory.path(), request(json!([])));
     assert_eq!(exit, 20, "{absent}");
+    assert!(absent.to_string().contains("unknown_profile"), "{absent}");
 
     let (exit, gone) = run(
         directory.path(),
@@ -1189,6 +1190,10 @@ fn an_export_over_a_source_package_reads_an_extension_form_against_the_supplied_
 
     let (exit, value) = run(directory.path(), request(retention_entry()));
     assert_eq!(exit, 0, "{value}");
-    assert!(value["export"].is_object(), "{value}");
+    assert_eq!(value["export"]["status"], "assembled", "{value}");
+    assert_eq!(
+        value["export"]["records"][0]["obligation"], "Small",
+        "{value}"
+    );
     assert!(!value.to_string().contains("unheld_definition"), "{value}");
 }
