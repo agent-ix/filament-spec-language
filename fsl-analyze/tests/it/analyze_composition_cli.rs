@@ -2135,14 +2135,25 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
     assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
 }
 
-/// FR-940-AC-64: a `composition` selection over a state clause and
-/// a temporal clause settles `inapplicable-kind` on both routes,
+/// A step relation, a hyperproperty and a schedulability claim beside the
+/// system, one per non-composition claim family the Counter fixture can hold
+/// (probabilistic, state-graph and refinement claims need other models).
+const FAMILIES: &str =
+    "relation Det using v over (x: M::Counter::inc, y: M::Counter::inc) { true }\n\
+     hyper Hy using t0 over behaviours (c: M::Counter) \
+     forall trace a of M { always holds(c.value @ a = c.value @ a) }\n\
+     dimension Time;\nunit ms : Time = rational(1, 1);\n\
+     taskset Ts {\ntask a periodic 10 ms deadline 10 ms wcet 5 ms priority 1 lo;\n}\n\
+     schedulable Sch on Ts under edf;\n";
+
+/// FR-940-AC-64: a `composition` selection over a state clause, a temporal clause,
+/// a step relation, a hyperproperty and a schedulability claim settles `inapplicable-kind` on both routes,
 /// equal to the source route's ordered items and exit.
 #[trace("FR-940-AC-64")]
 #[test]
 fn package_composition_over_non_composition_routes_matches_the_source() {
     let ws = Workspace::new("compose-package-inapplicable-routes");
-    let body = format!("{}{}", system(), crate::counter::CONTRACT);
+    let body = format!("{}{}{FAMILIES}", system(), crate::counter::CONTRACT);
     let path = request_for(
         &ws,
         &body,
@@ -2151,9 +2162,19 @@ fn package_composition_over_non_composition_routes_matches_the_source() {
             composition("CanInc"),
             composition("Inc"),
             composition("Local"),
-            composition("Typo")
+            composition("Det"),
+            composition("Hy"),
+            composition("Sch")
         ])),
     );
+    // A taskset needs the temporal-complete profile, declared in the header.
+    let program = String::from_utf8(std::fs::read(ws.path("program.fsl")).expect("program"))
+        .expect("utf8")
+        .replace(
+            "import \"test/part-a\"",
+            "profile tc = \"filament.temporal.complete/v1\";\nimport \"test/part-a\"",
+        );
+    ws.write("program.fsl", program.as_bytes());
     let handoff = package_handoff(&ws, &path);
     let by_source = analyze(&path);
     let by_package = analyze(&handoff);
@@ -2162,9 +2183,8 @@ fn package_composition_over_non_composition_routes_matches_the_source() {
     assert_eq!(package_document["items"], source_document["items"]);
     assert_eq!(by_package.exit, by_source.exit);
     let items = package_document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 4, "{package_document}");
-    for item in &items[..3] {
+    assert_eq!(items.len(), 6, "{package_document}");
+    for item in items {
         assert_eq!(cause(item), "inapplicable-kind", "{item}");
     }
-    assert_eq!(cause(&items[3]), "unknown-claim", "{}", items[3]);
 }
