@@ -1177,6 +1177,7 @@ fn axes(
 }
 
 /// TC-155, ADR-036 PA-4: the linked engines advertise `local-projection`
+/// and `realizability` through one manifest, so each kind has one
 /// candidate, and naming it carries exactly that candidate; naming a
 /// backend that lacks the kind carries an empty set.
 #[trace("TC-155", "FR-057-AC-15")]
