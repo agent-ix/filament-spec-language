@@ -119,9 +119,11 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
     });
     assert!(minimum > 0);
 
+    // An I2 reader limit is a refusal, exit 20: `RunCause::PackageReadLimit` has
+    // category Refusal (#4901). No FSL criterion states this exit.
     for bound in [0, minimum - 1] {
         let outcome = export_with_read_storage_limit(&path, bound);
-        let refusal = outcome.refused("export", 22, "stage_limit_exceeded");
+        let refusal = outcome.refused("export", 20, "stage_limit_exceeded");
         assert_eq!(
             refusal["details"]["setting"], "i2.read_storage_bytes",
             "{}",
