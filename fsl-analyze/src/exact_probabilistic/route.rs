@@ -62,6 +62,28 @@ pub(crate) fn timed_route(
     timed_route_with_limits(system, timed, claim, limits, cancel, &mut |_, _, _| {})
 }
 
+/// The route of `claim` read as its fairness-free twin: FR-198 settles a
+/// fairness-set claim whose premises hold on the route its twin takes, with the
+/// twin's own unbuilt causes.
+#[implements("FR-198-AC-11")]
+pub(crate) fn fairness_free_route(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+) -> Option<TimedRoute> {
+    route_of(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        true,
+        &mut |_, _, _| {},
+    )
+}
+
 /// Preserve the actual optional time-lock search configuration and typed stop.
 #[implements("FR-286-AC-31")]
 pub(crate) fn timed_route_with_limits(
@@ -72,8 +94,23 @@ pub(crate) fn timed_route_with_limits(
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Option<TimedRoute> {
+    route_of(system, timed, claim, limits, cancel, false, observe)
+}
+
+fn route_of(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    fairness_free: bool,
+    observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+) -> Option<TimedRoute> {
     let conditions = match conditions(system, timed, claim, cancel) {
-        Ok(Some(conditions)) => conditions,
+        Ok(Some(mut conditions)) => {
+            conditions.fairness &= !fairness_free;
+            conditions
+        }
         Ok(None) => return None,
         Err(stop) => return Some(TimedRoute::Stopped(ProductStop::NativeConstruction(stop))),
     };

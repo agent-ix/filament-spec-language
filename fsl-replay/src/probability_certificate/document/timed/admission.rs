@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
-    en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
-    RouteConditions,
+    en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RegionCause,
+    RouteChoice, RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
@@ -70,9 +70,28 @@ pub(super) fn certificate_route(
             fsl_semantics::check::ProbScheduler::Workload(_)
         ),
     };
-    match en5_route(conditions, || {
-        time_lock_reachable(system, timed, limits, cancel)
-    })? {
+    let lock = || time_lock_reachable(system, timed, limits, cancel);
+    let mut choice = en5_route(conditions, lock)?;
+    if matches!(choice, RouteChoice::NotBuilt(RegionCause::Fairness))
+        && matches!(claim.form, ProbForm::MeanTime { .. })
+    {
+        // FR-921: the fairness set is the only reason the route is unbuilt. Once
+        // this checker's own scan establishes the premises, the claim takes the
+        // route of its fairness-free twin.
+        if !super::super::reset_long_run::fairness_premises_hold(
+            system, claim, limits, cancel, None,
+        )? {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
+        choice = en5_route(
+            RouteConditions {
+                fairness: false,
+                ..conditions
+            },
+            lock,
+        )?;
+    }
+    match choice {
         RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
         RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
         RouteChoice::NotBuilt(_) if super::elapsed::symbolic_eligible(system, timed, claim) => {

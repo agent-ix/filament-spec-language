@@ -107,7 +107,8 @@ unsound, and the checker rejects a certificate that states it.
 
   The strict two-clock subject A (FR-922-AC-4) pins strictness alone. Every
   other strict claim with a second cause (mixed
-  delays, fairness, an unweighted time fraction, a delay weight, a later
+  delays, fairness (except the expected elapsed claim FR-198 admits, which takes
+  the route of its fairness-free twin), an unweighted time fraction, a delay weight, a later
   position) takes that cause's outcome, `incomplete` or declined. A nested
   timed window (a timed `eventually` or `always` whose operand is another,
   nested to any depth over one state predicate) has its own cause, built over

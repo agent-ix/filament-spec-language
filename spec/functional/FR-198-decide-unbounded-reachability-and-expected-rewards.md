@@ -84,6 +84,80 @@ terminal continuation0 on a goal observation edge, V(post-key) otherwise
 goal. Initial B true terminates before reward. Recurrent admissibility is
 checked on the original subject continuation, not an absorbed goal sink.
 
+### Fairness over an expected elapsed claim with a quiescent goal
+
+An origin `expected elapsed until holds(B)` claim under every scheduler with a
+nonempty fairness set, over the `inf` profile, is decided like
+the same claim without the fairness set when all the following premises hold,
+because the two claims then have the same set of achievable values (below).
+EN-5 SHALL establish each premise from the original admitted subject and the
+selected binding before it reads a value:
+
+- `B` reads discrete state only, never a clock. Every delay is free.
+- Exactly one original initial state exists and every live model clock is zero
+  there. Every live model clock is zero at every pretarget root: each
+  operation effectively resets every live clock to zero, with the concrete
+  reset-over-carry precedence, whether or not the objective reads it.
+- Every feasible scheduled identity, a no-op included, has its full finite
+  draw support enumerated, and each positive-probability draw has exactly one
+  concrete post-state. The scheduler fixes an operation's total delay before
+  that operation's draw. The legal total delays of each identity are
+  completely partitioned into rational interval pieces, punctual pieces
+  included, with one constant full draw/post law on each piece, and every
+  window is bounded with a positive lower end.
+- No reachable pretarget root is a lock, and none has an idle tail, including
+  a state reached while waiting before an operation.
+- Every reached target root is a quiescent tail: no operation is enabled at any
+  nonnegative future delay and time can pass without end. Disabledness only at
+  delay zero does not suffice.
+- Every pretarget root passes the all-policy properness scan, for every
+  `over` binding separately.
+
+For properness, EN-5 SHALL start with target roots at rank zero and repeatedly
+add a root only when **every** available macro action has **some**
+positive-probability successor in an earlier rank. The scan covers every
+reachable pretarget root, not a selected policy's support. If `n > 0`
+pretarget roots all rank and `p` is the least positive branch probability then
+`eta = p^n` gives `Pr(N > m*n) <= (1-eta)^m` for every causal policy, where
+`N` counts operations before the first target observation. An initially true
+target has value zero.
+
+Fair schedulers are a subset of the schedulers the unrestricted claim ranges
+over. Conversely, by properness every unrestricted scheduler reaches the
+target after finitely many operations almost surely, with finite expected
+elapsed time because every window is bounded. Following the target by idle
+delays without end gives a scheduler with the same prefix and the same
+elapsed value. It is fair with probability 1: no operation is enabled at any
+instant of the idle tail, the instants inside its delays included
+([FSpec FR-416](https://github.com/agent-ix/filament-specification)'s strong
+fairness over time), and the paths that never reach the target have
+probability zero. The two sets of achievable values are therefore equal, not
+only their extrema, so every comparison the existing MeanTime route decides
+on the unrestricted claim has the same truth value here. Fairness adds no
+waiting bound and changes no draw law.
+
+EN-5 SHALL settle such a claim exactly as it settles its fairness-free twin:
+the same route, the same certificate scale, the same value and the same
+`timed-product/v1` document, which retains the claim's fairness records. Where
+the twin's own route is not built, the claim keeps the twin's stop. A
+fair claim whose bound fails, or whose twin would search a refuting chain,
+settles `Incomplete`, `RegionCause::Fairness`, `region_built=false`; no
+refuting chain is built for a fairness set. Existing initial-state and
+instance precedence remains that of
+[FR-203](FR-203-bound-an-exact-run-and-settle-its-verdict.md).
+
+Where a premise fails, the claim keeps the existing unbuilt fairness-region
+stop: `Incomplete`, `RegionCause::Fairness`, `region_built=false`, with no
+numeric verdict. This replaces no obligation for other forms, mixed or given
+delays, or any other fairness behavior. The independent checker SHALL
+establish the premises with its own code
+([FR-921](FR-921-check-a-timed-product-certificate-without-the-engine.md)).
+Both sides SHALL charge the source reconstruction, the retained vectors and the
+scan to the request's work and storage limits (each pass has its own allowance of
+them) and poll the original cancellation: a real exhausted limit, a source
+refusal (an undefined read included) or a cancellation keeps its actual typed
+cause, never `Fairness` and never `Unsupported`.
+
 ### Reachability
 
 - EN-5 SHALL compute by graph algorithms alone `Prob0` and `Prob1` under a
@@ -222,6 +296,11 @@ fairness set outside the derived TS-5 case;
 | FR-198-AC-8 | Over `Loop`, `probability >= rational(12,25) [eventually holds(goal)]` under every scheduler runs with `max_rational_bits` 1 (the denominator of `1/2` takes two), `max_iterations` 100 and `precision_bits` 4. With `max_precision_bits` 16 the result is `Bounds` at `precision_bits` 8 with `sweeps` 103 (100 at precision 4, then 3 at 8), `12/25 < lower <= 1/2 <= upper` and `lower < upper`, and the item settles `proved`, `ValueBounds` with method `IntervalIteration{precision_bits: 8, sweeps: 103}`. With `max_precision_bits` 4 the result is `PrecisionBudget{lower, upper}` with `lower <= 12/25 <= upper`, and the item settles `incomplete` with that precision budget and no certificate. | Test (TC-633) |
 | FR-198-AC-9 | Over AC-1's `Link` under every scheduler, `probability >= 0.95 [always holds(m.attempts <= 1 or m.delivered)]`, with `max_rational_bits` 4, `max_iterations` 100, `precision_bits` 4 and `max_precision_bits` 4, settles `incomplete`, `PrecisionBudget{lower, upper}` with `lower <= 24/25 <= upper`, and no certificate. | Test (TC-633) |
 | FR-198-AC-10 | Over AC-2's `Link` `cost` claim under every scheduler, a Markov decision process whose minimum is `11/10` and maximum `6/5`, each run with `max_rational_bits` 3 (11 takes four bits), `max_iterations` 100, `precision_bits` 4 and `max_precision_bits` 4: `expected accumulate cost until holds(m.delivered or m.attempts = 2) >= 1` settles `proved`, `ValueBounds` with method `IntervalIteration` at `precision_bits` 4, with `1 <= lower <= 11/10 <= upper` and accepted `lower` and `upper` documents; `expected accumulate cost until holds(m.delivered or m.attempts = 2) <= rational(6,5)`, at the maximum itself, settles `incomplete`, `PrecisionBudget{lower, upper}` with `lower <= 6/5 <= upper`, and no certificate. | Test (TC-633) |
+| FR-198-AC-11 | Fixture `Reset`: one original state with `late=false` and clock x=0; `send` requires `not late` and 1<=x<=2 ms, resets x, and sets `late` with probability 1/2, otherwise retries; x<=2 ms while not late; `late` is a quiescent tail and `fair strong send` is stated. By hand the value of a constant delay d is `V = d + V/2 = 2d`, so the fair elapsed minimum is 2 ms and the maximum 4 ms, and each claim settles `proved` exactly as its fairness-free twin does, on the twin's route and scale, with a document the independent checker accepts. A second original initial state settles `Incomplete`, `RegionCause::Fairness`, as does omitting x's reset, a draw with two posts, and a goal that reads a clock. | Test |
+| FR-198-AC-12 | At a zero-reset pretarget root, `finish` after 1 ms reaches the target and `retry` after 1 ms returns to the root, with the named fair operation disabled everywhere. Retry forever is a divergent fair policy, and the all-action scan leaves this root unranked even though a finish-only policy is proper: `Incomplete`, `RegionCause::Fairness`. In the positive variant every identity reaches the target with probability 1/2 and retries with probability 1/2: rank 1, `eta = 1/2`, expected elapsed 2 ms. An initially true quiescent target has value zero. With `over` ranging over two instances of the fair operation's object, the other instance's enabled operation leaves the goal non-quiescent: `Incomplete`, `RegionCause::Fairness`. | Test |
+| FR-198-AC-13 | In AC-11's `Reset`, replace the attempt window by 1<=x<=1 ms while keeping the invariant x<=2 ms. Every completed attempt reaches the target with probability 1/2, but waiting to x=2 reaches a lock, so the claim settles `Incomplete`, `RegionCause::Fairness`. Restoring 1<=x<=2 ms restores AC-11's value. | Test |
+| FR-198-AC-14 | A reached goal at x=0 has no applying invariant, and a named fair operation has guard x>=1 ms and can leave the goal. The goal is not a quiescent tail (an operation is enabled at a future delay) although nothing is enabled at delay zero: `Incomplete`, `RegionCause::Fairness`. Giving that operation a data precondition false throughout the held goal state makes the goal a quiescent tail and admits the claim. | Test |
+| FR-198-AC-15 | On AC-11's `Reset` a storage limit reached while reconstructing or retaining the roots settles `Incomplete(LimitReached)` naming the actual configured limit and setting, with no numeric verdict; cancellation retains its actual source. A sufficient allowance admits the claim. Neither becomes `RegionCause::Fairness` or `Unsupported`. Over the same `Reset` a bound that fails (`<= 3 ms` on a maximum of 4 ms) settles `Incomplete`, `RegionCause::Fairness`, never `Unsupported`. | Test |
 
 ## Dependencies
 
