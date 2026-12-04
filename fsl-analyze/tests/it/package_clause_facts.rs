@@ -1073,3 +1073,30 @@ fn a_package_duration_window_outside_the_clock_unit_is_refused() {
         package.document()
     );
 }
+||||||| parent of 593052c261 (test: paired source/package run of an exact eventual claim stating confidence (FR-531-AC-80; fails: package Pending))
+
+#[trace("FR-531-AC-80", "FR-940-AC-39", "FR-850-AC-2")]
+#[test]
+fn clause_fact_inventory_exact_eventual_with_confidence() {
+    const UNIT: &str =
+        include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    const MODEL: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+    const START: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    let ws = Workspace::new("clause-fact-probability-confidence");
+    let unit = format!("{UNIT}\nprobabilistic Claim using inf on M over (m: M::Msg) under Even on origin with alpha 0.01, beta 0.01, indifference 0.01 {{ probability >= rational(9,10) [ eventually holds(m.delivered) ] }}");
+    let path = request_over(
+        &ws,
+        &unit,
+        MODEL,
+        &[START.to_vec()],
+        json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
+    );
+    let source = analyze(&path);
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(source.item(0)["record"]["result"], "proved");
+    report_source("confidence", &source);
+    let package = package_run(&ws, &path);
+    assert_pair("confidence", &source, &package);
+}
