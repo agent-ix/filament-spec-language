@@ -7238,16 +7238,12 @@ mod tests {
     fn certificate_query_wire_keeps_every_rule_and_query_part() {
         use crate::QueryPart;
 
+        // The rules FR-331 lists at a query part (`CertificateRule::listed_at`);
+        // any other rule there is refused as `certificate-rejection-pair`.
         for (rule, expected_rule) in [
-            (CertificateRule::InitialMissing, "initial-missing"),
-            (CertificateRule::SuccessorMissing, "successor-missing"),
-            (CertificateRule::BadState, "bad-state"),
-            (CertificateRule::NotPartition, "not-partition"),
-            (CertificateRule::BackwardEdge, "backward-edge"),
-            (CertificateRule::WitnessFails, "witness-fails"),
             (CertificateRule::QueryMismatch, "query-mismatch"),
             (CertificateRule::ShapeMismatch, "shape-mismatch"),
-            (CertificateRule::ProofStepInvalid, "proof-step-invalid"),
+            (CertificateRule::Malformed, "malformed"),
             (CertificateRule::NotRefutation, "not-refutation"),
         ] {
             for (part, expected_part) in [
