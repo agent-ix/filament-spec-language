@@ -258,8 +258,11 @@ fn clause_fact_inventory_on_each_probability() {
     }
 }
 
-/// STD-768 and IR-1649 own the missing per-claim provenance. This preserves
-/// the observed source-success/package-refusal pair without guessing a row.
+/// The source settles a LongRun claim beside a claim of another profile; the
+/// package must read the claim's own recorded profile selection (STD-768,
+/// IR-1649) and settle it equally. Red on main with the package refusal
+/// `probabilistic-measure-profile`; the two-compatible-profiles refusal stays
+/// in the emit tests (FR-531-AC-75).
 #[trace("FR-531-AC-75")]
 #[test]
 fn mixed_long_run_profiles_require_the_shared_contract() {
@@ -286,14 +289,7 @@ fn mixed_long_run_profiles_require_the_shared_contract() {
     assert_eq!(source.exit, 0, "{}", source.document());
     assert_eq!(source.item(0)["record"]["result"], "proved");
     let package = package_run(&ws, &path);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    assert!(
-        package.document()["diagnostics"]
-            .to_string()
-            .contains("probabilistic-measure-profile"),
-        "{}",
-        package.document()
-    );
+    assert_pair("mixed-long-run", &source, &package);
 }
 
 #[trace("FR-940-AC-39", "FR-201-AC-81", "FR-204-AC-22")]
@@ -369,10 +365,23 @@ fn aggregate_record_reporting_pair(
     work: Option<u64>,
     reporting: ReportingSource,
 ) -> (Run, Run) {
-    let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
     let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ {formula} }}\n");
+    let clocks = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    run_pair_over(name, &unit, clocks, "Count", trace, work, reporting)
+}
+
+fn run_pair_over(
+    name: &str,
+    unit: &str,
+    clocks: Value,
+    clause: &str,
+    trace: Value,
+    work: Option<u64>,
+    reporting: ReportingSource,
+) -> (Run, Run) {
+    let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
     ws.write("program.fsl", unit.as_bytes());
-    let mut request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}, "clause": {"selection": {"temporal": {"name": "Count", "trace": trace}}, "observations": {}}});
+    let mut request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": clocks, "clause": {"selection": {"temporal": {"name": clause, "trace": trace}}, "observations": {}}});
     if let Some(work) = work {
         request["clause"]["accounting"] = json!({"work_units": work});
     }
@@ -804,4 +813,266 @@ fn event_position_hyper_item_extent_is_bounded_on_both_routes() {
             run.document()
         );
     }
+}
+
+const DURATION_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\nprofile w = \"filament.temporal.timestamped-event.finite-window/v1\";\nrecord Resp { latency: Quantity<ms>; }\ndimension Time;\nunit s : Time = rational(1, 1);\nunit ms : Time = rational(1, 1000) * s;\n";
+
+/// FR-194-AC-1's twenty latencies stamped 0 to 19 ms, as a timestamped trace.
+fn duration_trace(through: u64, watermark: u64, missing: &[u64]) -> Value {
+    let clock = json!({"kind": "timestamped_event", "timestamp_unit": "ms"});
+    let observations: Vec<Value> = (0_u64..20)
+        .map(|stamp| {
+            let value = match stamp {
+                18 => 6,
+                19 => 7,
+                _ => 1,
+            };
+            json!({"position": {"sample": {"latency": {"kind": "quantity", "unit": "ms",
+                "magnitude": {"kind": "rational", "numerator": value.to_string(), "denominator": "1"}}}},
+                "stamp": stamp})
+        })
+        .collect();
+    let missing: Vec<Value> = missing
+        .iter()
+        .map(|position| json!({"position": position, "atom": 1}))
+        .collect();
+    json!({"timestamped": {"observations": observations,
+        "progress": {"watermark": watermark, "completeness": {"complete": {"through": through}},
+            "scope": "closed", "execution": "closed"},
+        "lower_boundary": "authoritative-origin",
+        "binding": {"profile": "filament.temporal.timestamped-event.finite-window/v1",
+            "clock": "plant-ms", "parameters": clock},
+        "missing": missing}})
+}
+
+/// FR-194-AC-1, AC-13, AC-16, AC-17 over a duration-window aggregate: the
+/// package route settles each exactly as the source route does.
+#[trace(
+    "FR-194-AC-1",
+    "FR-194-AC-13",
+    "FR-194-AC-16",
+    "FR-194-AC-17",
+    "FR-850-AC-2"
+)]
+#[test]
+fn clause_fact_inventory_duration_window_aggregate() {
+    let clocks = json!({"plant-ms": {"kind": "timestamped_event", "timestamp_unit": "ms"}});
+    let mut failures = Vec::new();
+    for (name, quantile, trace, exit) in [
+        (
+            "violated",
+            "0.95",
+            duration_trace(300_000, 300_000, &[]),
+            Some(10),
+        ),
+        (
+            "holds",
+            "0.9",
+            duration_trace(300_000, 300_000, &[]),
+            Some(0),
+        ),
+        (
+            "incomplete-window",
+            "0.95",
+            duration_trace(9, 19, &[]),
+            None,
+        ),
+        (
+            "missing-valuation",
+            "0.95",
+            duration_trace(300_000, 300_000, &[18]),
+            Some(11),
+        ),
+    ] {
+        let unit = format!("{DURATION_UNIT}temporal P using w over (r: Resp) clock \"plant-ms\" on origin {{ always[0, 300000] (quantile {quantile} of r.latency over past[0 ms, 300 s] <= 5 ms) }}\n");
+        let (source, package) = run_pair_over(
+            &format!("duration-{name}"),
+            &unit,
+            clocks.clone(),
+            "P",
+            trace,
+            None,
+            ReportingSource::Missing,
+        );
+        if let Some(exit) = exit {
+            assert_eq!(source.exit, exit, "{name}: {}", source.document());
+        }
+        if package.exit != source.exit || package.document() != source.document() {
+            failures.push(name);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "source-supported duration aggregate parity: {failures:?}"
+    );
+}
+
+/// FR-212-AC-3: a clause's protocol fairness targets (branch, attempt and
+/// root spellings) are settled by the source route. The package form holds
+/// operation fairness only, so the package refuses `fairness-target`; this
+/// control stays red until the package carries protocol fairness (PR #4853
+/// shares the files that fix it).
+#[trace("FR-212-AC-3", "FR-940-AC-6", "FR-850-AC-8")]
+#[test]
+fn clause_fact_inventory_protocol_fairness_target() {
+    use crate::analyze_cli_support::litmus_request;
+    use crate::litmus::{sb_run, sb_unit, NO_BOTH_ZERO};
+    let mut failures = Vec::new();
+    for (name, fairness) in [
+        ("branch", "fair weak whole SB::Both::left;"),
+        ("root", "fair weak whole SB;"),
+        ("attempt", "fair weak each SB::Both::left::L::Sx;"),
+    ] {
+        let body = sb_unit(&sb_run("", "", "")).replace(
+            NO_BOTH_ZERO,
+            &format!("temporal NoBothZero using t0 over (k: M::Core) clock \"model-steps\" on origin {{ {fairness} always holds(not (k.r1 = 0 and k.r2 = 0)) }}\n"),
+        );
+        let ws = Workspace::new(&format!("clause-fact-protocol-fairness-{name}"));
+        let binding = json!({"type": "model-binding", "selection": "test/litmus"});
+        let path = litmus_request(
+            &ws,
+            &body,
+            json!({"subject": {"protocol": {"protocol": "SB",
+                "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
+                "roles": {"w": binding, "c": binding}}},
+                "items": [{"claim": "NoBothZero"}]}),
+        );
+        let source = analyze(&path);
+        report_source(name, &source);
+        assert_eq!(source.exit, 0, "{name}: {}", source.document());
+        let package = package_run(&ws, &path);
+        if package.exit != source.exit || package.document()["items"] != source.document()["items"]
+        {
+            failures.push((name, package.document()["diagnostics"].to_string()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "source-supported protocol fairness parity: {failures:?}"
+    );
+}
+
+/// FR-875-AC-7 and FR-940-AC-39: each exact form activated `on each`, over
+/// the `link` fixture, guarded and unguarded. Records the source exit per
+/// form; any form the source settles must settle identically from its
+/// package. Eventuality is covered by
+/// `clause_fact_inventory_on_each_probability`.
+#[trace("FR-875-AC-7", "FR-940-AC-39", "FR-850-AC-2")]
+#[test]
+fn clause_fact_inventory_on_each_other_exact_forms() {
+    const UNIT: &str =
+        include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    const MODEL: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+    const START: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    let mut failures = Vec::new();
+    for (name, profile, body) in [
+        (
+            "always",
+            "inf",
+            "probability >= rational(9,10) [ always holds(m.attempts <= 2) ]",
+        ),
+        (
+            "until",
+            "inf",
+            "probability >= rational(9,10) [ holds(m.attempts < 2) until holds(m.delivered) ]",
+        ),
+        (
+            "bounded-eventually",
+            "ev",
+            "probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ]",
+        ),
+        (
+            "bounded-always",
+            "ev",
+            "probability >= rational(9,10) [ always[0,2] holds(m.attempts <= 2) ]",
+        ),
+        (
+            "expected-reward",
+            "inf",
+            "expected accumulate cost until holds(m.delivered or m.attempts = 2) <= rational(6,5)",
+        ),
+        (
+            "long-run-fraction",
+            "inf",
+            "long_run_fraction holds(m.delivered) >= rational(9,10)",
+        ),
+        (
+            "mean-of-fraction",
+            "ev",
+            "mean of (fraction holds(m.delivered) over [0,2]) >= 0.1",
+        ),
+    ] {
+        for guard in ["", "when (not m.delivered)"] {
+            let label = format!("{name}{}", if guard.is_empty() { "" } else { "-guarded" });
+            let ws = Workspace::new(&format!("clause-fact-on-each-{label}"));
+            let base = UNIT.replace(
+                "model M =",
+                "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
+            );
+            let unit = format!("{base}\nprobabilistic Claim using {profile} on M under Even on each (m: M::Msg) {guard} {{ {body} }}");
+            let path = request_over(
+                &ws,
+                &unit,
+                MODEL,
+                &[START.to_vec()],
+                json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
+            );
+            let source = analyze(&path);
+            report_source(&label, &source);
+            let package = package_run(&ws, &path);
+            eprintln!(
+                "on-each {label}: source={} package={} {}",
+                source.exit,
+                package.exit,
+                package.document()["diagnostics"]
+            );
+            if package.exit != source.exit
+                || package.document()["items"] != source.document()["items"]
+            {
+                failures.push((label, source.exit, package.exit));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "source/package disagreement (label, source exit, package exit): {failures:?}"
+    );
+}
+
+/// FR-940-AC-16: the package normal form equals the source's. The package
+/// route meters its normal form against a fixed internal allowance and
+/// refuses `hyper-normal-form-work` when it is spent, while the source
+/// route's normal form is unmetered. A deep negation chain finds the depth
+/// at which a clause the source settles exhausts that allowance.
+#[trace("FR-940-AC-16", "FR-850-AC-2")]
+#[test]
+fn clause_fact_inventory_hyper_normal_form_bound() {
+    let mut failures = Vec::new();
+    for negations in [96_usize, 512, 2048] {
+        let ws = Workspace::new(&format!("clause-fact-hyper-normal-{negations}"));
+        let body = format!(
+            "terminal Done using v on M any;\nhyper Claim using t0 over behaviours forall trace a of M forall trace b of M {{ {}true }}",
+            "not ".repeat(negations)
+        );
+        let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
+        let source = analyze(&path);
+        report_source(&format!("hyper-{negations}"), &source);
+        let package = package_run(&ws, &path);
+        eprintln!(
+            "hyper-{negations}: source={} package={} {}",
+            source.exit,
+            package.exit,
+            package.document()["diagnostics"]
+        );
+        if package.exit != source.exit || package.document()["items"] != source.document()["items"]
+        {
+            failures.push((negations, source.exit, package.exit));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "source/package disagreement (negations, source exit, package exit): {failures:?}"
+    );
 }
