@@ -162,6 +162,9 @@ pub struct BarePackage<'p> {
     objects: Result<Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>, ()>,
     /// Authenticated model tuples projected once with the selected objects.
     pub(crate) model_tuples: Vec<filament_contract_model::SelectedTypeTuple>,
+    /// Direct supertypes of each selected record, by its record key, projected
+    /// once with the selected objects under the same ledger.
+    pub(crate) record_supertypes: BTreeMap<NodeKey, Vec<NodeKey>>,
     /// The one selected model-owned Call declaration used by raw snapshot
     /// admission and subsequent reads, when configured for a model input.
     pub(crate) call_model: Option<filament_semantic_value::declaration::ObjectTypeDeclaration>,
@@ -201,6 +204,7 @@ impl<'p> BarePackage<'p> {
             owner: std::sync::Arc::new(()),
             objects: Ok(Vec::new()),
             model_tuples: Vec::new(),
+            record_supertypes: BTreeMap::new(),
             call_model: None,
             source_enums: None,
             populations: Ok(BTreeMap::new()),
@@ -624,6 +628,24 @@ impl<'p> BarePackage<'p> {
                 };
                 self.model_tuples = copy_tuples(budget)
                     .map_err(|error| crate::NativeJoinFailure::Rows(error).with_budget(budget))?;
+                let copy_records = |budget: &mut NativeJoinBudget| {
+                    let locus = crate::native_row::start(budget, "model_record_world")?;
+                    crate::native_row::items(budget, locus, declarations.records().len())?;
+                    let mut records = BTreeMap::new();
+                    for record in declarations.records() {
+                        crate::native_row::work(budget, locus, 1)?;
+                        crate::native_row::items(budget, locus, record.supertypes().len())?;
+                        if !record.supertypes().is_empty() {
+                            records.insert(
+                                record.view().record_key().clone(),
+                                record.supertypes().to_vec(),
+                            );
+                        }
+                    }
+                    Ok::<_, crate::NativeRowError>(records)
+                };
+                self.record_supertypes = copy_records(budget)
+                    .map_err(|error| crate::NativeJoinFailure::Rows(error).with_budget(budget))?;
                 self.objects = Ok(declarations
                     .objects()
                     .iter()
@@ -669,6 +691,7 @@ impl<'p> BarePackage<'p> {
                 }
                 self.objects = Err(());
                 self.model_tuples.clear();
+                self.record_supertypes.clear();
                 Ok(())
             }
         }

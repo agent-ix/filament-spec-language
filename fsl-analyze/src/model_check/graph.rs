@@ -339,6 +339,90 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
         system.restore(&node.reconstruction)
     }
 
+    /// An empty graph for a producer that drives its own discovery order and
+    /// uses the graph as its node and edge store (the untimed EN-5 product).
+    /// Such a graph keeps no canonical identity: states have no `key` or
+    /// `identity`, no `parent` edge and no `initial` list; the producer keeps
+    /// whatever of those it needs in its own payload.
+    pub(crate) fn store() -> Self {
+        Self {
+            states: Vec::new(),
+            edges: Vec::new(),
+            transitions: Vec::new(),
+            outgoing: Vec::new(),
+            initial: Vec::new(),
+            fingerprint_key_inputs: 0,
+        }
+    }
+
+    /// Number of stored states.
+    pub(crate) fn state_count(&self) -> usize {
+        self.states.len()
+    }
+
+    /// Number of stored edges.
+    pub(crate) fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// Store `state` as the next handle, expanded by its producer.
+    pub(crate) fn push_state(&mut self, state: S, reconstruction: R) -> ProductStateId {
+        self.insert(state, reconstruction, None, None, 0, None)
+    }
+
+    /// Store one edge with its own label. Labels are never merged, so parallel
+    /// edges with equal labels stay distinct.
+    pub(crate) fn push_edge(&mut self, source: ProductStateId, target: ProductStateId, label: T) {
+        let transition = self.transitions.len();
+        self.transitions.push(label);
+        self.outgoing[source.0].push(self.edges.len());
+        self.edges.push(RetainedEdge {
+            source,
+            transition,
+            target,
+            permutation: None,
+            _transition: std::marker::PhantomData,
+        });
+    }
+
+    /// The payload of a stored state.
+    pub(crate) fn payload(&self, id: ProductStateId) -> &S {
+        self.states[id.0]
+            .state
+            .as_ref()
+            .expect("a stored state keeps its payload")
+    }
+
+    /// The payload of a stored state, mutably.
+    pub(crate) fn payload_mut(&mut self, id: ProductStateId) -> &mut S {
+        self.states[id.0]
+            .state
+            .as_mut()
+            .expect("a stored state keeps its payload")
+    }
+
+    /// Hand over the states and, in edge order, each edge's source, target and
+    /// label, moving the labels out of the graph.
+    pub(crate) fn into_store(self) -> (Vec<S>, Vec<(ProductStateId, ProductStateId, T)>) {
+        let states = self
+            .states
+            .into_iter()
+            .map(|state| state.state.expect("a stored state keeps its payload"))
+            .collect();
+        let mut labels = self.transitions.into_iter().map(Some).collect::<Vec<_>>();
+        let edges = self
+            .edges
+            .into_iter()
+            .map(|edge| {
+                let label = labels[edge.transition]
+                    .take()
+                    .expect("each edge of a store owns its label");
+                (edge.source, edge.target, label)
+            })
+            .collect();
+        (states, edges)
+    }
+
     #[implements("FR-126-AC-33")]
     fn insert(
         &mut self,

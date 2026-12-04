@@ -1,0 +1,20 @@
+[
+  "snapshot-fixture.json",
+  "snapshot-context.json",
+  "snapshot-components.json",
+  "producer.original.json",
+  "snapshot-bundle.native.json",
+  "snapshot-lineage.native.json",
+  "snapshot-capture.native.json",
+  "snapshot-progress.native.json",
+  "snapshot-closure.native.json",
+  "snapshot-completeness.native.json",
+  "snapshot-activation.native.json",
+  "snapshot-position.native.json",
+  "snapshot-population.native.json",
+  "snapshot-clock.native.json",
+  "snapshot-partial.native.json",
+  "snapshot-availability.native.json",
+  "snapshot-observation-0.native.json",
+  "snapshot-observation-1.native.json"
+]

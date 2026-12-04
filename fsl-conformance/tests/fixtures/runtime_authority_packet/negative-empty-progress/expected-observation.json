@@ -1,0 +1,40 @@
+{
+  "owner": "plan-authority",
+  "variant": "progress-admission",
+  "payload": {
+    "stage": {"variant":"request"},
+    "cause": {
+      "variant": "authority",
+      "payload": {
+        "code": "QOBS-AUTH-INVALID-SELECTION",
+        "detail": "input does not match the closed admission shape",
+        "usage": {
+          "wire_bytes": 0,
+          "depth": 0,
+          "string_bytes": 0,
+          "population_entries": 0,
+          "positions": 0,
+          "capture_bindings": 0,
+          "required_sources": 0,
+          "bundle_components": 0,
+          "replacements": 0,
+          "conflicts": 0,
+          "lineage_children": 0,
+          "visited_fields": 0
+        }
+      }
+    }
+  },
+  "budget": {
+    "work_limit": 100000000,
+    "storage_limit": 100000000,
+    "read_storage_limit": 100000000,
+    "consumed": {"work":0,"storage":0},
+    "read_storage_consumed": 0,
+    "last_success_delta": null,
+    "last_success_read_storage_delta": null,
+    "first_unpaid": null,
+    "first_unpaid_read_storage": null,
+    "first_unpaid_locus": null
+  }
+}

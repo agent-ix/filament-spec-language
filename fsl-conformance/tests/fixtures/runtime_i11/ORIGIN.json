@@ -1,0 +1,164 @@
+{
+  "repository": "https://github.com/agent-ix/filament-specification",
+  "revision": "992c84abbc0d40d7be68d21eab3896f88532eac1",
+  "source": "docs/protocol-runtime-conformance-inputs.md#v1-run-020",
+  "scope": "Independent immutable literal caller inputs and clocks only. No caller schema, native expected result, persisted actual history, trusted QObs view or universal diagnostic is supplied.",
+  "files": [
+    {
+      "file": "initial/authority-grant.json",
+      "sha256": "cae7a010f733d39fbeaca2a7f86e23ea84363ac790b9c0e46dd27ef827cab109"
+    },
+    {
+      "file": "initial/decision.json",
+      "sha256": "d290535a9f50710baca0e6e5f7ca8b12444bcdeed954a51c7463b54eb24f1b10"
+    },
+    {
+      "file": "initial/effect-request.json",
+      "sha256": "d682e5f289dce7c8aea49d71c302e094863521771cfc56bee3b81a8dda896d71"
+    },
+    {
+      "file": "initial/idempotency-key.json",
+      "sha256": "04c92b227343f0a1320f28fc7e2f44d4e8127d05afea346c9895bf8bdbed591d"
+    },
+    {
+      "file": "initial/manifest-selection.txt",
+      "sha256": "7d2de1535fa37fd30594a74dac32ae7f65509b7ff5559991965ae7cf2d221c7f"
+    },
+    {
+      "file": "initial/now-ns.txt",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "file": "initial/transport-receipt.json",
+      "sha256": "237472da9679b2e1d7ed85e7bc8b96e3a3a6be379e1d9205d28e683577aaf5b6"
+    },
+    {
+      "file": "retry/authority-grant.json",
+      "sha256": "cae7a010f733d39fbeaca2a7f86e23ea84363ac790b9c0e46dd27ef827cab109"
+    },
+    {
+      "file": "retry/decision.json",
+      "sha256": "d290535a9f50710baca0e6e5f7ca8b12444bcdeed954a51c7463b54eb24f1b10"
+    },
+    {
+      "file": "retry/effect-request.json",
+      "sha256": "d682e5f289dce7c8aea49d71c302e094863521771cfc56bee3b81a8dda896d71"
+    },
+    {
+      "file": "retry/idempotency-key.json",
+      "sha256": "04c92b227343f0a1320f28fc7e2f44d4e8127d05afea346c9895bf8bdbed591d"
+    },
+    {
+      "file": "retry/manifest-selection.txt",
+      "sha256": "7d2de1535fa37fd30594a74dac32ae7f65509b7ff5559991965ae7cf2d221c7f"
+    },
+    {
+      "file": "retry/now-ns.txt",
+      "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    },
+    {
+      "file": "retry/transport-receipt.json",
+      "sha256": "237472da9679b2e1d7ed85e7bc8b96e3a3a6be379e1d9205d28e683577aaf5b6"
+    },
+    {
+      "file": "restart/authority-grant.json",
+      "sha256": "cae7a010f733d39fbeaca2a7f86e23ea84363ac790b9c0e46dd27ef827cab109"
+    },
+    {
+      "file": "restart/decision.json",
+      "sha256": "d290535a9f50710baca0e6e5f7ca8b12444bcdeed954a51c7463b54eb24f1b10"
+    },
+    {
+      "file": "restart/effect-request.json",
+      "sha256": "d682e5f289dce7c8aea49d71c302e094863521771cfc56bee3b81a8dda896d71"
+    },
+    {
+      "file": "restart/idempotency-key.json",
+      "sha256": "04c92b227343f0a1320f28fc7e2f44d4e8127d05afea346c9895bf8bdbed591d"
+    },
+    {
+      "file": "restart/manifest-selection.txt",
+      "sha256": "7d2de1535fa37fd30594a74dac32ae7f65509b7ff5559991965ae7cf2d221c7f"
+    },
+    {
+      "file": "restart/now-ns.txt",
+      "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    },
+    {
+      "file": "restart/transport-receipt.json",
+      "sha256": "237472da9679b2e1d7ed85e7bc8b96e3a3a6be379e1d9205d28e683577aaf5b6"
+    },
+    {
+      "file": "changed-amount/authority-grant.json",
+      "sha256": "cae7a010f733d39fbeaca2a7f86e23ea84363ac790b9c0e46dd27ef827cab109"
+    },
+    {
+      "file": "changed-amount/decision.json",
+      "sha256": "d290535a9f50710baca0e6e5f7ca8b12444bcdeed954a51c7463b54eb24f1b10"
+    },
+    {
+      "file": "changed-amount/effect-request.json",
+      "sha256": "baaba0a126136f5eee2f053f8c723fccf4e542d3e0af2fbf2838eb7386c53024"
+    },
+    {
+      "file": "changed-amount/idempotency-key.json",
+      "sha256": "04c92b227343f0a1320f28fc7e2f44d4e8127d05afea346c9895bf8bdbed591d"
+    },
+    {
+      "file": "changed-amount/manifest-selection.txt",
+      "sha256": "7d2de1535fa37fd30594a74dac32ae7f65509b7ff5559991965ae7cf2d221c7f"
+    },
+    {
+      "file": "changed-amount/now-ns.txt",
+      "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    },
+    {
+      "file": "changed-amount/transport-receipt.json",
+      "sha256": "237472da9679b2e1d7ed85e7bc8b96e3a3a6be379e1d9205d28e683577aaf5b6"
+    },
+    {
+      "file": "wrong-subject/authority-grant.json",
+      "sha256": "b8f0107a90531bbd313a4ae07c81235ad342f36dfc215e8690fc86aafa1f59b5"
+    },
+    {
+      "file": "wrong-subject/decision.json",
+      "sha256": "d290535a9f50710baca0e6e5f7ca8b12444bcdeed954a51c7463b54eb24f1b10"
+    },
+    {
+      "file": "wrong-subject/effect-request.json",
+      "sha256": "d682e5f289dce7c8aea49d71c302e094863521771cfc56bee3b81a8dda896d71"
+    },
+    {
+      "file": "wrong-subject/idempotency-key.json",
+      "sha256": "04c92b227343f0a1320f28fc7e2f44d4e8127d05afea346c9895bf8bdbed591d"
+    },
+    {
+      "file": "wrong-subject/manifest-selection.txt",
+      "sha256": "7d2de1535fa37fd30594a74dac32ae7f65509b7ff5559991965ae7cf2d221c7f"
+    },
+    {
+      "file": "wrong-subject/now-ns.txt",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "file": "wrong-subject/transport-receipt.json",
+      "sha256": "237472da9679b2e1d7ed85e7bc8b96e3a3a6be379e1d9205d28e683577aaf5b6"
+    },
+    {
+      "file": "clocks/decision-ns.txt",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "clocks/dispatch-ns.txt",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "file": "clocks/expiry-ns.txt",
+      "sha256": "40510175845988f13f6162ed8526f0b09f73384467fa855e1e79b44a56562a58"
+    },
+    {
+      "file": "clocks/retry-ns.txt",
+      "sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+    }
+  ]
+}

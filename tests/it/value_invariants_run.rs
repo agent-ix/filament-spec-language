@@ -13,6 +13,9 @@ use std::path::Path;
 use crate::support::probabilistic_model::base as tc235_k2;
 use tc235_k2::{clause, id, mutate_k2, origin, type_named_mut, BUSINESS, PACKAGE};
 
+#[path = "shared_analysis_value_invariants.rs"]
+mod shared_analysis;
+
 fn source(file: &str, document: &str) -> Value {
     json!({
         "file": file,

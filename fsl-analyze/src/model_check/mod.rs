@@ -103,8 +103,8 @@ pub use relation::{
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
-pub(crate) use scc::component_groups;
 pub use scc::Component;
+pub(crate) use scc::{component_groups, try_component_groups};
 #[cfg(feature = "test-support")]
 pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;
