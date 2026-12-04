@@ -112,14 +112,28 @@ pub(super) struct Behaviour {
     /// Declared rewards of each actual discrete step, in traversal order.
     pub(super) rewards: Vec<Vec<(Identifier, Value)>>,
     idle: Option<Rational>,
+    /// Where a run that ended in a time-lock stops time, and whether it
+    /// reaches that stamp; none for a run whose delay is unbounded.
+    locked: Option<(Rational, bool)>,
 }
 
 impl Behaviour {
+    /// Whether the run ended in a time-lock (FSpec FR-416): no idle tail.
+    pub(super) fn ends_locked(&self) -> bool {
+        self.idle.is_none()
+    }
+
     pub(super) fn trace(&self) -> TimedTrace {
         let Some(idle) = &self.idle else {
             let last = self.stamps.last().expect("a position");
-            return TimedTrace::through(self.stamps.clone(), last.add(&whole(CLOSED_AFTER)))
+            let closed = TimedTrace::through(self.stamps.clone(), last.add(&whole(CLOSED_AFTER)))
                 .expect("a closed timed trace");
+            return match &self.locked {
+                Some((stamp, reached)) => closed
+                    .locked_at(stamp.clone(), *reached)
+                    .expect("a lock at or after the last position"),
+                None => closed,
+            };
         };
         let last = u64::try_from(self.stamps.len() - 1).expect("a short behaviour");
         TimedTrace::lasso(self.stamps.clone(), last, idle.clone()).expect("a timed lasso")
@@ -182,7 +196,6 @@ struct Walk<'w, 's, 'a, 'p> {
     payoff: &'w Payoff<'p>,
     rewards: RefCell<Vec<Vec<(Identifier, Value)>>>,
 }
-
 impl Walk<'_, '_, '_, '_> {
     fn leaf(
         &self,
@@ -190,14 +203,37 @@ impl Walk<'_, '_, '_, '_> {
         stamps: &[Rational],
         idle: Option<Rational>,
     ) -> Extrema {
+        self.behaviour(states, stamps, idle, None)
+    }
+
+    /// The run that ends in a time-lock at `state` (FR-416): time stops where
+    /// its admissible delay ends, which a strict bound only approaches.
+    fn frozen(&self, state: &TimedState, states: &[ModelSimState], stamps: &[Rational]) -> Extrema {
+        let last = stamps.last().expect("a position");
+        let locked = self
+            .timed
+            .admissible_delays(state)
+            .expect("a decided delay interval")
+            .upper()
+            .map(|(bound, reached)| (last.add(bound), reached));
+        self.behaviour(states, stamps, None, locked)
+    }
+
+    fn behaviour(
+        &self,
+        states: &[ModelSimState],
+        stamps: &[Rational],
+        idle: Option<Rational>,
+        locked: Option<(Rational, bool)>,
+    ) -> Extrema {
         Extrema::one((self.payoff)(&Behaviour {
             states: states.to_vec(),
             stamps: stamps.to_vec(),
             rewards: self.rewards.borrow().clone(),
             idle,
+            locked,
         }))
     }
-
     fn fixed(&self, operation: &str) -> Option<Rational> {
         self.space
             .fixed
@@ -269,7 +305,7 @@ impl Walk<'_, '_, '_, '_> {
                     .expect("a decided time lock")
                     .is_some()
             {
-                choices.push(self.leaf(states, stamps, None));
+                choices.push(self.frozen(state, states, stamps));
             }
         }
         let quiescent = self
@@ -284,7 +320,7 @@ impl Walk<'_, '_, '_, '_> {
         // Time bounded below a strict invariant with nothing enabled: the
         // lock is approached and never reached.
         if !quiescent && !stepped && self.space.lock == Lock::Frozen {
-            choices.push(self.leaf(states, stamps, None));
+            choices.push(self.frozen(state, states, stamps));
         }
         Extrema::or(choices)
     }
@@ -417,7 +453,7 @@ impl Walk<'_, '_, '_, '_> {
                         .expect("a decided time lock")
                         .is_some()
                     {
-                        choices.push(Some(self.leaf(states, stamps, None)));
+                        choices.push(Some(self.frozen(state, states, stamps)));
                     }
                 }
             }
@@ -431,7 +467,7 @@ impl Walk<'_, '_, '_, '_> {
                 }
             }
             if !quiescent && !stepped && self.space.lock == Lock::Frozen {
-                choices.push(Some(self.leaf(states, stamps, None)));
+                choices.push(Some(self.frozen(state, states, stamps)));
             }
             return Extrema::or(choices.into_iter().flatten());
         }

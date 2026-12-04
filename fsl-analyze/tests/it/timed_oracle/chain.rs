@@ -669,7 +669,8 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
         }
     });
     assert!(
-        matches!(&answer.verdict, Verdict::Declined(text) if text == "incomplete:LimitReached"),
+        matches!(&answer.verdict, Verdict::Declined(text)
+            if text.starts_with("incomplete:LimitReached { limit: ExactProbMaxStates, value: 8,")),
         "{answer:?}"
     );
 }
@@ -678,7 +679,10 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
 /// run is above 3.999 ms and `<= 3.999 ms` does not hold.
 #[trace("FR-922-AC-5", "FR-922-AC-6")]
 #[test]
-#[ignore = "QSL-3495: region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+// Ignored under QSL-3495: the region mean value route does not terminate on
+// this claim (measured 2026-12-03); QSL-3495 PR 3 replaces it (BRG minimum /
+// 6.5c maximum) and un-ignores this row.
+#[ignore = "QSL-3495: region mean value route does not terminate; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
 fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
     let world = models::retry_loop(&claim("<= 3.999 ms"));
     let answer = routes::exact(&world, "Late");
@@ -689,7 +693,6 @@ fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
 /// `<= 3.9 ms` undecided: the record is `incomplete` naming that setting.
 #[trace("FR-922-AC-6")]
 #[test]
-#[ignore = "QSL-3495: region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
 fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let limits = ExactProbLimits {
