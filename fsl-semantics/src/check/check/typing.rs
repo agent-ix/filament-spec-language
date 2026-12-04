@@ -52,8 +52,8 @@ use filament_semantic_value::declaration::{
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_forms::{
-    Accumulation, BinaryOperator, BinderQuery, CaseForm, ClauseKind, ExprNode, ExprRef, Expression,
-    FieldInitializer, NameForm, PopulationForm, TypeForm,
+    Accumulation, BinaryOperator, BinderQuery, CaseForm, ClauseKind, ExprId, ExprNode, ExprRef,
+    Expression, FieldInitializer, NameForm, PopulationForm, StringLiteral, TypeForm,
 };
 use fsl_foundation::Span;
 use ix_trace_rs::{implements, string_edge};
@@ -1959,65 +1959,7 @@ impl<'a> Typer<'a> {
                 type_name,
                 key,
                 key_span,
-            } => {
-                let declared = self.type_named(&type_name.name, &location)?;
-                let Some(object_type) = self.source_scope().object_type_named(&type_name.name)
-                else {
-                    return Err(SemanticCheckRefusal {
-                        location,
-                        cause: Box::new(CheckCause::ReferenceLiteralTypeMismatch {
-                            name: type_name.clone(),
-                            actual: Box::new(declared),
-                        }),
-                    });
-                };
-                let identity = key.text().as_bytes().to_vec();
-                let kind = match filament_checked::construct::reference_literal(
-                    object_type.clone(),
-                    identity.clone(),
-                ) {
-                    Ok(_) => NodeKind::ReferenceLiteral {
-                        object_type: object_type.clone(),
-                        identity,
-                    },
-                    Err(filament_checked::construct::ReferenceLiteralError::EmptyIdentity) => {
-                        return Err(SemanticCheckRefusal {
-                            location,
-                            cause: Box::new(CheckCause::EmptyReferenceLiteralKey {
-                                span: *key_span,
-                            }),
-                        });
-                    }
-                    Err(
-                        filament_checked::construct::ReferenceLiteralError::InvalidIdentityEncoding,
-                    ) => {
-                        // `key.text()` is a Rust string, so this branch can
-                        // only mean the checked-node constructor violated its
-                        // own UTF-8 contract.
-                        return Err(SemanticCheckRefusal {
-                            location,
-                            cause: Box::new(CheckCause::InternalFault(Box::new(
-                                KeyFault::StageFault(
-                                    filament_semantic_value::catalog::InternalFault::new(
-                                        "FR-480",
-                                        "decoded-reference-key-is-valid-utf8",
-                                    ),
-                                ),
-                            ))),
-                        });
-                    }
-                };
-                let reference_type = ValueType::Reference(object_type);
-                if let Some(refusal) = self.identity_observing(
-                    &location,
-                    IdentityNode::ReferenceLiteral,
-                    IdentityForm::KeyedReferenceLiteral,
-                    &reference_type,
-                ) {
-                    return Err(refusal);
-                }
-                node(kind, reference_type, &location)
-            }
+            } => return self.infer_reference_literal(location, type_name, key, key_span),
             ExprNode::Rational(numerator, denominator) => {
                 self.rational_literal(numerator, denominator, hint.as_deref(), &location)?
             }
@@ -2323,70 +2265,7 @@ impl<'a> Typer<'a> {
                 field,
                 member_span,
             } => {
-                if !self.in_state_clause() {
-                    if let Some(depth) = self.indexed_clock_place_selector_depth(expression) {
-                        let selector = (0..depth)
-                            .fold(location.clone(), |at, _| at.child(0))
-                            .child(1);
-                        return Err(refuse(
-                            &selector,
-                            CheckCause::UnsupportedFeature {
-                                loci: vec![selector.clone()],
-                            },
-                        ));
-                    }
-                }
-                let operand = expression.at(*operand);
-                let operand_location = location.child(0);
-                // FR-180: an HP-1 execution variable is a typed root, not a
-                // local value. Its `self`, `result` and operation-parameter
-                // fields name the execution's own distinct binder slots.
-                if let ExprNode::Name(execution) = operand.node() {
-                    if let Some((slot, value_type)) = self
-                        .hyper
-                        .as_ref()
-                        .and_then(|hyper| hyper.executions.get(&execution.name))
-                        .and_then(|fields| fields.get(field))
-                    {
-                        return Ok(Step::Typed(node(
-                            NodeKind::Local(*slot),
-                            value_type.clone(),
-                            &location,
-                        )));
-                    }
-                    // FR-898 finite trace bodies read a field from the
-                    // current position's record through `trace.field`.
-                    if let Some((slot, value_type)) = self
-                        .hyper
-                        .as_ref()
-                        .and_then(|hyper| hyper.finite_traces.get(&execution.name))
-                        .and_then(|fields| fields.get(field))
-                    {
-                        return Ok(Step::Typed(node(
-                            NodeKind::Local(*slot),
-                            value_type.clone(),
-                            &location,
-                        )));
-                    }
-                }
-                if let ExprNode::Deref(reference) = operand.node() {
-                    let reference = operand.at(*reference);
-                    self.enter(&operand_location)?;
-                    let reference_location = operand_location.child(0);
-                    frames.push(Frame::Attribute(Box::new(AttributeFrame {
-                        field,
-                        member_span: *member_span,
-                        operand_location,
-                        location,
-                    })));
-                    return Ok(Step::Descend(Goal::Infer(
-                        reference,
-                        None,
-                        reference_location,
-                    )));
-                }
-                frames.push(Frame::Field(field, *member_span, location));
-                return Ok(Step::Descend(Goal::Infer(operand, None, operand_location)));
+                return self.infer_field(expression, location, frames, operand, field, member_span)
             }
             ExprNode::Index { operand, index } => {
                 let operand_location = location.child(0);
@@ -2468,78 +2347,7 @@ impl<'a> Typer<'a> {
                 ));
             }
             ExprNode::Pre(operand) => {
-                let operand = expression.at(*operand);
-                // An immediately enclosing `pre` checked this same subtree
-                // before pushing its frame; no binding boundary has changed.
-                let enclosing_pre_checked = matches!(
-                    frames.last(),
-                    Some(Frame::Unary(frame)) if matches!(&frame.form, Unary::Pre)
-                );
-                // FR-153/FR-042 (FR-208 applies FR-042 to invariants and
-                // preconditions, naming this same cause explicitly): `pre(...)`
-                // is legal only in an operation's postcondition -- every other
-                // clause kind (a function body, its measure, an invariant, a
-                // precondition, or a bare `check_expression` call) refuses it
-                // here, before looking at `operand` at all, as
-                // `wrong_snapshot`/`forbidden-pre-read`. `wrong-anchor` is a
-                // different, catalogued cause for a different case this
-                // checker cannot see: a postcondition it does admit, evaluated
-                // at runtime over a population with no attached pre anchor
-                // (`evaluate.rs`'s `select_anchor`) -- never a `pre(...)`
-                // written in the wrong clause.
-                let relation_body = self
-                    .hyper
-                    .as_ref()
-                    .is_some_and(|hyper| !hyper.executions.is_empty());
-                if self.clause_kind != ClauseKind::Postcondition && !relation_body {
-                    return Err(refuse(
-                        &location,
-                        CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
-                    ));
-                }
-                // FR-042's Behavior clause: "Pre is refused ... on bare
-                // parameters/constants/captures". `operand` must contain, in
-                // its own syntax, at least one form `pre(...)`'s anchor can
-                // actually act on -- see `contains_pre_eligible_read`'s own
-                // doc for exactly which forms count and why a bare `Name`
-                // (a parameter, or a `let` bound outside this very
-                // `pre(...)`) never does.
-                // FR-104: a state clause's `pre(e)` also reads `self` and
-                // fields through `self` or a parameter reference.
-                let eligible = if relation_body {
-                    enclosing_pre_checked
-                        || relation_pre_eligible(
-                            operand,
-                            self.hyper.as_ref().expect("relation body"),
-                        )
-                } else if matches!(operand.node(), ExprNode::Pre(_)) {
-                    true
-                } else if self.in_state_clause() {
-                    self.state_pre_eligible(operand)
-                } else {
-                    contains_pre_eligible_read(operand)
-                };
-                if !eligible {
-                    return Err(refuse(
-                        &location,
-                        CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
-                    ));
-                }
-                // FR-042-AC-3's `let s = self in pre(s.version)` analogue:
-                // an eligible read this operand does contain must not take
-                // its population operand from a `let` local captured before
-                // this `pre(...)` was reached -- see
-                // `contains_captured_pre_alias`'s own doc.
-                if !enclosing_pre_checked && self.contains_captured_pre_alias(operand, self.slots) {
-                    return Err(refuse(
-                        &location,
-                        CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
-                    ));
-                }
-                // FR-153: `pre(e)` is identity-typed; only the anchor that
-                // `allInstances`/`lookup` read underneath it changes.
-                let goal = Goal::Infer(operand, hint, location.child(0));
-                return Ok(Self::unary(Unary::Pre, goal, location, frames));
+                return self.infer_pre(expression, hint, location, frames, operand)
             }
             // FR-104: `self` and `result` read the state clause's own
             // bindings; outside a state clause `self` names nothing
@@ -2568,125 +2376,7 @@ impl<'a> Typer<'a> {
                 return Ok(Step::Descend(Goal::Infer(source, None, source_location)));
             }
             ExprNode::Call { name, arguments } => {
-                if name.segments.len() == 1 && name.name == "length" {
-                    self.single_candidate(&name.name, &location)?;
-                    let [argument] = arguments.as_slice() else {
-                        return Err(mismatch(&location));
-                    };
-                    return Ok(Self::unary(
-                        Unary::BytesLength,
-                        Goal::Infer(expression.at(*argument), None, location.child(0)),
-                        location,
-                        frames,
-                    ));
-                }
-                if name.segments.len() == 1 && name.name == "concat" {
-                    self.single_candidate(&name.name, &location)?;
-                    let [left, right] = arguments.as_slice() else {
-                        return Err(mismatch(&location));
-                    };
-                    frames.push(Frame::BytesConcat(Box::new(BytesConcatFrame {
-                        location: location.clone(),
-                        pair: Pair::First(expression.at(*right), location.child(1)),
-                    })));
-                    return Ok(Step::Descend(Goal::Infer(
-                        expression.at(*left),
-                        None,
-                        location.child(0),
-                    )));
-                }
-                if self.min_max_fold_step && (name.name == "min" || name.name == "max") {
-                    let [first, second] = arguments.as_slice() else {
-                        return Err(mismatch(&location));
-                    };
-                    frames.push(Frame::MinMax(Box::new(MinMaxFrame {
-                        minimum: name.name == "min",
-                        second: expression.at(*second),
-                        location: location.clone(),
-                        first: None,
-                    })));
-                    return Ok(Step::Descend(Goal::Infer(
-                        expression.at(*first),
-                        None,
-                        location.child(0),
-                    )));
-                }
-                if is_option_some_constructor(&name.name) {
-                    let [argument] = arguments.as_slice() else {
-                        return Err(mismatch(&location));
-                    };
-                    let payload_hint = hint.as_deref().and_then(|value_type| {
-                        if let ValueType::Option(payload) = value_type {
-                            Some(Cow::Owned((**payload).clone()))
-                        } else {
-                            None
-                        }
-                    });
-                    let argument_location = location.child(0);
-                    return Ok(Self::unary(
-                        Unary::OptionSome(payload_hint.clone()),
-                        Goal::Infer(expression.at(*argument), payload_hint, argument_location),
-                        location,
-                        frames,
-                    ));
-                }
-                if let Some(constructor) = NativeConstructor::named(&name.name) {
-                    self.native_literal(
-                        constructor,
-                        &name.name,
-                        expression,
-                        arguments,
-                        hint.as_deref(),
-                        &location,
-                    )?
-                } else {
-                    let arity = arguments.len();
-                    let application = match resolve_target(self, &name.name, &location, || {
-                        Application::resolve(self, &name.name, arity, hint.as_deref(), &location)
-                    })
-                    .map_err(|refusal| qualified_name_refusal(refusal, name))?
-                    {
-                        ResolvedTarget::UnionMember(member) => {
-                            member.admit_shape(Some(arity), &location)?;
-                            Callee::Union(member)
-                        }
-                        ResolvedTarget::Value(application) => Callee::Value(application),
-                    };
-                    if let Callee::Value(application) = &application {
-                        if let Some(target) = application.pending_dependency_target() {
-                            self.record_dependency_reference(
-                                super::super::PendingDependencyReference {
-                                    name: name.name.clone(),
-                                    site: location.clone(),
-                                    target,
-                                },
-                            );
-                        }
-                    }
-                    let arguments: Vec<_> = arguments.iter().map(|id| expression.at(*id)).collect();
-                    let count = arguments.len();
-                    let bounds = self
-                        .scope
-                        .signature_bounds(&name.name)
-                        .map(|bounds| bounds.parameters.clone())
-                        .unwrap_or_default();
-                    let mut order: Vec<usize> = (0..count).collect();
-                    if application.intrinsic_hint(&[]).is_some() {
-                        order.sort_by_key(|index| contextual(arguments[*index]));
-                    }
-                    return self.application(
-                        Box::new(ApplicationFrame {
-                            application,
-                            arguments,
-                            order,
-                            location,
-                            typed: Vec::with_capacity(count),
-                            argument_types: Vec::with_capacity(count),
-                            bounds,
-                        }),
-                        frames,
-                    );
-                }
+                return self.infer_call(expression, hint, location, frames, name, arguments)
             }
             ExprNode::Record { name, fields } => {
                 let (key, declared) = self
@@ -2736,100 +2426,7 @@ impl<'a> Typer<'a> {
                 ));
             }
             ExprNode::Convert { target, operand } => {
-                let target = self.declared_target(target, &location)?;
-                let operand = expression.at(*operand);
-                // A Decimal conversion target supplies a literal's complete
-                // expected policy (FR-140). Other source expressions retain
-                // their independently inferred type before conversion.
-                let decimal_literal = match operand.node() {
-                    ExprNode::DecimalValue { .. } => true,
-                    ExprNode::Negate(inner) => {
-                        matches!(operand.at(*inner).node(), ExprNode::DecimalValue { .. })
-                    }
-                    ExprNode::Case(_)
-                    | ExprNode::Boolean(_)
-                    | ExprNode::Absent
-                    | ExprNode::Null
-                    | ExprNode::Integer(_)
-                    | ExprNode::Float32(_)
-                    | ExprNode::Float64(_)
-                    | ExprNode::Rational(..)
-                    | ExprNode::Quantity(_)
-                    | ExprNode::String(_)
-                    | ExprNode::ReferenceLiteral { .. }
-                    | ExprNode::Name(_)
-                    | ExprNode::Let { .. }
-                    | ExprNode::If { .. }
-                    | ExprNode::Binary { .. }
-                    | ExprNode::Power { .. }
-                    | ExprNode::Not(_)
-                    | ExprNode::Field { .. }
-                    | ExprNode::Index { .. }
-                    | ExprNode::Present(_)
-                    | ExprNode::Value(_)
-                    | ExprNode::Deref(_)
-                    | ExprNode::Ref(_)
-                    | ExprNode::Call { .. }
-                    | ExprNode::Record { .. }
-                    | ExprNode::Collection { .. }
-                    | ExprNode::Map { .. }
-                    | ExprNode::Convert { .. }
-                    | ExprNode::Query { .. }
-                    | ExprNode::Flatten(_)
-                    | ExprNode::DropFirst(_)
-                    | ExprNode::RemoveOne { .. }
-                    | ExprNode::Accumulate { .. }
-                    | ExprNode::Count { .. }
-                    | ExprNode::Sum { .. }
-                    | ExprNode::Population { .. }
-                    | ExprNode::Seq { .. }
-                    | ExprNode::Size { .. }
-                    | ExprNode::Contains { .. }
-                    | ExprNode::Select { .. }
-                    | ExprNode::AllInstances { .. }
-                    | ExprNode::Lookup { .. }
-                    | ExprNode::Dispatch { .. }
-                    | ExprNode::Pre(_)
-                    | ExprNode::SelfRef
-                    | ExprNode::Result
-                    | ExprNode::Reaches { .. }
-                    | ExprNode::ProtocolReference { .. }
-                    | ExprNode::Indexed { .. }
-                    | ExprNode::StepLabel { .. }
-                    | ExprNode::Stutter => false,
-                    // Not a seam: `infer_form`'s dispatch below holds
-                    // the one the probe reports.
-                    #[cfg(seam_probe)]
-                    ExprNode::__SeamProbe => false,
-                };
-                let operand_hint = match &target {
-                    ValueType::Decimal(_) if decimal_literal => Some(Cow::Owned(target.clone())),
-                    ValueType::Boolean
-                    | ValueType::Integer
-                    | ValueType::Int(_)
-                    | ValueType::Rational(_)
-                    | ValueType::Decimal(_)
-                    | ValueType::Float(_)
-                    | ValueType::Quantity(_)
-                    | ValueType::CarriedQuantity(_)
-                    | ValueType::Text(_)
-                    | ValueType::String
-                    | ValueType::Bytes
-                    | ValueType::JsonObject
-                    | ValueType::ClockReference
-                    | ValueType::Uuid
-                    | ValueType::Timestamp
-                    | ValueType::Enum(_)
-                    | ValueType::Option(_)
-                    | ValueType::Composite(_)
-                    | ValueType::Collection(_)
-                    | ValueType::Map(_)
-                    | ValueType::BoundedQuantity(_)
-                    | ValueType::Reference(_)
-                    | ValueType::Population(_) => None,
-                };
-                let goal = Goal::Infer(operand, operand_hint, location.child(0));
-                return Ok(Self::unary(Unary::Convert(target), goal, location, frames));
+                return self.infer_convert(expression, location, frames, target, operand)
             }
             ExprNode::Query {
                 query,
@@ -3064,27 +2661,8 @@ impl<'a> Typer<'a> {
                 member,
                 arguments,
             } => {
-                self.dispatch_admitted(&location)?;
-                let receiver_location = location.child(0);
-                let frame = Frame::Dispatch(Box::new(DispatchFrame {
-                    member,
-                    arguments: arguments.iter().map(|id| expression.at(*id)).collect(),
-                    location,
-                }));
-                let receiver = expression.at(*receiver);
-                if let ExprNode::Deref(inner) = receiver.node() {
-                    let inner = receiver.at(*inner);
-                    self.enter(&receiver_location)?;
-                    frames.push(frame);
-                    let inner_location = receiver_location.child(0);
-                    return Ok(Step::Descend(Goal::Infer(inner, None, inner_location)));
-                }
-                frames.push(frame);
-                return Ok(Step::Descend(Goal::Infer(
-                    receiver,
-                    None,
-                    receiver_location,
-                )));
+                return self
+                    .infer_dispatch(expression, location, frames, receiver, member, arguments)
             }
             // FR-063/S2 seam: no arm for `ExprNode::__SeamProbe`
             // under `--cfg seam_probe` alone -- this match is deliberately
@@ -3103,6 +2681,511 @@ impl<'a> Typer<'a> {
             ExprNode::__SeamProbe => unreachable!("never constructed outside the probe build"),
         };
         Ok(Step::Typed(typed))
+    }
+
+    fn infer_reference_literal<'e, 'r>(
+        &mut self,
+        location: Location,
+        type_name: &'e NameForm,
+        key: &'e StringLiteral,
+        key_span: &'e Span,
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        let typed = {
+            let declared = self.type_named(&type_name.name, &location)?;
+            let Some(object_type) = self.source_scope().object_type_named(&type_name.name) else {
+                return Err(SemanticCheckRefusal {
+                    location,
+                    cause: Box::new(CheckCause::ReferenceLiteralTypeMismatch {
+                        name: type_name.clone(),
+                        actual: Box::new(declared),
+                    }),
+                });
+            };
+            let identity = key.text().as_bytes().to_vec();
+            let kind = match filament_checked::construct::reference_literal(
+                object_type.clone(),
+                identity.clone(),
+            ) {
+                Ok(_) => NodeKind::ReferenceLiteral {
+                    object_type: object_type.clone(),
+                    identity,
+                },
+                Err(filament_checked::construct::ReferenceLiteralError::EmptyIdentity) => {
+                    return Err(SemanticCheckRefusal {
+                        location,
+                        cause: Box::new(CheckCause::EmptyReferenceLiteralKey { span: *key_span }),
+                    });
+                }
+                Err(
+                    filament_checked::construct::ReferenceLiteralError::InvalidIdentityEncoding,
+                ) => {
+                    // `key.text()` is a Rust string, so this branch can
+                    // only mean the checked-node constructor violated its
+                    // own UTF-8 contract.
+                    return Err(SemanticCheckRefusal {
+                        location,
+                        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "FR-480",
+                                "decoded-reference-key-is-valid-utf8",
+                            ),
+                        )))),
+                    });
+                }
+            };
+            let reference_type = ValueType::Reference(object_type);
+            if let Some(refusal) = self.identity_observing(
+                &location,
+                IdentityNode::ReferenceLiteral,
+                IdentityForm::KeyedReferenceLiteral,
+                &reference_type,
+            ) {
+                return Err(refusal);
+            }
+            node(kind, reference_type, &location)
+        };
+        Ok(Step::Typed(typed))
+    }
+
+    fn infer_field<'e, 'r>(
+        &mut self,
+        expression: ExprRef<'e>,
+        location: Location,
+        frames: &mut Vec<Frame<'e, 'r>>,
+        operand: &'e ExprId,
+        field: &'e String,
+        member_span: &'e Option<Span>,
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        if !self.in_state_clause() {
+            if let Some(depth) = self.indexed_clock_place_selector_depth(expression) {
+                let selector = (0..depth)
+                    .fold(location.clone(), |at, _| at.child(0))
+                    .child(1);
+                return Err(refuse(
+                    &selector,
+                    CheckCause::UnsupportedFeature {
+                        loci: vec![selector.clone()],
+                    },
+                ));
+            }
+        }
+        let operand = expression.at(*operand);
+        let operand_location = location.child(0);
+        // FR-180: an HP-1 execution variable is a typed root, not a
+        // local value. Its `self`, `result` and operation-parameter
+        // fields name the execution's own distinct binder slots.
+        if let ExprNode::Name(execution) = operand.node() {
+            if let Some((slot, value_type)) = self
+                .hyper
+                .as_ref()
+                .and_then(|hyper| hyper.executions.get(&execution.name))
+                .and_then(|fields| fields.get(field))
+            {
+                return Ok(Step::Typed(node(
+                    NodeKind::Local(*slot),
+                    value_type.clone(),
+                    &location,
+                )));
+            }
+            // FR-898 finite trace bodies read a field from the
+            // current position's record through `trace.field`.
+            if let Some((slot, value_type)) = self
+                .hyper
+                .as_ref()
+                .and_then(|hyper| hyper.finite_traces.get(&execution.name))
+                .and_then(|fields| fields.get(field))
+            {
+                return Ok(Step::Typed(node(
+                    NodeKind::Local(*slot),
+                    value_type.clone(),
+                    &location,
+                )));
+            }
+        }
+        if let ExprNode::Deref(reference) = operand.node() {
+            let reference = operand.at(*reference);
+            self.enter(&operand_location)?;
+            let reference_location = operand_location.child(0);
+            frames.push(Frame::Attribute(Box::new(AttributeFrame {
+                field,
+                member_span: *member_span,
+                operand_location,
+                location,
+            })));
+            return Ok(Step::Descend(Goal::Infer(
+                reference,
+                None,
+                reference_location,
+            )));
+        }
+        frames.push(Frame::Field(field, *member_span, location));
+        return Ok(Step::Descend(Goal::Infer(operand, None, operand_location)));
+    }
+
+    fn infer_pre<'e, 'r>(
+        &mut self,
+        expression: ExprRef<'e>,
+        hint: Option<Want<'r>>,
+        location: Location,
+        frames: &mut Vec<Frame<'e, 'r>>,
+        operand: &'e ExprId,
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        let operand = expression.at(*operand);
+        // An immediately enclosing `pre` checked this same subtree
+        // before pushing its frame; no binding boundary has changed.
+        let enclosing_pre_checked = matches!(
+            frames.last(),
+            Some(Frame::Unary(frame)) if matches!(&frame.form, Unary::Pre)
+        );
+        // FR-153/FR-042 (FR-208 applies FR-042 to invariants and
+        // preconditions, naming this same cause explicitly): `pre(...)`
+        // is legal only in an operation's postcondition -- every other
+        // clause kind (a function body, its measure, an invariant, a
+        // precondition, or a bare `check_expression` call) refuses it
+        // here, before looking at `operand` at all, as
+        // `wrong_snapshot`/`forbidden-pre-read`. `wrong-anchor` is a
+        // different, catalogued cause for a different case this
+        // checker cannot see: a postcondition it does admit, evaluated
+        // at runtime over a population with no attached pre anchor
+        // (`evaluate.rs`'s `select_anchor`) -- never a `pre(...)`
+        // written in the wrong clause.
+        let relation_body = self
+            .hyper
+            .as_ref()
+            .is_some_and(|hyper| !hyper.executions.is_empty());
+        if self.clause_kind != ClauseKind::Postcondition && !relation_body {
+            return Err(refuse(
+                &location,
+                CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
+            ));
+        }
+        // FR-042's Behavior clause: "Pre is refused ... on bare
+        // parameters/constants/captures". `operand` must contain, in
+        // its own syntax, at least one form `pre(...)`'s anchor can
+        // actually act on -- see `contains_pre_eligible_read`'s own
+        // doc for exactly which forms count and why a bare `Name`
+        // (a parameter, or a `let` bound outside this very
+        // `pre(...)`) never does.
+        // FR-104: a state clause's `pre(e)` also reads `self` and
+        // fields through `self` or a parameter reference.
+        let eligible = if relation_body {
+            enclosing_pre_checked
+                || relation_pre_eligible(operand, self.hyper.as_ref().expect("relation body"))
+        } else if matches!(operand.node(), ExprNode::Pre(_)) {
+            true
+        } else if self.in_state_clause() {
+            self.state_pre_eligible(operand)
+        } else {
+            contains_pre_eligible_read(operand)
+        };
+        if !eligible {
+            return Err(refuse(
+                &location,
+                CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
+            ));
+        }
+        // FR-042-AC-3's `let s = self in pre(s.version)` analogue:
+        // an eligible read this operand does contain must not take
+        // its population operand from a `let` local captured before
+        // this `pre(...)` was reached -- see
+        // `contains_captured_pre_alias`'s own doc.
+        if !enclosing_pre_checked && self.contains_captured_pre_alias(operand, self.slots) {
+            return Err(refuse(
+                &location,
+                CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
+            ));
+        }
+        // FR-153: `pre(e)` is identity-typed; only the anchor that
+        // `allInstances`/`lookup` read underneath it changes.
+        let goal = Goal::Infer(operand, hint, location.child(0));
+        return Ok(Self::unary(Unary::Pre, goal, location, frames));
+    }
+
+    fn infer_call<'e, 'r>(
+        &mut self,
+        expression: ExprRef<'e>,
+        hint: Option<Want<'r>>,
+        location: Location,
+        frames: &mut Vec<Frame<'e, 'r>>,
+        name: &'e NameForm,
+        arguments: &'e [ExprId],
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        let typed = {
+            if name.segments.len() == 1 && name.name == "length" {
+                self.single_candidate(&name.name, &location)?;
+                let [argument] = arguments else {
+                    return Err(mismatch(&location));
+                };
+                return Ok(Self::unary(
+                    Unary::BytesLength,
+                    Goal::Infer(expression.at(*argument), None, location.child(0)),
+                    location,
+                    frames,
+                ));
+            }
+            if name.segments.len() == 1 && name.name == "concat" {
+                self.single_candidate(&name.name, &location)?;
+                let [left, right] = arguments else {
+                    return Err(mismatch(&location));
+                };
+                frames.push(Frame::BytesConcat(Box::new(BytesConcatFrame {
+                    location: location.clone(),
+                    pair: Pair::First(expression.at(*right), location.child(1)),
+                })));
+                return Ok(Step::Descend(Goal::Infer(
+                    expression.at(*left),
+                    None,
+                    location.child(0),
+                )));
+            }
+            if self.min_max_fold_step && (name.name == "min" || name.name == "max") {
+                let [first, second] = arguments else {
+                    return Err(mismatch(&location));
+                };
+                frames.push(Frame::MinMax(Box::new(MinMaxFrame {
+                    minimum: name.name == "min",
+                    second: expression.at(*second),
+                    location: location.clone(),
+                    first: None,
+                })));
+                return Ok(Step::Descend(Goal::Infer(
+                    expression.at(*first),
+                    None,
+                    location.child(0),
+                )));
+            }
+            if is_option_some_constructor(&name.name) {
+                let [argument] = arguments else {
+                    return Err(mismatch(&location));
+                };
+                let payload_hint = hint.as_deref().and_then(|value_type| {
+                    if let ValueType::Option(payload) = value_type {
+                        Some(Cow::Owned((**payload).clone()))
+                    } else {
+                        None
+                    }
+                });
+                let argument_location = location.child(0);
+                return Ok(Self::unary(
+                    Unary::OptionSome(payload_hint.clone()),
+                    Goal::Infer(expression.at(*argument), payload_hint, argument_location),
+                    location,
+                    frames,
+                ));
+            }
+            if let Some(constructor) = NativeConstructor::named(&name.name) {
+                self.native_literal(
+                    constructor,
+                    &name.name,
+                    expression,
+                    arguments,
+                    hint.as_deref(),
+                    &location,
+                )?
+            } else {
+                let arity = arguments.len();
+                let application = match resolve_target(self, &name.name, &location, || {
+                    Application::resolve(self, &name.name, arity, hint.as_deref(), &location)
+                })
+                .map_err(|refusal| qualified_name_refusal(refusal, name))?
+                {
+                    ResolvedTarget::UnionMember(member) => {
+                        member.admit_shape(Some(arity), &location)?;
+                        Callee::Union(member)
+                    }
+                    ResolvedTarget::Value(application) => Callee::Value(application),
+                };
+                if let Callee::Value(application) = &application {
+                    if let Some(target) = application.pending_dependency_target() {
+                        self.record_dependency_reference(
+                            super::super::PendingDependencyReference {
+                                name: name.name.clone(),
+                                site: location.clone(),
+                                target,
+                            },
+                        );
+                    }
+                }
+                let arguments: Vec<_> = arguments.iter().map(|id| expression.at(*id)).collect();
+                let count = arguments.len();
+                let bounds = self
+                    .scope
+                    .signature_bounds(&name.name)
+                    .map(|bounds| bounds.parameters.clone())
+                    .unwrap_or_default();
+                let mut order: Vec<usize> = (0..count).collect();
+                if application.intrinsic_hint(&[]).is_some() {
+                    order.sort_by_key(|index| contextual(arguments[*index]));
+                }
+                return self.application(
+                    Box::new(ApplicationFrame {
+                        application,
+                        arguments,
+                        order,
+                        location,
+                        typed: Vec::with_capacity(count),
+                        argument_types: Vec::with_capacity(count),
+                        bounds,
+                    }),
+                    frames,
+                );
+            }
+        };
+        Ok(Step::Typed(typed))
+    }
+
+    fn infer_convert<'e, 'r>(
+        &mut self,
+        expression: ExprRef<'e>,
+        location: Location,
+        frames: &mut Vec<Frame<'e, 'r>>,
+        target: &'e TypeForm,
+        operand: &'e ExprId,
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        let target = self.declared_target(target, &location)?;
+        let operand = expression.at(*operand);
+        // A Decimal conversion target supplies a literal's complete
+        // expected policy (FR-140). Other source expressions retain
+        // their independently inferred type before conversion.
+        let decimal_literal = match operand.node() {
+            ExprNode::DecimalValue { .. } => true,
+            ExprNode::Negate(inner) => {
+                matches!(operand.at(*inner).node(), ExprNode::DecimalValue { .. })
+            }
+            ExprNode::Case(_)
+            | ExprNode::Boolean(_)
+            | ExprNode::Absent
+            | ExprNode::Null
+            | ExprNode::Integer(_)
+            | ExprNode::Float32(_)
+            | ExprNode::Float64(_)
+            | ExprNode::Rational(..)
+            | ExprNode::Quantity(_)
+            | ExprNode::String(_)
+            | ExprNode::ReferenceLiteral { .. }
+            | ExprNode::Name(_)
+            | ExprNode::Let { .. }
+            | ExprNode::If { .. }
+            | ExprNode::Binary { .. }
+            | ExprNode::Power { .. }
+            | ExprNode::Not(_)
+            | ExprNode::Field { .. }
+            | ExprNode::Index { .. }
+            | ExprNode::Present(_)
+            | ExprNode::Value(_)
+            | ExprNode::Deref(_)
+            | ExprNode::Ref(_)
+            | ExprNode::Call { .. }
+            | ExprNode::Record { .. }
+            | ExprNode::Collection { .. }
+            | ExprNode::Map { .. }
+            | ExprNode::Convert { .. }
+            | ExprNode::Query { .. }
+            | ExprNode::Flatten(_)
+            | ExprNode::DropFirst(_)
+            | ExprNode::RemoveOne { .. }
+            | ExprNode::Accumulate { .. }
+            | ExprNode::Count { .. }
+            | ExprNode::Sum { .. }
+            | ExprNode::Population { .. }
+            | ExprNode::Seq { .. }
+            | ExprNode::Size { .. }
+            | ExprNode::Contains { .. }
+            | ExprNode::Select { .. }
+            | ExprNode::AllInstances { .. }
+            | ExprNode::Lookup { .. }
+            | ExprNode::Dispatch { .. }
+            | ExprNode::Pre(_)
+            | ExprNode::SelfRef
+            | ExprNode::Result
+            | ExprNode::Reaches { .. }
+            | ExprNode::ProtocolReference { .. }
+            | ExprNode::Indexed { .. }
+            | ExprNode::StepLabel { .. }
+            | ExprNode::Stutter => false,
+            // Not a seam: `infer_form`'s dispatch below holds
+            // the one the probe reports.
+            #[cfg(seam_probe)]
+            ExprNode::__SeamProbe => false,
+        };
+        let operand_hint = match &target {
+            ValueType::Decimal(_) if decimal_literal => Some(Cow::Owned(target.clone())),
+            ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Float(_)
+            | ValueType::Quantity(_)
+            | ValueType::CarriedQuantity(_)
+            | ValueType::Text(_)
+            | ValueType::String
+            | ValueType::Bytes
+            | ValueType::JsonObject
+            | ValueType::ClockReference
+            | ValueType::Uuid
+            | ValueType::Timestamp
+            | ValueType::Enum(_)
+            | ValueType::Option(_)
+            | ValueType::Composite(_)
+            | ValueType::Collection(_)
+            | ValueType::Map(_)
+            | ValueType::BoundedQuantity(_)
+            | ValueType::Reference(_)
+            | ValueType::Population(_) => None,
+        };
+        let goal = Goal::Infer(operand, operand_hint, location.child(0));
+        return Ok(Self::unary(Unary::Convert(target), goal, location, frames));
+    }
+
+    fn infer_dispatch<'e, 'r>(
+        &mut self,
+        expression: ExprRef<'e>,
+        location: Location,
+        frames: &mut Vec<Frame<'e, 'r>>,
+        receiver: &'e ExprId,
+        member: &'e String,
+        arguments: &'e [ExprId],
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        self.dispatch_admitted(&location)?;
+        let receiver_location = location.child(0);
+        let frame = Frame::Dispatch(Box::new(DispatchFrame {
+            member,
+            arguments: arguments.iter().map(|id| expression.at(*id)).collect(),
+            location,
+        }));
+        let receiver = expression.at(*receiver);
+        if let ExprNode::Deref(inner) = receiver.node() {
+            let inner = receiver.at(*inner);
+            self.enter(&receiver_location)?;
+            frames.push(frame);
+            let inner_location = receiver_location.child(0);
+            return Ok(Step::Descend(Goal::Infer(inner, None, inner_location)));
+        }
+        frames.push(frame);
+        return Ok(Step::Descend(Goal::Infer(
+            receiver,
+            None,
+            receiver_location,
+        )));
     }
 
     /// Start `left op right`: a connective checks both operands Boolean;
