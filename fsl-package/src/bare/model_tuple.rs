@@ -5,14 +5,8 @@ use filament_contract_model::{CheckedNodeId, SelectedTupleDeclarationRow};
 use filament_exact::NodeKey;
 use serde::{Deserialize, Serialize};
 
-use super::{IdentityFileRefusal, IdentityMember};
+use super::{fault::malformed, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::OriginalNodeKey;
-
-fn malformed() -> IdentityFileRefusal {
-    IdentityFileRefusal::Malformed {
-        member: IdentityMember::ModelTuples,
-    }
-}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -29,12 +23,16 @@ impl ModelTupleJson {
             structural_node: row.structural_node.clone(),
             selected_document: row.selected_document.to_string(),
             original_identity: row.original_identity.to_string(),
-            node_key: OriginalNodeKey::of(&row.node_key).map_err(|_| malformed())?,
+            node_key: OriginalNodeKey::of(&row.node_key)
+                .map_err(|_| malformed(IdentityMember::ModelTuples))?,
         })
     }
 
     pub(super) fn row(self) -> Result<SelectedTupleDeclarationRow, IdentityFileRefusal> {
-        let node_key: NodeKey = self.node_key.key().map_err(|_| malformed())?;
+        let node_key: NodeKey = self
+            .node_key
+            .key()
+            .map_err(|_| malformed(IdentityMember::ModelTuples))?;
         Ok(SelectedTupleDeclarationRow::new(
             self.structural_node,
             self.selected_document,

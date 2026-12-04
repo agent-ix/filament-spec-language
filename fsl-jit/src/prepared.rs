@@ -12,6 +12,7 @@ use filament_exact::{
     Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, ScalarLimits, Value,
 };
 use filament_semantic_value::call::InputRefusal;
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::stop::{outcome_from_stop, Stop};
 use filament_semantic_value::supplied_stop::SuppliedRun;

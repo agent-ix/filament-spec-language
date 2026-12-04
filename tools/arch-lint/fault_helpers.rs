@@ -2,6 +2,7 @@
 //! FR-059: keep shared fault and malformed helpers in the designated module.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -16,6 +17,10 @@ struct Helper {
     name: String,
     signature: String,
     line: usize,
+}
+
+fn designated_module(module: &[String]) -> bool {
+    module.last().is_some_and(|part| part == "fault")
 }
 
 fn is_test_only(attributes: &[Attribute]) -> bool {
@@ -56,8 +61,7 @@ fn collect_module(item: &ItemMod, module: &mut Vec<String>, out: &mut Vec<Helper
 
 fn collect_function(function: &ItemFn, module: &[String], out: &mut Vec<Helper>) {
     let name = function.sig.ident.to_string();
-    if matches!(name.as_str(), "fault" | "malformed") && !module.iter().any(|part| part == "fault")
-    {
+    if matches!(name.as_str(), "fault" | "malformed") {
         let start = function.sig.fn_token.span.start().line;
         out.push(Helper {
             module: module.to_vec(),
@@ -68,10 +72,33 @@ fn collect_function(function: &ItemFn, module: &[String], out: &mut Vec<Helper>)
     }
 }
 
+fn source_module(path: &Path) -> Vec<String> {
+    let Some(source_index) = path
+        .components()
+        .position(|component| component.as_os_str() == "src")
+    else {
+        return Vec::new();
+    };
+    let components: Vec<_> = path.components().skip(source_index + 1).collect();
+    let mut modules: Vec<String> = components
+        .iter()
+        .filter_map(|component| component.as_os_str().to_str())
+        .map(str::to_owned)
+        .collect();
+    if let Some(last) = modules.last().cloned() {
+        if last == "lib.rs" || last == "main.rs" || last == "mod.rs" {
+            modules.pop();
+        } else if let Some(stem) = last.strip_suffix(".rs") {
+            *modules.last_mut().expect("last module exists") = stem.to_owned();
+        }
+    }
+    modules
+}
+
 fn parse_helpers(source: &str, path: &Path) -> Result<Vec<Helper>> {
     let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
     let mut result = Vec::new();
-    collect_items(&parsed.items, &mut Vec::new(), &mut result);
+    collect_items(&parsed.items, &mut source_module(path), &mut result);
     Ok(result)
 }
 
@@ -122,11 +149,19 @@ fn is_new(helper: &Helper, baseline: &[Helper]) -> bool {
     })
 }
 
+fn helper_module(crate_name: &str, helper: &Helper) -> Option<(String, String)> {
+    if !designated_module(&helper.module) {
+        return None;
+    }
+    Some((crate_name.to_owned(), helper.module.join("::")))
+}
+
 /// Checks only Rust files changed from `base`, comparing new helper definitions
 /// with their prior module/name/signature identities.
 pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
     let changed = git(root, &["diff", "--name-only", base, "--"])?;
     let mut findings = Vec::new();
+    let mut helper_modules = BTreeMap::<String, BTreeSet<String>>::new();
     for relative in changed.lines().filter(|path| is_rust_source(path)) {
         let path = PathBuf::from(relative);
         let current_path = root.join(&path);
@@ -143,8 +178,26 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
             .unwrap_or_default();
         for helper in parse_helpers(&current, &path)? {
             if is_new(&helper, &old) {
-                findings.push((relative.to_owned(), helper));
+                let crate_name = relative.split('/').next().unwrap_or(relative);
+                if let Some((crate_name, module)) = helper_module(crate_name, &helper) {
+                    helper_modules.entry(crate_name).or_default().insert(module);
+                } else {
+                    findings.push((relative.to_owned(), helper));
+                }
             }
+        }
+    }
+    for (crate_name, modules) in helper_modules {
+        if modules.len() > 1 {
+            findings.push((
+                crate_name.clone(),
+                Helper {
+                    module: modules.into_iter().collect(),
+                    name: "fault module".to_owned(),
+                    signature: String::new(),
+                    line: 0,
+                },
+            ));
         }
     }
 
@@ -171,7 +224,7 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_new, parse_helpers};
+    use super::{designated_module, helper_module, is_new, parse_helpers};
     use ix_trace_rs::trace;
     use std::path::Path;
 
@@ -184,9 +237,36 @@ mod tests {
             struct X;
             impl X { fn fault(&self) {} }
         "#;
-        assert!(parse_helpers(source, Path::new("fixture.rs"))
-            .unwrap()
-            .is_empty());
+        let helpers = parse_helpers(source, Path::new("fixture.rs")).unwrap();
+        assert_eq!(helpers.len(), 1);
+        assert!(designated_module(&helpers[0].module));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn the_crate_fault_file_is_the_designated_module() {
+        let helpers = parse_helpers(
+            "fn fault() {}\nfn malformed() {}",
+            Path::new("fsl-replay/src/fault.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 2);
+        assert!(helpers
+            .iter()
+            .all(|helper| designated_module(&helper.module)));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn an_inline_fault_module_is_designated_with_its_parent_path() {
+        let helpers = parse_helpers(
+            "mod fault { fn malformed() {} }",
+            Path::new("fsl-package/src/bare.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 1);
+        let module = helper_module("fsl-replay", &helpers[0]).unwrap();
+        assert_eq!(module, ("fsl-replay".to_owned(), "fault".to_owned()));
     }
 
     #[test]
@@ -200,6 +280,7 @@ mod tests {
         assert_eq!(helpers.len(), 2);
         assert_eq!(helpers[0].name, "fault");
         assert_eq!(helpers[1].name, "malformed");
+        assert!(!designated_module(&helpers[0].module));
     }
 
     #[test]
