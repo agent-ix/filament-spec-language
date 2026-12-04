@@ -7504,6 +7504,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The identities of `rest` still enabled at `state`, in order: a tie
     /// decision state keeps only the tied identities not yet applied that
     /// remain enabled there, as the checker's own tie expansion does.
+    #[implements("FR-204-AC-35")]
     fn still_enabled(
         &mut self,
         state: &DState,
