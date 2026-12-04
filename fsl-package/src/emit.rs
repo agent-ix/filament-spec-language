@@ -3012,7 +3012,7 @@ fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<Checked
             format!("{}/{}", value.numerator(), value.denominator())
         }
     }
-    let value = match value {
+    let (value_kind, value) = match value {
         LiteralValue::Boolean(value) => (LiteralKind::Boolean, json!(value)),
         LiteralValue::Integer(value) => (LiteralKind::Integer, json!(value.to_string())),
         LiteralValue::Count(value) => (LiteralKind::Integer, json!(value)),
@@ -3042,8 +3042,8 @@ fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<Checked
     };
     Ok(CheckedTerm::Literal {
         type_id,
-        value_kind: value.0,
-        value: checked_literal_json(&value.1)?,
+        value_kind,
+        value: checked_literal_json(&value)?,
     })
 }
 

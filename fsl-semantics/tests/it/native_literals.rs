@@ -971,7 +971,7 @@ fn native_constructors_refuse_wrong_shapes_and_ambiguous_or_missing_names() {
     );
 }
 
-/// FR-056-AC-36, FR-091-AC-56, TC-1231 R1 to R4, R13, R14: unlike operand
+/// FR-056-AC-36, FR-091-AC-56, TC-1231 R1 to R4, R13: unlike operand
 /// types never compare.
 #[trace("FR-056-AC-36", "FR-091-AC-56", "TC-1231")]
 #[test]
@@ -984,7 +984,7 @@ fn bytes_and_json_object_refuse_unlike_operand_types() {
         "function f using v(a: Bytes, n: Integer): Boolean pure { a = n }",
         "function f using v(a: Bytes, u: UUID): Boolean pure { a = u }",
     ] {
-        let (_, refusals) = (source, check(source).expect_err(source));
+        let refusals = check(source).expect_err(source);
         assert_eq!(refusals.len(), 1, "{source}: {refusals:?}");
         assert_eq!(
             (refusals[0].cause.code().as_str(), refusals[0].cause.cause()),
@@ -1156,4 +1156,79 @@ fn refused_in_any_stage(declarations: &str) -> CatalogCode {
             )
         }
     }
+}
+
+/// FR-091-AC-79, TC-1231 D9 (offset) and the derived-dimension clause: a
+/// seconds unit with a nonzero composed offset, or on a derived dimension
+/// named `Time`, refuses `ill_typed`/`operator-ineligible`.
+#[trace("FR-091-AC-79", "TC-1231")]
+#[test]
+fn duration_refuses_offset_and_derived_time_seconds() {
+    let use_duration = "function f using v(d: Duration): Boolean pure { true }";
+    for source in [
+        format!(
+            "dimension Time; unit root : Time = rational(1, 1);\n\
+             unit s : Time = rational(1, 1) * root + rational(5, 1);\n{use_duration}"
+        ),
+        format!(
+            "dimension L; unit m : L = rational(1, 1);\n\
+             dimension Time = L * L; unit s : Time = rational(1, 1);\n{use_duration}"
+        ),
+    ] {
+        assert_eq!(
+            refused_in_any_stage(&source),
+            CatalogCode::new("ill_typed", "operator-ineligible"),
+            "{source}"
+        );
+    }
+}
+
+/// FR-091-AC-79, TC-1231: a source declaration named `Duration` makes the
+/// native type use ambiguous.
+#[trace("FR-091-AC-79", "TC-1231")]
+#[test]
+fn a_source_declaration_named_duration_makes_the_native_type_ambiguous() {
+    assert_eq!(
+        refused_in_any_stage(
+            "dimension Time; unit s : Time = rational(1, 1);\n\
+             record Duration { n: Integer; }\n\
+             function f using v(d: Duration): Boolean pure { true }"
+        ),
+        CatalogCode::new("ambiguous_declaration", "ambiguous-name")
+    );
+}
+
+/// FR-091-AC-79, TC-1231 D6: a selected package and the unit each declare
+/// their own valid `s`; a source `Duration` is the unit's own `Quantity<s>`
+/// and the package's `s` makes it neither ambiguous nor the package's type.
+#[trace("FR-091-AC-79", "TC-1231")]
+#[cfg(feature = "test-support")]
+#[test]
+fn a_selected_packages_seconds_does_not_change_source_duration() {
+    use crate::timed_declarations::{assemble_selected_as, time_package};
+    let packages = [(
+        "R",
+        "acme/rpc",
+        time_package("acme/rpc", false, &[("s", None, "1")]),
+    )];
+    let (_, assembled) = assemble_selected_as(
+        ("agent-ix", "example"),
+        &packages,
+        "function d using v(d: Duration): Boolean pure { d = rational(3, 2) s }\n\
+         function q using v(d: Quantity<s>): Boolean pure { d = rational(3, 2) s }",
+    );
+    let graph = assembled
+        .unwrap_or_else(|refusal| panic!("the unit assembles: {refusal:?}"))
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    let parameter = |name: &str| {
+        graph.callable(name).expect("a callable").parameters[0]
+            .1
+            .clone()
+    };
+    assert_eq!(parameter("d"), parameter("q"), "the unit's own Quantity<s>");
 }
