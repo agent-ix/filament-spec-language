@@ -216,6 +216,27 @@ fn a_loop_that_is_unfair_under_its_own_fairness_set_is_refused() {
     ));
 }
 
+/// The checker reads the package-authored `holds` atom itself: the honest
+/// leaky counterexample is Reproduced, and the same witness with trace `b`
+/// forged to equal trace `a` (so the atom `v.l @ a = v.l @ b` holds) is not.
+#[trace("FR-487-AC-3", "FR-487-AC-9")]
+#[test]
+fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
+    let world = leaky();
+    let honest = refuted(&world);
+    assert!(matches!(
+        world.replay(&honest),
+        Ok(ModelTraceSettlement::Reproduced { .. })
+    ));
+    let mut forged = honest.clone();
+    forged.traces[1] = forged.traces[0].clone();
+    forged.traces[1].variable = "b".to_owned();
+    assert!(!matches!(
+        world.replay(&forged),
+        Ok(ModelTraceSettlement::Reproduced { .. })
+    ));
+}
+
 /// A hand-built `Lockstep` counterexample over the leaky vault with `a` and
 /// `b` both from `(0, 0)` taking `step(0)`, loop entry 1, on which `l` stays
 /// equal, settles `inconclusive`.

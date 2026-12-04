@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use filament_exact::{Cancel, ScalarLimits, ValueType};
 use fsl_eval::hyper::ParameterBinding;
-use fsl_eval::simulation::model::{CheckedHyperLetters, ModelSystem};
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
@@ -227,10 +227,15 @@ fn read_instance<T>(
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
     let input = request.subject.subjects[0].simulation().input;
-    let letters =
-        CheckedHyperLetters::for_evaluator(input.evaluator, &evaluator_clause, systems.clone())
-            .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
     let package = request.subject.subjects[0].package;
+    let letters = super::letters::ReplayLetters::new(
+        &package,
+        input.evaluator,
+        &evaluator_clause,
+        systems.clone(),
+        request.cancel,
+    )
+    .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
     let matcher = super::matcher::MatchReader::new(&package, &evaluator_clause, request.cancel);
     read(&HyperReplay {
         clause: &clause,

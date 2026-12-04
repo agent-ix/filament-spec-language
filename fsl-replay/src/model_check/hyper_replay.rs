@@ -92,6 +92,11 @@ use crate::model_check::replay::{
     LoopState, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, Position,
 };
 
+pub(crate) mod letters;
+
+/// The seam through which a replay reads the `holds` atoms of its clause.
+pub(crate) type HyperAtoms<'a> = &'a dyn HyperLetters;
+
 pub(crate) mod matcher;
 pub(crate) mod subject;
 pub use subject::HyperReplayRequest;
@@ -112,7 +117,7 @@ pub(crate) struct HyperReplay<'a, 's> {
     /// order.
     pub instance: &'a [ParameterBinding],
     /// The seam to the body's `holds` atoms.
-    pub letters: &'a dyn HyperLetters,
+    pub letters: HyperAtoms<'a>,
     /// The checker-owned reader of `μ_U` and `μ_E`.
     pub matcher: &'a matcher::MatchReader<'a, 's>,
     /// The budget of each atom or `μ_U` evaluation.
@@ -868,7 +873,7 @@ fn states(executed: &[Vec<Position>], joint: usize) -> Result<Vec<&ModelSimState
 /// The body's atoms on the re-executed lasso: component `c` at joint position
 /// `p` reads its own position's state (FR-175 "Indexed atoms").
 struct Reexecuted<'a> {
-    letters: &'a dyn HyperLetters,
+    letters: HyperAtoms<'a>,
     instance: &'a [ParameterBinding],
     executed: &'a [Vec<Position>],
 }
@@ -1913,7 +1918,7 @@ fn visible_steps(
 /// position `p` reads the state its `p`-th visible step entered, which is
 /// `entered[c][p]` of its re-executed positions (FR-178 "Projection").
 struct ProjectedLetters<'a> {
-    letters: &'a dyn HyperLetters,
+    letters: HyperAtoms<'a>,
     instance: &'a [ParameterBinding],
     executed: &'a [Vec<Position>],
     entered: &'a [Vec<usize>],

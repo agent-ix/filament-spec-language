@@ -57,7 +57,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_eval::hyper::projected::ProjectedProduct::new",
         1,
     ),
-    shared("S-5", "fsl_eval::hyper::seam::HyperLetters", 6),
+    shared("S-5", "fsl_eval::hyper::seam::HyperLetters", 5),
     shared("S-5", "fsl_eval::hyper::seam::StepMatch", 2),
     shared("S-5", "fsl_eval::hyper::witness::WitnessInputs", 4),
     shared("S-5", "fsl_eval::hyper::witness::WitnessProduct", 6),
