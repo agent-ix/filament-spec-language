@@ -484,24 +484,23 @@ pub(crate) fn evaluate_selection(
 #[implements("FR-366-AC-4", "FR-940-AC-65")]
 pub(super) fn evaluate_selection_over_package(
     package: &BarePackage<'_>,
+    world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     observations: &ValueInvariantObservations,
     meter: &mut Meter,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
-    over_package(package, invariants, meter, |types| {
+    over_package(package, world, invariants, meter, |types| {
         collect_selection(types, observations)
     })
 }
 
 fn over_package<'o>(
     package: &BarePackage<'_>,
+    world: &fsl_package::BareWorld,
     invariants: &[fsl_package::BareTypeInvariant],
     meter: &mut Meter,
     collect: impl FnOnce(&TypeEnvironment) -> Result<Vec<Pending<'o>>, CallFailure>,
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
-    let world = package
-        .world()
-        .map_err(|failure| super::bare::refusal(package, failure))?;
     let values = collect(world.types())?;
     evaluate_values(invariants, values, meter, |invariant, task, meter| {
         let bindings = if invariant.reads_self() {
@@ -510,7 +509,7 @@ fn over_package<'o>(
             Vec::new()
         };
         let empty = ObjectEnvironment::default();
-        Machine::from_bare_package(&world, task.environment.unwrap_or(&empty), meter).run(
+        Machine::from_bare_package(world, task.environment.unwrap_or(&empty), meter).run(
             ReaderNode::root(invariant.projection()),
             invariant.projection().frame_slots(),
             bindings,

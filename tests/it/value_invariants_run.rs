@@ -24,27 +24,8 @@ fn source(file: &str, document: &str) -> Value {
     })
 }
 
-/// The K2 model without its state machine and saga: the program route runs
-/// `value_invariants` over its own strict read-back, whose model world holds
-/// no state-machine object type, so snapshot admission faults on one
-/// (`state-object-type-has-no-checked-attributes`). Nothing below depends on
-/// the lifecycle.
 fn model() -> Value {
     mutate_k2(|document| {
-        document["types"]
-            .as_array_mut()
-            .expect("types")
-            .retain(|declared| {
-                let identity = declared["identity"].as_str().unwrap_or("");
-                !identity.ends_with("/OrderLifecycle") && !identity.ends_with("/Fulfilment")
-            });
-        document["constructs"]
-            .as_array_mut()
-            .expect("constructs")
-            .retain(|construct| {
-                let name = construct["kind"]["name"].as_str().unwrap_or("");
-                name != "lifecycle" && name != "saga"
-            });
         type_named_mut(document, "Money")["clauses"] =
             json!([clause("Money", "NonNegative", "self.amount_minor >= 0")]);
         let order = type_named_mut(document, "Order");

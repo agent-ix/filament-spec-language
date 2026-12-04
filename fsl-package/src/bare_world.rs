@@ -72,6 +72,21 @@ impl BareWorld {
         Ok(())
     }
 
+    /// Declare the state-machine and process object types of the already
+    /// admitted model views beside the projected object types (FR-940-AC-66).
+    /// Contract IR's selected projection declares object types only, so
+    /// without this a snapshot naming a lifecycle or process has no checked
+    /// attributes. The model retains its normalization owners and meters.
+    #[implements("FR-940-AC-66")]
+    pub fn read_state_object_types(
+        &mut self,
+        model: &mut fsl_semantics::model::state::StateModel,
+        units: &BTreeMap<String, filament_exact::UnitId>,
+    ) -> Result<(), fsl_semantics::check::AssemblyRefusal> {
+        self.types = model.read_state_object_types(units)?.clone();
+        Ok(())
+    }
+
     /// The package's record, source tuple and source union declarations.
     pub fn types(&self) -> &TypeEnvironment {
         &self.types

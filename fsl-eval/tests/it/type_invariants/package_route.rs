@@ -15,10 +15,7 @@ use fsl_semantics::model::observation::{
     admit_value_invariant_selection, ValueInvariantObservations,
 };
 
-/// K2 with `Money/NonNegative`, without the state machine and the process: the
-/// package route's model world holds no state-machine or process object type
-/// its snapshot admission needs (`state-object-type-has-no-checked-attributes`),
-/// and nothing here depends on either.
+/// K2 with `Money/NonNegative`.
 fn package_fixture(extra: impl FnOnce(&mut Value)) -> Value {
     mutate_k2(|document| {
         set_clauses(
@@ -26,20 +23,6 @@ fn package_fixture(extra: impl FnOnce(&mut Value)) -> Value {
             "Money",
             vec![clause("Money", "NonNegative", "self.amount_minor >= 0")],
         );
-        document["types"]
-            .as_array_mut()
-            .expect("types")
-            .retain(|declared| {
-                let identity = declared["identity"].as_str().unwrap_or("");
-                !identity.ends_with("/OrderLifecycle") && !identity.ends_with("/Fulfilment")
-            });
-        document["constructs"]
-            .as_array_mut()
-            .expect("constructs")
-            .retain(|construct| {
-                let name = construct["kind"]["name"].as_str().unwrap_or("");
-                name != "lifecycle" && name != "saga"
-            });
         document["populations"] = json!([{
             "identity": id("orders"), "displayName": id("orders"),
             "kind": {"module": crate::tc235_k2::BUSINESS, "name": "population"},
@@ -168,6 +151,7 @@ fn package_walk(
     let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
     let evaluation = fsl_eval::value::evaluate_bare_value_invariant_selection(
         bare,
+        &bare.world().expect("the package world reads"),
         &observations,
         &mut meter,
         &mut ledger,
@@ -336,7 +320,10 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
         assert_eq!(package, source);
         assert_eq!(package_points, source_points);
         assert_eq!(
-            package.iter().map(|(_, _, holds)| *holds).collect::<Vec<_>>(),
+            package
+                .iter()
+                .map(|(_, _, holds)| *holds)
+                .collect::<Vec<_>>(),
             [false, true],
             "the taxed value violates at o1 and the plain one holds at o2"
         );

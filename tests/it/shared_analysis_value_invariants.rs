@@ -506,3 +506,34 @@ fn a_subtype_value_at_a_supertype_slot_passes_on_both_routes() {
     assert_eq!(package_exit, 10, "{package_document}");
     assert_eq!(invariant_outcomes(&package_document), program_outcomes);
 }
+
+/// FR-940-AC-66: an object type the package route cannot declare (here one
+/// with a bare `Text` field, which has no checked type) stops the run as a
+/// typed refusal at the model, never as an internal fault, and no invariant
+/// item runs.
+#[trace("FR-940-AC-66")]
+#[test]
+fn an_object_type_the_package_world_cannot_declare_is_a_typed_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    write_orders(directory.path(), snapshot(-5));
+    let model_path = directory.path().join("model.semantic-ir.json");
+    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    tc235_k2::type_named_mut(&mut model, "Order")["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(tc235_k2::field(
+            "Order",
+            "note",
+            "ix://filament/native/Text",
+        ));
+    std::fs::write(&model_path, model.to_string()).unwrap();
+    let (exit, document) = run_items(directory.path(), false);
+    assert_eq!(exit, 20, "{document}");
+    let item = &document["items"][0]["result"]["disposition"];
+    assert_eq!(item["category"], "unsupported", "{document}");
+    assert_eq!(item["stage"], "admit", "{document}");
+    assert_eq!(
+        item["refusal"]["fields"]["reason"], "missing-type-representation",
+        "{document}"
+    );
+}

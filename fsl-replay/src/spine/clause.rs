@@ -2960,6 +2960,7 @@ pub fn run_bare_value_invariants(
         |observations, meter| {
             fsl_eval::value::evaluate_bare_value_invariant_selection(
                 bare,
+                model.refinement_world(),
                 observations,
                 meter,
                 budget,

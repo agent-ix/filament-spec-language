@@ -941,6 +941,36 @@ impl StateModel {
         Ok(&self.types)
     }
 
+    /// Declare the state-machine and process object types of this model's
+    /// existing admitted views beside the types it holds, as S3's assembly
+    /// declares them. A package world projected from Contract IR declares
+    /// object types only, so a snapshot naming a lifecycle or process would
+    /// otherwise fault. No model is re-normalized and the admitted views and
+    /// their allowances are retained.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::check::AssemblyRefusal`] when assembly cannot type a member of
+    /// such a declaration.
+    #[implements("FR-940-AC-66")]
+    pub fn read_state_object_types(
+        &mut self,
+        units: &BTreeMap<String, filament_exact::UnitId>,
+    ) -> Result<&TypeEnvironment, crate::check::AssemblyRefusal> {
+        let mut types = (*self.types).clone();
+        for view in self.views.iter().filter(|view| !view.is_source()) {
+            types = crate::check::state_object_environment(
+                &view.view,
+                fsl_foundation::Span { start: 0, end: 0 },
+                &types,
+                units,
+            )?;
+        }
+        self.types = StateTypes::Owned(Box::new(types));
+        self.observation_facts.take();
+        Ok(&self.types)
+    }
+
     /// Reconstruct a dense timed model from the selected domain package whose
     /// actual object node is `node`. Returns no model for an ambiguous
     /// selection or a clock place inside a collection slot.

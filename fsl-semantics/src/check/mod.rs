@@ -554,7 +554,7 @@ pub use ir::{
     NodeId, Slot,
 };
 
-pub(crate) use assemble::dense_model_data_environment;
+pub(crate) use assemble::{dense_model_data_environment, state_object_environment};
 pub use assemble::model_operation_table;
 #[cfg(any(test, feature = "test-support"))]
 pub use assemble::model_type_environment;

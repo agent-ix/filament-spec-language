@@ -678,7 +678,7 @@ impl ProbabilisticParts {
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         source_objects: bool,
     ) -> Result<Self, PendingPackageForm> {
-        let world = if source_objects {
+        let mut world = if source_objects {
             package.world_with_source_objects()
         } else {
             package.world()
@@ -699,7 +699,7 @@ impl ProbabilisticParts {
                 .iter()
                 .map(|source| source.model_selection.clone()),
         );
-        let model = StateModel::new_retaining(
+        let mut model = StateModel::new_retaining(
             ModelSelections::new(&selections, &source.packages),
             world.types(),
             packages,
@@ -731,6 +731,9 @@ impl ProbabilisticParts {
                 }
             })
             .collect();
+        world
+            .read_state_object_types(&mut model, &unit_names)
+            .map_err(PendingPackageForm::Operations)?;
         let operations = model
             .operation_table(&unit_names)
             .map_err(PendingPackageForm::Operations)?;

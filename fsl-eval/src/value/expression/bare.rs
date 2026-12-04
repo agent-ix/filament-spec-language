@@ -257,6 +257,7 @@ pub enum BareValueInvariantFailure {
 #[implements("FR-366-AC-4", "FR-940-AC-65")]
 pub fn evaluate_bare_value_invariant_selection(
     package: &BarePackage<'_>,
+    world: &fsl_package::BareWorld,
     observations: &fsl_semantics::model::observation::ValueInvariantObservations,
     meter: &mut Meter,
     budget: &mut fsl_package::NativeJoinBudget,
@@ -274,6 +275,7 @@ pub fn evaluate_bare_value_invariant_selection(
         })?;
     super::value_invariants::evaluate_selection_over_package(
         package,
+        world,
         &invariants,
         observations,
         meter,
