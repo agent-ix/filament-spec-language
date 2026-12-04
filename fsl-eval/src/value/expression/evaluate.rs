@@ -1000,6 +1000,20 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// from `objects` (the clause's own observation: `current` for an
     /// invariant, `post` for a postcondition). `None` for the `Value`
     /// family, which has no state-clause observations at all.
+    /// Ready native points belong to the authenticated original setup. Ordinary
+    /// evaluators have no table and keep their existing point behavior.
+    diagnostic_points: Option<&'a super::diagnostic::PreparedDiagnosticPoints<'a>>,
+    diagnostic_copies: Option<&'m dyn super::diagnostic::NativeCopies>,
+    diagnostic_locus: std::cell::RefCell<Option<Option<filament_semantic_value::provenance::OccurrenceKey>>>,
+    diagnostic_report_override: Option<(N, World<'a>)>,
+    diagnostic_imported_world: Option<World<'a>>,
+    diagnostic_native_stop:
+        Option<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>>,
+    diagnostic_work: Option<&'m dyn Fn(u64) -> Result<(), fsl_foundation::budget::DiagnosticStop>>,
+    diagnostic_storage:
+        Option<&'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>>,
+    diagnostic_identity: Option<filament_semantic_value::identity_limits::IdentityLimits>,
+    prepared_pre_reads: Option<&'a fsl_package::ReaderProtocolProjection>,
     pre_objects: Option<&'a ObjectEnvironment>,
     /// FR-107: every model read's own observation, by its checked
     /// location (`CheckedStateClause::reads`), consulted only at an
@@ -1500,6 +1514,272 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Self {
         self.clock_declarations = Some(declarations);
         self
+    }
+
+    /// Bind the actual setup's pre-admitted point products. The owning raw
+    /// entry authenticates the table and refills it before constructing frames.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn with_diagnostic_points(
+        mut self,
+        points: &'a super::diagnostic::PreparedDiagnosticPoints<'a>,
+    ) -> Self {
+        self.diagnostic_points = Some(points);
+        self
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn with_diagnostic_copies(
+        mut self,
+        copies: &'m dyn super::diagnostic::NativeCopies,
+    ) -> Self {
+        self.diagnostic_copies = Some(copies);
+        self
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn point(
+        &self,
+        world: World<'a>,
+        node: N,
+        location: Option<&Location>,
+    ) -> Result<(Option<Location>, Option<filament_semantic_value::provenance::OccurrenceKey>), InternalFault> {
+        let Some(points) = self.diagnostic_points else {
+            return Ok((location.cloned(), None));
+        };
+        let Some(location) = location else {
+            return Ok((None, None));
+        };
+        let selected = match node.reader_point() {
+            Some((projection, index)) => points.take_package(projection, index, location),
+            None => world
+                .graph()
+                .and_then(|graph| points.take_source(graph, location)),
+        };
+        let (location, locus) = selected.ok_or_else(|| {
+            InternalFault::new(
+                "diagnostic-points",
+                "an-admitted-native-stop-has-its-prepared-point",
+            )
+        })?;
+        Ok((Some(location), locus))
+    }
+
+    /// Preserve the original explicitly located sum stop without constructing
+    /// an owned location or a boxed wrapper after the detecting native failure.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn sum_seed_stop(&mut self, body: N) -> Halt {
+        let stop = Stop::Undefined(Undefined::SumOutOfDomain);
+        if self.diagnostic_points.is_some() {
+            self.diagnostic_report_override = Some((body, self.world));
+            Halt::Stop(stop)
+        } else {
+            Halt::Located(Box::new(LocatedStop {
+                stop,
+                location: body.location().cloned(),
+            }))
+        }
+    }
+
+    pub(crate) fn with_diagnostic_allocation(
+        mut self,
+        allocation: &'m mut dyn filament_exact::Reservation,
+        denied: &'m dyn Fn() -> fsl_foundation::budget::DiagnosticStop,
+        work: &'m dyn Fn(u64) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+        storage: &'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
+        self.diagnostic_work = Some(work);
+        self.diagnostic_storage = Some(storage);
+        self.diagnostic_identity = Some(identity);
+        self.native_funding = Some(NativeFunding::Diagnostic { allocation, denied });
+        self
+    }
+
+    /// Select the ordinary no-quota capability before running the original
+    /// frame/task loop. This creates no accounting owner or diagnostic mode.
+    pub(super) fn with_ordinary_allocation(
+        mut self,
+        allocation: &'m mut dyn filament_exact::Reservation,
+    ) -> Self {
+        self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
+        self.diagnostic_work = None;
+        self.diagnostic_storage = None;
+        self.diagnostic_identity = None;
+        self
+    }
+
+    pub(crate) fn with_prepared_pre_reads(
+        mut self,
+        projection: &'a fsl_package::ReaderProtocolProjection,
+    ) -> Result<Self, InternalFault> {
+        if projection.prepared_pre_read_locations().is_none() {
+            return Err(InternalFault::new(
+                "FR-226",
+                "a-native-clause-borrows-its-paid-read-index",
+            ));
+        }
+        self.prepared_pre_reads = Some(projection);
+        Ok(self)
+    }
+
+    fn read_is_pre(&self, node: N) -> Result<bool, Halt> {
+        use fsl_semantics::model::clause_observation::Observation;
+        let Some(location) = node.location() else {
+            return Ok(false);
+        };
+        if let Some(projection) = self.prepared_pre_reads {
+            let reads = projection
+                .prepared_pre_read_locations()
+                .ok_or_else(|| invariant("a-native-clause-borrows-its-paid-read-index"))?;
+            for known in reads {
+                if self.same_read_location(known, location)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let Some(reads) = self.reads else {
+            return Ok(false);
+        };
+        if self.diagnostic_work.is_none() {
+            return Ok(reads.get(location) == Some(&Observation::Pre));
+        }
+        for (known, observation) in reads {
+            if self.same_read_location(known, location)? {
+                return Ok(*observation == Observation::Pre);
+            }
+        }
+        Ok(false)
+    }
+
+    fn same_read_location(&self, left: &Location, right: &Location) -> Result<bool, Halt> {
+        let work = self
+            .diagnostic_work
+            .ok_or_else(|| invariant("a-paid-read-comparison-has-its-original-work-owner"))?;
+        let units =
+            super::diagnostic::location_comparison_work(left, right).map_err(Halt::Diagnostic)?;
+        work(units).map_err(Halt::Diagnostic)?;
+        Ok(left == right)
+    }
+
+    /// Run the same native scalar owner with this Machine's selected funding.
+    /// The ordinary route retains its original policy; the diagnostic route
+    /// forwards original events and moves the first native failure unchanged.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn native_scalar<T>(
+        &mut self,
+        ordinary: impl FnOnce(&mut Meter) -> T,
+        funded: impl FnOnce(
+            &mut Meter,
+            &mut dyn FnMut(
+                filament_exact::ValueFundingRequest,
+            ) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+        ) -> Result<
+            T,
+            filament_exact::ValueFundingError<fsl_foundation::budget::DiagnosticStop>,
+        >,
+    ) -> Result<T, Halt> {
+        match self.native_funding.as_mut() {
+            Some(NativeFunding::Diagnostic { allocation, denied }) => {
+                funded(self.meter, &mut |request| {
+                    super::diagnostic::reservation_request(&mut **allocation, *denied, request)
+                })
+                .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original)))
+            }
+            Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
+                Ok(ordinary(self.meter))
+            }
+            None => Err(invariant("a-native-scalar-has-its-selected-funding-owner")),
+        }
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn boolean(&mut self, connective: BooleanConnective) -> Result<bool, Halt> {
+        let outcome = self.native_scalar(
+            |meter| evaluate_boolean(connective, meter),
+            |meter, before| {
+                filament_exact::evaluate_boolean_with_funding(connective, meter, &mut |request| {
+                    before(request)
+                })
+            },
+        )?;
+        outcome_into_stop(outcome).map_err(Into::into)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn retained_boolean(&mut self, value: bool) -> Result<bool, Halt> {
+        self.native_scalar(
+            |meter| retain_boolean(value, meter),
+            |meter, before| {
+                filament_exact::retain_boolean_with_funding(value, meter, &mut |request| {
+                    before(request)
+                })
+            },
+        )?
+        .map_err(Into::into)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn ordered_numbers(
+        &mut self,
+        operator: OrderingOperator,
+        operands: OrderedOperands<'_>,
+    ) -> Result<bool, Halt> {
+        let outcome = self.native_scalar(
+            |meter| order_numbers(operator, operands, meter),
+            |meter, before| {
+                filament_exact::order_numbers_with_funding(
+                    operator,
+                    operands,
+                    meter,
+                    &mut |request| before(request),
+                )
+            },
+        )?;
+        outcome_into_stop(outcome).map_err(Into::into)
+    }
+
+    #[implements("FR-262-AC-14")]
+    fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
+        let mut funding = self
+            .native_funding
+            .take()
+            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
+        let result = (|| match &mut funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
+                integer,
+                (allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            )?
+            .map_err(|original| match original {
+                filament_exact::IntegerCopyError::Allocation { requested } => {
+                    native_allocation_halt(requested)
+                }
+            }),
+            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
+                integer,
+                (*allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            )?
+            .map_err(|original| match original {
+                filament_exact::IntegerCopyError::Allocation { requested } => {
+                    native_allocation_halt(requested)
+                }
+            }),
+            NativeFunding::Diagnostic { allocation, denied } => {
+                integer_copy_using(integer, (*allocation, &|| Halt::Diagnostic(denied())))?.map_err(
+                    |original| match original {
+                        filament_exact::IntegerCopyError::Allocation { requested } => {
+                            diagnostic_allocation_halt(requested)
+                        }
+                    },
+                )
+            }
+        })();
+        self.native_funding = Some(funding);
+        result
     }
 
     #[implements("FR-230-AC-71")]

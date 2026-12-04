@@ -416,7 +416,7 @@ pub(crate) fn text_equal_with_work<E>(
         }
     }
 }
-pub(crate) fn declaration_equal_with_work<E>(
+pub fn declaration_equal_with_work<E>(
     left: &DeclarationKey,
     right: &DeclarationKey,
     work: &mut impl FnMut(u64) -> Result<(), E>,

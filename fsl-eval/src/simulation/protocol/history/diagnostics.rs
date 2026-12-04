@@ -110,7 +110,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
 // The checkpoint's genuine original-owner preparer is shared immediately.
 // Tests retain their existing diagnostics::prepare_source_points spelling.
 pub(super) use super::point_preparation::prepare_source_points;
-use super::point_preparation::{
+pub(super) use super::point_preparation::{
     add_source_body_points, finish_point_construction, point_fault, point_overflow,
 };
 

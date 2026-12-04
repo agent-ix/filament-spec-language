@@ -189,7 +189,7 @@ pub(super) fn add_source_body_points<'a>(
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn finish_point_construction(
+pub(super) fn finish_point_construction(
     built: Result<Option<filament_exact::Value>, super::values::ValueConstructionStop>,
     point_failure: Option<fsl_foundation::diagnostic::DiagnosticFrameError>,
 ) -> Result<(), super::native::Stop> {
@@ -208,11 +208,11 @@ fn finish_point_construction(
     }
 }
 
-fn point_overflow() -> super::native::Stop {
+pub(super) fn point_overflow() -> super::native::Stop {
     super::native::Stop::Frame(fsl_foundation::diagnostic::DiagnosticFrameError::SizeOverflow)
 }
 
-fn point_fault(invariant: &'static str) -> super::native::Stop {
+pub(super) fn point_fault(invariant: &'static str) -> super::native::Stop {
     super::native::Stop::Frame(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(
         filament_semantic_value::catalog::InternalFault::new(
             "diagnostic-point-preparation",

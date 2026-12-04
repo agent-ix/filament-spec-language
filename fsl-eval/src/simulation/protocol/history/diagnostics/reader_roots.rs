@@ -159,7 +159,7 @@ impl<'data> ReaderStorageSink<'data> for ReaderRoots<'_, 'data, '_, '_> {
     #[implements("FR-226-AC-13")]
     fn record_field(
         &mut self,
-        field: &'data filament_checked::RecordField,
+        field: &'data filament_checked::node::RecordField,
     ) -> Result<(), Self::Error> {
         // The original paid Reader constructed this RecordField from its
         // actual controlled key; its shared payload is already known. The

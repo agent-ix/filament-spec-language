@@ -1983,6 +1983,18 @@ pub(super) fn prepare_diagnostic_metadata<T>(
     prepared.ok_or_else(|| stop(BROKEN))
 }
 
+/// The diagnostic rows of `state` followed by the rows of the objects its
+/// universe could name that it does not hold, in lookup order.
+pub(super) fn diagnostic_rows_with_absent(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    construct: &DiagnosticValueConstructor<'_>,
+) -> Result<Vec<Row>, ExpansionStop> {
+    let mut rows = diagnostic_rows_of(system, state.state(), construct)?;
+    rows.extend(absent_rows(system, state));
+    Ok(rows)
+}
+
 pub(super) fn diagnostic_rows_of(
     system: &ModelSystem<'_>,
     state: &ModelState,

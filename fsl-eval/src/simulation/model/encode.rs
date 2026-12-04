@@ -31,7 +31,7 @@ use fsl_semantics::source::PlaceStep;
 use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
-pub(super) mod bounded;
+pub(in crate::simulation) mod bounded;
 mod projection;
 
 /// One JSON value in FR-181's typed canonical form, before it is written.
@@ -1188,7 +1188,7 @@ pub(super) fn declaration_text(key: &DeclarationKey, limits: Limits) -> Result<S
 /// native caller's admission and explicit identity/cancellation authority.
 pub(super) fn declaration_text_with_budget(
     key: &DeclarationKey,
-    identity: IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn super::ModelKeyBudget,
     cancel: &filament_exact::Cancel,
 ) -> Result<String, super::ModelKeyError> {
