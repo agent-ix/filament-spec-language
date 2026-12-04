@@ -2132,6 +2132,22 @@ fn limit_cause(limit: &fsl_foundation::diagnostic::LimitExceeded) -> CheckCause 
     }
 }
 
+/// The location of a function body.
+fn body_location(index: usize, name: &str) -> Location {
+    root(Origin::Body {
+        function: name.to_owned(),
+        index,
+    })
+}
+
+/// The location of a state clause.
+fn clause_location(index: usize, name: &str) -> Location {
+    root(Origin::StateClause {
+        clause: name.to_owned(),
+        index,
+    })
+}
+
 fn root(origin: Origin) -> Location {
     Location::root(origin)
 }
@@ -3109,43 +3125,113 @@ impl PackageDeclarations {
         };
         // FR-096: a family limit's locus resolves through the unit's spans.
         let regions = self.regions();
-        let body_location = |index: usize, name: &str| {
-            root(Origin::Body {
-                function: name.to_owned(),
-                index,
-            })
-        };
-        let clause_location = |index: usize, name: &str| {
-            root(Origin::StateClause {
-                clause: name.to_owned(),
-                index,
-            })
-        };
+        let Self {
+            abstractions: self_abstractions,
+            alias_names: self_alias_names,
+            aliases: self_aliases,
+            clause_declaration_spans: self_clause_declaration_spans,
+            clock_reading: self_clock_reading,
+            clock_units: self_clock_units,
+            compositions: self_compositions,
+            decimal_literal_limits: self_decimal_literal_limits,
+            declared_site_spans: self_declared_site_spans,
+            declared_type_spans: self_declared_type_spans,
+            dimension_equivalences: self_dimension_equivalences,
+            dispatch_operations: self_dispatch_operations,
+            dispatch_tables: self_dispatch_tables,
+            embedding: self_embedding,
+            emit_unwritten_protocols: self_emit_unwritten_protocols,
+            emit_unwritten_refinements: self_emit_unwritten_refinements,
+            emit_unwritten_timed_members: self_emit_unwritten_timed_members,
+            enums: self_enums,
+            execution_point_keys: self_execution_point_keys,
+            extension_forms: self_extension_forms,
+            function_modes: self_function_modes,
+            function_selections: self_function_selections,
+            function_sources: self_function_sources,
+            functions: self_functions,
+            guarantees: self_guarantees,
+            header_layers: self_header_layers,
+            held_extensions: self_held_extensions,
+            hybrid_claims: self_hybrid_claims,
+            hybrids: self_hybrids,
+            hyper_clauses: self_hyper_clauses,
+            ieee_profile: self_ieee_profile,
+            imports: self_imports,
+            integer_division: self_integer_division,
+            model_clauses: self_model_clauses,
+            model_inputs: self_model_inputs,
+            model_operations: self_model_operations,
+            model_records: self_model_records,
+            model_spellings: self_model_spellings,
+            model_type_aliases: self_model_type_aliases,
+            models: self_models,
+            native_names: self_native_names,
+            nominal_spans: self_nominal_spans,
+            operation_clauses: self_operation_clauses,
+            operations: self_operations,
+            package_name: self_package_name,
+            pending_types: self_pending_types,
+            probabilistic: self_probabilistic,
+            profile_selections: self_profile_selections,
+            protocol_attempts: self_protocol_attempts,
+            protocol_profile: self_protocol_profile,
+            protocols: self_protocols,
+            refinement_internals: self_refinement_internals,
+            refinement_support: self_refinement_support,
+            refinements: self_refinements,
+            relationships: self_relationships,
+            resolved_signatures: self_resolved_signatures,
+            selected_exact_identity_rows: self_selected_exact_identity_rows,
+            selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
+            selected_views: self_selected_views,
+            source: self_source,
+            source_object_identity_fields: self_source_object_identity_fields,
+            source_owners: self_source_owners,
+            sources: self_sources,
+            state_clauses: self_state_clauses,
+            state_graph_claims: self_state_graph_claims,
+            synthesis_forms: self_synthesis_forms,
+            synthesized_spans: self_synthesized_spans,
+            task_set_forms: self_task_set_forms,
+            temporal_clauses: self_temporal_clauses,
+            temporal_selections: self_temporal_selections,
+            terminals: self_terminals,
+            time_sources: mut self_time_sources,
+            type_invariants: self_type_invariants,
+            types: self_types,
+            unit_alias_names: self_unit_alias_names,
+            units: self_units,
+            untyped_members: self_untyped_members,
+            variant_types: self_variant_types,
+            verification_plans: self_verification_plans,
+            ..
+        } = self;
         let mut refusals = Vec::new();
         let mut unit_refusals = Vec::new();
         // FSL FR-246: the task sets and the claims over them. They are timed
         // forms, so FR-230's facet gate admits them; every defect is reported.
         let mut checked_task_sets = CheckedTaskSets::default();
         let mut task_sets_admitted = false;
-        if !self.task_set_forms.is_empty() {
+        if !self_task_set_forms.is_empty() {
             let required = crate::value::layer::HeaderLayer::TemporalComplete;
-            let selected = self.header_layers.clone();
+            let selected = self_header_layers.clone();
             let admitted = crate::value::layer::HeaderLayer::closure(&selected).contains(&required);
             task_sets_admitted = admitted;
             if admitted {
                 let units = time_units::TimeUnits::new(
-                    &self.units,
-                    &self.nominal_spans,
-                    &self.models,
-                    &self.dimension_equivalences,
-                    &self.source,
-                    &self.package_name,
+                    &self_units,
+                    &self_nominal_spans,
+                    &self_models,
+                    &self_dimension_equivalences,
+                    &self_source,
+                    &self_package_name,
                 );
                 let checked = task_set::check(
-                    &self.task_set_forms,
+                    &self_task_set_forms,
                     &units,
                     limits.rational_bits(),
-                    &self.package_name,
+                    &self_package_name,
                 );
                 for finding in checked.findings {
                     refusals.push(SemanticCheckRefusal {
@@ -3161,8 +3247,8 @@ impl PackageDeclarations {
                                     limit: limits.rational_bits(),
                                     actual: u128::from(bits),
                                     region: region::region(
-                                        &self.source,
-                                        self.embedding.as_deref(),
+                                        &self_source,
+                                        self_embedding.as_deref(),
                                         span,
                                     ),
                                 }))
@@ -3172,7 +3258,7 @@ impl PackageDeclarations {
                 }
                 checked_task_sets = checked.model;
             } else {
-                refusals.extend(self.task_set_forms.iter().map(|form| SemanticCheckRefusal {
+                refusals.extend(self_task_set_forms.iter().map(|form| SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(CheckCause::Temporal(Edge::new(
                         TemporalCause::TimedFacetRequired {
@@ -3193,25 +3279,24 @@ impl PackageDeclarations {
         // one selection namespace, so a clause named like another clause or
         // a function refuses at every declaration of the name.
         let mut by_name: BTreeMap<&str, Vec<Location>> = BTreeMap::new();
-        for (index, function) in self.functions.iter().enumerate() {
+        for (index, function) in self_functions.iter().enumerate() {
             by_name
                 .entry(function.name.as_str())
                 .or_default()
                 .push(body_location(index, &function.name));
         }
-        for (index, clause) in self.state_clauses.iter().enumerate() {
+        for (index, clause) in self_state_clauses.iter().enumerate() {
             by_name
                 .entry(clause.name.as_str())
                 .or_default()
                 .push(clause_location(index, &clause.name));
         }
-        let declarations = self
-            .functions
+        let declarations = self_functions
             .iter()
             .enumerate()
             .map(|(index, function)| (function.name.as_str(), body_location(index, &function.name)))
             .chain(
-                self.state_clauses
+                self_state_clauses
                     .iter()
                     .enumerate()
                     .map(|(index, clause)| {
@@ -3232,7 +3317,7 @@ impl PackageDeclarations {
         }
         // FR-488: a function parameter in the reserved slot form is refused
         // at the parameter's own identifier.
-        for (index, function) in self.functions.iter().enumerate() {
+        for (index, function) in self_functions.iter().enumerate() {
             let spans = function.parameter_spans();
             for (position, (name, _)) in function.parameters.iter().enumerate() {
                 let identifier = spans
@@ -3253,9 +3338,8 @@ impl PackageDeclarations {
         if !refusals.is_empty() {
             return Err(refusals);
         }
-        if let Some(name) = self.execution_point_keys.iter().find(|name| {
-            !self
-                .state_clauses
+        if let Some(name) = self_execution_point_keys.iter().find(|name| {
+            !self_state_clauses
                 .iter()
                 .any(|clause| &clause.name == *name)
         }) {
@@ -3266,81 +3350,79 @@ impl PackageDeclarations {
         }
         // Every declared signature is resolved against the package `Scope`
         // before dispatch validation, which compares resolved types.
-        let complete_value = self
-            .function_selections
+        let complete_value = self_function_selections
             .values()
             .any(state_clause::is_complete_value)
-            || self
-                .state_clauses
+            || self_state_clauses
                 .iter()
                 .any(|clause| state_clause::is_complete_value(&clause.selection));
         // Model intake currently admits only `filament.model.complete/v1`.
         // Carry that selection into S3 so the inherited-edge rule is
         // confined to a package with an admitted model.
-        let complete_model = !self.models.is_empty();
-        let package_unit_ids = self.model_spellings.package_unit_ids();
+        let complete_model = !self_models.is_empty();
+        let package_unit_ids = self_model_spellings.package_unit_ids();
         let scope = Scope::new(
-            self.types,
-            self.operations,
-            self.enums,
-            self.aliases,
-            self.model_operations,
-            self.ieee_profile,
-            self.dispatch_operations,
+            self_types,
+            self_operations,
+            self_enums,
+            self_aliases,
+            self_model_operations,
+            self_ieee_profile,
+            self_dispatch_operations,
         )
-        .with_variant_types(self.variant_types)
-        .with_untyped_members(self.untyped_members)
-        .with_model_spellings(self.model_spellings)
-        .with_source_owners(self.source_owners.clone())
-        .with_primary_source(self.source.clone())
+        .with_variant_types(self_variant_types)
+        .with_untyped_members(self_untyped_members)
+        .with_model_spellings(self_model_spellings)
+        .with_source_owners(self_source_owners.clone())
+        .with_primary_source(self_source.clone())
         .with_type_argument_aliases(
-            self.unit_alias_names.clone(),
-            self.model_type_aliases.clone(),
+            self_unit_alias_names.clone(),
+            self_model_type_aliases.clone(),
         )
-        .with_model_records(self.model_records)
-        .with_unit_bounds(&self.models)
-        .with_relationships(self.relationships)
-        .with_imports(self.imports)
-        .with_integer_division(self.integer_division)
+        .with_model_records(self_model_records)
+        .with_unit_bounds(&self_models)
+        .with_relationships(self_relationships)
+        .with_imports(self_imports)
+        .with_integer_division(self_integer_division)
         .with_complete_value(complete_value)
-        .with_decimal_literal_limits(self.decimal_literal_limits)
-        .with_known_populations(refinement::population_names(&self.models))
-        .with_clock_places(&self.models)
-        .with_clock_place_keys(&self.models, &self.time_sources, &self.package_name)
+        .with_decimal_literal_limits(self_decimal_literal_limits)
+        .with_known_populations(refinement::population_names(&self_models))
+        .with_clock_places(&self_models)
+        .with_clock_place_keys(&self_models, &self_time_sources, &self_package_name)
         .with_clock_reading(
-            self.clock_reading
+            self_clock_reading
                 .iter()
                 .map(|declaration| declaration.function.name.clone())
                 .collect(),
         )
-        .with_history_names(refinement::history_names(&self.refinements))
+        .with_history_names(refinement::history_names(&self_refinements))
         .with_complete_model(complete_model)
         .with_model_ports(
-            self.models
+            self_models
                 .iter()
                 .flat_map(AdmittedModel::port_roles)
                 .collect(),
         )
-        .with_declared_units(&self.units)
+        .with_declared_units(&self_units)
         .with_protocols(
-            self.protocols
+            self_protocols
                 .iter()
                 .map(|protocol| protocol.name.name.as_str()),
         );
-        let model_selected = crate::value::layer::HeaderLayer::closure(&self.header_layers)
+        let model_selected = crate::value::layer::HeaderLayer::closure(&self_header_layers)
             .contains(&crate::value::layer::HeaderLayer::ModelComplete);
         let mut model_context_calls = Vec::new();
         if model_selected {
-            for clause in &self.state_clauses {
+            for clause in &self_state_clauses {
                 model_context_calls.extend(layer::called_functions(&clause.body));
             }
-            for clause in &self.operation_clauses {
+            for clause in &self_operation_clauses {
                 model_context_calls.extend(layer::called_functions(&clause.clause.expression));
             }
-            for temporal in &self.temporal_clauses {
+            for temporal in &self_temporal_clauses {
                 add_temporal_model_calls(&temporal.form, &mut model_context_calls);
             }
-            for claim in &self.state_graph_claims {
+            for claim in &self_state_graph_claims {
                 let mut include_predicate = |predicate: &fsl_forms::StateGraphPredicateForm| {
                     for operand in &predicate.operands {
                         model_context_calls.extend(layer::called_functions(&operand.expression));
@@ -3367,19 +3449,19 @@ impl PackageDeclarations {
                     }
                 }
             }
-            for invariant in &self.type_invariants {
+            for invariant in &self_type_invariants {
                 model_context_calls
                     .extend(layer::called_functions(&invariant.invariant.expression));
             }
-            for terminal in &self.terminals {
+            for terminal in &self_terminals {
                 if let terminal::TerminalClauseKind::When { predicate, .. } = &terminal.kind {
                     model_context_calls.extend(layer::called_functions(&predicate.expression));
                 }
             }
-            for claim in &self.hybrid_claims {
+            for claim in &self_hybrid_claims {
                 add_temporal_model_calls(&claim.form, &mut model_context_calls);
             }
-            for hybrid in &self.hybrids {
+            for hybrid in &self_hybrids {
                 if let Some(initial) = &hybrid.form.initial {
                     for entry in &initial.entries {
                         model_context_calls
@@ -3400,7 +3482,7 @@ impl PackageDeclarations {
                     }
                 }
             }
-            for declaration in &self.probabilistic {
+            for declaration in &self_probabilistic {
                 match declaration {
                     ProbabilisticDeclaration::Random(random) => {
                         for value in &random.support {
@@ -3419,7 +3501,7 @@ impl PackageDeclarations {
                     ProbabilisticDeclaration::Delay(_) | ProbabilisticDeclaration::Workload(_) => {}
                 }
             }
-            for hyper in &self.hyper_clauses {
+            for hyper in &self_hyper_clauses {
                 match hyper {
                     HyperDeclaration::Behaviours(form) => {
                         if let Some(matched) = &form.match_block {
@@ -3436,7 +3518,7 @@ impl PackageDeclarations {
                     }
                 }
             }
-            for refinement in &self.refinements {
+            for refinement in &self_refinements {
                 for row in &refinement.form.rows {
                     match row {
                         fsl_forms::RefinementRowForm::Object(row) => {
@@ -3458,18 +3540,17 @@ impl PackageDeclarations {
                 }
             }
         }
-        let function_indices: std::collections::BTreeMap<_, _> = self
-            .functions
+        let function_indices: std::collections::BTreeMap<_, _> = self_functions
             .iter()
             .enumerate()
             .map(|(index, function)| (function.name.as_str(), index))
             .collect();
-        let mut model_function_bodies = vec![false; self.functions.len()];
+        let mut model_function_bodies = vec![false; self_functions.len()];
         // Operation bodies and their synthesized precondition functions are
         // model-family declarations even when no ordinary named function
         // calls them. They can read model populations just like clauses
         // reached from a model-context function.
-        for index in self.model_clauses.keys() {
+        for index in self_model_clauses.keys() {
             if let Some(model_function) = model_function_bodies.get_mut(*index) {
                 *model_function = true;
             }
@@ -3482,30 +3563,26 @@ impl PackageDeclarations {
                 continue;
             }
             model_function_bodies[index] = true;
-            model_context_calls.extend(layer::called_functions(&self.functions[index].body));
+            model_context_calls.extend(layer::called_functions(&self_functions[index].body));
         }
-        let symmetric_objects = self
-            .models
+        let symmetric_objects = self_models
             .iter()
             .flat_map(|model| {
                 model.symmetric_object_types(|sub, sup| scope.types().conforms(sub, sup))
             })
             .collect();
         let scope = scope.with_symmetric_objects(symmetric_objects);
-        let dispatch_tables = self.dispatch_tables;
-        if let Some(index) = self
-            .resolved_signatures
-            .first_out_of_range(self.functions.len())
-        {
+        let dispatch_tables = self_dispatch_tables;
+        if let Some(index) = self_resolved_signatures.first_out_of_range(self_functions.len()) {
             return Err(vec![invalid_dispatch(
                 root(Origin::Expression),
                 InvalidDispatchDeclaration::ResolvedSignatureOutOfRange { index },
             )]);
         }
-        let mut signatures: Vec<Signature> = Vec::with_capacity(self.functions.len());
-        for (index, function) in self.functions.iter().enumerate() {
+        let mut signatures: Vec<Signature> = Vec::with_capacity(self_functions.len());
+        for (index, function) in self_functions.iter().enumerate() {
             let location = body_location(index, &function.name);
-            let resolved = match self.resolved_signatures.get(index) {
+            let resolved = match self_resolved_signatures.get(index) {
                 // `check::checked_dispatch`'s synthesized clauses: already
                 // resolved from a model signature, never rendered back into
                 // syntax (see that module's own doc).
@@ -3525,8 +3602,7 @@ impl PackageDeclarations {
         if !refusals.is_empty() {
             return Err(refusals);
         }
-        let signature_bounds: BTreeMap<String, check::SignatureBounds> = self
-            .functions
+        let signature_bounds: BTreeMap<String, check::SignatureBounds> = self_functions
             .iter()
             .map(|function| {
                 let bounds = check::SignatureBounds {
@@ -3541,25 +3617,22 @@ impl PackageDeclarations {
             })
             .collect();
         let mut scope = scope.with_signature_bounds(signature_bounds);
-        let has_ieee_literal = self.functions.iter().any(|function| {
+        let has_ieee_literal = self_functions.iter().any(|function| {
             function.body.contains_ieee_literal()
                 || function
                     .measure
                     .as_ref()
                     .is_some_and(fsl_forms::Expression::contains_ieee_literal)
-        }) || self
-            .state_clauses
+        }) || self_state_clauses
             .iter()
             .any(|clause| clause.body.contains_ieee_literal())
-            || self
-                .temporal_clauses
+            || self_temporal_clauses
                 .iter()
                 .any(temporal_clause::TemporalDeclaration::has_ieee_literal)
-            || self
-                .hyper_clauses
+            || self_hyper_clauses
                 .iter()
                 .any(hyper_clause::declaration_has_ieee_literal)
-            || self.synthesis_forms.iter().any(|form| {
+            || self_synthesis_forms.iter().any(|form| {
                 form.objective.as_ref().is_some_and(|objective| {
                     objective.expression.expression.contains_ieee_literal()
                 }) || form.satisfies.expression.contains_ieee_literal()
@@ -3569,23 +3642,22 @@ impl PackageDeclarations {
             .map_err(|refusal| vec![refusal])?;
         let signatures = Signatures::new(signatures);
         let (checked_syntheses, synthesis_nodes) = synthesis::check_forms(
-            &self.synthesis_forms,
+            &self_synthesis_forms,
             synthesis::SynthesisCheckContext {
                 scope: &scope,
                 signatures: &signatures,
-                source: &self.source,
-                source_owners: &self.source_owners,
-                package_name: &self.package_name,
-                profile_selections: &self.profile_selections,
-                models: &self.models,
-                hybrid_models: &self
-                    .hybrids
+                source: &self_source,
+                source_owners: &self_source_owners,
+                package_name: &self_package_name,
+                profile_selections: &self_profile_selections,
+                models: &self_models,
+                hybrid_models: &self_hybrids
                     .iter()
                     .map(|declaration| declaration.form.name.name.clone())
                     .collect(),
-                probabilistic: &self.probabilistic,
-                time_sources: &self.time_sources,
-                hybrids: &self.hybrids,
+                probabilistic: &self_probabilistic,
+                time_sources: &self_time_sources,
+                hybrids: &self_hybrids,
                 dispatch_tables: &dispatch_tables,
                 sealing_meter: &mut contract_meter,
                 limits,
@@ -3655,53 +3727,49 @@ impl PackageDeclarations {
         if !refusals.is_empty() {
             return Err(refusals);
         }
-        let source = self.source;
-        let package_name = self.package_name;
-        let mut type_spans = self.declared_type_spans;
-        for (index, equivalence) in self.dimension_equivalences.iter().enumerate() {
+        let source = self_source;
+        let package_name = self_package_name;
+        let mut type_spans = self_declared_type_spans;
+        for (index, equivalence) in self_dimension_equivalences.iter().enumerate() {
             type_spans.insert(lowering::equivalence_origin(index), equivalence.span);
         }
-        for refinement in &self.refinements {
+        for refinement in &self_refinements {
             type_spans.insert(
                 refinement_origin(&refinement.form.name.name),
                 refinement.form.span,
             );
         }
-        for (index, source) in self.time_sources.iter().enumerate() {
+        for (index, source) in self_time_sources.iter().enumerate() {
             type_spans.insert(time_source_origin(index), source.span);
             if let Some(span) = source.tick_operation_span {
                 type_spans.insert(time_operation_origin(index), span);
             }
         }
-        let mut site_spans = self.declared_site_spans;
-        let synthesized_spans = self.synthesized_spans;
-        let clause_declaration_spans = self.clause_declaration_spans;
-        let embedding = self.embedding;
-        let form_spans = self
-            .functions
+        let mut site_spans = self_declared_site_spans;
+        let synthesized_spans = self_synthesized_spans;
+        let clause_declaration_spans = self_clause_declaration_spans;
+        let embedding = self_embedding;
+        let form_spans = self_functions
             .iter()
             .map(|function| function.spans().cloned())
             .collect();
-        let function_parameter_spans: Vec<_> = self
-            .functions
+        let function_parameter_spans: Vec<_> = self_functions
             .iter()
             .map(|function| function.parameter_spans().map(<[_]>::to_vec))
             .collect();
         let owner = node_key::SourceOwner::from(&source);
-        let source_owners: BTreeMap<String, node_key::SourceOwner> = self
-            .source_owners
+        let source_owners: BTreeMap<String, node_key::SourceOwner> = self_source_owners
             .iter()
             .map(|(name, source)| (name.clone(), node_key::SourceOwner::from(source)))
             .collect();
-        let protocol_profile = self.protocol_profile;
-        let header_layers = self.header_layers;
-        let source_object_identity_fields = self.source_object_identity_fields;
-        let source_packages: Vec<_> = self
-            .models
+        let protocol_profile = self_protocol_profile;
+        let header_layers = self_header_layers;
+        let source_object_identity_fields = self_source_object_identity_fields;
+        let source_packages: Vec<_> = self_models
             .iter()
             .filter_map(|model| model.source_package().cloned())
             .collect();
-        let mut held_extensions: Vec<_> = self.held_extensions.iter().collect();
+        let mut held_extensions: Vec<_> = self_held_extensions.iter().collect();
         held_extensions.sort_by(|a, b| {
             let (a, b) = (a.definition(), b.definition());
             (a.authority(), a.identity()).cmp(&(b.authority(), b.identity()))
@@ -3714,24 +3782,21 @@ impl PackageDeclarations {
             .iter()
             .map(|held| held.checked_definition().clone())
             .collect();
-        let models = self.models;
+        let models = self_models;
         let operation_effects = checked_model_operation_effects(&models, &source);
-        let model_inputs = self.model_inputs;
+        let model_inputs = self_model_inputs;
         let model_versions = model_inputs
             .as_ref()
             .map(|(_, versions, _)| versions.clone())
             .unwrap_or_default();
-        let mut pending_types = self
-            .pending_types
-            .map(|staged| std::cell::RefCell::new(staged.0));
+        let mut pending_types = self_pending_types.map(|staged| std::cell::RefCell::new(staged.0));
         let (model_objects, object_types) = model_object_tables(&models);
         let (model_owners, owner_types) = model_owner_tables(&models);
         let model_non_owners = model_non_owner_tables(&models);
         let model_names = abstraction::model_names(&models);
         // FSpec FR-490: the model alias of each temporal clause's subject, and
         // the unit's `predicate` declarations.
-        let temporal_subject_aliases: BTreeMap<String, String> = self
-            .temporal_clauses
+        let temporal_subject_aliases: BTreeMap<String, String> = self_temporal_clauses
             .iter()
             .filter_map(|clause| {
                 Some((
@@ -3740,8 +3805,7 @@ impl PackageDeclarations {
                 ))
             })
             .collect();
-        let predicate_names: std::collections::BTreeSet<String> = self
-            .functions
+        let predicate_names: std::collections::BTreeSet<String> = self_functions
             .iter()
             .filter(|function| function.kind() == fsl_forms::DeclarationKind::Predicate)
             .map(|function| function.name.clone())
@@ -3829,22 +3893,22 @@ impl PackageDeclarations {
                 })
             })
             .collect();
-        if let Some((&index, _)) = self.model_clauses.range(self.functions.len()..).next() {
+        if let Some((&index, _)) = self_model_clauses.range(self_functions.len()..).next() {
             return Err(vec![invalid_dispatch(
                 root(Origin::Expression),
                 InvalidDispatchDeclaration::ModelClauseOutOfRange { index },
             )]);
         }
-        let model_clauses = self.model_clauses;
+        let model_clauses = self_model_clauses;
         let operation_bodies = checked_model_operation_bodies(&models, &model_clauses, &source);
         // FR-094: the object type `T` of each `Population<T>[N]` parameter,
         // from its resolved type form (the checked type carries only `N`).
         let mut population_targets: Vec<Vec<Option<filament_exact::EffectiveId>>> =
-            Vec::with_capacity(self.functions.len());
+            Vec::with_capacity(self_functions.len());
         // The object type `T` of a `Population<T>[N]` result, likewise.
         let mut result_population_targets: Vec<Option<filament_exact::EffectiveId>> =
-            Vec::with_capacity(self.functions.len());
-        for (index, function) in self.functions.iter().enumerate() {
+            Vec::with_capacity(self_functions.len());
+        for (index, function) in self_functions.iter().enumerate() {
             let location = body_location(index, &function.name);
             let mut targets = Vec::with_capacity(function.parameters.len());
             for (_, form) in &function.parameters {
@@ -3877,7 +3941,7 @@ impl PackageDeclarations {
             Signature,
             family::CheckedDeclarationBody,
             fsl_forms::DeclarationKind,
-        )> = Vec::with_capacity(self.functions.len());
+        )> = Vec::with_capacity(self_functions.len());
         // ADR-012 §13.5, ADR-011 E7: every admitted declaration's claims,
         // read from the contract's `Checked` value before it is unpacked
         // into `drafts` below, and keyed by occurrence once lowering has
@@ -4025,18 +4089,17 @@ impl PackageDeclarations {
         let mut nodes_used = seed_nodes_used(synthesis_nodes);
         // FR-218 "Requirements": each function's name and keyword, which a
         // `requires temporal` name that resolves to it names.
-        let function_kinds: Vec<_> = self
-            .functions
+        let function_kinds: Vec<_> = self_functions
             .iter()
             .map(|function| (function.name.clone(), function.kind()))
             .collect();
         // FR-447: the bodies a hybrid term's calls are validated against,
         // kept before the function loop consumes the declarations.
         let hybrid_bodies: Vec<fsl_forms::Expression> =
-            if self.hybrids.is_empty() && self.hybrid_claims.is_empty() {
+            if self_hybrids.is_empty() && self_hybrid_claims.is_empty() {
                 Vec::new()
             } else {
-                self.functions
+                self_functions
                     .iter()
                     .map(|function| function.body.clone())
                     .collect()
@@ -4044,7 +4107,7 @@ impl PackageDeclarations {
         // FR-952: a declared clause function is checked under `Linked`
         // whatever the requested mode; a function body, an operation `body`
         // clause function included, under the requested mode.
-        let function_check_modes: BTreeMap<usize, CheckMode> = (0..self.functions.len())
+        let function_check_modes: BTreeMap<usize, CheckMode> = (0..self_functions.len())
             .map(|index| {
                 let declared_clause = model_clauses
                     .get(&index)
@@ -4054,15 +4117,15 @@ impl PackageDeclarations {
                     if declared_clause {
                         CheckMode::Linked
                     } else {
-                        self.function_modes
-                            .get(&self.functions[index].name)
+                        self_function_modes
+                            .get(&self_functions[index].name)
                             .copied()
                             .unwrap_or(mode)
                     },
                 )
             })
             .collect();
-        for (index, function) in self.functions.into_iter().enumerate() {
+        for (index, function) in self_functions.into_iter().enumerate() {
             // FR-092 "Function nodes": the kind travels with the draft to
             // lowering, which keys a predicate's node `predicate`.
             let kind = function.kind();
@@ -4077,8 +4140,7 @@ impl PackageDeclarations {
                 own_signature: &signatures.as_slice()[index],
                 dispatch_tables: &dispatch_tables,
                 checking_limits: limits,
-                complete_value: self
-                    .function_selections
+                complete_value: self_function_selections
                     .get(&index)
                     .is_some_and(state_clause::is_complete_value),
                 mode: function_check_modes.get(&index).copied().unwrap_or(mode),
@@ -4090,7 +4152,7 @@ impl PackageDeclarations {
                         check::NamedScope::of(
                             &models,
                             &scope,
-                            self.function_sources.get(&index).and_then(Option::as_ref),
+                            self_function_sources.get(&index).and_then(Option::as_ref),
                         )
                     }),
                 // A model operation in the body selects the model family's
@@ -4100,7 +4162,7 @@ impl PackageDeclarations {
                 location: &location,
                 measure_location: &measure_location,
                 nodes_used,
-                source_owner: self.function_sources.get(&index).cloned().flatten(),
+                source_owner: self_function_sources.get(&index).cloned().flatten(),
                 regions: Some(&regions),
                 cancel: Some(cancel),
             };
@@ -4123,14 +4185,14 @@ impl PackageDeclarations {
                     nodes_used = checked.body.nodes_used;
                     if let Some(refusal) = layer::typed_equalities(
                         &checked.body.body,
-                        self.function_selections.get(&index),
+                        self_function_selections.get(&index),
                         scope.types(),
                         function.spans().map(|spans| &spans.body),
                     )
                     .or_else(|| {
                         layer::typed_equalities(
                             checked.body.measure.as_ref()?,
-                            self.function_selections.get(&index),
+                            self_function_selections.get(&index),
                             scope.types(),
                             function.spans().and_then(|spans| spans.measure.as_ref()),
                         )
@@ -4196,13 +4258,12 @@ impl PackageDeclarations {
             // refinement refusals. Check every refinement in source order
             // without clause views; abstract protocol resolution and
             // protocol coverage remain deferred.
-            let declared_refinements: std::collections::BTreeSet<&str> = self
-                .refinements
+            let declared_refinements: std::collections::BTreeSet<&str> = self_refinements
                 .iter()
                 .map(|refinement| refinement.form.name.name.as_str())
                 .collect();
             let internal_lists = refinement::ParsedLists::parse(
-                self.refinement_internals.as_ref(),
+                self_refinement_internals.as_ref(),
                 &declared_refinements,
             );
             for (owner, defect) in &internal_lists.defects {
@@ -4215,7 +4276,7 @@ impl PackageDeclarations {
                     }))),
                 });
             }
-            for refinement in &self.refinements {
+            for refinement in &self_refinements {
                 let location = Location::root(Origin::Expression);
                 let declarations = state_clause::ClauseDeclarations {
                     unit: None,
@@ -4237,17 +4298,17 @@ impl PackageDeclarations {
                     &mut contract_diagnostics,
                     &mut contract_scopes,
                 )
-                .with_source_owner(self.source_owners.get(&refinement.form.name.name).cloned());
+                .with_source_owner(self_source_owners.get(&refinement.form.name.name).cloned());
                 let env = refinement::RefinementEnv {
-                    support: self.refinement_support,
+                    support: self_refinement_support,
                     lists: &internal_lists,
                     protocols: &[],
                     defer_abstract_protocol_resolution: true,
-                    clock_reading: &self.clock_reading,
+                    clock_reading: &self_clock_reading,
                 };
                 let (checked, used) = refinement::check_refinement(
                     refinement,
-                    &self.protocols,
+                    &self_protocols,
                     &declarations,
                     &mut contract_cx,
                     &env,
@@ -4273,12 +4334,11 @@ impl PackageDeclarations {
         // family's own contract once every function signature is known (a
         // clause body may call a function), against the same package-wide
         // node total and contract meter.
-        let state_clause_names: Vec<(String, fsl_foundation::Span)> = self
-            .state_clauses
+        let state_clause_names: Vec<(String, fsl_foundation::Span)> = self_state_clauses
             .iter()
             .map(|clause| (clause.name.clone(), clause.name_span))
             .collect();
-        let mut state_clause_forms = self.state_clauses;
+        let mut state_clause_forms = self_state_clauses;
         let mut typed_clauses: Vec<(usize, state_clause::TypedStateClause)> =
             Vec::with_capacity(state_clause_forms.len());
         // FR-185: every read of an operation parameter by a checked
@@ -4328,7 +4388,7 @@ impl PackageDeclarations {
                     &operation_precondition_facts,
                 );
                 let declarations = state_clause::ClauseDeclarations {
-                    unit: self.source_owners.get(&format!("state_clause:{index}")),
+                    unit: self_source_owners.get(&format!("state_clause:{index}")),
                     scope: &scope,
                     signatures: &signatures,
                     dispatch_tables: &dispatch_tables,
@@ -4453,8 +4513,8 @@ impl PackageDeclarations {
         // Boolean under the clause kind its position gives. A kept clause
         // adds no checked state clause, claim or requirement record: it
         // yields a refusal or nothing.
-        let mut operation_clauses = Vec::with_capacity(self.operation_clauses.len());
-        for clause in &self.operation_clauses {
+        let mut operation_clauses = Vec::with_capacity(self_operation_clauses.len());
+        for clause in &self_operation_clauses {
             let location = clause.location();
             let declarations = state_clause::ClauseDeclarations {
                 unit: None,
@@ -4507,11 +4567,11 @@ impl PackageDeclarations {
         // whose `self` is a value of its owner. A checked invariant adds no
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
-        let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
-        let mut type_invariant_carried = Vec::with_capacity(self.type_invariants.len());
+        let mut type_invariants = Vec::with_capacity(self_type_invariants.len());
+        let mut type_invariant_carried = Vec::with_capacity(self_type_invariants.len());
         let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
-        for invariant in &self.type_invariants {
+        for invariant in &self_type_invariants {
             type_spans.insert(
                 lowering::type_invariant_site(&invariant.invariant.clause),
                 invariant.span,
@@ -4573,7 +4633,7 @@ impl PackageDeclarations {
         // Boolean invariant (FR-104). A model with no declaration is checked
         // to `TerminalDeclaration::None`.
         let mut terminals = Vec::new();
-        for (index, terminal) in self.terminals.iter().enumerate() {
+        for (index, terminal) in self_terminals.iter().enumerate() {
             // FR-411: the declaration and its predicate are located at
             // declaration sites, so the emitted node's occurrences resolve.
             type_spans.insert(
@@ -4626,7 +4686,7 @@ impl PackageDeclarations {
                 &mut contract_diagnostics,
                 &mut contract_scopes,
             )
-            .with_source_owner(self.source_owners.get(&terminal.name).cloned());
+            .with_source_owner(self_source_owners.get(&terminal.name).cloned());
             match terminal::check_terminal(index, terminal, &declarations, &mut contract_cx) {
                 Ok((declaration, used)) => {
                     nodes_used = used;
@@ -4650,7 +4710,7 @@ impl PackageDeclarations {
         }
         // FR-480-AC-22: a record per package under an alias, since two units
         // may bind one alias to two packages.
-        for (alias, kind) in &self.alias_names {
+        for (alias, kind) in &self_alias_names {
             if *kind != AliasKind::Model {
                 continue;
             }
@@ -4758,13 +4818,12 @@ impl PackageDeclarations {
         // of the checks"); one whose abstract side is a protocol subject
         // waits for the checked protocol clauses as a whole; its refusals do
         // not stop the unit before the clauses are checked.
-        let declared_refinements: std::collections::BTreeSet<&str> = self
-            .refinements
+        let declared_refinements: std::collections::BTreeSet<&str> = self_refinements
             .iter()
             .map(|refinement| refinement.form.name.name.as_str())
             .collect();
         let internal_lists = refinement::ParsedLists::parse(
-            self.refinement_internals.as_ref(),
+            self_refinement_internals.as_ref(),
             &declared_refinements,
         );
         // The defects of the `refinement_internals` value are reported
@@ -4780,7 +4839,7 @@ impl PackageDeclarations {
             });
         }
         let mut refinement_slots: Vec<Option<CheckedRefinement>> = std::iter::repeat_with(|| None)
-            .take(self.refinements.len())
+            .take(self_refinements.len())
             .collect();
         let mut protocol_refinements = Vec::new();
         // One refinement checked over the protocol clauses given: none
@@ -4808,17 +4867,17 @@ impl PackageDeclarations {
                     &mut contract_diagnostics,
                     &mut contract_scopes,
                 )
-                .with_source_owner(self.source_owners.get(&$refinement.form.name.name).cloned());
+                .with_source_owner(self_source_owners.get(&$refinement.form.name.name).cloned());
                 let env = refinement::RefinementEnv {
-                    support: self.refinement_support,
+                    support: self_refinement_support,
                     lists: &internal_lists,
                     protocols: $views,
                     defer_abstract_protocol_resolution: $defer_abstract,
-                    clock_reading: &self.clock_reading,
+                    clock_reading: &self_clock_reading,
                 };
                 let (checked, used) = refinement::check_refinement(
                     $refinement,
-                    &self.protocols,
+                    &self_protocols,
                     &declarations,
                     &mut contract_cx,
                     &env,
@@ -4864,7 +4923,7 @@ impl PackageDeclarations {
                 fsl_forms::AbstractSideForm::Protocol { .. }
             )
         };
-        for (index, refinement) in self.refinements.iter().enumerate() {
+        for (index, refinement) in self_refinements.iter().enumerate() {
             if !is_protocol_subject(refinement) {
                 check_one_refinement!(index, refinement, &[], false);
             }
@@ -4882,7 +4941,7 @@ impl PackageDeclarations {
             // headers and rows. Their abstract protocol name is unresolved
             // only because clause checking is deferred, so suppress that
             // one refusal until the normal protocol pass can resolve it.
-            for (index, refinement) in self.refinements.iter().enumerate() {
+            for (index, refinement) in self_refinements.iter().enumerate() {
                 if is_protocol_subject(refinement) {
                     check_one_refinement!(index, refinement, &[], true);
                 }
@@ -4913,7 +4972,7 @@ impl PackageDeclarations {
         let access_views: Option<Vec<crate::model::normalize::EffectiveView>> = model_inputs
             .as_ref()
             .filter(|_| {
-                self.protocols.iter().any(|protocol| {
+                self_protocols.iter().any(|protocol| {
                     !protocol.parallels.is_empty()
                         || protocol
                             .attempts
@@ -4994,7 +5053,7 @@ impl PackageDeclarations {
         // its binders checked against the package's own aliases and native
         // declarations (`scope`, `signatures`) for the no-shadowing rule.
         // FR-114: each `attempt`'s own `contracts` list, bound
-        // against its already-resolved operation (`self.protocol_attempts`)
+        // against its already-resolved operation (`self_protocol_attempts`)
         // and the unit's own checked state clauses (`state_clause_forms`).
         // Independent of every other declaration kind otherwise: a
         // protocol's own content is checked from its own form alone.
@@ -5011,8 +5070,8 @@ impl PackageDeclarations {
         // `protocol_controls::check` the channels with their FIFO keys,
         // messages, joins and `terminal`/`scheduling` members (FR-218). A
         // protocol compiles only when every part is checked.
-        let mut checked_protocols = Vec::with_capacity(self.protocols.len());
-        let mut protocol_bindings = Vec::with_capacity(self.protocols.len());
+        let mut checked_protocols = Vec::with_capacity(self_protocols.len());
+        let mut protocol_bindings = Vec::with_capacity(self_protocols.len());
         // The selected protocol profile, which the structural refusals of a
         // protocol's control tree name (FR-218, FR-381).
         let protocol_profile_identity = protocol_profile
@@ -5021,8 +5080,8 @@ impl PackageDeclarations {
         // FR-218 "Requirements": the unit's declarations a `requires
         // temporal` name resolves among, each other kind by its keyword.
         let unit_declarations = protocol_requirement::UnitDeclarations::new(
-            &self.temporal_clauses,
-            &self.protocols,
+            &self_temporal_clauses,
+            &self_protocols,
             state_clause_forms
                 .iter()
                 .map(|clause| {
@@ -5050,19 +5109,19 @@ impl PackageDeclarations {
                         protocol_requirement::UnitDeclarationKind::Callable(*kind),
                     )
                 }))
-                .chain(self.terminals.iter().map(|terminal| {
+                .chain(self_terminals.iter().map(|terminal| {
                     (
                         terminal.name.as_str(),
                         protocol_requirement::UnitDeclarationKind::Other("terminal"),
                     )
                 }))
-                .chain(self.state_graph_claims.iter().map(|claim| {
+                .chain(self_state_graph_claims.iter().map(|claim| {
                     (
                         claim.form.name.name.as_str(),
                         protocol_requirement::UnitDeclarationKind::Other("claim"),
                     )
                 }))
-                .chain(self.native_names.iter().map(|name| {
+                .chain(self_native_names.iter().map(|name| {
                     (
                         name.as_str(),
                         protocol_requirement::UnitDeclarationKind::Other("dimension or unit"),
@@ -5082,12 +5141,11 @@ impl PackageDeclarations {
         // of the checks").
         let mut refused_protocols: std::collections::BTreeSet<&str> =
             std::collections::BTreeSet::new();
-        let mut protocol_places: Vec<Option<usize>> = Vec::with_capacity(self.protocols.len());
-        let mut protocol_refused: Vec<bool> = Vec::with_capacity(self.protocols.len());
+        let mut protocol_places: Vec<Option<usize>> = Vec::with_capacity(self_protocols.len());
+        let mut protocol_refused: Vec<bool> = Vec::with_capacity(self_protocols.len());
         // The header's temporal profiles with their aliases, in source order:
         // an `await` reads its clock role under one of them.
-        let temporal_aliases: Vec<(&str, TemporalProfile)> = self
-            .profile_selections
+        let temporal_aliases: Vec<(&str, TemporalProfile)> = self_profile_selections
             .iter()
             .filter_map(|selection| {
                 Some((
@@ -5099,7 +5157,7 @@ impl PackageDeclarations {
         let mut declared_protocol_names =
             std::collections::BTreeMap::<&str, Vec<fsl_foundation::Span>>::new();
         let mut reported_protocol_names = std::collections::BTreeSet::new();
-        for (index, protocol) in self.protocols.iter().enumerate() {
+        for (index, protocol) in self_protocols.iter().enumerate() {
             let refusals_before = refusals.len();
             let name = protocol.name.name.as_str();
             let loci = declared_protocol_names.entry(name).or_default();
@@ -5122,17 +5180,16 @@ impl PackageDeclarations {
             }
             let profile_refusals = protocol_clause::profile_uses(
                 protocol,
-                &self.alias_names,
-                &self.profile_selections,
+                &self_alias_names,
+                &self_profile_selections,
             );
-            let attempts = self
-                .protocol_attempts
+            let attempts = self_protocol_attempts
                 .get(index)
                 .map_or(&[][..], Vec::as_slice);
             let anchored = protocol_clause::check(
                 protocol,
-                &self.alias_names,
-                &self.native_names,
+                &self_alias_names,
+                &self_native_names,
                 &scope,
                 &signatures,
                 &unit_declarations,
@@ -5141,7 +5198,7 @@ impl PackageDeclarations {
                 protocol_clause::Selections {
                     protocol: protocol_profile_identity.as_deref(),
                     temporal: &temporal_aliases,
-                    profiles: &self.profile_selections,
+                    profiles: &self_profile_selections,
                 },
             );
             // FR-381: the protocol's activation, captures and compensation
@@ -5149,7 +5206,7 @@ impl PackageDeclarations {
             // stage may read.
             let obligation_location = root(Origin::Expression);
             let obligation_declarations = state_clause::ClauseDeclarations {
-                unit: self.source_owners.get(&protocol.name.name),
+                unit: self_source_owners.get(&protocol.name.name),
                 scope: &scope,
                 signatures: &signatures,
                 dispatch_tables: &dispatch_tables,
@@ -5168,7 +5225,7 @@ impl PackageDeclarations {
                 &mut contract_diagnostics,
                 &mut contract_scopes,
             )
-            .with_source_owner(self.source_owners.get(&protocol.name.name).cloned());
+            .with_source_owner(self_source_owners.get(&protocol.name.name).cloned());
             let obligations = protocol_obligation::check(
                 protocol,
                 anchored.as_ref().ok().map(|(checked, _)| checked),
@@ -5180,13 +5237,13 @@ impl PackageDeclarations {
                 Ok((mut checked, bound)) => {
                     refusals.extend(profile_refusals.into_iter().map(|(_, refusal)| refusal));
                     let content =
-                        protocol_clause::content(protocol, &self.alias_names, &scope, &models);
+                        protocol_clause::content(protocol, &self_alias_names, &scope, &models);
                     let content_refused = !content.is_empty();
                     refusals.extend(content);
                     match protocol_requirement::check(
                         index,
-                        &self.protocols,
-                        &self.temporal_clauses,
+                        &self_protocols,
+                        &self_temporal_clauses,
                         &unit_declarations,
                     ) {
                         Ok(requirements) => checked.requirements = requirements,
@@ -5247,7 +5304,7 @@ impl PackageDeclarations {
                         &mut contract_diagnostics,
                         &mut contract_scopes,
                     )
-                    .with_source_owner(self.source_owners.get(&protocol.name.name).cloned());
+                    .with_source_owner(self_source_owners.get(&protocol.name.name).cloned());
                     match protocol_slots::check(
                         protocol,
                         &checked,
@@ -5286,10 +5343,10 @@ impl PackageDeclarations {
                         &mut contract_diagnostics,
                         &mut contract_scopes,
                     )
-                    .with_source_owner(self.source_owners.get(&protocol.name.name).cloned());
+                    .with_source_owner(self_source_owners.get(&protocol.name.name).cloned());
                     match protocol_controls::check(
                         protocol,
-                        &self.alias_names,
+                        &self_alias_names,
                         &checked.relationships,
                         &checked.roles,
                         &models,
@@ -5403,8 +5460,7 @@ impl PackageDeclarations {
         // reported its refusals; the refinement that names it reports none
         // for it and gives no `CheckedRefinement`.
         {
-            let protocol_views: Vec<refinement::ProtocolView<'_>> = self
-                .protocols
+            let protocol_views: Vec<refinement::ProtocolView<'_>> = self_protocols
                 .iter()
                 .map(|form| {
                     let place = checked_protocols
@@ -5421,7 +5477,7 @@ impl PackageDeclarations {
                     }
                 })
                 .collect();
-            for (index, refinement) in self.refinements.iter().enumerate() {
+            for (index, refinement) in self_refinements.iter().enumerate() {
                 if is_protocol_subject(refinement) {
                     check_one_refinement!(index, refinement, &protocol_views, false);
                 }
@@ -5435,8 +5491,7 @@ impl PackageDeclarations {
             std::iter::repeat_with(|| None)
                 .take(refinement_slots.len())
                 .collect();
-        let protocol_views: Vec<refinement::ProtocolView<'_>> = self
-            .protocols
+        let protocol_views: Vec<refinement::ProtocolView<'_>> = self_protocols
             .iter()
             .map(|form| {
                 let place = checked_protocols
@@ -5459,7 +5514,7 @@ impl PackageDeclarations {
             let clause = match (place, protocol_refused.get(index)) {
                 (Some(place), Some(false)) => {
                     match (
-                        self.protocols.get(index),
+                        self_protocols.get(index),
                         checked_protocols.get(place),
                         protocol_bindings.get(place),
                     ) {
@@ -5578,17 +5633,17 @@ impl PackageDeclarations {
         // FR-337: its `holds` conditions and `on each` guard typed over its
         // `over` parameter, now that every function signature is known.
         let time_units = time_units::TimeUnits::new(
-            &self.units,
-            &self.nominal_spans,
+            &self_units,
+            &self_nominal_spans,
             &models,
-            &self.dimension_equivalences,
+            &self_dimension_equivalences,
             &source,
             &package_name,
         );
         scope.set_step_targets(&package_name, &checked_protocols);
         let temporal_declarations = temporal_clause::TemporalDeclarations {
             scope: &scope,
-            selections: &self.temporal_selections,
+            selections: &self_temporal_selections,
             source: &source,
             package_name: &package_name,
             embedding: embedding.as_deref(),
@@ -5597,13 +5652,13 @@ impl PackageDeclarations {
             protocols: &checked_protocols,
             timed: temporal_clause::TimedContext {
                 units: &time_units,
-                time_sources: &self.time_sources,
+                time_sources: &self_time_sources,
                 rational_bits: limits.rational_bits(),
-                clock_units: &self.clock_units,
+                clock_units: &self_clock_units,
             },
         };
-        let mut checked_temporal = Vec::with_capacity(self.temporal_clauses.len());
-        for (index, clause) in self.temporal_clauses.iter().enumerate() {
+        let mut checked_temporal = Vec::with_capacity(self_temporal_clauses.len());
+        for (index, clause) in self_temporal_clauses.iter().enumerate() {
             let mut contract_cx = crate::family::CheckContext::new(
                 &temporal_declarations,
                 contract_limits,
@@ -5611,7 +5666,7 @@ impl PackageDeclarations {
                 &mut contract_diagnostics,
                 &mut contract_scopes,
             )
-            .with_source_owner(self.source_owners.get(&clause.form.name.name).cloned());
+            .with_source_owner(self_source_owners.get(&clause.form.name.name).cloned());
             let outcome = temporal_clause::TemporalTraceFamily::check(clause, &mut contract_cx);
             // FR-337: the activation precedes the body in source, so a defect
             // of an `on each` guard refuses ahead of a refusal of the body.
@@ -5627,7 +5682,7 @@ impl PackageDeclarations {
             if body_refused {
                 let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
                 let condition_declarations = state_clause::ClauseDeclarations {
-                    unit: self.source_owners.get(&clause.form.name.name),
+                    unit: self_source_owners.get(&clause.form.name.name),
                     scope: &scope,
                     signatures: &signatures,
                     dispatch_tables: &dispatch_tables,
@@ -5665,7 +5720,7 @@ impl PackageDeclarations {
                     let location =
                         lowering::temporal_location(index, lowering::TemporalSite::Claim);
                     let condition_declarations = state_clause::ClauseDeclarations {
-                        unit: self.source_owners.get(&clause.form.name.name),
+                        unit: self_source_owners.get(&clause.form.name.name),
                         scope: &scope,
                         signatures: &signatures,
                         dispatch_tables: &dispatch_tables,
@@ -5738,16 +5793,16 @@ impl PackageDeclarations {
         // FR-185: the `random`, `reward` and `workload` declarations,
         // resolved, typed and recorded; FR-186: a `probabilistic` claim,
         // resolved, typed and recorded with its obligation identity.
-        let task_set_owners: Vec<_> = (0..self.task_set_forms.len())
+        let task_set_owners: Vec<_> = (0..self_task_set_forms.len())
             .map(|index| {
-                self.source_owners
+                self_source_owners
                     .get(&format!("task_set {index}"))
                     .cloned()
             })
             .collect();
-        let declaration_owners: Vec<_> = (0..self.probabilistic.len())
+        let declaration_owners: Vec<_> = (0..self_probabilistic.len())
             .map(|index| {
-                self.source_owners
+                self_source_owners
                     .get(&format!("probabilistic {index}"))
                     .cloned()
             })
@@ -5757,13 +5812,13 @@ impl PackageDeclarations {
             signatures: &signatures,
             dispatch_tables: &dispatch_tables,
             models: &models,
-            clock_reading: &self.clock_reading,
+            clock_reading: &self_clock_reading,
             model_objects: &model_objects,
             object_types: &object_types,
-            time_sources: &self.time_sources,
+            time_sources: &self_time_sources,
             time_units: &time_units,
             preconditions: &precondition_reads,
-            profiles: &self.profile_selections,
+            profiles: &self_profile_selections,
             limits,
             declaration_owners: &declaration_owners,
             task_set_owners: &task_set_owners,
@@ -5777,7 +5832,7 @@ impl PackageDeclarations {
             &mut contract_scopes,
         );
         let checked_probabilistic = probabilistic::check(
-            &self.probabilistic,
+            &self_probabilistic,
             &probabilistic_input,
             &mut probabilistic_cx,
             &mut nodes_used,
@@ -5792,12 +5847,12 @@ impl PackageDeclarations {
             parser: &parser_context,
             scope: &scope,
             signatures: &signatures,
-            held: &self.held_extensions,
+            held: &self_held_extensions,
             limits,
             cancel,
         };
         let checked_extensions = extension::check_forms(
-            &self.extension_forms,
+            &self_extension_forms,
             &extension_input,
             &mut probabilistic_cx,
             &mut nodes_used,
@@ -5808,12 +5863,12 @@ impl PackageDeclarations {
         // against the task sets and the operations of the admitted models.
         if task_sets_admitted {
             let mut causes = task_set::check_releases(
-                &self.task_set_forms,
+                &self_task_set_forms,
                 &probabilistic_input,
                 &mut checked_task_sets,
             );
             causes.extend(task_set::check_mode_switches(
-                &self.task_set_forms,
+                &self_task_set_forms,
                 &probabilistic_input,
                 &mut checked_task_sets,
             ));
@@ -5825,13 +5880,13 @@ impl PackageDeclarations {
         // FR-165: each state-graph claim, checked through the `StateGraph`
         // family's contract once every function signature is known, against
         // the same package-wide node total and contract meter.
-        let mut checked_state_graph_claims = Vec::with_capacity(self.state_graph_claims.len());
+        let mut checked_state_graph_claims = Vec::with_capacity(self_state_graph_claims.len());
         // FR-940 "Claim names": a claim name names one declaration of any
         // kind, so the later of two declarations that share a name, one of
         // them a state-graph claim, is refused at its name, naming both; the
         // later is the one that follows in source order.
         let mut named: Vec<(&str, fsl_foundation::Span, Option<usize>)> = Vec::new();
-        named.extend(self.temporal_clauses.iter().map(|temporal| {
+        named.extend(self_temporal_clauses.iter().map(|temporal| {
             (
                 temporal.form.name.name.as_str(),
                 temporal.form.name.span,
@@ -5844,7 +5899,7 @@ impl PackageDeclarations {
                 .map(|(name, span)| (name.as_str(), *span, None)),
         );
         named.extend(
-            self.probabilistic
+            self_probabilistic
                 .iter()
                 .filter_map(|declaration| match declaration {
                     ProbabilisticDeclaration::Claim(claim) => {
@@ -5854,7 +5909,7 @@ impl PackageDeclarations {
                 }),
         );
         named.extend(
-            self.state_graph_claims
+            self_state_graph_claims
                 .iter()
                 .enumerate()
                 .map(|(position, claim)| {
@@ -5887,13 +5942,13 @@ impl PackageDeclarations {
                 }
             }
         }
-        for (position, claim) in self.state_graph_claims.iter().enumerate() {
+        for (position, claim) in self_state_graph_claims.iter().enumerate() {
             let location = root(Origin::Expression);
             if collided.contains(&position) {
                 continue;
             }
             let declarations = state_clause::ClauseDeclarations {
-                unit: self.source_owners.get(&claim.form.name.name),
+                unit: self_source_owners.get(&claim.form.name.name),
                 scope: &scope,
                 signatures: &signatures,
                 dispatch_tables: &dispatch_tables,
@@ -5912,7 +5967,7 @@ impl PackageDeclarations {
                 &mut contract_diagnostics,
                 &mut contract_scopes,
             )
-            .with_source_owner(self.source_owners.get(&claim.form.name.name).cloned());
+            .with_source_owner(self_source_owners.get(&claim.form.name.name).cloned());
             match state_graph_claim::StateGraphFamily::check(claim, &mut contract_cx) {
                 Ok(staged) => {
                     let checked = staged.into_value();
@@ -5972,13 +6027,13 @@ impl PackageDeclarations {
             bodies: &hybrid_bodies,
         };
         let checked_hybrid = hybrid::check_models(
-            &self.hybrids,
+            &self_hybrids,
             &hybrid_callees,
             limits.nodes(),
             &mut nodes_used,
         );
         let checked_hybrid_claims = hybrid::check_claims(
-            &self.hybrid_claims,
+            &self_hybrid_claims,
             &hybrid::ClaimInputs {
                 models: &checked_hybrid.models,
                 index: &checked_hybrid.index,
@@ -6001,13 +6056,13 @@ impl PackageDeclarations {
             return Err(refusals);
         }
         let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
-            &self.synthesis_forms,
+            &self_synthesis_forms,
             &hybrid_synthesis::SynthesisInputs {
-                declarations: &self.hybrids,
+                declarations: &self_hybrids,
                 models: &checked_hybrid.models,
                 index: &checked_hybrid.index,
                 scope: &scope,
-                source_owners: &self.source_owners,
+                source_owners: &self_source_owners,
                 node_limit: limits.nodes(),
             },
             &mut nodes_used,
@@ -6021,7 +6076,7 @@ impl PackageDeclarations {
         let hyper_declarations = hyper_clause::HyperDeclarations {
             temporal: temporal_clause::TemporalDeclarations {
                 scope: &scope,
-                selections: &self.temporal_selections,
+                selections: &self_temporal_selections,
                 source: &source,
                 package_name: &package_name,
                 embedding: embedding.as_deref(),
@@ -6030,9 +6085,9 @@ impl PackageDeclarations {
                 protocols: &checked_protocols,
                 timed: temporal_clause::TimedContext {
                     units: &time_units,
-                    time_sources: &self.time_sources,
+                    time_sources: &self_time_sources,
                     rational_bits: limits.rational_bits(),
-                    clock_units: &self.clock_units,
+                    clock_units: &self_clock_units,
                 },
             },
             models: &models,
@@ -6047,7 +6102,7 @@ impl PackageDeclarations {
         let mut checked_hyper: Vec<hyper_clause::CheckedHyperClause> = Vec::new();
         let mut checked_finite_hyper: Vec<hyper_clause::CheckedFiniteHyperClause> = Vec::new();
         let mut checked_relations: Vec<hyper_clause::CheckedModelRelation> = Vec::new();
-        for clause in &self.hyper_clauses {
+        for clause in &self_hyper_clauses {
             let mut contract_cx = crate::family::CheckContext::new(
                 &hyper_declarations,
                 contract_limits,
@@ -6055,7 +6110,7 @@ impl PackageDeclarations {
                 &mut contract_diagnostics,
                 &mut contract_scopes,
             )
-            .with_source_owner(self.source_owners.get(clause.name()).cloned());
+            .with_source_owner(self_source_owners.get(clause.name()).cloned());
             match hyper_clause::HyperTraceFamily::check(clause, &mut contract_cx) {
                 Ok(staged) => match staged.into_value() {
                     // FR-488: a clause over `behaviours` is emitted unless
@@ -6258,14 +6313,14 @@ impl PackageDeclarations {
         // FR-092/FR-093: the functions and the protocols are lowered in
         // dependency order, each node's callees and referenced protocols
         // keyed before it.
-        for (protocol, place) in self.protocols.iter().zip(&protocol_places) {
+        for (protocol, place) in self_protocols.iter().zip(&protocol_places) {
             let Some(checked) = place.and_then(|place| checked_protocols.get(place)) else {
                 continue;
             };
             register_protocol_sites(protocol, checked, &mut type_spans, &mut site_spans);
         }
         let protocol_inputs =
-            protocol_reference::inputs(&self.protocols, &protocol_places, &checked_protocols);
+            protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols);
         let protocol_list: &[lowering::ProtocolInput<'_>] = match &protocol_inputs {
             Ok(inputs) => inputs,
             Err(refusal) => {
@@ -6274,7 +6329,7 @@ impl PackageDeclarations {
             }
         };
         lowering.begin_protocols(
-            self.protocols
+            self_protocols
                 .iter()
                 .map(|protocol| protocol.name.name.clone())
                 .collect(),
@@ -6425,7 +6480,7 @@ impl PackageDeclarations {
                 // The refusal of a protocol with an unwritten construct is
                 // this check's emission gate, as the refinement's is.
                 Ok(unsupported) => {
-                    if !self.emit_unwritten_protocols && !unsupported.is_empty() {
+                    if !self_emit_unwritten_protocols && !unsupported.is_empty() {
                         protocol_check_refusals.push(ProtocolCheckRefusal {
                             declaration: protocol.form.name.name.clone(),
                             source_index: protocol.source_index,
@@ -6754,8 +6809,7 @@ impl PackageDeclarations {
         {
             let source_protocol_index = original_protocol_index(protocol_index);
             for ((bound, location), reference) in bindings.iter().zip(locations).zip(references) {
-                let source_order = self
-                    .protocols
+                let source_order = self_protocols
                     .get(source_protocol_index)
                     .and_then(|protocol| protocol.declarations.get(bound.declaration))
                     .map_or(usize::MAX, |declaration| declaration.name.span.start);
@@ -6819,8 +6873,7 @@ impl PackageDeclarations {
             crate::model::operation::OperationDeclaration,
             Location,
             Location,
-        )> = self
-            .time_sources
+        )> = self_time_sources
             .iter()
             .enumerate()
             .filter_map(|(index, source)| {
@@ -6865,7 +6918,7 @@ impl PackageDeclarations {
                 reference,
             };
             match lowering.time_source_anchor(&anchor) {
-                Ok(key) => self.time_sources[*index].tick_operation_anchor = Some(key),
+                Ok(key) => self_time_sources[*index].tick_operation_anchor = Some(key),
                 Err(refusal) => refusals.push(refusal),
             }
         }
@@ -6874,8 +6927,7 @@ impl PackageDeclarations {
         // which a `presence_read` and a clause name, before any clause whose
         // body reads a presence (FSpec FR-322 `CW-05`).
         for model in &mut timed_models {
-            let Some((index, source)) = self
-                .time_sources
+            let Some((index, source)) = self_time_sources
                 .iter()
                 .enumerate()
                 .find(|(_, source)| model.is_timed_by(source))
@@ -6942,8 +6994,7 @@ impl PackageDeclarations {
             .collect();
         for (protocol_index, bindings) in protocol_bindings.iter().enumerate() {
             let source_protocol_index = original_protocol_index(protocol_index);
-            let declarations = self
-                .protocols
+            let declarations = self_protocols
                 .get(source_protocol_index)
                 .map(|protocol| protocol.declarations.as_slice())
                 .unwrap_or_default();
@@ -6957,8 +7008,7 @@ impl PackageDeclarations {
         }
         for (protocol_index, checked) in checked_protocols.iter().enumerate() {
             let source_protocol_index = original_protocol_index(protocol_index);
-            let forms = self
-                .protocols
+            let forms = self_protocols
                 .get(source_protocol_index)
                 .map(|protocol| protocol.compensations.as_slice())
                 .unwrap_or_default();
@@ -7238,7 +7288,7 @@ impl PackageDeclarations {
                         .collect()
                 })
                 .collect();
-            match protocol_reference::inputs(&self.protocols, &protocol_places, &checked_protocols)
+            match protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols)
             {
                 Ok(inputs) => {
                     // QSL-4214: lower a temporal clause with protocol fairness
@@ -7310,7 +7360,7 @@ impl PackageDeclarations {
                     .and_then(|import| import.graph.protocol_clause_key(clause))
                     .cloned()
             } else {
-                self.protocols
+                self_protocols
                     .iter()
                     .position(|protocol| protocol.name.name == *clause)
                     .and_then(|index| lowering.protocol_key(index, &root(Origin::Expression)).ok())
@@ -7347,7 +7397,7 @@ impl PackageDeclarations {
             match lowering.protocol_key(selected.protocol(), &root(Origin::Expression)) {
                 Ok(key) => checked.concrete_protocol = Some(key),
                 Err(refusal)
-                    if self.emit_unwritten_protocols
+                    if self_emit_unwritten_protocols
                         && matches!(
                             refusal.cause.as_ref(),
                             CheckCause::ProtocolReference(cause)
@@ -7590,7 +7640,7 @@ impl PackageDeclarations {
         // FR-411, FSpec FR-476: each checked `terminal` declaration, after
         // every function its predicate may call.
         let mut lowered_terminals = Vec::with_capacity(terminals.len());
-        for (index, declaration) in self.terminals.iter().enumerate() {
+        for (index, declaration) in self_terminals.iter().enumerate() {
             let Some(checked) = terminals.iter().find(|checked| {
                 checked.model == declaration.model && checked.package == declaration.package
             }) else {
@@ -7668,8 +7718,7 @@ impl PackageDeclarations {
             if model.unwritten().is_some() {
                 continue;
             }
-            let Some(source) = self
-                .time_sources
+            let Some(source) = self_time_sources
                 .iter()
                 .position(|source| model.is_timed_by(source))
             else {
@@ -7729,14 +7778,14 @@ impl PackageDeclarations {
         // FR-094: selected model type references root their named units even
         // when no expression reaches a unit-typed member.
         if let Err(refusal) = lowering
-            .model_type_unit_nodes(&check::declared_unit_ids(&self.units, &package_unit_ids))
+            .model_type_unit_nodes(&check::declared_unit_ids(&self_units, &package_unit_ids))
         {
             refusals.push(refusal);
             if cancel.tripped().is_some() {
                 return Err(refusals);
             }
         }
-        let declared_nominal_nodes: Vec<_> = self.nominal_spans.keys().cloned().collect();
+        let declared_nominal_nodes: Vec<_> = self_nominal_spans.keys().cloned().collect();
         if let Err(refusal) = lowering.declared_nominal_nodes(&declared_nominal_nodes) {
             refusals.push(refusal);
             if cancel.tripped().is_some() {
@@ -7755,7 +7804,7 @@ impl PackageDeclarations {
         }
         // FR-094 "Dimension equivalence": one node per admitted equivalence,
         // whether or not a quantity type names either dimension.
-        if let Err(refusal) = lowering.dimension_equivalence_nodes(&self.dimension_equivalences) {
+        if let Err(refusal) = lowering.dimension_equivalence_nodes(&self_dimension_equivalences) {
             refusals.push(refusal);
             if cancel.tripped().is_some() {
                 return Err(refusals);
@@ -8200,7 +8249,7 @@ impl PackageDeclarations {
                 crate::model::accounting::ModelNormalizationLimits::default(),
             );
             let mut access_refusals = Vec::new();
-            for (index, protocol) in self.protocols.iter().enumerate() {
+            for (index, protocol) in self_protocols.iter().enumerate() {
                 let Some(checked_index) = protocol_places.get(index).copied().flatten() else {
                     continue;
                 };
@@ -8536,7 +8585,7 @@ impl PackageDeclarations {
                     })
                     .ok_or_else(unkeyable)?;
                 let named_scope =
-                    NamedScope::of(&models, &scope, self.source_owners.get(checked.name()));
+                    NamedScope::of(&models, &scope, self_source_owners.get(checked.name()));
                 let objects: std::collections::BTreeSet<_> = conditions
                     .all()
                     .flat_map(|condition| references::body_objects(condition.body.root()))
@@ -8676,7 +8725,7 @@ impl PackageDeclarations {
                 })
                 .ok_or_else(unkeyable)?;
             let checked_claim = checked_hybrid_claim_list.get(index).ok_or_else(unkeyable)?;
-            let declared = self.hybrid_claims.get(index).ok_or_else(unkeyable)?;
+            let declared = self_hybrid_claims.get(index).ok_or_else(unkeyable)?;
             hybrid_claim_sites.push(ClauseSite {
                 identity: lowered.key.clone(),
                 claim: claim.clone(),
@@ -8761,7 +8810,7 @@ impl PackageDeclarations {
                 model.alias() == Some(checked.concrete_model())
                     && model.selection() == checked.concrete_model_selection()
             });
-            let dense = self.time_sources.iter().any(|source| {
+            let dense = self_time_sources.iter().any(|source| {
                 concrete.is_some_and(|model| source.times(model))
                     && source.source == TimeSourceKind::Dense
             });
@@ -8879,8 +8928,7 @@ impl PackageDeclarations {
                     .map(|&index| lowered_clause_keys.get(index).cloned())
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(unkeyable)?;
-                let form = self
-                    .protocols
+                let form = self_protocols
                     .iter()
                     .find(|protocol| protocol.name.name == checked.name)
                     .and_then(|protocol| {
@@ -8992,8 +9040,8 @@ impl PackageDeclarations {
         );
         let evaluator_functions = evaluator_functions(&functions);
         let mut unwritten = Vec::new();
-        if !self.emit_unwritten_refinements {
-            unwritten.extend(self.refinements.iter().filter_map(|declaration| {
+        if !self_emit_unwritten_refinements {
+            unwritten.extend(self_refinements.iter().filter_map(|declaration| {
                 // FR-136-AC-12: a subject without exactly one state machine is
                 // refused by name before the generic not-emitted refusal. S3
                 // checked every declaration (an unchecked one refused above
@@ -9023,14 +9071,13 @@ impl PackageDeclarations {
                 // current V2 emission slice.
             }));
         }
-        if !self.emit_unwritten_timed_members {
+        if !self_emit_unwritten_timed_members {
             unwritten.extend(timed_models.iter().filter_map(timed_model::not_emitted));
         }
         if !unwritten.is_empty() {
             return Err(unwritten);
         }
-        let protocol_classes = self
-            .protocols
+        let protocol_classes = self_protocols
             .iter()
             .enumerate()
             .filter_map(|(source_index, form)| {
@@ -9106,7 +9153,7 @@ impl PackageDeclarations {
                     }
                 }
                 Origin::ProtocolAttempt { protocol, .. } => {
-                    let Some(protocol) = self.protocols.get(*protocol) else {
+                    let Some(protocol) = self_protocols.get(*protocol) else {
                         continue;
                     };
                     protocol.name.name.clone()
@@ -9144,15 +9191,14 @@ impl PackageDeclarations {
                 library,
             });
         }
-        for (source_index, form) in self.protocols.iter().enumerate() {
+        for (source_index, form) in self_protocols.iter().enumerate() {
             let Some(checked_index) = protocol_places.get(source_index).copied().flatten() else {
                 continue;
             };
             let Some(checked) = checked_protocols.get(checked_index) else {
                 continue;
             };
-            let source_owner = self
-                .source_owners
+            let source_owner = self_source_owners
                 .get(&form.name.name)
                 .unwrap_or(&source)
                 .clone();
@@ -9257,13 +9303,12 @@ impl PackageDeclarations {
                 std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
             }
         }
-        let verification_plan_domain_keys = self
-            .verification_plans
+        let verification_plan_domain_keys = self_verification_plans
             .iter()
             .map(|plan| {
                 // FR-480-AC-21: a domain `N::T` is the `T` of the package the
                 // plan's own unit binds `N` to.
-                let unit = self.source_owners.get(&plan.name.name);
+                let unit = self_source_owners.get(&plan.name.name);
                 plan.steps
                     .iter()
                     .map(|step| {
@@ -9279,7 +9324,7 @@ impl PackageDeclarations {
                             .and_then(|objects| objects.get(&object))
                             .cloned()
                             .or_else(|| {
-                                self.unit_alias_names
+                                self_unit_alias_names
                                     .iter()
                                     .any(|name| name == &step.domain.name)
                                     .then(|| filament_checked::key::DeclarationKey {
@@ -9300,16 +9345,16 @@ impl PackageDeclarations {
         let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
         let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
         let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
-        let assurance_profile_selected = self.profile_selections.iter().any(|profile| {
+        let assurance_profile_selected = self_profile_selections.iter().any(|profile| {
             profile::AssuranceProfile::from_identity(&profile.selection.identity).is_some()
         });
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
-            profile_selections: self.profile_selections,
-            sources: self.sources,
-            source_owners: self.source_owners,
-            function_sources: self.function_sources,
+            profile_selections: self_profile_selections,
+            sources: self_sources,
+            source_owners: self_source_owners,
+            function_sources: self_function_sources,
             package_name,
             scope,
             evaluator_scope,
@@ -9344,9 +9389,9 @@ impl PackageDeclarations {
             clause_declaration_spans,
             embedding,
             model_selections,
-            selected_views: self.selected_views,
-            selected_exact_identity_rows: self.selected_exact_identity_rows,
-            selected_tuple_declaration_rows: self.selected_tuple_declaration_rows,
+            selected_views: self_selected_views,
+            selected_exact_identity_rows: self_selected_exact_identity_rows,
+            selected_tuple_declaration_rows: self_selected_tuple_declaration_rows,
             operation_effects,
             operation_bodies,
             protocol_population_types,
@@ -9358,7 +9403,7 @@ impl PackageDeclarations {
             source_object_identity_fields,
             extension_selections,
             extension_definitions,
-            time_sources: self.time_sources,
+            time_sources: self_time_sources,
             time_units: time_units.clone(),
             state_clauses: std::sync::Arc::new(state_clauses),
             operation_clauses: std::sync::Arc::new(operation_clauses),
@@ -9370,20 +9415,19 @@ impl PackageDeclarations {
             source_parameter_nodes,
             clock_declaration_table: Default::default(),
             refinements: std::sync::Arc::new(refinements),
-            abstractions: self.abstractions,
-            guarantee_forms: self.guarantees,
+            abstractions: self_abstractions,
+            guarantee_forms: self_guarantees,
             guarantees: Vec::new(),
-            composition_forms: self.compositions,
+            composition_forms: self_compositions,
             compositions: Vec::new(),
-            verification_plans: self.verification_plans,
+            verification_plans: self_verification_plans,
             verification_plan_domain_keys,
             temporal_subject_aliases,
             predicate_names,
             model_names,
             protocol_classes,
             protocols: checked_protocols,
-            protocol_order: self
-                .protocols
+            protocol_order: self_protocols
                 .iter()
                 .map(|protocol| protocol.name.name.clone())
                 .collect(),
