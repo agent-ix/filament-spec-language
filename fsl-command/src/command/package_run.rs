@@ -186,25 +186,7 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             ),
         };
     }
-    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error    if let Some((name, arguments, key)) = function {
-        return prepare_claim(
-            ClaimParts {
-                name,
-                arguments,
-                snapshot: observations
-                    .get(&key)
-                    .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
-                    .clone(),
-                observation_limits,
-                accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
-                supplied: request.limits.supplied.unwrap_or_default(),
-                population_admission: overrides.population_admission_limits(),
-            },
-            admitted,
-            overrides,
-        );
-    }
-)) =
+    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
         refusal.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
@@ -217,7 +199,7 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(limit) = refusal.limit {
         let pointer = refusal
             .pointer
-            .map(|(objects, usage, views)| (objects, Some(views), usage))|pointer| format!("/request/package{pointer}"));
+            .map(|pointer| format!("/request/package{pointer}"));
         let location = pointer.as_deref().unwrap_or("/request/package");
         return RunCause::PackageReadLimit {
             message: format!("stage_limit_exceeded at {location}: {limit}"),
@@ -444,7 +426,6 @@ fn prepare_clause(
         ClauseSelectionPartsKind::Temporal { .. }
             | ClauseSelectionPartsKind::Clause(_)
             | ClauseSelectionPartsKind::Function { .. }
-| ClauseSelectionPartsKind::Clause(_)
     ) {
         return Err(not_read("clause.selection"));
     }
@@ -514,6 +495,24 @@ fn prepare_clause(
     };
     let selection = read_clause_selection(parts, &observations, ledger)
         .map_err(|error| invalid(&error.member, error.reason))?;
+    if let Some((name, arguments, key)) = function {
+        return prepare_claim(
+            ClaimParts {
+                name,
+                arguments,
+                snapshot: observations
+                    .get(&key)
+                    .ok_or_else(|| invalid("snapshot", "the function claim names no snapshot"))?
+                    .clone(),
+                observation_limits,
+                accounting: overrides.accounting_over(super::call_accounting(&clause.accounting)),
+                supplied: request.limits.supplied.unwrap_or_default(),
+                population_admission: overrides.population_admission_limits(),
+            },
+            admitted,
+            overrides,
+        );
+    }
     // FR-106: the snapshot and invocation documents the selection names, as
     // `read_clause_run_request` collects them.
     let mut snapshots = std::collections::BTreeMap::new();
@@ -711,13 +710,12 @@ fn execute_state(
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: StateWork,
 ) -> Result<RunResult> {
-    let model =
-        fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
-            .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
-            .with_reference_budget(
-                native_join_budget,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            );
+    let model = fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
+        .map_err(|refusal| invalid("clause.selection", refusal.to_string()))?
+        .with_reference_budget(
+            native_join_budget,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
     let report = fsl_replay::spine::run_package_state_clause(
         &fsl_replay::spine::PackageStateClauseRequest {
@@ -1306,7 +1304,9 @@ fn execute_inner(
     let (call, requirements) = match work {
         Work::Call(call, requirements) => (*call, requirements),
         Work::Claim(work) => {
-            if let Some(report) = fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function) {
+            if let Some(report) =
+                fsl_replay::spine::package_function_claim_refusal(&bare, &work.call.function)
+            {
                 let mut result = output::clause_report(*report, &work.selection)?;
                 result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
                 return Ok(result);
@@ -1393,7 +1393,7 @@ fn execute_inner(
             &snapshot.observation.reference,
             snapshot.limits,
         )
-        .map(|(objects, _, views)| (objects, Some(views)))
+        .map(|(objects, usage, views)| (objects, Some(views), usage))
         .map_err(|failure| {
             use fsl_semantics::model::observation::AdmissionFailure;
             match failure {
@@ -1863,7 +1863,7 @@ mod reader_failure_tests {
 struct ClaimParts {
     name: String,
     arguments: Vec<(String, Box<serde_json::value::RawValue>)>,
-    snapshot: SuppliedObservation,
+    snapshot: fsl_replay::spine::SuppliedObservation,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
     accounting: filament_exact::ScalarLimits,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
@@ -1910,7 +1910,7 @@ fn prepare_claim(
     let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
         arguments: wire_arguments.clone(),
-        snapshot: snapshot.reference.clone(),
+        snapshot: snapshot.clone(),
         supplied,
         cancel,
     };
