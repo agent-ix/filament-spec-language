@@ -307,7 +307,7 @@ normal = [
     "agent-ix-extraction-frontend",
     "agent-ix-semantic-ir",
     "filament-checked",
-    # check/ half removed by QSL-4181; see ADR-011 §6.1 row 3
+    # check/ half is temporary; a follow-up removes it (QSL-4181 scope); see ADR-011 §6.1 row 3
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
@@ -482,6 +482,7 @@ layer = "P"
 core = false
 normal = [
     "filament-checked",
+    # ADR-011 layer P row (QSL-4180): CheckedNodeId, CheckedCapability
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
