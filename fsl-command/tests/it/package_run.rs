@@ -1380,3 +1380,24 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
         assert_eq!(from_package, expected, "{trace}");
     }
 }
+
+/// FR-1039-AC-19: a `frame` run over a package refuses typed and names the
+/// operation; the source route decides it.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-19")]
+fn a_frame_run_over_a_package_refuses_typed() {
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_graph(directory.path());
+    let clause = json!({"selection": {"frame": {"operation": "M::Node::validate",
+        "invocation": "call"}}, "observations": {"call": "data/current.json"}});
+    let (_, from_package) =
+        from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(message.contains("M::Node::validate"), "{message}");
+    assert!(message.contains("frame-operation-contracts"), "{message}");
+}

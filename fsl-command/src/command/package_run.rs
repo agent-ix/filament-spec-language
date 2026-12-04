@@ -425,6 +425,19 @@ fn prepare_clause(
         .selection
         .into_parts()
         .map_err(|error| invalid(&error.member, error.reason))?;
+    if let ClauseSelectionPartsKind::Frame { operation, .. } = &parts {
+        // FR-1039-AC-19: a package holds no evaluator of the operation's
+        // requires and ensures clauses, so a frame run cannot be decided
+        // over one; it refuses typed and names the operation.
+        return Err(RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::UnknownRequiredFeature,
+            cause: Some("unsupported-feature".to_owned()),
+            pointer: Some("/request/clause/selection".to_owned()),
+            message: format!(
+                "the package has no evaluator of operation contracts, so the frame of {operation} is not run: frame-operation-contracts"
+            ),
+        });
+    }
     if !matches!(
         parts,
         ClauseSelectionPartsKind::Temporal { .. }
