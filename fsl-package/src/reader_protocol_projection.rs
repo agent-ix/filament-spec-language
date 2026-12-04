@@ -467,6 +467,52 @@ impl ReaderProtocolProjection {
         self.locate_from(self.root, owner);
     }
 
+    /// Name the expression occurrence of each node that structurally equal
+    /// expressions of several clauses share, by the clause that owns this
+    /// projection: the one occurrence whose `source_map` region lies inside
+    /// `declaration`, the clause's own declaration region. A node with no
+    /// such occurrence, or with more than one, keeps none. The source map is
+    /// read once, not once per node.
+    #[implements("FR-1039-AC-14")]
+    pub(crate) fn select_occurrences_within(
+        &mut self,
+        source_map: &[filament_contract_model::CheckedSourceMapEntry],
+        declaration: &filament_contract_model::CheckedSourceRegion,
+    ) {
+        let mut inside: BTreeMap<
+            &CheckedNodeId,
+            Vec<&filament_contract_model::CheckedSourceMapEntry>,
+        > = BTreeMap::new();
+        for entry in source_map {
+            if entry.role == filament_contract_model::CheckedOccurrenceRole::Expression
+                && entry.regions.iter().any(|region| {
+                    region.source == declaration.source
+                        && region.start >= declaration.start
+                        && region.end <= declaration.end
+                })
+            {
+                inside.entry(&entry.node_id).or_default().push(entry);
+            }
+        }
+        for node in &mut self.nodes {
+            if node.occurrence.is_some() || node.captured_body {
+                continue;
+            }
+            let (Some(application), Some(key)) = (&node.term, &node.key) else {
+                continue;
+            };
+            if let Some([only]) = inside.get(application).map(Vec::as_slice) {
+                node.occurrence = Some(filament_semantic_value::provenance::OccurrenceKey::new(
+                    key.clone(),
+                    filament_exact::Origin::new(
+                        filament_exact::Role::new(crate::checked_v2::role_spelling(&only.role)),
+                        only.ordinal,
+                    ),
+                ));
+            }
+        }
+    }
+
     /// Locate each term of every function body from the admitted
     /// `body_locations` rows of its function (FSpec FR-322): visit `k` of an
     /// application in the body's walk takes the application's row `k` of the
