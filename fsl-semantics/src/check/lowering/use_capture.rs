@@ -149,6 +149,7 @@ pub struct SourceUseRoot<'g> {
     captures: &'g Captures,
     occurrences: &'g OccurrenceMap<Location>,
     edge: Option<usize>,
+    interval_edge: Option<usize>,
     owner: usize,
 }
 
@@ -172,6 +173,7 @@ impl<'g> SourceUseRoot<'g> {
             captures: self.captures,
             occurrences: self.occurrences,
             pending,
+            interval: self.interval_edge,
             visit: 0,
             fused: false,
         })
@@ -227,6 +229,17 @@ pub(super) struct Edge {
     pub(super) parts: Vec<(FormulaPart, Option<usize>)>,
     /// Whether the provider's consuming walk enters these retained children.
     pub(super) follow_children: bool,
+    /// The explicitly authored interval of this temporal operator, when one
+    /// was written (FSpec FR-322 "Authored temporal interval members").
+    pub(super) interval: Option<IntervalCapture>,
+}
+
+/// The written interval site of one temporal operator and the operator's
+/// node ordinal in the original source formula arena.
+#[derive(Clone)]
+pub(super) struct IntervalCapture {
+    pub(super) location: Location,
+    pub(super) source_ordinal: u64,
 }
 
 #[derive(Clone)]
@@ -241,6 +254,9 @@ pub(crate) struct Captures {
     pub(super) records: Vec<Record>,
     pub(super) edges: Vec<Edge>,
     pub(super) owners: Vec<Owner>,
+    /// Each interval-bearing operator's location to its interval site and
+    /// source arena ordinal.
+    pub(crate) operator_intervals: std::collections::BTreeMap<Location, (Location, u64)>,
 }
 
 /// A semantic leaf together with the original edges that produced it.
@@ -446,6 +462,7 @@ impl<'g> SourceUseRoots<'g> {
                 captures,
                 occurrences,
                 edge,
+                interval_edge: None,
                 owner: owner_index,
             };
             if let Some((slot, edge)) = owner.direct.get(self.direct) {
@@ -468,6 +485,17 @@ impl<'g> SourceUseRoots<'g> {
                 if let Some((kind, selected)) = edge.parts.get(part) {
                     self.part = Some((at, part + 1, ordinal));
                     return Ok(Some((root(kind.slot(ordinal), *selected), *selected)));
+                }
+                if part == edge.parts.len() && edge.interval.is_some() {
+                    self.part = Some((at, part + 1, ordinal));
+                    let mut interval = root(
+                        Slot::TemporalInterval {
+                            formula_ordinal: ordinal,
+                        },
+                        None,
+                    );
+                    interval.interval_edge = Some(at);
+                    return Ok(Some((interval, None)));
                 }
                 self.part = None;
             }
@@ -513,6 +541,7 @@ pub struct SourceUseLocations<'g> {
     captures: &'g Captures,
     occurrences: &'g OccurrenceMap<Location>,
     pending: Vec<usize>,
+    interval: Option<usize>,
     visit: u64,
     fused: bool,
 }
@@ -539,6 +568,36 @@ impl<'g> SourceUseLocations<'g> {
         &mut self,
         budget: &mut B,
     ) -> Result<Option<SourceUseLocation<'g>>, SourceUseRefusal<B::Error>> {
+        if let Some(at) = self.interval.take() {
+            let locus = SourceUseLocus::Edge(at);
+            charge(budget, NativeJoinChargeKind::Work, 1, locus)?;
+            let edge = self
+                .captures
+                .edges
+                .get(at)
+                .ok_or(SourceUseRefusal::Inconsistent(locus))?;
+            let (Some(record), Some(interval)) = (edge.record, edge.interval.as_ref()) else {
+                return Err(SourceUseRefusal::Inconsistent(locus));
+            };
+            charge(
+                budget,
+                NativeJoinChargeKind::Work,
+                1,
+                SourceUseLocus::Record(record),
+            )?;
+            let (application, occurrence) = self.captures.record(record)?;
+            let visit = self.visit;
+            self.visit = visit
+                .checked_add(1)
+                .ok_or(SourceUseRefusal::Inconsistent(locus))?;
+            return Ok(Some(SourceUseLocation {
+                application,
+                occurrence,
+                location: &interval.location,
+                visit,
+                locus: SourceUseLocus::Record(record),
+            }));
+        }
         while let Some(at) = self.pending.pop() {
             let locus = SourceUseLocus::Edge(at);
             charge(budget, NativeJoinChargeKind::Work, 1, locus)?;
@@ -689,30 +748,35 @@ mod tests {
         let edges = vec![
             Edge {
                 follow_children: true,
+                interval: None,
                 record: Some(1),
                 children: vec![],
                 parts: vec![],
             },
             Edge {
                 follow_children: true,
+                interval: None,
                 record: Some(2),
                 children: vec![],
                 parts: vec![],
             },
             Edge {
                 follow_children: true,
+                interval: None,
                 record: None,
                 children: vec![1],
                 parts: vec![],
             },
             Edge {
                 follow_children: true,
+                interval: None,
                 record: None,
                 children: vec![1],
                 parts: vec![],
             },
             Edge {
                 follow_children: true,
+                interval: None,
                 record: None,
                 children: vec![2, 0, 3],
                 parts: vec![],
@@ -728,6 +792,7 @@ mod tests {
                 records,
                 edges,
                 owners,
+                operator_intervals: Default::default(),
             },
             occurrences,
         )
@@ -821,12 +886,14 @@ mod tests {
         }
         captures.edges.push(Edge {
             follow_children: true,
+            interval: None,
             record: Some(4),
             children: vec![],
             parts: vec![(FormulaPart::Holds, Some(1))],
         });
         captures.edges.push(Edge {
             follow_children: true,
+            interval: None,
             record: Some(3),
             children: vec![5, 5],
             parts: vec![],
@@ -923,6 +990,7 @@ mod tests {
             let next = captures.edges.len();
             captures.edges.push(Edge {
                 follow_children: true,
+                interval: None,
                 record: None,
                 children: vec![root],
                 parts: vec![],
@@ -935,6 +1003,7 @@ mod tests {
             let next = captures.edges.len();
             captures.edges.push(Edge {
                 follow_children: true,
+                interval: None,
                 record: None,
                 children: vec![root, root],
                 parts: vec![],

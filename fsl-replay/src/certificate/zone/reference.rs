@@ -9,7 +9,7 @@
 //! constraints. Points are integer vectors read at a scale `s`: the point
 //! `p` is the valuation `p / s`, with `p[0]` the reference clock at 0.
 
-use super::{strict, Cell, Exact, LuBounds, Zone};
+use super::{strict, Cell, Exact, LuBounds, Zone, ZoneError};
 
 /// Reading a small exact integer back as a machine integer.
 pub(super) trait Small: Exact {
@@ -341,4 +341,103 @@ pub(super) fn extrapolate(zone: &RawZone, max: &[Option<i64>]) -> RawZone {
         dim: zone.dim,
         bounds,
     }
+}
+
+/// One clock's update in a simultaneous assignment.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Update {
+    /// The clock keeps its value.
+    Keep,
+    /// The clock takes the pre-state value of this clock.
+    Carry(usize),
+    /// The clock takes this constant.
+    Reset(i64),
+}
+
+/// Whether `result` is the preimage of `zone` under `updates`, where entry
+/// `k` is clock `k + 1`'s update. The preimage holds the non-negative
+/// valuations whose assigned valuation is in `zone`: the point `p` is in it
+/// exactly when every coordinate of `p` is non-negative and the point that
+/// carries each source from `p` and sets each reset clock to its constant is
+/// in `zone`. Points are at scale `s`.
+pub(super) fn preimage_agrees<W: Exact>(
+    zone: &Zone<W>,
+    updates: &[Update],
+    result: &Result<Zone<W>, ZoneError>,
+    p: &[i64],
+    s: i64,
+) -> bool {
+    let Ok(preimage) = result else {
+        return false;
+    };
+    let assigned: Vec<i64> = (0..zone.dim)
+        .map(|clock| match clock.checked_sub(1).map(|k| updates[k]) {
+            None | Some(Update::Keep) => p[clock],
+            Some(Update::Carry(source)) => p[source],
+            Some(Update::Reset(value)) => value * s,
+        })
+        .collect();
+    let expected = p.iter().all(|coordinate| *coordinate >= 0) && zone_contains(zone, &assigned, s);
+    zone_contains(preimage, p, s) == expected
+}
+
+/// Whether `result` is what `Zone::from_matrix` owes for `matrix`: the shape
+/// refusal unless there are `dim * dim` bounds, otherwise the canonical zone
+/// of exactly the points that satisfy every bound (read at scale `s`).
+pub(super) fn from_matrix_agrees<W: Exact>(
+    dim: usize,
+    matrix: &[Option<(i64, bool)>],
+    result: &Result<Zone<W>, ZoneError>,
+    p: &[i64],
+    s: i64,
+) -> bool {
+    if matrix.len() != dim * dim {
+        return *result
+            == Err(ZoneError::MatrixShape {
+                cells: matrix.len(),
+                dim,
+            });
+    }
+    let Ok(zone) = result else {
+        return false;
+    };
+    let raw = RawZone {
+        dim,
+        bounds: matrix
+            .iter()
+            .map(|bound| match *bound {
+                None => RefBound::Inf,
+                Some((c, true)) => RefBound::Lt(c),
+                Some((c, false)) => RefBound::Le(c),
+            })
+            .collect(),
+    };
+    let mut closed = zone.clone();
+    closed.close();
+    closed == *zone && zone_contains(zone, p, s) == raw.contains(p, s)
+}
+
+/// Whether `result` is what `Zone::bound` owes for `(i, j)`: the first
+/// clock outside the zone's dimension as the typed error, otherwise the
+/// encoded cell read back as `(c, strict)`, where the cell `2c` is `(c, <)`
+/// and `2c + 1` is `(c, <=)`.
+pub(super) fn bound_agrees<W: Small>(
+    zone: &Zone<W>,
+    i: usize,
+    j: usize,
+    result: &Result<Option<(W, bool)>, ZoneError>,
+) -> bool {
+    if let Some(clock) = [i, j].into_iter().find(|clock| *clock >= zone.dim) {
+        return *result
+            == Err(ZoneError::ClockOutOfRange {
+                clock,
+                dim: zone.dim,
+            });
+    }
+    let decoded = zone.cell(i, j).as_ref().map(|encoded| {
+        let encoded = encoded.small();
+        let odd = encoded.rem_euclid(2);
+        (W::of((encoded - odd) / 2), odd == 0)
+    });
+    *result == Ok(decoded)
 }

@@ -148,6 +148,7 @@ pub trait AnalysisView: sealed::Sealed {
     fn model_selections(&self) -> Vec<DomainPackageRef>;
     fn dependencies(&self) -> DependencyClosure<'_>;
     fn claim_name(&self, name: &str) -> Option<ClaimOccurrence>;
+    fn value_function(&self, name: &str) -> Option<ValueFunction>;
     fn claim_names(&self) -> ClaimNameRows<'_>;
     fn requirement_items(&self) -> &[RequirementItemRow];
     fn value_validity_records_of(&self, owner: &CheckedNodeId) -> &[usize];
@@ -488,6 +489,7 @@ dropping an otherwise readable AC-39 case.
   occurrence row first), and `claim_names()`, the admitted rows in package
   order; the claim-name lookup, the default-item rule and counterexample
   replay of both routes read claim names through these accessors only.
+- `AnalysisView` SHALL also expose `value_function(name) -> Option<ValueFunction>`, the one resolution of a function name to a pure function (a graph node tagged `function` of form `pure_function`) and its `declaration` occurrence, by the rule `claim_name` applies (the whole qualified name, or a bare name that is the last segment of exactly one declaration; `None` otherwise). A name a clause or claim table carries is resolved by `claim_name` first. Every site that selects a pure function for a request claim (the analyze value-validity resolver, the value-check target and the package function projection of a claim) SHALL select through it or through the node it returned, while the call route selects by the exact single-segment declared name, as before. `fsl_analyze::package_value_claim` is the one reading of what that function denotes as a `value-validity` claim (FSpec FR-484 "Claim"): `Clause` (the body root at its least `claim`/`declaration` occurrence), `NotAForm` (a non-`Boolean` function, on its `declaration` occurrence) or `Pending` (a `Boolean` function with no such occurrence); analyze and `native-generate/1` both read it.
 - The two tables SHALL be one claim namespace (FSpec FR-322 "One claim
   namespace"): a request's `{"claim": name}` names no table, and a temporal
   clause row carries only its bare name, so a name in both tables could not
@@ -1207,6 +1209,7 @@ step.
 | FR-940-AC-68 | Through the shared front end, AC-63's checked enum call retains its genuine root Body location and the byte call with no captured term row retains None, with equal values and semantic charge logs. FR-531's consuming-use controls retain their exact selected occurrence and source region. Removing source files does not prevent an admitted package item from executing; unavailable source display text is not replaced by a fabricated span or another consuming occurrence. | Test |
 | FR-940-AC-69 | In the shared front-end production call paths, replay and synthesis evidence checkers retain their FR-1051 boundary: shared admission and fact readers do not delegate the checker's verdict to the producer's analysis or candidate search. Removing source/package front-end duplication does not remove the independent check of the submitted witness or candidate. | Inspection |
 | FR-940-AC-70 | For a universal hyper clause over the Counter model whose `holds` atom compares its object parameter with a fixed reference literal, checked-source and strict-read package analysis settle the same refuted item, counterexample and replay result. The package route reads the literal from the admitted hyper atom projection, authenticates its binding against the selected model subject and evaluates the atom using that binding. If the package projection is forged or stale, the item retains a typed projection or reference-admission refusal before state observation; it never becomes `unsupported`/`not-yet-implemented`. | Test |
+| FR-940-AC-71 | `AnalysisView::value_function(name)` over the package of `function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }` returns `Small`'s function node and its `declaration` occurrence for `Small`, and none for a temporal clause name, a `claim_names` name or an unknown name; `fsl_analyze`'s `package_value_claim` resolves `Small` to the body root at its least `claim`/`declaration` occurrence, and `value()` (analyze) and `native-generate/1` return that same occurrence; a pure function whose result is not `Boolean` resolves to `NotAForm` on its `declaration` occurrence, and a `Boolean` function whose body carries no `claim`/`declaration` occurrence resolves to `Pending`. `ValueTarget::select_package` given the node `value_function` returned selects the function the by-name path selected. | Test |
 
 ## Dependencies
 

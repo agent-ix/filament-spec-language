@@ -39,6 +39,9 @@ pub struct PlanRequest {
     pub limits: PlanSearchLimits,
     /// The evaluation-meter overrides by counter.
     pub accounting: BTreeMap<AccountingSetting, NonZeroU64>,
+    /// The I2 reader work bound the request states (`i2.work_units`); the
+    /// published default applies when absent (FSpec FR-805-AC-13).
+    pub i2_work_units: Option<NonZeroU64>,
     /// The wall-clock deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// A hybrid plan's exact positive dwell grid (FSpec FR-819).
@@ -84,12 +87,13 @@ pub struct PlanRequestRefusal {
     pub cause: PlanRequestCause,
 }
 
-const MEMBERS: [&str; 7] = [
+const MEMBERS: [&str; 8] = [
     "declaration",
     "initial",
     "policy",
     "limits",
     "accounting",
+    "i2",
     "deadline_ms",
     "dwell_grid",
 ];
@@ -100,6 +104,7 @@ impl PlanRequest {
     ///
     /// # Errors
     /// [`PlanRequestRefusal`] at the first defect, in member order.
+    #[implements("FSpec-FR-805-AC-13")]
     pub fn read(member: &Value, pointer: &str) -> Result<Self, PlanRequestRefusal> {
         let refuse = |path: &str, cause| PlanRequestRefusal {
             pointer: format!("{pointer}{path}"),
@@ -182,6 +187,7 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind)),
         }
+        let i2_work_units = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
@@ -202,6 +208,7 @@ impl PlanRequest {
             policy,
             limits,
             accounting,
+            i2_work_units,
             deadline_ms,
             dwell_grid,
         })
@@ -234,6 +241,39 @@ impl PlanRequest {
 /// An RFC 6901 reference token.
 fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
+}
+
+/// Read the optional `i2` member: an object whose only member is `work_units`
+/// (FSpec FR-805-AC-13), a positive integer bound on the I2 reader's work.
+///
+/// # Errors
+/// [`PlanRequestRefusal`] at `<pointer>/i2` or the member's own pointer.
+#[implements("FSpec-FR-805-AC-13")]
+fn read_i2(
+    object: &Map<String, Value>,
+    pointer: &str,
+) -> Result<Option<NonZeroU64>, PlanRequestRefusal> {
+    let refuse = |path: String, cause| PlanRequestRefusal {
+        pointer: format!("{pointer}{path}"),
+        cause,
+    };
+    let Some(member) = object.get("i2") else {
+        return Ok(None);
+    };
+    let Value::Object(members) = member else {
+        return Err(refuse("/i2".to_owned(), PlanRequestCause::WrongValueKind));
+    };
+    if let Some(unknown) = members.keys().find(|key| key.as_str() != "work_units") {
+        return Err(refuse(
+            format!("/i2/{}", escape(unknown)),
+            PlanRequestCause::UnknownMember,
+        ));
+    }
+    members
+        .get("work_units")
+        .map(positive)
+        .transpose()
+        .map_err(|cause| refuse("/i2/work_units".to_owned(), cause))
 }
 
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801
@@ -780,6 +820,46 @@ mod tests {
             )
         );
         assert_eq!(refusal(json!([])).1, PlanRequestCause::MalformedJson.name());
+    }
+
+    /// FSpec FR-805-AC-13: the `i2` member states the I2 reader's work bound;
+    /// an absent member leaves it unstated, and each malformed form refuses at
+    /// its own pointer, bare and under a host `synthesis` member.
+    #[test]
+    #[trace("FSpec-FR-805-AC-13")]
+    fn the_i2_member_states_the_reader_work_bound_or_refuses() {
+        let read = |member: Value, pointer: &str| {
+            PlanRequest::read(&member, pointer)
+                .map(|request| request.i2_work_units.map(std::num::NonZeroU64::get))
+        };
+        let base = |i2: Value| json!({"declaration": "Reach", "initial": "s.json", "i2": i2});
+        assert_eq!(
+            read(base(json!({"work_units": 2_000_000})), "/request/synthesis"),
+            Ok(Some(2_000_000))
+        );
+        assert_eq!(
+            read(json!({"declaration": "Reach", "initial": "s.json"}), ""),
+            Ok(None)
+        );
+        for pointer in ["", "/request/synthesis"] {
+            for (i2, path, cause) in [
+                (json!({"nodes": 1}), "/i2/nodes", "unknown-member"),
+                (json!({"work_units": 0}), "/i2/work_units", "invalid-value"),
+                (
+                    json!({"work_units": "5"}),
+                    "/i2/work_units",
+                    "wrong-value-kind",
+                ),
+                (json!([]), "/i2", "wrong-value-kind"),
+            ] {
+                let refusal = read(base(i2.clone()), pointer).unwrap_err();
+                assert_eq!(
+                    (refusal.pointer, refusal.cause.name()),
+                    (format!("{pointer}{path}"), cause),
+                    "{i2}"
+                );
+            }
+        }
     }
 
     /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,

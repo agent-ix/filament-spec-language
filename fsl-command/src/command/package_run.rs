@@ -1439,14 +1439,11 @@ fn settle_value_call(
     let resolved = super::settle::resolve_held_claims_in(&graph, requirements)?;
     let original = requirements;
     let requirements = resolved.as_ref();
-    let declarations = bare.declared_names();
-    let owners = declarations
-        .iter()
-        .filter(|(name, _)| name == function)
-        .collect::<Vec<_>>();
-    let [(_, owner)] = owners.as_slice() else {
-        return Err(RunCause::AnalyzeFault);
-    };
+    let owner = bare
+        .value_function(function)
+        .ok_or(RunCause::AnalyzeFault)?
+        .node;
+    let owner = &owner;
     let mut items = Vec::new();
     let mut selections = Vec::new();
     let mut claims = Vec::new();

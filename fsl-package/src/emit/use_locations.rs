@@ -229,7 +229,26 @@ pub(super) fn checked_use_locations(
             // result is checked against the occurrence's complete region set;
             // array position and declaration containment select nothing.
             let mut member = false;
-            for candidate in &source_map[source_entry.original].regions {
+            // An authored interval row selects the pair's interval site, not
+            // a member of the operator's ordinary regions (FSpec FR-322
+            // "Authored temporal interval members").
+            let interval_row = matches!(
+                root.slot,
+                filament_contract_model::CheckedUseLocationSlot::TemporalInterval { .. }
+            );
+            if interval_row {
+                budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+                member = source_map[source_entry.original]
+                    .temporal_intervals
+                    .iter()
+                    .flatten()
+                    .any(|pair| pair.region == region);
+            }
+            for candidate in source_map[source_entry.original]
+                .regions
+                .iter()
+                .filter(|_| !interval_row)
+            {
                 budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
                 let authority = source_use_text_order(
                     &candidate.source.authority,

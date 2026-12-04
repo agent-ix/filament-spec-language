@@ -5,8 +5,9 @@
 //! symbolic in `[-8, 8]` or `∞`, applies one operation, and proves the
 //! operation free of overflow and panics and in agreement with the
 //! [`reference`](super::reference): pointwise for `close`, `constrain`,
-//! `reset`, `up` and `extrapolate`, where a symbolic point is in the result exactly when
-//! it is in the reference set; entry by entry for `includes` and the aLU
+//! `reset`, `up`, `extrapolate` and `preimage_clocks`, where a symbolic point is in
+//! the result exactly when it is in the reference set; `from_matrix` and
+//! `bound` by their decoded cells and typed errors; entry by entry for `includes` and the aLU
 //! test, against their plain-bound transcriptions.
 //!
 //! The harnesses run the checker's matrix code over `i64`, where Kani checks
@@ -14,7 +15,7 @@
 //! code over `filament_exact::Integer`. Bounds come from the harness inputs
 //! only; the loop unwinding is a Kani setting, not a limit of the checker.
 
-use super::reference::{self, RawZone, RefBound};
+use super::reference::{self, RawZone, RefBound, Update};
 use super::Zone;
 
 /// Bound magnitudes the harnesses cover.
@@ -204,6 +205,120 @@ fn extrapolate_agrees_with_the_reference(dim: usize) {
     assert_eq!(closed, zone);
 }
 
+/// `preimage_clocks` agrees with the reference preimage: each clock keeps its
+/// value, takes another clock's pre-state value or is set to a constant, and
+/// the result holds exactly the points whose assigned point is in the zone.
+/// The update of each clock is chosen on its own path, so every clock index
+/// the operation sees is a constant.
+fn preimage_agrees_with_the_reference(dim: usize) {
+    let mut updates = Vec::with_capacity(dim);
+    choose_updates(dim, &mut updates);
+}
+
+fn choose_updates(dim: usize, updates: &mut Vec<Update>) {
+    if updates.len() + 1 == dim {
+        return check_preimage(dim, updates);
+    }
+    let choice = usize::from(kani::any::<u8>()) % (dim + 2);
+    let update = if choice == 0 {
+        Update::Keep
+    } else if choice <= dim {
+        Update::Carry(choice - 1)
+    } else {
+        Update::Reset(kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v)))
+    };
+    updates.push(update);
+    choose_updates(dim, updates);
+    updates.pop();
+}
+
+fn check_preimage(dim: usize, updates: &[Update]) {
+    let (_, zone) = any_closed(dim);
+    let mut carries = Vec::with_capacity(dim);
+    let mut resets = Vec::with_capacity(dim);
+    for (index, update) in updates.iter().enumerate() {
+        match *update {
+            Update::Keep => {}
+            Update::Carry(source) => carries.push((index + 1, source)),
+            Update::Reset(value) => resets.push((index + 1, value)),
+        }
+    }
+    let point = any_point(dim);
+    let result = zone.preimage_clocks(&carries, &resets);
+    assert!(reference::preimage_agrees(
+        &zone, updates, &result, &point, SCALE
+    ));
+}
+
+/// Dimension 3 uses one fixed update pair per harness to keep Kani's
+/// symbolic path space bounded while covering the complete update domain.
+fn check_preimage_dim_3(
+    updates: [Update; 2],
+    carries: &[(usize, usize)],
+    resets: &[(usize, i64)],
+) {
+    let (_, zone) = any_closed(3);
+    let point = any_point(3);
+    let result = zone.preimage_clocks(carries, resets);
+    assert!(reference::preimage_agrees(
+        &zone, &updates, &result, &point, SCALE
+    ));
+}
+
+macro_rules! preimage_dim_3_case {
+    ($name:ident, $first:ident, $second:ident,
+     $first_reset:ident, $second_reset:ident, $carries:expr, $resets:expr) => {
+        #[kani::proof]
+        #[kani::unwind(12)]
+        fn $name() {
+            let $first_reset = kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v));
+            let $second_reset = kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v));
+            let updates = [update_for!($first, 1, $first_reset), update_for!($second, 2, $second_reset)];
+            check_preimage_dim_3(updates, $carries, $resets);
+        }
+    };
+}
+
+macro_rules! update_for {
+    (Keep, $target:literal, $reset:ident) => { Update::Keep };
+    (Carry0, $target:literal, $reset:ident) => { Update::Carry(0) };
+    (Carry1, $target:literal, $reset:ident) => { Update::Carry(1) };
+    (Carry2, $target:literal, $reset:ident) => { Update::Carry(2) };
+    (Reset, $target:literal, $reset:ident) => { Update::Reset($reset) };
+}
+
+/// `from_matrix` refuses a matrix of the wrong cell count with the typed
+/// error and otherwise returns the canonical zone of its bounds. Each cell
+/// count is its own call, so every allocation has a fixed size.
+fn from_matrix_agrees_with_the_reference(dim: usize) {
+    match kani::any::<u8>() % 3 {
+        0 => from_matrix_with_cells(dim, dim * dim),
+        1 => from_matrix_with_cells(dim, dim * dim + 1),
+        _ => from_matrix_with_cells(dim, dim * dim - 1),
+    }
+}
+
+fn from_matrix_with_cells(dim: usize, cells: usize) {
+    let mut matrix = Vec::with_capacity(cells);
+    for _ in 0..cells {
+        matrix.push(kani::any::<bool>().then(|| (any_constant(), kani::any::<bool>())));
+    }
+    let point = any_point(dim);
+    let result = Zone::<i64>::from_matrix(dim, matrix.iter().copied());
+    assert!(reference::from_matrix_agrees(
+        dim, &matrix, &result, &point, SCALE
+    ));
+}
+
+/// `bound` names the first clock outside the zone, and otherwise decodes the
+/// cell, for every index pair up to two past the dimension.
+fn bound_agrees_with_the_reference(dim: usize) {
+    let (_, zone) = any_closed(dim);
+    let i = kani::any_where(|i: &usize| *i < dim + 2);
+    let j = kani::any_where(|j: &usize| *j < dim + 2);
+    assert!(reference::bound_agrees(&zone, i, j, &zone.bound(i, j)));
+}
+
 /// One harness per operation and dimension (and reset clock), so each runs
 /// over a matrix of fixed shape. A dimension of at most 3 is the harness input FR-245-AC-4
 /// names, not a limit of the checker.
@@ -244,4 +359,41 @@ harnesses! {
     extrapolate_dim_1 => extrapolate_agrees_with_the_reference(1);
     extrapolate_dim_2 => extrapolate_agrees_with_the_reference(2);
     extrapolate_dim_3 => extrapolate_agrees_with_the_reference(3);
+    preimage_dim_1 => preimage_agrees_with_the_reference(1);
+    preimage_dim_2 => preimage_agrees_with_the_reference(2);
+    from_matrix_dim_1 => from_matrix_agrees_with_the_reference(1);
+    from_matrix_dim_2 => from_matrix_agrees_with_the_reference(2);
+    from_matrix_dim_3 => from_matrix_agrees_with_the_reference(3);
+    bound_dim_1 => bound_agrees_with_the_reference(1);
+    bound_dim_2 => bound_agrees_with_the_reference(2);
+    bound_dim_3 => bound_agrees_with_the_reference(3);
 }
+
+// Each target clock has five legal updates: Keep, three carries, and Reset.
+// These 25 harnesses are the Cartesian product, with symbolic zone, point,
+// and reset values in every case.
+preimage_dim_3_case!(preimage_dim_3, Keep, Keep, first_reset, second_reset, &[], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_carry0, Keep, Carry0, first_reset, second_reset, &[(2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_carry1, Keep, Carry1, first_reset, second_reset, &[(2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_carry2, Keep, Carry2, first_reset, second_reset, &[(2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_keep_reset, Keep, Reset, first_reset, second_reset, &[], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_carry0_keep, Carry0, Keep, first_reset, second_reset, &[(1, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_carry0, Carry0, Carry0, first_reset, second_reset, &[(1, 0), (2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_carry1, Carry0, Carry1, first_reset, second_reset, &[(1, 0), (2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_carry2, Carry0, Carry2, first_reset, second_reset, &[(1, 0), (2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry0_reset, Carry0, Reset, first_reset, second_reset, &[(1, 0)], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_carry1_keep, Carry1, Keep, first_reset, second_reset, &[(1, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_carry0, Carry1, Carry0, first_reset, second_reset, &[(1, 1), (2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_carry1, Carry1, Carry1, first_reset, second_reset, &[(1, 1), (2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_carry2, Carry1, Carry2, first_reset, second_reset, &[(1, 1), (2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry1_reset, Carry1, Reset, first_reset, second_reset, &[(1, 1)], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_carry2_keep, Carry2, Keep, first_reset, second_reset, &[(1, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_carry0, Carry2, Carry0, first_reset, second_reset, &[(1, 2), (2, 0)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_carry1, Carry2, Carry1, first_reset, second_reset, &[(1, 2), (2, 1)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_carry2, Carry2, Carry2, first_reset, second_reset, &[(1, 2), (2, 2)], &[]);
+preimage_dim_3_case!(preimage_dim_3_carry2_reset, Carry2, Reset, first_reset, second_reset, &[(1, 2)], &[(2, second_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_keep, Reset, Keep, first_reset, second_reset, &[], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_carry0, Reset, Carry0, first_reset, second_reset, &[(2, 0)], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_carry1, Reset, Carry1, first_reset, second_reset, &[(2, 1)], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_carry2, Reset, Carry2, first_reset, second_reset, &[(2, 2)], &[(1, first_reset)]);
+preimage_dim_3_case!(preimage_dim_3_reset_reset, Reset, Reset, first_reset, second_reset, &[], &[(1, first_reset), (2, second_reset)]);

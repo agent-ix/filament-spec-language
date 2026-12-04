@@ -543,6 +543,7 @@ impl Lowering<'_> {
                 aggregates: &BTreeMap::new(),
                 root_site: &wrapper_at,
                 tick_intervals: false,
+                interval_site: Some(&|node| hyper_location(input.index, Site::Interval(node))),
             },
             boolean.clone(),
             &scope,

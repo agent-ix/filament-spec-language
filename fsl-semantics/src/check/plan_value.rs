@@ -175,6 +175,25 @@ fn unbounded_parameter(
     )
 }
 
+/// FR-800 "Steps and arguments": `arguments` has one field per parameter. A
+/// field every operation takes, with the plan choosing its value, is present
+/// in every step, so it reads at its own type; any other is optional.
+#[implements("FSpec-FR-800-AC-1")]
+fn argument_presence(operations: &[PlanOperation], name: &str) -> Presence {
+    let always = operations.iter().all(|operation| {
+        operation
+            .parameters
+            .iter()
+            .position(|(parameter, _)| parameter == name)
+            .is_some_and(|position| !operation.random_parameters.contains(&position))
+    });
+    if always {
+        Presence::Required
+    } else {
+        Presence::Optional
+    }
+}
+
 fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
     let mut seen: BTreeMap<&str, Option<&ValueType>> = BTreeMap::new();
     let mut order: Vec<&str> = Vec::new();
@@ -508,7 +527,8 @@ pub(crate) fn declare(
                 .clone()
                 .into_iter()
                 .map(|(name, value_type)| {
-                    FieldDeclaration::new(name, value_type, Presence::Optional)
+                    let presence = argument_presence(&operations, &name);
+                    FieldDeclaration::new(name, value_type, presence)
                 })
                 .collect(),
         ),
