@@ -209,6 +209,8 @@ enum Step<'a> {
         count: usize,
         position: u64,
     },
+    /// An unavailable occurrence at a sequence position (FR-144-AC-29).
+    Unavailable,
 }
 
 /// The conversion of one package's arguments.
@@ -568,6 +570,13 @@ impl<'a> Converter<'a, '_> {
                     }
                     self.node(parameter, value, declared, &mut pending, &mut values)?;
                 }
+                Step::Unavailable => {
+                    self.position = self.argument_nodes;
+                    self.charge(parameter, SuppliedEvent::WitnessPreflight)?;
+                    self.count_node(parameter)?;
+                    self.charge(parameter, SuppliedEvent::WitnessMaterialization)?;
+                    values.push(Value::UnavailableSequenceOccurrence);
+                }
                 Step::Option {
                     payload_type,
                     present,
@@ -660,7 +669,10 @@ impl<'a> Converter<'a, '_> {
                     // duplicate the kernel's equality relates, which a set or
                     // ordered set refuses.
                     for element in &elements {
-                        if !matches!(element, Value::Union(_)) {
+                        if !matches!(
+                            element,
+                            Value::Union(_) | Value::UnavailableSequenceOccurrence
+                        ) {
                             self.admit(parameter, declared.element(), element)?;
                         }
                     }
@@ -1041,10 +1053,21 @@ impl<'a> Converter<'a, '_> {
                     count: elements.len(),
                     position: self.position,
                 });
-                pending.extend(elements.iter().rev().map(|value| Step::Convert {
-                    value,
-                    declared: declared.element(),
-                }));
+                // An unavailable occurrence is admitted only as a sequence
+                // element (FR-144-AC-29).
+                let mut steps = Vec::with_capacity(elements.len());
+                for value in elements.iter() {
+                    steps.push(match value {
+                        WitnessValue::Unavailable if kind == CollectionKind::Sequence => {
+                            Step::Unavailable
+                        }
+                        _ => Step::Convert {
+                            value,
+                            declared: declared.element(),
+                        },
+                    });
+                }
+                pending.extend(steps.into_iter().rev());
             }
             // A declared type no witness value is a value of (a population)
             // refuses; so does every pairing of a declared type with a value

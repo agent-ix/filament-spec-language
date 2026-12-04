@@ -568,6 +568,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             ],
             vec![],
         ),
+        WitnessValue::Unavailable => object(vec![tag("unavailable")], vec![]),
         WitnessValue::Option(None) => object(vec![tag("option"), ("value", Task::Null)], vec![]),
         WitnessValue::Option(Some(inner)) => {
             object(vec![tag("option"), ("value", Task::Value(inner))], vec![])
@@ -1363,6 +1364,10 @@ fn visit<'d>(
                 count: elements.len(),
             });
             pending.extend(elements.into_iter().rev().map(Step::Visit));
+        }
+        "unavailable" => {
+            exact_object(node, &["type"])?;
+            values.push(WitnessValue::Unavailable);
         }
         "null" => return Err(EntryFault::Null),
         _ => return Err(EntryFault::Shape),

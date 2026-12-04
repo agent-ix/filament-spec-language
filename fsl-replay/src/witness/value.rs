@@ -159,6 +159,10 @@ pub enum WitnessValue {
     Set(Vec<WitnessValue>),
     /// A `Bag`, ascending by each element's value text bytes.
     Bag(Vec<WitnessValue>),
+    /// An unavailable occurrence of a `Sequence` (FSpec FR-144-AC-29),
+    /// written `{"type":"unavailable"}`. It is admitted only as a sequence
+    /// element.
+    Unavailable,
 }
 
 impl WitnessValue {
@@ -194,6 +198,7 @@ impl WitnessValue {
             | Self::Float32(_)
             | Self::Float64(_)
             | Self::Quantity { .. }
+            | Self::Unavailable
             | Self::Reference { .. } => Vec::new(),
         }
     }
@@ -282,6 +287,7 @@ impl WitnessValue {
             Self::OrderedSet(_) => Self::OrderedSet(children.collect()),
             Self::Set(_) => Self::Set(children.collect()),
             Self::Bag(_) => Self::Bag(children.collect()),
+            Self::Unavailable => Self::Unavailable,
         }
     }
 
@@ -400,6 +406,7 @@ impl WitnessValue {
             | (Self::OrderedSet(a), Self::OrderedSet(b))
             | (Self::Set(a), Self::Set(b))
             | (Self::Bag(a), Self::Bag(b)) => a.len() == b.len(),
+            (Self::Unavailable, Self::Unavailable) => true,
             (
                 Self::Boolean(_)
                 | Self::Integer(_)
@@ -414,6 +421,7 @@ impl WitnessValue {
                 | Self::Float32(_)
                 | Self::Float64(_)
                 | Self::Quantity { .. }
+                | Self::Unavailable
                 | Self::Reference { .. }
                 | Self::Option(_)
                 | Self::Record { .. }
@@ -459,6 +467,7 @@ impl WitnessValue {
             | Self::Float32(_)
             | Self::Float64(_)
             | Self::Quantity { .. }
+            | Self::Unavailable
             | Self::Reference { .. } => {}
         }
     }
@@ -490,6 +499,7 @@ impl WitnessValue {
             Self::Float64(_) => "float64",
             Self::Quantity { .. } => "quantity",
             Self::Reference { .. } => "reference",
+            Self::Unavailable => "unavailable",
             Self::Option(_) => "option",
             Self::Record { .. } => "record",
             Self::Tuple { .. } => "tuple",
