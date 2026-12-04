@@ -109,7 +109,9 @@ impl<'a> EntryFrame<'a> {
     }
 
     pub(crate) fn frame_depth(&self) -> u32 {
-        self.state.frame_depth
+        self.state
+            .frame_depth_at_stop
+            .unwrap_or(self.state.frame_depth)
     }
 
     /// The value the entry returned.
@@ -422,6 +424,9 @@ impl Entry {
         let function: extern "C" fn(*const c_void) -> u32 =
             unsafe { std::mem::transmute(self.address) };
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
+        if status == 1 {
+            frame.state.frame_depth_at_stop = Some(frame.state.frame_depth);
+        }
         if let Err(invariant) = frame.state.unwind_calls() {
             frame.halt = Some(Halt::Fault(invariant));
             frame.failed = 1;

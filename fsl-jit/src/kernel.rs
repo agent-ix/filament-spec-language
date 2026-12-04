@@ -168,6 +168,9 @@ pub(crate) struct KernelState<'a> {
     continuations: Vec<Box<ContinuationRecord>>,
     /// The calls entered and not yet left.
     pub(crate) frame_depth: u32,
+    /// The depth when the run stopped, kept because unwinding the open
+    /// activations afterwards brings `frame_depth` back to 0.
+    pub(crate) frame_depth_at_stop: Option<u32>,
     live_occurrences: u64,
     /// The most value occurrences live at once.
     pub(crate) peak_live_occurrences: u64,
@@ -201,6 +204,7 @@ impl<'a> KernelState<'a> {
             call_frames: Vec::new(),
             continuations: Vec::new(),
             frame_depth: 0,
+            frame_depth_at_stop: None,
             live_occurrences: initial_live_occurrences,
             peak_live_occurrences: initial_live_occurrences,
             iterations: Vec::new(),
@@ -249,6 +253,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         call_frames,
         continuations,
         frame_depth,
+        frame_depth_at_stop: _,
         live_occurrences,
         peak_live_occurrences,
         iterations,
