@@ -270,15 +270,38 @@ impl StageLimits {
         Ok(self)
     }
 
-    /// Reads the wire entries, refusing the first whose name
-    /// [`Self::with_named`] refuses.
-    fn decode(entries: BTreeMap<String, u64>) -> Result<Self, ReplayRequestRefusal> {
+    /// Reads wire entries, admitting the zone-certificate checker settings
+    /// only for a ModelGraph request with a zone certificate.
+    #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+    fn decode(
+        entries: BTreeMap<String, u64>,
+        model_graph_certificate: bool,
+    ) -> Result<Self, ReplayRequestRefusal> {
         entries
             .into_iter()
             .try_fold(Self::default(), |limits, (name, bound)| {
-                limits
-                    .with_named(&name, bound)
-                    .map_err(|refusal| ReplayRequestRefusal::StageLimitEntry { name: refusal.name })
+                if model_graph_certificate
+                    && matches!(
+                        SettingName::from_name(&name),
+                        Some(SettingName::Stage(
+                            Setting::CertificateCheckMaxCertificateEdges
+                                | Setting::CertificateCheckMaxCertificateBytes
+                                | Setting::ZoneCheckMaxCheckWork
+                        ))
+                    )
+                {
+                    let setting = match SettingName::from_name(&name) {
+                        Some(SettingName::Stage(setting)) => setting,
+                        _ => return Err(ReplayRequestRefusal::StageLimitEntry { name }),
+                    };
+                    let mut limits = limits;
+                    limits.stages.insert(setting, bound);
+                    Ok(limits)
+                } else {
+                    limits.with_named(&name, bound).map_err(|refusal| {
+                        ReplayRequestRefusal::StageLimitEntry { name: refusal.name }
+                    })
+                }
             })
     }
 
@@ -1182,6 +1205,7 @@ impl ReplayRequest {
     }
 
     #[implements("FR-071-AC-33", "FR-071-AC-34")]
+    #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
     fn decode_with_target(
         mut wire: ReplayRequestWire,
         limits: ReplayLimits,
@@ -1332,7 +1356,11 @@ impl ReplayRequest {
         // Once, before the wire is taken apart: this is the value the call
         // runs under and any claim binds (FR-255 Behavior 10).
         let accounting_limits = wire.effective_accounting_limits();
-        let stage_limits = StageLimits::decode(wire.stage_limits)?;
+        let model_graph_certificate = match &wire.source {
+            ReplaySource::ModelGraph(envelope) => envelope.zone_certificate().is_some(),
+            _ => false,
+        };
+        let stage_limits = StageLimits::decode(wire.stage_limits, model_graph_certificate)?;
         let supplied_limits = wire.supplied_limits.unwrap_or_default();
 
         // Only past this point does decoding touch the package reference or

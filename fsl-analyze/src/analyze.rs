@@ -1344,6 +1344,28 @@ impl AnalyzeLimits {
             .collect()
     }
 
+    /// Replay reader limits plus certificate-check bounds, when a replay
+    /// carries a zone certificate that consumes them.
+    #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+    pub(crate) fn replay_stage_limits_with_zone_certificate(
+        &self,
+        has_zone_certificate: bool,
+    ) -> std::collections::BTreeMap<String, u64> {
+        let mut limits = self.replay_stage_limits();
+        if has_zone_certificate {
+            for setting in [
+                Setting::CertificateCheckMaxCertificateEdges,
+                Setting::CertificateCheckMaxCertificateBytes,
+                Setting::ZoneCheckMaxCheckWork,
+            ] {
+                if let Some(bound) = self.engines.get(setting) {
+                    limits.insert(setting.name().to_owned(), bound);
+                }
+            }
+        }
+        limits
+    }
+
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
     #[implements("FR-281-AC-26")]
@@ -2205,12 +2227,14 @@ fn analyze_document_routed_with_conformance(
                 Some(output) => item.with_protocol_conformance(output.clone()),
                 None => item,
             };
-            Ok::<_, OutcomeItemError>(item.with_outcome_diagnostics(
-                item_diagnostics
-                    .get(&record.request_index())
-                    .cloned()
-                    .unwrap_or_default(),
-            ))
+            Ok::<_, OutcomeItemError>(
+                item.with_outcome_diagnostics(
+                    item_diagnostics
+                        .get(&record.request_index())
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
     // FR-286: a cancelled request names no stage.
@@ -4787,6 +4811,38 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+    #[test]
+    fn zone_certificate_replay_carries_only_its_caller_certificate_bounds() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Milliseconds(1));
+        for (setting, bound) in [
+            (Setting::CertificateCheckMaxCertificateEdges, 11),
+            (Setting::CertificateCheckMaxCertificateBytes, 12),
+            (Setting::ZoneCheckMaxCheckWork, 13),
+        ] {
+            assert!(limits.engines.set(setting, bound));
+        }
+
+        let without_certificate = limits.replay_stage_limits_with_zone_certificate(false);
+        let with_certificate = limits.replay_stage_limits_with_zone_certificate(true);
+        for setting in [
+            Setting::CertificateCheckMaxCertificateEdges,
+            Setting::CertificateCheckMaxCertificateBytes,
+            Setting::ZoneCheckMaxCheckWork,
+        ] {
+            assert!(!without_certificate.contains_key(setting.name()));
+        }
+        assert_eq!(
+            with_certificate.get("certificate_check.max_certificate_edges"),
+            Some(&11)
+        );
+        assert_eq!(
+            with_certificate.get("certificate_check.max_certificate_bytes"),
+            Some(&12)
+        );
+        assert_eq!(with_certificate.get("zone_check.max_check_work"), Some(&13));
+    }
 
     /// Routed supplied-record regression: the point comes from the real checked
     /// graph; this is not an injected allocator or full CLI execution control.
