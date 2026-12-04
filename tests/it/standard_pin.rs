@@ -108,15 +108,15 @@ fn the_standard_is_a_tag_pinned_dependency_whose_fixture_carries_the_wire_tag() 
     );
 }
 
-#[test]
-#[trace("TC-2140", "FR-760-AC-2", "FSpec-TC-1641", "FSpec-FR-660-AC-2")]
-fn no_file_locates_the_standard_by_variable_or_sibling_path() {
-    let root = workspace_root();
+/// The files the sibling-path scan reads: the Makefile and every manifest, workflow and
+/// source file of the root crate, xtask and the `fsl-*` layers. An empty set
+/// fails the scan rather than letting it pass with no coverage.
+fn scan_set(root: &Path) -> Vec<PathBuf> {
     let mut files = vec![root.join("Makefile")];
     for directory in [".github/workflows", "xtask/src", "src", "tests"] {
         scanned_files(&root.join(directory), &mut files);
     }
-    for entry in fs::read_dir(&root).expect("workspace root") {
+    for entry in fs::read_dir(root).expect("workspace root") {
         let path = entry.expect("entry").path();
         if path
             .file_name()
@@ -127,6 +127,18 @@ fn no_file_locates_the_standard_by_variable_or_sibling_path() {
             scanned_files(&path.join("tests"), &mut files);
         }
     }
+    assert!(
+        files.iter().any(|path| path.extension().is_some_and(|ext| ext == "rs")),
+        "no Rust file under {}: the file set is empty",
+        root.display()
+    );
+    files
+}
+
+#[test]
+#[trace("TC-2140", "FR-760-AC-2", "FSpec-TC-1641", "FSpec-FR-660-AC-2")]
+fn no_file_locates_the_standard_by_variable_or_sibling_path() {
+    let files = scan_set(&workspace_root());
     let offenders: Vec<String> = files
         .iter()
         .filter(|path| {
@@ -405,4 +417,11 @@ fn every_inventory_fact_requirement_names_its_fact_id() {
             assert!(text.contains(id), "{} names {id}", file.display());
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_sibling_path_scan_fails_on_an_empty_file_set() {
+    let empty = tempfile::tempdir().expect("an empty directory");
+    scan_set(empty.path());
 }
