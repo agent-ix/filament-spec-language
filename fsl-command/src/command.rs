@@ -63,7 +63,7 @@ pub use monitor::{
 pub use output::NativeResult;
 pub use prove::{
     prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
-    prove_with_providers_and_limits_and_certification, ProveResult,
+    prove_with_providers_and_limits_and_certification, ProveResult, ProveRunControls,
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
@@ -683,7 +683,7 @@ struct FunctionRunData {
     libraries: Vec<FormalSource>,
     packages: fsl_semantics::model::intake::PackageInput,
     dependencies: fsl_replay::spine::DependencyInput,
-    extension_catalog: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_replay::spine::SpineLimits,
     call: fsl_replay::spine::Call,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
@@ -715,6 +715,14 @@ pub struct FunctionRunInput {
 impl PreparedFunctionRun {
     pub(in crate::command) fn requirements(&self) -> Option<&requirements::Requirements> {
         self.data.requirements.as_ref()
+    }
+
+    /// Move the request's definition catalog out, leaving the empty one: the
+    /// run settles its items over it once, never over a copy.
+    pub(in crate::command) fn take_extension_catalog(
+        &mut self,
+    ) -> fsl_semantics::library::bundle::DefinitionCatalog {
+        std::mem::take(&mut self.data.extension_catalog)
     }
 
     pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
@@ -2461,22 +2469,40 @@ pub fn run_with_providers_and_limits_and_overrides(
     )
 }
 
+/// Options for a run that uses a caller-selected execution backend.
+pub struct ExecutionBackendRunOptions<'a> {
+    /// Provider negotiation function for this run.
+    pub negotiate: &'a dyn Negotiate,
+    /// Additional providers registered alongside the built-in engines.
+    pub providers: Vec<fsl_analyze::analyze::Engine>,
+    /// Limits and options passed to each provider request.
+    pub options: &'a ProviderOptions,
+    /// Backend selected for the checked call.
+    pub execution_backend: fsl_replay::ExecutionBackendChoice,
+    /// Implementations available to the selected backend.
+    pub execution_backends: &'a fsl_eval::execution::SuppliedBackends<'a>,
+    /// Cancellation shared with the run's settlement.
+    pub cancel: &'a filament_exact::Cancel,
+}
+
 /// Run with a caller-selected execution backend and its supplied implementation.
 /// The choice is written to the checked call, and only that backend is made
-/// available to the spine. When the backend reports an unsupported entry, the
-/// typed refusal is returned without interpreter substitution.
+/// available to the spine. An unsupported entry remains a typed refusal.
 #[implements("FR-296-AC-4")]
 pub fn run_with_execution_backend_and_providers_and_limits_and_overrides(
     path: &Path,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    negotiate: &dyn Negotiate,
-    providers: Vec<fsl_analyze::analyze::Engine>,
-    options: &ProviderOptions,
-    execution_backend: fsl_replay::ExecutionBackendChoice,
-    execution_backends: &fsl_eval::execution::SuppliedBackends<'_>,
-    cancel: &filament_exact::Cancel,
+    run: ExecutionBackendRunOptions<'_>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
+    let ExecutionBackendRunOptions {
+        negotiate,
+        providers,
+        options,
+        execution_backend,
+        execution_backends,
+        cancel,
+    } = run;
     run_configured(
         path,
         limits,
@@ -5958,7 +5984,7 @@ fn prepare_complete_run(
             libraries: libraries.into_iter().map(|(_, source)| source).collect(),
             packages,
             dependencies,
-            extension_catalog: Some(extension_catalog),
+            extension_catalog,
             limits: stage_limits,
             call: spine_call,
             integer_division,
@@ -6201,7 +6227,7 @@ fn execute_prepared(
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = run(prepared.extension_catalog.as_ref()).map_err(compile_failure)?;
+        let outcome = run(Some(&prepared.extension_catalog)).map_err(compile_failure)?;
         let mut result = output::spine_run_result(source, &prepared.call.function, outcome, None)?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -6231,11 +6257,9 @@ fn execute_prepared(
                 objects: &objects,
                 cancel: &call_cancel,
             },
-            prepared.extension_catalog.as_ref().map(|catalog| {
-                fsl_replay::spine::ProfileCatalogInput {
-                    catalog,
-                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
-                }
+            Some(fsl_replay::spine::ProfileCatalogInput {
+                catalog: &prepared.extension_catalog,
+                limits: fsl_semantics::library::bundle::PackageLimits::default(),
             }),
             prepared.integer_division,
             |checked, members| {
@@ -6244,6 +6268,7 @@ fn execute_prepared(
                     members,
                     selection,
                     &prepared.packages,
+                    &prepared.extension_catalog,
                     prepared.item_limits,
                     settle,
                     analyze::certification_for_profile(

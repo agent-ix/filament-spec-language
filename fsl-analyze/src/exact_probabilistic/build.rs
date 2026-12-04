@@ -29,6 +29,7 @@ use fsl_replay::ModelCheckLimit;
 use fsl_semantics::check::CheckedPredicate;
 use ix_trace_rs::implements;
 
+use crate::model_check::{ProductStateId, RetainedGraph};
 use super::plan::{Plan, PlanFault, Reads};
 use super::{
     Accumulator, FairnessOperationIdentity, PathStep, Pending, ProbBuild, ProbEdge, ProbKey,
@@ -350,11 +351,10 @@ fn build_configured(
         max_states: limits.limits.max_states,
         max_transitions: limits.limits.max_transitions,
         cancel,
-        nodes: Vec::new(),
+        nodes: Product::default(),
         index: BTreeMap::new(),
         pending_keys: BTreeSet::new(),
         readings: BTreeMap::new(),
-        edges: Vec::new(),
         queue: VecDeque::new(),
         fairness_operations: claim
             .fairness
@@ -589,6 +589,92 @@ struct Node {
     resolution: Option<Resolution>,
 }
 
+/// The label of one retained product edge: everything of a [`ProbEdge`] but
+/// its endpoints, which the graph holds.
+struct EdgeLabel {
+    choice: ProductAction,
+    action: Option<ScheduledIdentity>,
+    draw: Option<Vec<Value>>,
+    probability: Rational,
+    elapsed: Rational,
+    rewards: Vec<(Identifier, Value)>,
+}
+
+/// The discovered product states and edges, held in `model_check`'s retained
+/// graph (FR-196: untimed EN-5 reuses its edge retention). Only the node and
+/// edge store is shared: discovery order, the `ProbKey` index, interning and
+/// admission stay with the [`Builder`], because the shared breadth-first loop
+/// orders successors differently. Nodes are numbered in discovery order and
+/// keep their EN-5 payload (initial index, first-discovery parent, resolution);
+/// the graph's own `initial`, `parent` and key fields are not used.
+struct Product(RetainedGraph<Node, EdgeLabel, (), ()>);
+
+impl Default for Product {
+    fn default() -> Self {
+        Self(RetainedGraph::store())
+    }
+}
+
+impl Product {
+    fn len(&self) -> usize {
+        self.0.state_count()
+    }
+
+    fn edge_count(&self) -> usize {
+        self.0.edge_count()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Node> {
+        (0..self.len()).map(|index| self.0.payload(ProductStateId::from_index(index)))
+    }
+
+    fn push(&mut self, node: Node) {
+        self.0.push_state(node, ());
+    }
+
+    fn push_edge(&mut self, from: usize, to: usize, label: EdgeLabel) {
+        self.0.push_edge(
+            ProductStateId::from_index(from),
+            ProductStateId::from_index(to),
+            label,
+        );
+    }
+
+    /// The states' keys and the edges, moving both out of the graph.
+    fn finish(self) -> (Vec<ProbKey>, Vec<ProbEdge>) {
+        let (nodes, edges) = self.0.into_store();
+        let states = nodes.into_iter().map(|node| node.key).collect();
+        let edges = edges
+            .into_iter()
+            .map(|(from, to, label)| ProbEdge {
+                from: ProbStateId(from.index()),
+                choice: label.choice,
+                action: label.action,
+                draw: label.draw,
+                to: ProbStateId(to.index()),
+                probability: label.probability,
+                elapsed: label.elapsed,
+                rewards: label.rewards,
+            })
+            .collect();
+        (states, edges)
+    }
+}
+
+impl std::ops::Index<usize> for Product {
+    type Output = Node;
+
+    fn index(&self, index: usize) -> &Node {
+        self.0.payload(ProductStateId::from_index(index))
+    }
+}
+
+impl std::ops::IndexMut<usize> for Product {
+    fn index_mut(&mut self, index: usize) -> &mut Node {
+        self.0.payload_mut(ProductStateId::from_index(index))
+    }
+}
+
 /// A target of a model step, before it is a product state.
 struct Target {
     key: ProbKey,
@@ -679,13 +765,12 @@ struct Builder<'r, 'c, 'p, 'k> {
     max_states: usize,
     max_transitions: usize,
     cancel: &'r Cancel,
-    nodes: Vec<Node>,
+    nodes: Product,
     index: BTreeMap<ProbKey, usize>,
     /// Distinct new keys already reserved by this expansion's planned edges.
     pending_keys: BTreeSet<ProbKey>,
     /// The predicates' truths at a model state, by binding and state key.
     readings: BTreeMap<usize, BTreeMap<Vec<u8>, Vec<bool>>>,
-    edges: Vec<ProbEdge>,
     queue: VecDeque<usize>,
     fairness_operations: Vec<FairnessOperationIdentity>,
     fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
@@ -920,15 +1005,16 @@ impl Builder<'_, '_, '_, '_> {
         } else {
             Vec::new()
         };
+        let (states, edges) = self.nodes.finish();
         let monitor = match self.plan {
             Plan::Formula(monitor) => Some(*monitor),
             _ => None,
         };
         (
             ProbProduct {
-                states: self.nodes.into_iter().map(|node| node.key).collect(),
+                states,
                 kind: self.kind,
-                edges: self.edges,
+                edges,
                 initial,
                 decided,
                 labels,
@@ -1111,7 +1197,7 @@ impl Builder<'_, '_, '_, '_> {
 
     fn admit_edge(&self, pending: usize) -> Step<()> {
         self.poll()?;
-        if self.edges.len().saturating_add(pending) >= self.max_transitions {
+        if self.nodes.edge_count().saturating_add(pending) >= self.max_transitions {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxTransitions,
                 self.max_transitions,
@@ -1729,7 +1815,7 @@ impl Builder<'_, '_, '_, '_> {
                 self.omitted.push((
                     at,
                     OmittedEdge {
-                        kept_before: self.edges.len(),
+                        kept_before: self.nodes.edge_count(),
                         choice: edge.choice,
                         action: edge.action,
                         draw: edge.draw,
@@ -1740,7 +1826,7 @@ impl Builder<'_, '_, '_, '_> {
                 ));
                 continue;
             };
-            if self.edges.len() >= self.max_transitions {
+            if self.nodes.edge_count() >= self.max_transitions {
                 return Err(Self::stopped(
                     ModelCheckLimit::ExactProbMaxTransitions,
                     self.max_transitions,
@@ -1748,16 +1834,18 @@ impl Builder<'_, '_, '_, '_> {
             }
             let initial = self.nodes[at].initial;
             let to = self.intern(edge.target.key, target, Some(at), edge.step, initial)?;
-            self.edges.push(ProbEdge {
-                from: ProbStateId(at),
-                choice: edge.choice,
-                action: edge.action,
-                draw: edge.draw,
-                to: ProbStateId(to),
-                probability: edge.probability,
-                elapsed: Rational::from_integer(Integer::from(0_i64)),
-                rewards: edge.rewards,
-            });
+            self.nodes.push_edge(
+                at,
+                to,
+                EdgeLabel {
+                    choice: edge.choice,
+                    action: edge.action,
+                    draw: edge.draw,
+                    probability: edge.probability,
+                    elapsed: Rational::from_integer(Integer::from(0_i64)),
+                    rewards: edge.rewards,
+                },
+            );
         }
         Ok(())
     }

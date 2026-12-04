@@ -3307,6 +3307,7 @@ fn operation_clause_declarations(
 /// of the driver's input.
 fn type_invariant_declarations(
     alias: &str,
+    span: fsl_foundation::Span,
     model: &SelectedModel,
     handles: &BTreeMap<DeclarationKey, NodeKey>,
 ) -> Result<Vec<TypeInvariantDeclaration>, AssemblyCause> {
@@ -3356,6 +3357,11 @@ fn type_invariant_declarations(
                 self_type,
                 context,
                 applies_to,
+                span,
+                carried: !package.records.iter().any(|record| {
+                    record.key() == &invariant.owner
+                        && matches!(record, DomainPackageRecord::PersistenceInterface(_))
+                }),
             })
         })
         .collect()
@@ -4245,6 +4251,108 @@ pub(crate) fn dense_model_data_environment(
         &spans,
         TypeEnvironmentLimits::default(),
         &Cancel::new(),
+    )
+    .map(|admitted| admitted.types.with_units(existing.units().clone()))
+}
+
+/// `existing` extended with the state-machine and process object types of the
+/// already normalized `view`, declared as S3's assembly declares them (their
+/// own and inherited fields, owner-linked, no second normalization). Contract
+/// IR's selected type projection declares object types only, so a package
+/// world holds neither; every other declaration of `existing` is kept as it
+/// is, and a type `existing` already declares must agree with this one.
+///
+/// Admission runs under the caller's `limits` and `cancel`; this function
+/// grants no allowance of its own.
+///
+/// # Errors
+///
+/// [`AssemblyRefusal`] naming the member when assembly cannot type a field of
+/// a state machine or process, or the extended declarations are not an
+/// admitted environment.
+#[implements("FR-940-AC-66")]
+pub(crate) fn state_object_environment(
+    view: &crate::model::normalize::EffectiveView,
+    span: Span,
+    existing: &TypeEnvironment,
+    units: &BTreeMap<String, filament_exact::UnitId>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
+) -> Result<TypeEnvironment, AssemblyRefusal> {
+    let alias = view.domain_package().model_selection.identity.clone();
+    let selected = SelectedModel {
+        alias: alias.clone(),
+        span,
+        view: view.clone(),
+        operation_clauses: Vec::new(),
+        type_invariants: Vec::new(),
+    };
+    let declared = model_object_types(
+        &alias,
+        &selected,
+        span,
+        &mut OperationTable::default(),
+        units,
+        &[],
+    )
+    .map_err(|errors| AssemblyRefusal { errors })?;
+    let unread = |node: String| AssemblyRefusal {
+        errors: vec![AssemblyError {
+            span,
+            cause: AssemblyCause::UnsupportedModelMember {
+                alias: alias.clone(),
+                node,
+            },
+        }],
+    };
+    let identities = view.type_identities();
+    let machines: BTreeSet<filament_exact::EffectiveId> = view
+        .domain_package()
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            DomainPackageRecord::StateMachine(machine) => identities.get(&machine.key).cloned(),
+            DomainPackageRecord::Process(process) => identities.get(&process.key).cloned(),
+            _ => None,
+        })
+        .collect();
+    if let Some(member) = declared
+        .untyped_members
+        .iter()
+        .find(|member| machines.contains(&member.owner))
+    {
+        return Err(unread(member.locus.clone()));
+    }
+    let mut objects: BTreeMap<_, _> = existing
+        .object_types()
+        .map(|declaration| (declaration.key(), declaration.clone()))
+        .collect();
+    for declaration in declared
+        .objects
+        .into_iter()
+        .filter(|declaration| machines.contains(&declaration.key()))
+    {
+        if objects.get(&declaration.key()).is_some_and(|held| {
+            held.attributes() != declaration.attributes()
+                || held.supertypes() != declaration.supertypes()
+        }) {
+            return Err(unread(declaration.name().to_owned()));
+        }
+        objects.insert(declaration.key(), declaration);
+    }
+    let composites: Vec<_> = existing.composites().cloned().collect();
+    let spans = composites
+        .iter()
+        .map(|declaration| declaration.name())
+        .chain(objects.values().map(|declaration| declaration.name()))
+        .map(|name| (name.to_owned(), span))
+        .collect();
+    admit_types(
+        composites,
+        &objects.into_values().collect::<Vec<_>>(),
+        &spans,
+        limits,
+        cancel,
     )
     .map(|admitted| admitted.types.with_units(existing.units().clone()))
 }
@@ -5273,7 +5381,12 @@ impl PackageDeclarations {
                             span: selection.span,
                         }),
                     }
-                    match type_invariant_declarations(&selection.alias, model, &handles) {
+                    match type_invariant_declarations(
+                        &selection.alias,
+                        selection.span,
+                        model,
+                        &handles,
+                    ) {
                         Ok(resolved) => type_invariants.extend(resolved),
                         Err(cause) => errors.push(AssemblyError {
                             cause,

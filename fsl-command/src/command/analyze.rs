@@ -1988,13 +1988,14 @@ fn run_input_with<R>(
         integer_division,
         None,
         super::SourceClockSelections::Available,
-        |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
+        |intake, checked, selections, _, packages, libraries, _, _, _, catalog, _| {
             let units = std::iter::once(&source).chain(libraries);
             with_settled_items(
                 checked.package(),
                 &packages,
                 units,
                 selections,
+                Some(catalog),
                 &routed,
                 &Settle {
                     negotiate,
@@ -2060,6 +2061,7 @@ pub(super) fn settle_items<'u>(
     packages: &fsl_semantics::model::intake::PackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package::TemporalClockSelection],
+    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
     operation: fsl_replay::Operation,
@@ -2069,11 +2071,193 @@ pub(super) fn settle_items<'u>(
         packages,
         units,
         selections,
+        catalog,
         routed,
         settle,
         operation,
         |admitted| admitted.execute().map(|(_, result)| result),
     )?
+}
+
+/// Whether `items` select only relation, refinement and universal hyper claims
+/// of `package` and name nothing the admitted package route reads differently:
+/// the families whose admitted forms qualify the program route for the
+/// package settlement (FR-940-AC-65).
+fn selects_only_relation_refinement_and_hyper(
+    package: &fsl_package::CheckedPackage,
+    items: Option<&[ItemSelection]>,
+) -> bool {
+    let graph = package.graph();
+    let Some(items) = items.filter(|items| !items.is_empty()) else {
+        return false;
+    };
+    graph.source_packages().is_empty()
+        && items.iter().all(|item| {
+            let Some(claim) = item.claim.as_deref() else {
+                return false;
+            };
+            let names_family = graph
+                .refinements()
+                .iter()
+                .any(|refinement| refinement.name() == claim)
+                || graph
+                    .step_relations()
+                    .iter()
+                    .any(|relation| relation.name() == claim)
+                || graph
+                    .hyper_clauses()
+                    .iter()
+                    .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper));
+            // FSpec FR-368: an `abstract_subject` naming another package is the
+            // source settlement's invalid request; the admitted route does not
+            // check it yet.
+            let abstract_agrees = item
+                .temporal
+                .as_ref()
+                .and_then(|temporal| temporal.abstract_subject.as_ref())
+                .is_none_or(|subject| {
+                    graph.refinements().iter().any(|refinement| {
+                        refinement.name() == claim
+                            && refinement.abstract_model_selection().identity == subject.identity
+                    })
+                });
+            names_family
+                && abstract_agrees
+                && item.probabilistic.is_none()
+                && item.hybrid.is_none()
+                && item.reductions.is_none()
+                && item.correspondence.is_none()
+                && item.premises.is_none()
+                && item.assessed_root.is_none()
+                && item.trace.is_none()
+                && item.traces.is_none()
+                && item.recording.is_none()
+                && item.population.is_none()
+                && item.assessment.is_none()
+                && item.simulation.is_none()
+        })
+}
+
+/// Whether `hyper` is the universal infinite-trace form the admitted package
+/// route settles: its other forms and profiles settle `unsupported` there where
+/// the source settlement runs them.
+fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
+    use fsl_semantics::check::{HyperForm, TemporalProfile};
+    matches!(hyper.form(), Some(HyperForm::Universal))
+        && matches!(
+            hyper.profile(),
+            TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
+        )
+}
+
+/// A package-route refusal that only says the admitted forms do not cover the
+/// request yet: the source settlement keeps its capability there. A denied
+/// native charge, a typed refusal or an internal fault is the request's own
+/// outcome and is never retried over the source.
+fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
+    match failure {
+        PackageRunError::Pending(_) => true,
+        PackageRunError::Input(form) => !matches!(
+            form,
+            fsl_eval::simulation::model::PendingPackageForm::World(
+                fsl_package::BareSelectionFailure::NativeJoin(_)
+            )
+        ),
+        _ => false,
+    }
+}
+
+/// The outcome of [`settle_over_admitted_package`].
+enum AdmittedAttempt<R> {
+    /// The package settlement ran to its outcome.
+    Settled(Result<R>),
+    /// The package has no complete read-back or its forms do not cover the
+    /// request: the source settlement runs, with `visit` untouched.
+    Fallback,
+}
+
+/// FR-940-AC-65: the program route's relation, refinement and hyper items
+/// settle over the strict read-back of the program's own emission through the
+/// same package settlement a package selection reaches, on one native
+/// allowance, the request's Cancel and its deadline. The source settlement
+/// keeps what that read-back does not carry (FR-940-AC-61, AC-66): an
+/// emission only its graph survives, a read the source reports itself, or a
+/// request the package forms do not cover yet.
+#[implements("FR-940-AC-65")]
+#[allow(clippy::too_many_arguments)]
+fn settle_over_admitted_package<R>(
+    package: &fsl_package::CheckedPackage,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    selections: &[fsl_package::TemporalClockSelection],
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    routed: &RoutedItems,
+    settle: &Settle<'_>,
+    visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
+) -> AdmittedAttempt<R> {
+    let Some(read) = super::settle::admitted_read_of(
+        package,
+        selections,
+        packages,
+        routed.limits,
+        settle.cancel,
+    ) else {
+        return AdmittedAttempt::Fallback;
+    };
+    let mut budget = routed.limits.read.native_join_budget();
+    let supply = match read.source_supply(&mut budget) {
+        Ok(supply) => supply,
+        Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
+    };
+    let equality = match supply.equality_bytes(&read) {
+        Ok(bytes) => bytes,
+        Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
+    };
+    let bare = match supply.bare(&read, &mut budget) {
+        Ok(bare) => bare,
+        Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
+    };
+    let subject = routed.subject.clone();
+    let binding = subject.binding(packages, &routed.documents);
+    let run = PackageRun {
+        package: &bare,
+        package_bytes: read.canonical_bytes(),
+        supply: fsl_replay::HandoffSupply {
+            dependencies: supply.dependencies(),
+            identities: supply.identity_bytes(),
+            equality: Some(&equality),
+            definition_catalog: catalog,
+        },
+        subject,
+        binding,
+        items: routed.items.as_deref(),
+        engines: settle.engines,
+        limits: routed.limits,
+        budget,
+        certification: certification_for_profile(
+            routed.certification,
+            package.graph().assurance_profile_selected(),
+        ),
+        invocation: routed.invocation.clone(),
+    };
+    let name = bare.package().name().to_owned();
+    let settled = with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
+        let visit = visit.take().expect("the visitor runs once");
+        visit(admitted.map_settlement(|result| {
+            let mut settled = result.map_err(|failure| package_run_cause(failure, &name))?;
+            settled
+                .bind_effect_decisions(
+                    routed.items.as_deref().unwrap_or_default(),
+                    &routed.documents,
+                )
+                .map_err(document_cause)?;
+            Ok(settled)
+        }))
+    });
+    match settled {
+        Ok(value) => AdmittedAttempt::Settled(Ok(value)),
+        Err(failure) if admitted_forms_do_not_cover(&failure) => AdmittedAttempt::Fallback,
+        Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
+    }
 }
 
 #[implements("FR-620-AC-18")]
@@ -2088,11 +2272,32 @@ fn with_settled_items<'u, R>(
     packages: &fsl_semantics::model::intake::PackageInput,
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package::TemporalClockSelection],
+    catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
     settle: &Settle<'_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
+    let started = std::time::Instant::now();
+    let mut visit = Some(visit);
+    if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
+        if selects_only_relation_refinement_and_hyper(package, routed.items.as_deref()) {
+            let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
+                settle_over_admitted_package(
+                    package, packages, selections, catalog, routed, settle, &mut visit,
+                )
+            });
+            match attempt {
+                AdmittedAttempt::Settled(outcome) => return outcome,
+                AdmittedAttempt::Fallback => {}
+            }
+        }
+    }
+    let visit = visit.expect("the visitor is unspent until a settlement takes it");
+    // A fallback continues the one deadline; it never restarts it.
+    let deadline_ms = routed.deadline_ms.map(|deadline| {
+        deadline.saturating_sub(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+    });
     let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
     let mut labels = Vec::new();
     for read in units {
@@ -2170,7 +2375,7 @@ fn with_settled_items<'u, R>(
         invocation: routed.invocation.clone(),
     };
     if operation != fsl_replay::Operation::Analyze {
-        let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
+        let mut settled = with_deadline(settle.cancel, deadline_ms, || {
             settle_prove_run(run, settle.negotiate, settle.cancel)
         })
         .map_err(document_cause)?;
@@ -2182,7 +2387,7 @@ fn with_settled_items<'u, R>(
             .map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
-    with_deadline(settle.cancel, routed.deadline_ms, || {
+    with_deadline(settle.cancel, deadline_ms, || {
         with_admitted_analyze(
             run,
             &registry,

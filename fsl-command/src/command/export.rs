@@ -689,6 +689,7 @@ fn target_path(
 }
 
 #[implements("FR-255-AC-51")]
+#[implements("FR-660-AC-10")]
 fn compile_and_map(
     directory: &Path,
     compile: &wire::CompileRequest,
@@ -788,11 +789,13 @@ fn compile_and_map(
                 &cancel,
             );
             let emitted = result.map_err(failure)?.into_value();
-            let evidence = fsl_package::checked_package_evidence(
+            let mut evidence = fsl_package::checked_package_evidence(
                 &packages,
                 &std::collections::BTreeMap::new(),
             )
             .map_err(admission_cause)?;
+            super::handoff::supply_extension_definitions(&mut evidence, definition_catalog)
+                .map_err(super::handoff::AdmissionFailure::for_run)?;
             let mut budget = spine_limits.imports.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
@@ -963,7 +966,7 @@ struct Assembled {
 /// What re-deriving the export of an evidence request made of it.
 enum Rederived {
     /// The export assembled.
-    Assembled(Assembled),
+    Assembled(Box<Assembled>),
     /// The export did not assemble: its own outcome, unchanged in code, cause
     /// and exit (a construct refusal, an `incomplete` export).
     Outcome(Box<RunResult>),
@@ -1000,11 +1003,11 @@ fn assemble_for_evidence(
     };
     match &mapped {
         Mapped::Assembled { records, .. } if result.exit_code == Category::Success.exit_code() => {
-            Ok(Rederived::Assembled(Assembled {
+            Ok(Rederived::Assembled(Box::new(Assembled {
                 export: result.value.as_value()["export"].clone(),
                 records: records.clone(),
                 replay,
-            }))
+            })))
         }
         _ => Ok(Rederived::Outcome(Box::new(result))),
     }

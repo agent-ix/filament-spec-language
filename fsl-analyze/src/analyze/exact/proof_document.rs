@@ -1418,73 +1418,35 @@ pub(super) fn maximal_end_components(
     Ok(result)
 }
 
-/// Tarjan's components of `adjacent`, iteratively.
+/// The components of `adjacent` (edges to nodes outside it are ignored), from
+/// the one shared SCC kernel, charging each of its steps as a tick.
 fn strongly_connected(
     adjacent: &BTreeMap<usize, Vec<usize>>,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<BTreeSet<usize>>, ProbabilityDocumentError> {
-    let mut number: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut low: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut on_stack = BTreeSet::new();
-    let mut stack = Vec::new();
-    let mut parts = Vec::new();
-    let mut next = 0_usize;
-    for root in adjacent.keys() {
-        if number.contains_key(root) {
-            continue;
-        }
-        number.insert(*root, next);
-        low.insert(*root, next);
-        next += 1;
-        stack.push(*root);
-        on_stack.insert(*root);
-        let mut calls = vec![(*root, 0_usize)];
-        while let Some(&(node, at)) = calls.last() {
-            cx.tick()?;
-            let successor = adjacent.get(&node).and_then(|row| row.get(at)).copied();
-            if let Some(successor) = successor {
-                if let Some(top) = calls.last_mut() {
-                    top.1 += 1;
-                }
-                if !adjacent.contains_key(&successor) {
-                    continue;
-                }
-                if let Some(seen) = number.get(&successor).copied() {
-                    if on_stack.contains(&successor) {
-                        let entry = low.entry(node).or_insert(seen);
-                        *entry = (*entry).min(seen);
-                    }
-                } else {
-                    number.insert(successor, next);
-                    low.insert(successor, next);
-                    next += 1;
-                    stack.push(successor);
-                    on_stack.insert(successor);
-                    calls.push((successor, 0));
-                }
-            } else {
-                calls.pop();
-                let reached = low[&node];
-                if let Some(&(parent, _)) = calls.last() {
-                    let entry = low.entry(parent).or_insert(reached);
-                    *entry = (*entry).min(reached);
-                }
-                if reached == number[&node] {
-                    let mut part = BTreeSet::new();
-                    loop {
-                        let member = stack.pop().ok_or(ProbabilityDocumentError::Malformed)?;
-                        on_stack.remove(&member);
-                        part.insert(member);
-                        if member == node {
-                            break;
-                        }
-                    }
-                    parts.push(part);
-                }
-            }
-        }
-    }
-    Ok(parts)
+    let nodes = adjacent.keys().copied().collect::<Vec<_>>();
+    let local = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (*node, index))
+        .collect::<BTreeMap<_, _>>();
+    let inner = adjacent
+        .values()
+        .map(|row| {
+            row.iter()
+                .filter_map(|successor| local.get(successor).copied())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let groups = crate::model_check::try_component_groups(
+        nodes.len(),
+        |node, at| inner[node].get(at).copied(),
+        &mut || cx.tick(),
+    )?;
+    Ok(groups
+        .into_iter()
+        .map(|group| group.into_iter().map(|index| nodes[index]).collect())
+        .collect())
 }
 
 /// Retain one bounded product state's ranking entry, and its target copy when
@@ -1754,5 +1716,26 @@ mod charge_tests {
         let entry = std::mem::size_of::<(ProbabilityProductKey, u64)>() + 1;
         let target = std::mem::size_of::<ProbabilityProductKey>() + 1;
         storage_limit(2 * entry + target, &bounded_pass);
+    }
+
+    /// The end-component split ticks once per state kept, once per action read
+    /// and once per step of the shared SCC kernel (4 per node and 2 per edge),
+    /// and refuses one below. `0 <-> 1` is one component: 2 + 2 + (8 + 4);
+    /// adding the self-loop `2` splits it into `{0, 1}` and `{2}`:
+    /// 3 + 3 + (12 + 6), then 2 + 2 + 12 and 1 + 1 + 6.
+    // Characterisation test: the SCC kernel has no FR-203 acceptance criterion yet.
+    #[test]
+    fn the_end_component_split_charges_the_kernel_steps() {
+        let pass = |actions: Vec<Vec<Vec<usize>>>| {
+            move |cx: &mut Cx<'_>| {
+                let universe = (0..actions.len()).collect();
+                maximal_end_components(&actions, universe, &mut |_| true, cx).map(drop)
+            }
+        };
+        work_limit(16, &pass(vec![vec![vec![1]], vec![vec![0]]]));
+        work_limit(
+            48,
+            &pass(vec![vec![vec![1]], vec![vec![0]], vec![vec![2]]]),
+        );
     }
 }

@@ -194,8 +194,8 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
 /// TC-737's replay route maps each reached S1/S3 setting to its named
 /// recompile limit. The `s1.diagnostics` row is intentionally exercised
 /// separately below: raising it exposes the syntax error rather than
-/// recompiling, so this test does not claim FR-263-AC-2.
-#[trace("FR-263-AC-4")]
+/// recompiling, so FR-263-AC-2 names `s1.diagnostics` as cutting the report.
+#[trace("FR-263-AC-2", "FR-263-AC-4")]
 #[test]
 fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
     let make_request = |source: &str, function: &str| {

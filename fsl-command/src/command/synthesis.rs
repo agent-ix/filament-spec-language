@@ -580,7 +580,7 @@ fn check_candidate(
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
         Ok(value) => Ok(Ok(value)),
         Err(Halt::Stop(cause)) => Err(cause),
-        Err(Halt::Refuse(refusal)) => Ok(Err(refusal.to_string())),
+        Err(Halt::Refuse(refusal)) => Ok(Err(refusal)),
     };
     let block = defined(checker.block(candidate))?;
     let objective = searched_objective
@@ -595,11 +595,11 @@ fn check_candidate(
     if holds && same_objective {
         return Ok(Verdict::Agrees);
     }
-    let seen = |evaluated: &Result<filament_exact::Value, String>| match evaluated {
+    let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| match evaluated {
         Ok(filament_exact::Value::Integer(value)) => integer_value(value),
         Ok(filament_exact::Value::Boolean(holds)) => serde_json::json!(holds),
         Ok(other) => serde_json::json!({"value": format!("{other:?}")}),
-        Err(fault) => serde_json::json!({"undefined": fault}),
+        Err(fault) => serde_json::json!({"undefined": fault.to_string()}),
     };
     Ok(Verdict::Disagrees(serde_json::json!({
         "kind": "checker-disagrees",
@@ -618,12 +618,17 @@ fn integer_value(value: &Integer) -> Value {
     serde_json::json!({"type": "integer", "value": value.to_string()})
 }
 
+/// The evaluator itself failed on a checked synthesis expression.
+#[derive(Debug, thiserror::Error)]
+#[error("checked synthesis expression fault: {0:?}")]
+struct ExpressionFault(filament_semantic_value::catalog::InternalFault);
+
 /// One evaluation's value, or the limit or fault that stopped it.
 fn completed(
-    evaluation: Result<filament_eval::FamilyOutcome<filament_exact::Value>, String>,
+    evaluation: Result<filament_eval::FamilyOutcome<filament_exact::Value>, ExpressionFault>,
 ) -> Result<filament_exact::Value, Halt> {
     match evaluation {
-        Err(fault) => Err(Halt::from(refused("/request/synthesis", fault))),
+        Err(fault) => Err(Halt::from(refused("/request/synthesis", fault.to_string()))),
         Ok(filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value))) => {
             Ok(value)
         }
@@ -1112,7 +1117,7 @@ impl SourceEvaluator<'_> {
                 &mut self.meter,
             )
             .map(|evaluation| evaluation.outcome)
-            .map_err(|fault| format!("checked synthesis expression fault: {fault:?}")),
+            .map_err(ExpressionFault),
         )
     }
 }
@@ -1289,7 +1294,7 @@ impl PackageEvaluator<'_> {
                 &mut self.meter,
             )
             .map(|evaluation| evaluation.outcome)
-            .map_err(|fault| format!("checked synthesis expression fault: {fault:?}")),
+            .map_err(ExpressionFault),
         )
     }
 }
@@ -1613,6 +1618,16 @@ mod tests {
     use filament_exact::{Integer, IntegerInterval};
     use ix_trace_rs::trace;
     use serde_json::Value;
+
+    #[test]
+    fn expression_fault_displays_the_fault_it_wraps() {
+        let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
+        let shown = super::ExpressionFault(fault.clone()).to_string();
+        assert_eq!(
+            shown,
+            format!("checked synthesis expression fault: {fault:?}")
+        );
+    }
 
     fn digit_domain() -> IntegerInterval {
         IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("digit range")

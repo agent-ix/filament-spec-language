@@ -30,6 +30,19 @@ where
     FaultEnvelope::with_source(identity(stage, invariant), source)
 }
 
+/// Builds a refinement handoff invariant fault in replay's shared fault path.
+pub(crate) fn refinement_handoff_fault(invariant: &'static str) -> FaultEnvelope {
+    FaultEnvelope::new(identity("refinement-smt-handoff", invariant))
+}
+
+/// Retains the concrete parser failure for a malformed refinement handoff.
+pub(crate) fn malformed_refinement_handoff<E>(source: E) -> FaultEnvelope
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    with_source("refinement-smt-handoff", "malformed-input", source)
+}
+
 /// Builds a temporal letter fault with its stage identity.
 pub(crate) fn letter(stage: &'static str, invariant: &'static str) -> LetterStop {
     LetterStop::Fault(identity(stage, invariant))

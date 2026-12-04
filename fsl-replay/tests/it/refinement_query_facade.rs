@@ -380,6 +380,15 @@ fn public_handoff_refuses_invalid_framing_and_selected_record_shapes() {
                 Err(error)
             )
         };
+        let assert_malformed = |bytes: Vec<u8>| {
+            assert!(
+                matches!(
+                    request.assemble_smt_certificate(&bytes, &limits, &Cancel::new()),
+                    Err(Error::Malformed(_))
+                ),
+                "expected malformed handoff"
+            )
+        };
         for removed in [0, 4] {
             let mut parts = original.clone();
             parts.remove(removed);
@@ -409,29 +418,29 @@ fn public_handoff_refuses_invalid_framing_and_selected_record_shapes() {
         }
         let mut absent_query = prefix.clone();
         append_handoff_part(&mut absent_query, Some(3), None, None);
-        assert_error(absent_query, Error::Malformed);
+        assert_malformed(absent_query);
         let mut absent_proof = prefix;
         append_handoff_part(&mut absent_proof, Some(3), Some(b"row-three-query"), None);
-        assert_error(absent_proof, Error::Malformed);
+        assert_malformed(absent_proof);
 
         assert_error(handoff(&original[..1]), Error::Shape);
         let honest = handoff(&original);
         for end in 0..honest.len() {
             let result = request.assemble_smt_certificate(&honest[..end], &limits, &Cancel::new());
             assert!(
-                matches!(result, Err(Error::Malformed)),
+                matches!(result, Err(Error::Malformed(_))),
                 "truncated at {end}: {result:?}"
             );
         }
         let mut unknown = honest.clone();
         unknown[8] = 2;
-        assert_error(unknown, Error::Malformed);
+        assert_malformed(unknown);
         let mut impossible = honest.clone();
         impossible[9..17].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert_error(impossible, Error::Malformed);
+        assert_malformed(impossible);
         let mut trailing = honest;
         trailing.push(0);
-        assert_error(trailing, Error::Malformed);
+        assert_malformed(trailing);
     });
 }
 

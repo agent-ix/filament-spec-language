@@ -1,0 +1,1152 @@
+{
+  "components": [
+    {
+      "role": "observation",
+      "contract": "filament.observation.record/v2",
+      "identity": "sha256:3ffbf75b8f1045abc0da6f541fa427779a9a6832a60fa831e7356a9ca8464501",
+      "digest": "c97aa0664e02cd35b1a8a28ee9f2ed2f8badc162329d060dba7828609b673e76",
+      "revision": 1
+    },
+    {
+      "role": "observation",
+      "contract": "filament.observation.record/v2",
+      "identity": "sha256:a2845339f91b691b937c362815a1618de93d62a6d493c716c16b8670c9aad62a",
+      "digest": "9bfde3d9175bdf8d257814f6414a572a19ee399f398a5a262b8a03bc4eb834b6",
+      "revision": 1
+    },
+    {
+      "role": "population",
+      "contract": "filament.observation.population/v2",
+      "identity": "sha256:1bc552e36446404f939366f62a1f035bcde8e3f18420d986bd2a7c20ef661779",
+      "digest": "2cc697b1fa3a0e57324f12e8ba7befae9869dfaae0a78685bf5fd1dfa14df81e",
+      "revision": 1
+    },
+    {
+      "role": "position",
+      "contract": "filament.observation.position-ledger/v1",
+      "identity": "sha256:f59580877c6abd4949d25260e9fe41fc7a1f52d1022d9429341f6aa0f7295991",
+      "digest": "93e5004364d0f1d0d74cef1d55c6b6fb05d6029b19d121db469db82eda3d706a",
+      "revision": 1
+    },
+    {
+      "role": "clock",
+      "contract": "filament.observation.clock-binding/v1",
+      "identity": "sha256:bce2aadf88cab08dddc463b38b7cd36fab1f8543950d599828cc48e91482f649",
+      "digest": "b2fe791fe2316256b33ee5dccc51b92288b1fb892b2b7011ba4884f5da971d58",
+      "revision": 1
+    },
+    {
+      "role": "partial",
+      "contract": "filament.observation.partial-fact/v1",
+      "identity": "sha256:a5c008732e1709d5996456b89f7fefd27cf59845baa93c0e7eca606a75f65d12",
+      "digest": "5cdf0a814c7a3e8e75692c511e84d2d0e5eb82199a46f7cc53803898d5314e60",
+      "revision": 1
+    },
+    {
+      "role": "capture",
+      "contract": "filament.observation.capture-environment/v1",
+      "identity": "sha256:c47a3a9e522dc18cab539b74beed845c6ac1030426e76c73e4fe36887a7dac80",
+      "digest": "3d5a09584338c68d9d73867926644946c2c8fa19d666d61fde2602cf2ab7a0d3",
+      "revision": 1
+    },
+    {
+      "role": "progress",
+      "contract": "filament.observation.progress-assertion/v1",
+      "identity": "sha256:249424c20f98871db1cb1bf4993d569e281caa02eb7fad647e7d5139c613c902",
+      "digest": "959aad7c4a1065ad0f01cd98751aedf1d9570113244266c1309b56907115fd71",
+      "revision": 1
+    },
+    {
+      "role": "activation",
+      "contract": "filament.observation.activation-scope-authority/v1",
+      "identity": "sha256:29c5de3e207d6ead0a0d9985805ffcf6d4c1ce6cae29d57d6b24e9495787aa98",
+      "digest": "6678297f32b4f0982b1a422a50b002c7d7ec5953f694fe8ecbd01adecae39b17",
+      "revision": 1
+    },
+    {
+      "role": "closure",
+      "contract": "filament.observation.closure-assertion/v1",
+      "identity": "sha256:62a0df4402b52b7018591d772eb6b7ab217f8fdea0a083a0f977be03b97bf038",
+      "digest": "261ed6b4319b2fd916fec9b233ed7cd2e6e9c30420ed5ff3c366e2cfe110e7ca",
+      "revision": 1
+    },
+    {
+      "role": "completeness",
+      "contract": "filament.observation.completeness-assertion/v1",
+      "identity": "sha256:11bfffad89a41c29a226e3e3b60409ef583faaab3827e3b36d0503041da9c71b",
+      "digest": "1d06d71597c3ee1af08877c12cb766f0cda1d3f82e0b3a3eb1ff81741f888fdc",
+      "revision": 1
+    },
+    {
+      "role": "availability",
+      "contract": "filament.observation.result-availability/v1",
+      "identity": "sha256:e1985cc2a22d80eaafadf0083270ef3c0d4a1196f23bc367dc6e3ce367af235d",
+      "digest": "a791ac0a136395c1fb970a8eb940f295653064dc01d538d6a7a999701f2ba6e8",
+      "revision": 1
+    }
+  ],
+  "replacements": [],
+  "records": [
+    {
+      "role": "observation",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": {
+          "authority": {
+            "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+            "bundleRevision": {
+              "namespace": "filament-core-data/producer-object-revision-1",
+              "value": "2026-09-11-1"
+            },
+            "digest": {
+              "label": "filament-canonical-json-1/1",
+              "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+            }
+          },
+          "identity": [
+            111,
+            114,
+            100,
+            101,
+            114,
+            58,
+            79,
+            49
+          ],
+          "kind": [
+            105,
+            120,
+            58,
+            47,
+            47,
+            97,
+            103,
+            101,
+            110,
+            116,
+            45,
+            105,
+            120,
+            47,
+            99,
+            111,
+            109,
+            109,
+            101,
+            114,
+            99,
+            101,
+            47,
+            116,
+            121,
+            112,
+            101,
+            47,
+            79,
+            114,
+            100,
+            101,
+            114
+          ]
+        }
+      },
+      "observation_identity": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125",
+      "payload": {
+        "kind": "observation",
+        "value": {
+          "observation_id": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125",
+          "binding_identity": "binding:refund",
+          "source_identity": "source:payments",
+          "schema_identity": "schema:refund/v1",
+          "subject": {
+            "authority": {
+              "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+              "bundleRevision": {
+                "namespace": "filament-core-data/producer-object-revision-1",
+                "value": "2026-09-11-1"
+              },
+              "digest": {
+                "label": "filament-canonical-json-1/1",
+                "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+              }
+            },
+            "kind": [
+              105,
+              120,
+              58,
+              47,
+              47,
+              97,
+              103,
+              101,
+              110,
+              116,
+              45,
+              105,
+              120,
+              47,
+              99,
+              111,
+              109,
+              109,
+              101,
+              114,
+              99,
+              101,
+              47,
+              116,
+              121,
+              112,
+              101,
+              47,
+              79,
+              114,
+              100,
+              101,
+              114
+            ],
+            "identity": [
+              111,
+              114,
+              100,
+              101,
+              114,
+              58,
+              79,
+              49
+            ]
+          },
+          "signal_identity": "signal:refund",
+          "trigger_identity": "trigger:refund-request",
+          "unit": "USD",
+          "value": {
+            "state": "present",
+            "value_type": "signed-integer",
+            "canonical_value": "1"
+          },
+          "visibility": "external",
+          "anchor": {
+            "kind": "timestamp",
+            "instant_nanos": "10"
+          },
+          "event_time_nanos": "29",
+          "ingestion_time_nanos": "30",
+          "causal_relationship": {
+            "declaration_identity": "ix://agent-ix/commerce/relationship/Order-shipment",
+            "authority": {
+              "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+              "bundleRevision": {
+                "namespace": "filament-core-data/producer-object-revision-1",
+                "value": "2026-09-11-1"
+              },
+              "digest": {
+                "label": "filament-canonical-json-1/1",
+                "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+              }
+            },
+            "interface_version": "1.2.0",
+            "identity": [
+              114,
+              101,
+              108,
+              97,
+              116,
+              105,
+              111,
+              110,
+              115,
+              104,
+              105,
+              112,
+              58,
+              114,
+              101,
+              102,
+              117,
+              110,
+              100,
+              58,
+              49
+            ],
+            "source": {
+              "authority": {
+                "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+                "bundleRevision": {
+                  "namespace": "filament-core-data/producer-object-revision-1",
+                  "value": "2026-09-11-1"
+                },
+                "digest": {
+                  "label": "filament-canonical-json-1/1",
+                  "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+                }
+              },
+              "kind": [
+                105,
+                120,
+                58,
+                47,
+                47,
+                97,
+                103,
+                101,
+                110,
+                116,
+                45,
+                105,
+                120,
+                47,
+                99,
+                111,
+                109,
+                109,
+                101,
+                114,
+                99,
+                101,
+                47,
+                116,
+                121,
+                112,
+                101,
+                47,
+                79,
+                114,
+                100,
+                101,
+                114
+              ],
+              "identity": [
+                111,
+                114,
+                100,
+                101,
+                114,
+                58,
+                79,
+                49
+              ]
+            },
+            "target": {
+              "authority": {
+                "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+                "bundleRevision": {
+                  "namespace": "filament-core-data/producer-object-revision-1",
+                  "value": "2026-09-11-1"
+                },
+                "digest": {
+                  "label": "filament-canonical-json-1/1",
+                  "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+                }
+              },
+              "kind": [
+                105,
+                120,
+                58,
+                47,
+                47,
+                97,
+                103,
+                101,
+                110,
+                116,
+                45,
+                105,
+                120,
+                47,
+                99,
+                111,
+                109,
+                109,
+                101,
+                114,
+                99,
+                101,
+                47,
+                116,
+                121,
+                112,
+                101,
+                47,
+                83,
+                104,
+                105,
+                112,
+                109,
+                101,
+                110,
+                116
+              ],
+              "identity": [
+                115,
+                104,
+                105,
+                112,
+                109,
+                101,
+                110,
+                116,
+                58,
+                108,
+                97,
+                115,
+                116
+              ]
+            }
+          },
+          "clock": {
+            "identity": "clock:event-time",
+            "revision": "1",
+            "uncertainty_nanos": "0"
+          },
+          "lateness": "on-time",
+          "cutoff_identity": "sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.record/v2\",\"identity\":\"sha256:3ffbf75b8f1045abc0da6f541fa427779a9a6832a60fa831e7356a9ca8464501\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"observation_id\":\"sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125\",\"binding_identity\":\"binding:refund\",\"source_identity\":\"source:payments\",\"schema_identity\":\"schema:refund/v1\",\"subject\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"kind\":[105,120,58,47,47,97,103,101,110,116,45,105,120,47,99,111,109,109,101,114,99,101,47,116,121,112,101,47,79,114,100,101,114],\"identity\":[111,114,100,101,114,58,79,49]},\"signal_identity\":\"signal:refund\",\"trigger_identity\":\"trigger:refund-request\",\"unit\":\"USD\",\"value\":{\"state\":\"present\",\"value_type\":\"signed-integer\",\"canonical_value\":\"1\"},\"visibility\":\"external\",\"anchor\":{\"kind\":\"timestamp\",\"instant_nanos\":\"10\"},\"event_time_nanos\":\"29\",\"ingestion_time_nanos\":\"30\",\"causal_relationship\":{\"declaration_identity\":\"ix://agent-ix/commerce/relationship/Order-shipment\",\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"interface_version\":\"1.2.0\",\"identity\":[114,101,108,97,116,105,111,110,115,104,105,112,58,114,101,102,117,110,100,58,49],\"source\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"kind\":[105,120,58,47,47,97,103,101,110,116,45,105,120,47,99,111,109,109,101,114,99,101,47,116,121,112,101,47,79,114,100,101,114],\"identity\":[111,114,100,101,114,58,79,49]},\"target\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"kind\":[105,120,58,47,47,97,103,101,110,116,45,105,120,47,99,111,109,109,101,114,99,101,47,116,121,112,101,47,83,104,105,112,109,101,110,116],\"identity\":[115,104,105,112,109,101,110,116,58,108,97,115,116]}},\"clock\":{\"identity\":\"clock:event-time\",\"revision\":\"1\",\"uncertainty_nanos\":\"0\"},\"lateness\":\"on-time\",\"cutoff_identity\":\"sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":3654,\"depth\":7,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":252}}}"
+    },
+    {
+      "role": "observation",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": {
+          "authority": {
+            "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+            "bundleRevision": {
+              "namespace": "filament-core-data/producer-object-revision-1",
+              "value": "2026-09-11-1"
+            },
+            "digest": {
+              "label": "filament-canonical-json-1/1",
+              "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+            }
+          },
+          "identity": [
+            111,
+            114,
+            100,
+            101,
+            114,
+            58,
+            79,
+            49
+          ],
+          "kind": [
+            105,
+            120,
+            58,
+            47,
+            47,
+            97,
+            103,
+            101,
+            110,
+            116,
+            45,
+            105,
+            120,
+            47,
+            99,
+            111,
+            109,
+            109,
+            101,
+            114,
+            99,
+            101,
+            47,
+            116,
+            121,
+            112,
+            101,
+            47,
+            79,
+            114,
+            100,
+            101,
+            114
+          ]
+        }
+      },
+      "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+      "payload": {
+        "kind": "observation",
+        "value": {
+          "observation_id": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+          "binding_identity": "binding:refund",
+          "source_identity": "source:payments",
+          "schema_identity": "schema:refund/v1",
+          "subject": {
+            "authority": {
+              "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+              "bundleRevision": {
+                "namespace": "filament-core-data/producer-object-revision-1",
+                "value": "2026-09-11-1"
+              },
+              "digest": {
+                "label": "filament-canonical-json-1/1",
+                "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+              }
+            },
+            "kind": [
+              105,
+              120,
+              58,
+              47,
+              47,
+              97,
+              103,
+              101,
+              110,
+              116,
+              45,
+              105,
+              120,
+              47,
+              99,
+              111,
+              109,
+              109,
+              101,
+              114,
+              99,
+              101,
+              47,
+              116,
+              121,
+              112,
+              101,
+              47,
+              79,
+              114,
+              100,
+              101,
+              114
+            ],
+            "identity": [
+              111,
+              114,
+              100,
+              101,
+              114,
+              58,
+              79,
+              49
+            ]
+          },
+          "signal_identity": "signal:refund",
+          "trigger_identity": "trigger:refund-request",
+          "unit": "USD",
+          "value": {
+            "state": "present",
+            "value_type": "signed-integer",
+            "canonical_value": "1"
+          },
+          "visibility": "external",
+          "anchor": {
+            "kind": "timestamp",
+            "instant_nanos": "10"
+          },
+          "event_time_nanos": "0",
+          "ingestion_time_nanos": "1",
+          "causal_relationship": {
+            "declaration_identity": "ix://agent-ix/commerce/relationship/Order-shipment",
+            "authority": {
+              "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+              "bundleRevision": {
+                "namespace": "filament-core-data/producer-object-revision-1",
+                "value": "2026-09-11-1"
+              },
+              "digest": {
+                "label": "filament-canonical-json-1/1",
+                "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+              }
+            },
+            "interface_version": "1.2.0",
+            "identity": [
+              114,
+              101,
+              108,
+              97,
+              116,
+              105,
+              111,
+              110,
+              115,
+              104,
+              105,
+              112,
+              58,
+              114,
+              101,
+              102,
+              117,
+              110,
+              100,
+              58,
+              48
+            ],
+            "source": {
+              "authority": {
+                "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+                "bundleRevision": {
+                  "namespace": "filament-core-data/producer-object-revision-1",
+                  "value": "2026-09-11-1"
+                },
+                "digest": {
+                  "label": "filament-canonical-json-1/1",
+                  "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+                }
+              },
+              "kind": [
+                105,
+                120,
+                58,
+                47,
+                47,
+                97,
+                103,
+                101,
+                110,
+                116,
+                45,
+                105,
+                120,
+                47,
+                99,
+                111,
+                109,
+                109,
+                101,
+                114,
+                99,
+                101,
+                47,
+                116,
+                121,
+                112,
+                101,
+                47,
+                79,
+                114,
+                100,
+                101,
+                114
+              ],
+              "identity": [
+                111,
+                114,
+                100,
+                101,
+                114,
+                58,
+                79,
+                49
+              ]
+            },
+            "target": {
+              "authority": {
+                "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+                "bundleRevision": {
+                  "namespace": "filament-core-data/producer-object-revision-1",
+                  "value": "2026-09-11-1"
+                },
+                "digest": {
+                  "label": "filament-canonical-json-1/1",
+                  "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+                }
+              },
+              "kind": [
+                105,
+                120,
+                58,
+                47,
+                47,
+                97,
+                103,
+                101,
+                110,
+                116,
+                45,
+                105,
+                120,
+                47,
+                99,
+                111,
+                109,
+                109,
+                101,
+                114,
+                99,
+                101,
+                47,
+                116,
+                121,
+                112,
+                101,
+                47,
+                83,
+                104,
+                105,
+                112,
+                109,
+                101,
+                110,
+                116
+              ],
+              "identity": [
+                115,
+                104,
+                105,
+                112,
+                109,
+                101,
+                110,
+                116,
+                58,
+                115,
+                116,
+                97,
+                114,
+                116
+              ]
+            }
+          },
+          "clock": {
+            "identity": "clock:event-time",
+            "revision": "1",
+            "uncertainty_nanos": "0"
+          },
+          "lateness": "on-time",
+          "cutoff_identity": "sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.record/v2\",\"identity\":\"sha256:a2845339f91b691b937c362815a1618de93d62a6d493c716c16b8670c9aad62a\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"observation_id\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\",\"binding_identity\":\"binding:refund\",\"source_identity\":\"source:payments\",\"schema_identity\":\"schema:refund/v1\",\"subject\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"kind\":[105,120,58,47,47,97,103,101,110,116,45,105,120,47,99,111,109,109,101,114,99,101,47,116,121,112,101,47,79,114,100,101,114],\"identity\":[111,114,100,101,114,58,79,49]},\"signal_identity\":\"signal:refund\",\"trigger_identity\":\"trigger:refund-request\",\"unit\":\"USD\",\"value\":{\"state\":\"present\",\"value_type\":\"signed-integer\",\"canonical_value\":\"1\"},\"visibility\":\"external\",\"anchor\":{\"kind\":\"timestamp\",\"instant_nanos\":\"10\"},\"event_time_nanos\":\"0\",\"ingestion_time_nanos\":\"1\",\"causal_relationship\":{\"declaration_identity\":\"ix://agent-ix/commerce/relationship/Order-shipment\",\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"interface_version\":\"1.2.0\",\"identity\":[114,101,108,97,116,105,111,110,115,104,105,112,58,114,101,102,117,110,100,58,48],\"source\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"kind\":[105,120,58,47,47,97,103,101,110,116,45,105,120,47,99,111,109,109,101,114,99,101,47,116,121,112,101,47,79,114,100,101,114],\"identity\":[111,114,100,101,114,58,79,49]},\"target\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"kind\":[105,120,58,47,47,97,103,101,110,116,45,105,120,47,99,111,109,109,101,114,99,101,47,116,121,112,101,47,83,104,105,112,109,101,110,116],\"identity\":[115,104,105,112,109,101,110,116,58,115,116,97,114,116]}},\"clock\":{\"identity\":\"clock:event-time\",\"revision\":\"1\",\"uncertainty_nanos\":\"0\"},\"lateness\":\"on-time\",\"cutoff_identity\":\"sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":3656,\"depth\":7,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":253}}}"
+    },
+    {
+      "role": "partial",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b"
+      },
+      "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+      "payload": {
+        "kind": "partial",
+        "value": {
+          "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+          "possibilities": {
+            "can_be_false": false,
+            "can_be_true": true,
+            "reason": "known"
+          },
+          "interval": {
+            "clock_identity": "clock:event-time",
+            "clock_revision": "1",
+            "unit": "USD",
+            "earliest": "8",
+            "latest": "12"
+          },
+          "ingestion_position": "11"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.partial-fact/v1\",\"identity\":\"sha256:a5c008732e1709d5996456b89f7fefd27cf59845baa93c0e7eca606a75f65d12\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"observation_identity\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\",\"possibilities\":{\"can_be_false\":false,\"can_be_true\":true,\"reason\":\"known\"},\"interval\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"unit\":\"USD\",\"earliest\":\"8\",\"latest\":\"12\"},\"ingestion_position\":\"11\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1223,\"depth\":4,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":44}}}"
+    },
+    {
+      "role": "capture",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "trigger:refund-request"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "capture",
+        "value": {
+          "trigger_identity": "trigger:refund-request",
+          "anchor": {
+            "kind": "timestamp",
+            "instant_nanos": "10"
+          },
+          "bindings": [
+            {
+              "capture_identity": "capture:refund:0",
+              "binding_identity": "binding:refund",
+              "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+              "value_type": "signed-integer",
+              "canonical_value": "1",
+              "unit": "USD"
+            },
+            {
+              "capture_identity": "capture:refund:1",
+              "binding_identity": "binding:refund",
+              "observation_identity": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125",
+              "value_type": "signed-integer",
+              "canonical_value": "1",
+              "unit": "USD"
+            }
+          ]
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.capture-environment/v1\",\"identity\":\"sha256:c47a3a9e522dc18cab539b74beed845c6ac1030426e76c73e4fe36887a7dac80\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"trigger_identity\":\"trigger:refund-request\",\"anchor\":{\"kind\":\"timestamp\",\"instant_nanos\":\"10\"},\"bindings\":[{\"capture_identity\":\"capture:refund:0\",\"binding_identity\":\"binding:refund\",\"observation_identity\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\",\"value_type\":\"signed-integer\",\"canonical_value\":\"1\",\"unit\":\"USD\"},{\"capture_identity\":\"capture:refund:1\",\"binding_identity\":\"binding:refund\",\"observation_identity\":\"sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125\",\"value_type\":\"signed-integer\",\"canonical_value\":\"1\",\"unit\":\"USD\"}]},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1508,\"depth\":5,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":2,\"required_sources\":0,\"visited_fields\":51}}}"
+    },
+    {
+      "role": "activation",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "obligation:refund"
+      },
+      "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+      "payload": {
+        "kind": "activation",
+        "value": {
+          "activation_identity": "sha256-jcs:9beef1e4f69f3be0414c5004573dd99a2ec9b11f537bcf2bbf6e8d0584ca3b95",
+          "obligation_identity": "obligation:refund",
+          "trigger_identity": "trigger:refund-request",
+          "trigger_observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+          "activation_interval": {
+            "clock_identity": "clock:event-time",
+            "clock_revision": "1",
+            "unit": "USD",
+            "earliest": "8",
+            "latest": "12"
+          },
+          "captures": [
+            {
+              "identity": "capture:refund:0",
+              "source_observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+              "value_type": "signed-integer",
+              "canonical_value": "1",
+              "provenance_identity": "source:payments"
+            },
+            {
+              "identity": "capture:refund:1",
+              "source_observation_identity": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125",
+              "value_type": "signed-integer",
+              "canonical_value": "1",
+              "provenance_identity": "source:payments"
+            }
+          ],
+          "capture_authority": {
+            "document_identity": "sha256:c47a3a9e522dc18cab539b74beed845c6ac1030426e76c73e4fe36887a7dac80",
+            "revision": 1
+          },
+          "activation": "active",
+          "deadline_interval": {
+            "clock_identity": "clock:event-time",
+            "clock_revision": "1",
+            "unit": "USD",
+            "earliest": "0",
+            "latest": "29"
+          },
+          "progress_interval": {
+            "clock_identity": "clock:event-time",
+            "clock_revision": "1",
+            "unit": "USD",
+            "earliest": "30",
+            "latest": "30"
+          },
+          "required_sources": [
+            "source:payments"
+          ],
+          "covered_sources": [
+            "source:payments"
+          ],
+          "progress": "closed",
+          "silence": {
+            "state": "covered"
+          },
+          "progress_authority": {
+            "document_identity": "sha256:249424c20f98871db1cb1bf4993d569e281caa02eb7fad647e7d5139c613c902",
+            "revision": 1
+          },
+          "closure": "closed",
+          "closure_authority": {
+            "document_identity": "sha256:62a0df4402b52b7018591d772eb6b7ab217f8fdea0a083a0f977be03b97bf038",
+            "revision": 1
+          },
+          "evidence": "complete",
+          "completeness_authority": {
+            "document_identity": "sha256:11bfffad89a41c29a226e3e3b60409ef583faaab3827e3b36d0503041da9c71b",
+            "revision": 1
+          },
+          "event_interval": {
+            "clock_identity": "clock:event-time",
+            "clock_revision": "1",
+            "unit": "USD",
+            "earliest": "8",
+            "latest": "12"
+          },
+          "cutoff_interval": {
+            "clock_identity": "clock:event-time",
+            "clock_revision": "1",
+            "unit": "USD",
+            "earliest": "10",
+            "latest": "20"
+          },
+          "lateness": "uncertain",
+          "verdict": null,
+          "settlement": null
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.activation-scope-authority/v1\",\"identity\":\"sha256:29c5de3e207d6ead0a0d9985805ffcf6d4c1ce6cae29d57d6b24e9495787aa98\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"activation_identity\":\"sha256-jcs:9beef1e4f69f3be0414c5004573dd99a2ec9b11f537bcf2bbf6e8d0584ca3b95\",\"obligation_identity\":\"obligation:refund\",\"trigger_identity\":\"trigger:refund-request\",\"trigger_observation_identity\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\",\"activation_interval\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"unit\":\"USD\",\"earliest\":\"8\",\"latest\":\"12\"},\"captures\":[{\"identity\":\"capture:refund:0\",\"source_observation_identity\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\",\"value_type\":\"signed-integer\",\"canonical_value\":\"1\",\"provenance_identity\":\"source:payments\"},{\"identity\":\"capture:refund:1\",\"source_observation_identity\":\"sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125\",\"value_type\":\"signed-integer\",\"canonical_value\":\"1\",\"provenance_identity\":\"source:payments\"}],\"capture_authority\":{\"document_identity\":\"sha256:c47a3a9e522dc18cab539b74beed845c6ac1030426e76c73e4fe36887a7dac80\",\"revision\":1},\"activation\":\"active\",\"deadline_interval\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"unit\":\"USD\",\"earliest\":\"0\",\"latest\":\"29\"},\"progress_interval\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"unit\":\"USD\",\"earliest\":\"30\",\"latest\":\"30\"},\"required_sources\":[\"source:payments\"],\"covered_sources\":[\"source:payments\"],\"progress\":\"closed\",\"silence\":{\"state\":\"covered\"},\"progress_authority\":{\"document_identity\":\"sha256:249424c20f98871db1cb1bf4993d569e281caa02eb7fad647e7d5139c613c902\",\"revision\":1},\"closure\":\"closed\",\"closure_authority\":{\"document_identity\":\"sha256:62a0df4402b52b7018591d772eb6b7ab217f8fdea0a083a0f977be03b97bf038\",\"revision\":1},\"evidence\":\"complete\",\"completeness_authority\":{\"document_identity\":\"sha256:11bfffad89a41c29a226e3e3b60409ef583faaab3827e3b36d0503041da9c71b\",\"revision\":1},\"event_interval\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"unit\":\"USD\",\"earliest\":\"8\",\"latest\":\"12\"},\"cutoff_interval\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"unit\":\"USD\",\"earliest\":\"10\",\"latest\":\"20\"},\"lateness\":\"uncertain\",\"verdict\":null,\"settlement\":null},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":3068,\"depth\":5,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":2,\"required_sources\":1,\"visited_fields\":104}}}"
+    },
+    {
+      "role": "availability",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": [
+          "result:query"
+        ]
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "availability",
+        "value": {
+          "required_results": [
+            "result:query"
+          ],
+          "available_results": [
+            "result:query"
+          ],
+          "state": "available"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.result-availability/v1\",\"identity\":\"sha256:e1985cc2a22d80eaafadf0083270ef3c0d4a1196f23bc367dc6e3ce367af235d\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"required_results\":[\"result:query\"],\"available_results\":[\"result:query\"],\"state\":\"available\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1009,\"depth\":4,\"string_bytes\":75,\"population_entries\":1,\"positions\":0,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":37}}}"
+    }
+  ],
+  "populations": [
+    {
+      "role": "population",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "population",
+        "value": {
+          "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+          "producer": {
+            "authority": {
+              "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+              "bundleRevision": {
+                "namespace": "filament-core-data/producer-object-revision-1",
+                "value": "2026-09-11-1"
+              },
+              "digest": {
+                "label": "filament-canonical-json-1/1",
+                "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+              }
+            },
+            "interface_version": "1.2.0"
+          },
+          "membership_rule_identity": "sha256-jcs:8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659",
+          "membership_digest": "8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659",
+          "selection": {
+            "kind": "event-time-window",
+            "identity": "window:O1",
+            "start_nanos": "0",
+            "end_exclusive_nanos": "30"
+          },
+          "required_members": [
+            "member:refund:0",
+            "member:refund:1"
+          ],
+          "observation_sources": [
+            "source:payments"
+          ],
+          "configuration": {
+            "identity": "ix://agent-ix/commerce/config/evaluation-default",
+            "digest": {
+              "label": "filament-canonical-json-1/1",
+              "value": "sha256:20ccb33ceda91edc3bb95c28867e5ff9a46c5c9c808b41a2bda64092792d64b3"
+            }
+          },
+          "closure": {
+            "identity": "closure-definition:windows",
+            "digest": "0404040404040404040404040404040404040404040404040404040404040404"
+          },
+          "completeness_dependencies": [
+            "completeness:refunds"
+          ],
+          "progress_dependencies": [
+            "progress:refunds"
+          ]
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.population/v2\",\"identity\":\"sha256:1bc552e36446404f939366f62a1f035bcde8e3f18420d986bd2a7c20ef661779\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\",\"producer\":{\"authority\":{\"bundleIdentity\":\"ix://agent-ix/commerce/bundle/orders-static-a\",\"bundleRevision\":{\"namespace\":\"filament-core-data/producer-object-revision-1\",\"value\":\"2026-09-11-1\"},\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c\"}},\"interface_version\":\"1.2.0\"},\"membership_rule_identity\":\"sha256-jcs:8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659\",\"membership_digest\":\"8d44076a003bd4c32e99ffbfcfc97e298164c30a1cd972c17ad6a22507211659\",\"selection\":{\"kind\":\"event-time-window\",\"identity\":\"window:O1\",\"start_nanos\":\"0\",\"end_exclusive_nanos\":\"30\"},\"required_members\":[\"member:refund:0\",\"member:refund:1\"],\"observation_sources\":[\"source:payments\"],\"configuration\":{\"identity\":\"ix://agent-ix/commerce/config/evaluation-default\",\"digest\":{\"label\":\"filament-canonical-json-1/1\",\"value\":\"sha256:20ccb33ceda91edc3bb95c28867e5ff9a46c5c9c808b41a2bda64092792d64b3\"}},\"closure\":{\"identity\":\"closure-definition:windows\",\"digest\":\"0404040404040404040404040404040404040404040404040404040404040404\"},\"completeness_dependencies\":[\"completeness:refunds\"],\"progress_dependencies\":[\"progress:refunds\"]},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":2197,\"depth\":6,\"string_bytes\":75,\"population_entries\":2,\"positions\":0,\"capture_bindings\":0,\"required_sources\":1,\"visited_fields\":67}}}"
+    },
+    {
+      "role": "completeness",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "completeness",
+        "value": {
+          "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+          "boundary_identity": "boundary:O1",
+          "boundary": {
+            "clock_family": "timestamped-event",
+            "lower_nanos": "0",
+            "upper_inclusive_nanos": "29",
+            "carrier_end_exclusive_nanos": "30",
+            "watermark_nanos": "30"
+          },
+          "basis": "derived",
+          "facts": [
+            {
+              "member_identity": "member:refund:0",
+              "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b",
+              "status": "available",
+              "origin": "selected"
+            },
+            {
+              "member_identity": "member:refund:1",
+              "observation_identity": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125",
+              "status": "available",
+              "origin": "selected"
+            }
+          ],
+          "state": "complete"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.completeness-assertion/v1\",\"identity\":\"sha256:11bfffad89a41c29a226e3e3b60409ef583faaab3827e3b36d0503041da9c71b\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\",\"boundary_identity\":\"boundary:O1\",\"boundary\":{\"clock_family\":\"timestamped-event\",\"lower_nanos\":\"0\",\"upper_inclusive_nanos\":\"29\",\"carrier_end_exclusive_nanos\":\"30\",\"watermark_nanos\":\"30\"},\"basis\":\"derived\",\"facts\":[{\"member_identity\":\"member:refund:0\",\"observation_identity\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\",\"status\":\"available\",\"origin\":\"selected\"},{\"member_identity\":\"member:refund:1\",\"observation_identity\":\"sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125\",\"status\":\"available\",\"origin\":\"selected\"}],\"state\":\"complete\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1613,\"depth\":5,\"string_bytes\":75,\"population_entries\":2,\"positions\":0,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":53}}}"
+    }
+  ],
+  "positions": [
+    {
+      "role": "position",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "ledger:query"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "position",
+        "value": {
+          "ledger_identity": "ledger:query",
+          "clock_identity": "clock:event-time",
+          "clock_revision": "1",
+          "positions": [
+            {
+              "position": "0",
+              "observation_identity": "sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b"
+            },
+            {
+              "position": "1",
+              "observation_identity": "sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125"
+            }
+          ]
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.position-ledger/v1\",\"identity\":\"sha256:f59580877c6abd4949d25260e9fe41fc7a1f52d1022d9429341f6aa0f7295991\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"ledger_identity\":\"ledger:query\",\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"positions\":[{\"position\":\"0\",\"observation_identity\":\"sha256-jcs:a32a7f12e839633e9579d196ea696d894cc68199a1bf1055582b23bd1e02cc1b\"},{\"position\":\"1\",\"observation_identity\":\"sha256-jcs:31301cecc0af0e422680f1d3402baa0f31538d5519be0a4b9f946177afda7125\"}]},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1252,\"depth\":5,\"string_bytes\":75,\"population_entries\":0,\"positions\":2,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":42}}}"
+    },
+    {
+      "role": "clock",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "clock:event-time"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "clock",
+        "value": {
+          "clock_identity": "clock:event-time",
+          "clock_revision": "1",
+          "selection": {
+            "family": "timestamped-event",
+            "start_nanos": "0",
+            "end_exclusive_nanos": "30"
+          }
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.clock-binding/v1\",\"identity\":\"sha256:bce2aadf88cab08dddc463b38b7cd36fab1f8543950d599828cc48e91482f649\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"selection\":{\"family\":\"timestamped-event\",\"start_nanos\":\"0\",\"end_exclusive_nanos\":\"30\"}},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1055,\"depth\":4,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":0,\"required_sources\":0,\"visited_fields\":38}}}"
+    }
+  ],
+  "progress": [
+    {
+      "role": "progress",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "window:O1"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "progress",
+        "value": {
+          "authority_identity": "sha256-jcs:41ba4507ac45df40f78c8312b81ecef4119e7007dc2691aefdd2a887e825ed43",
+          "scope_identity": "window:O1",
+          "clock_identity": "clock:event-time",
+          "clock_revision": "1",
+          "required_sources": [
+            "source:payments"
+          ],
+          "boundary": {
+            "clock_family": "timestamped-event",
+            "lower_nanos": "0",
+            "upper_inclusive_nanos": "29",
+            "carrier_end_exclusive_nanos": "30",
+            "watermark_nanos": "30"
+          },
+          "state": "closed",
+          "captured_trigger_identity": "trigger:refund-request",
+          "cutoff_identity": "sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41",
+          "restoration_basis_identity": "restoration:O1"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.progress-assertion/v1\",\"identity\":\"sha256:249424c20f98871db1cb1bf4993d569e281caa02eb7fad647e7d5139c613c902\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"authority_identity\":\"sha256-jcs:41ba4507ac45df40f78c8312b81ecef4119e7007dc2691aefdd2a887e825ed43\",\"scope_identity\":\"window:O1\",\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"required_sources\":[\"source:payments\"],\"boundary\":{\"clock_family\":\"timestamped-event\",\"lower_nanos\":\"0\",\"upper_inclusive_nanos\":\"29\",\"carrier_end_exclusive_nanos\":\"30\",\"watermark_nanos\":\"30\"},\"state\":\"closed\",\"captured_trigger_identity\":\"trigger:refund-request\",\"cutoff_identity\":\"sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41\",\"restoration_basis_identity\":\"restoration:O1\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1504,\"depth\":4,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":0,\"required_sources\":1,\"visited_fields\":48}}}"
+    },
+    {
+      "role": "closure",
+      "fact_subject": {
+        "scope_identity": "window:O1",
+        "population_identity": "sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e",
+        "semantic_key": "window:O1"
+      },
+      "observation_identity": null,
+      "payload": {
+        "kind": "closure",
+        "value": {
+          "scope_identity": "window:O1",
+          "clock_identity": "clock:event-time",
+          "clock_revision": "1",
+          "required_sources": [
+            "source:payments"
+          ],
+          "boundary": {
+            "clock_family": "timestamped-event",
+            "lower_nanos": "0",
+            "upper_inclusive_nanos": "29",
+            "carrier_end_exclusive_nanos": "30",
+            "watermark_nanos": "30"
+          },
+          "state": "closed"
+        }
+      },
+      "canonical_document": "{\"contract\":\"filament.observation.closure-assertion/v1\",\"identity\":\"sha256:62a0df4402b52b7018591d772eb6b7ab217f8fdea0a083a0f977be03b97bf038\",\"revision\":1,\"authority\":{\"definition_identity\":\"definition:qobs-owner\",\"definition_revision\":\"1\",\"definition_digest\":\"0909090909090909090909090909090909090909090909090909090909090909\"},\"subject\":{\"scope_identity\":\"window:O1\",\"population_identity\":\"sha256-jcs:6c97779f39639311334d1325d8f549f93a20ef2c3797019b2a17eda00ba2273e\"},\"payload\":{\"scope_identity\":\"window:O1\",\"clock_identity\":\"clock:event-time\",\"clock_revision\":\"1\",\"required_sources\":[\"source:payments\"],\"boundary\":{\"clock_family\":\"timestamped-event\",\"lower_nanos\":\"0\",\"upper_inclusive_nanos\":\"29\",\"carrier_end_exclusive_nanos\":\"30\",\"watermark_nanos\":\"30\"},\"state\":\"closed\"},\"predecessor\":null,\"limits\":{\"effective\":{\"max_input_bytes\":8388608,\"max_output_bytes\":8388608,\"max_depth\":64,\"max_string_bytes\":1048576,\"max_population_entries\":10000,\"max_positions\":10000,\"max_capture_bindings\":10000,\"max_required_sources\":10000,\"max_visited_fields\":1000000},\"usage\":{\"wire_bytes\":1209,\"depth\":4,\"string_bytes\":75,\"population_entries\":0,\"positions\":0,\"capture_bindings\":0,\"required_sources\":1,\"visited_fields\":44}}}"
+    }
+  ],
+  "conflicts": [],
+  "bounds": {
+    "max_components": 10000,
+    "max_replacements": 10000,
+    "max_conflicts": 10000
+  },
+  "usage": {
+    "components": 12,
+    "replacements": 0,
+    "conflicts": 0
+  }
+}

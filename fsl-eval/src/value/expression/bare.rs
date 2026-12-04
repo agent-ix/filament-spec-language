@@ -339,6 +339,61 @@ pub fn evaluate_bare_source_operation_clause(
         .map_err(|fault| BareSourceOperationEvaluationFailure::Call(CallFailure::Fault(fault)))
 }
 
+/// Why the ledger-less value-invariant entries of the evaluation trait refuse.
+const UNFUNDED_INVARIANTS: &str = "type-invariants-need-the-callers-native-ledger";
+
+/// Why the package form of a value-invariant selection stopped. The caller's
+/// original native allowance and cancellation stay distinct from evaluator
+/// and selection failures.
+#[derive(Debug)]
+pub enum BareValueInvariantFailure {
+    /// The provider's funded table read was denied or cancelled by the
+    /// caller's original ledger and handle.
+    Funding(fsl_package::BareFundingFailure),
+    /// The invariants were unavailable or did not read, or the evaluator
+    /// failed.
+    Call(CallFailure),
+}
+
+/// FR-652, FR-940: the no-clause value-invariant selection over the admitted
+/// package's own invariant table and nodes, under the caller's original
+/// native ledger `budget` and `cancel` for the funded table read and the
+/// semantic `meter` for evaluation.
+///
+/// # Errors
+///
+/// [`BareValueInvariantFailure::Funding`] for the original denial or
+/// cancellation of the table read; otherwise the typed unavailable, unread or
+/// evaluator failure as [`BareValueInvariantFailure::Call`].
+#[implements("FR-366-AC-4", "FR-940-AC-65")]
+pub fn evaluate_bare_value_invariant_selection(
+    package: &BarePackage<'_>,
+    world: &fsl_package::BareWorld,
+    observations: &fsl_semantics::model::observation::ValueInvariantObservations,
+    meter: &mut Meter,
+    budget: &mut fsl_package::NativeJoinBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
+    use fsl_package::BareTypeInvariantFailure as Read;
+    let invariants = package
+        .type_invariants(budget, cancel)
+        .map_err(|failure| match failure {
+            Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
+            Read::Unavailable => {
+                BareValueInvariantFailure::Call(unmet(package, "type-invariants-unavailable"))
+            }
+            Read::Selection(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
+        })?;
+    super::value_invariants::evaluate_selection_over_package(
+        package,
+        world,
+        &invariants,
+        observations,
+        meter,
+    )
+    .map_err(BareValueInvariantFailure::Call)
+}
+
 /// Refusal from the bytes-only source-operation entry. Native join exhaustion
 /// remains separate from evaluator call failures and retains its typed limit.
 #[derive(Debug)]
@@ -353,7 +408,7 @@ pub enum BareSourceOperationEvaluationFailure {
 /// "Refusals and loci of the bare slot call"): a witness refusal at the
 /// `Package` locus, an unsupported projection at its `Node` locus, a missing
 /// node or member at theirs.
-fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
+pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) -> CallFailure {
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
         Err(failure) => resolve::selection_failure(failure),
@@ -2097,12 +2152,16 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         super::clause_set::evaluate(self, clauses, limits, world.types())
     }
 
+    // The three value-invariant entries below carry no native ledger or
+    // Cancel. A package reads its invariant table only under the caller's own
+    // ledger and handle, through `evaluate_bare_value_invariant_selection`, so
+    // these refuse rather than invent an allowance.
     fn evaluate_value_invariants(
         &self,
         _observations: &fsl_semantics::model::observation::AdmittedObservations,
         _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn evaluate_current_value_invariants(
@@ -2110,7 +2169,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _current: &fsl_semantics::model::observation::Observation,
         _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn evaluate_value_invariant_selection(
@@ -2118,7 +2177,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         _observations: &fsl_semantics::model::observation::ValueInvariantObservations,
         _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        Err(unmet(self, SOURCE_DECLARATION))
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn check_separation(

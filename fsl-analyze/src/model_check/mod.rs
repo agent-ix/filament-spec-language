@@ -14,6 +14,7 @@
 mod ample;
 mod check;
 mod concretise;
+mod cycle_reads;
 pub mod digital;
 pub(crate) mod digitisable;
 pub(crate) mod fair_summary;
@@ -46,8 +47,6 @@ mod state_key_index;
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
 pub use check::check_model_with_probe_counters;
-#[cfg(feature = "test-support")]
-pub use check::choose_protocol_ample_for_test;
 pub use check::{
     check_model, check_protocol, protocol_certificate_request, ModelCheckRefusal,
     ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
@@ -59,6 +58,8 @@ pub(crate) use check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
     check_protocol_retaining_with_accounting,
 };
+#[cfg(feature = "test-support")]
+pub use check::{check_protocol_with_cycle_reads, choose_protocol_ample_for_test};
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
@@ -96,8 +97,8 @@ pub use relation::{
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 pub use request::{RequestRefusal, SubjectContext};
-pub(crate) use scc::component_groups;
 pub use scc::Component;
+pub(crate) use scc::{component_groups, try_component_groups};
 #[cfg(feature = "test-support")]
 pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;

@@ -87,6 +87,7 @@ pub use access::{
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
+pub use cycle::{CycleReads, EffectReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,
@@ -1662,7 +1663,7 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     /// An explicit message identity read set for cycle exploration.
     message_reads: Option<BTreeSet<String>>,
     /// Explicit business-effect identity reads for cycle-key construction.
-    effect_reads: BTreeSet<fsl_semantics::source::ProtocolNodeId>,
+    effect_reads: EffectReads,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
     governing: BTreeMap<fsl_semantics::source::ProtocolNodeId, MemoryModelName>,
@@ -2101,7 +2102,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
-            effect_reads: BTreeSet::new(),
+            effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -2325,7 +2326,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
-            effect_reads: BTreeSet::new(),
+            effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
             weak_parallel_paths,
@@ -4282,10 +4283,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn clause_constraints(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
         transitions: &[ProtocolTransition],
         identity: &dyn Fn(&ProtocolTransition) -> Result<Option<Identity>, EncodingRefusal>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
-        let members = self.fairness_set(authored)?;
+        let members = self.fairness_set_with_targets(authored, authored_targets)?;
         Ok(protocol_constraints(&members, transitions, |transition| {
             identity(transition)?.ok_or(ConstraintError::Unnumbered)
         })?

@@ -149,6 +149,7 @@ mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
 pub(crate) use lowering::record_node_key;
+pub use lowering::type_invariant_site;
 pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
 mod extension;
 mod hybrid;
@@ -556,10 +557,10 @@ pub use ir::{
     NodeId, Slot,
 };
 
-pub(crate) use assemble::dense_model_data_environment;
 pub use assemble::model_operation_table;
 #[cfg(any(test, feature = "test-support"))]
 pub use assemble::model_type_environment;
+pub(crate) use assemble::{dense_model_data_environment, state_object_environment};
 pub use assemble::{
     AdmittedImport, AssemblyCause, AssemblyError, AssemblyLimits, AssemblyRefusal, AssemblyRun,
     ClockReadingDeclaration, ClockSite, ClockSlot, ClockTypePosition, ClockUse,
@@ -4503,10 +4504,20 @@ impl PackageDeclarations {
         // declaration, claim or requirement record; its body is kept for
         // evaluation per value.
         let mut type_invariants = Vec::with_capacity(self.type_invariants.len());
+        let mut type_invariant_carried = Vec::with_capacity(self.type_invariants.len());
         let function_bodies: Vec<&ir::CheckedBody> =
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
-            let location = invariant.location();
+            type_spans.insert(
+                lowering::type_invariant_site(&invariant.invariant.clause),
+                invariant.span,
+            );
+            type_spans.insert(
+                lowering::type_invariant_expression_site(&invariant.invariant.clause),
+                invariant.span,
+            );
+            let location =
+                lowering::type_invariant_expression_location(&invariant.invariant.clause);
             let declarations = state_clause::ClauseDeclarations {
                 unit: None,
                 scope: &scope,
@@ -4536,6 +4547,7 @@ impl PackageDeclarations {
                 Ok((checked, used)) => {
                     nodes_used = used;
                     type_invariants.push(checked);
+                    type_invariant_carried.push(invariant.carried);
                 }
                 Err(refusal) => {
                     let exhausted = matches!(
@@ -7500,6 +7512,23 @@ impl PackageDeclarations {
                     (declaration.model.clone(), declaration.package.clone()),
                     key,
                 )),
+                Err(refusal) => {
+                    refusals.push(refusal);
+                    if cancel.tripped().is_some() {
+                        return Err(refusals);
+                    }
+                }
+            }
+        }
+        // FR-366, FSpec FR-832: each carried type invariant's original
+        // level-zero receiver and checked Boolean body, after every function
+        // the body may call.
+        for (index, invariant) in type_invariants.iter_mut().enumerate() {
+            if !type_invariant_carried[index] {
+                continue;
+            }
+            match lowering.type_invariant(invariant) {
+                Ok(lowered) => invariant.lowered = Some(lowered),
                 Err(refusal) => {
                     refusals.push(refusal);
                     if cancel.tripped().is_some() {

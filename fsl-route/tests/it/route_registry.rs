@@ -322,12 +322,13 @@ fn unregistered_named_backend_yields_a_distinct_unknown_backend_marker() {
     assert!(set.is_empty());
 }
 
-/// FR-075-AC-7 (filament-specification TC-282 DB-01, FR-290-AC-9): repeating
-/// an identical registration -- same id, tool and advertised pairs
-/// -- is one registration and is never refused.
+/// FR-075-AC-7 (filament-specification TC-282 DB-01, FR-290-AC-10): repeating
+/// an identical registration -- same id, tool and advertised pairs -- is a
+/// second registration of one identity and is refused as a duplicate; the
+/// identity is not held and the unrelated identity stands.
 #[test]
 #[trace("TC-448", "FR-075-AC-7")]
-fn identical_repeat_registration_is_not_refused() {
+fn identical_repeat_registration_is_refused_as_duplicate() {
     let a1 = backend("backend-a", [(Capability::ValueValidity, Mode::Bounded)]);
     let a2 = backend("backend-a", [(Capability::ValueValidity, Mode::Bounded)]);
     let b = backend(
@@ -342,24 +343,36 @@ fn identical_repeat_registration_is_not_refused() {
         registrations.insert(b_position, b.clone());
 
         let mut registry = Registry::new();
-        for (i, r) in registrations.into_iter().enumerate() {
-            registry
-                .register(r)
-                .unwrap_or_else(|_| panic!("registration {i} must not be refused"));
+        let mut refused = Vec::new();
+        for r in registrations {
+            if let Err(refusal) = registry.register(r) {
+                refused.push(refusal);
+            }
         }
 
+        assert_eq!(refused.len(), 1, "b_position={b_position}");
+        assert_eq!(
+            refused[0].catalog_code().to_string(),
+            "invalid_capability/duplicate-backend",
+            "b_position={b_position}"
+        );
+        assert_eq!(
+            refused[0].identity(),
+            &BackendId::new("backend-a"),
+            "b_position={b_position}"
+        );
         let CandidateOutcome::Candidates(value_validity) =
             registry.candidates(Capability::ValueValidity, None)
         else {
             panic!("expected a computed candidate set; b_position={b_position}");
         };
+        assert!(value_validity.is_empty(), "b_position={b_position}");
         assert_eq!(
-            value_validity
-                .candidates()
-                .iter()
-                .map(|candidate| candidate.id().as_str())
-                .collect::<Vec<_>>(),
-            ["backend-a"],
+            registry.candidates(
+                Capability::ValueValidity,
+                Some(&BackendId::new("backend-a"))
+            ),
+            CandidateOutcome::UnknownBackend(BackendId::new("backend-a")),
             "b_position={b_position}"
         );
         assert_eq!(
@@ -367,10 +380,10 @@ fn identical_repeat_registration_is_not_refused() {
                 .backends()
                 .map(BackendId::as_str)
                 .collect::<Vec<_>>(),
-            ["backend-a", "backend-b"],
+            ["backend-b"],
             "b_position={b_position}"
         );
-        assert_eq!(registry.refusals().count(), 0, "b_position={b_position}");
+        assert_eq!(registry.refusals().count(), 1, "b_position={b_position}");
     }
 }
 
@@ -621,8 +634,7 @@ mod adr_012_section_5_2_rows {
     }
 }
 
-/// Mirrors filament-specification TC-282's DB-01..DB-08 vectors (FR-290-AC-9,
-/// FR-290-AC-10), each run under every ordering of its own registrations
+/// Mirrors filament-specification TC-282's DB-01..DB-08 vectors (FR-290-AC-10), each run under every ordering of its own registrations
 /// (or, for DB-07 and DB-08, every relevant arrival order), checking that
 /// the registry snapshot, its refusals and every named candidate set agree
 /// with TC-282's expected result regardless of order.
@@ -707,68 +719,69 @@ mod tc_282_duplicate_backend_identity {
         registry.register(a2()).unwrap_err()
     }
 
-    /// DB-01: `A1`, `A1` -- `a` held once; no refusal; the unnamed item's
-    /// candidates are exactly `a`; the snapshot equals one registration of
-    /// `A1`.
+    /// DB-01: `A1`, `A1` -- one refusal keyed `a`; `a` is not held; the
+    /// unnamed item's candidates are empty; the item naming `a` receives the
+    /// unknown-backend mark carrying `a`.
     #[test]
     #[trace("TC-447", "FR-075-AC-7")]
-    fn db_01_identical_repeat_holds_once_with_no_refusal() {
+    fn db_01_identical_repeat_is_refused_and_the_identity_unregistered() {
         let pool = [a1(), a1()];
         let orderings = permutations(pool.len());
         let baseline_registry = build(&orderings[0], &pool).0;
 
         for order in &orderings {
             let (registry, errs) = build(order, &pool);
-            assert!(errs.is_empty(), "order {order:?}");
+            assert_eq!(errs, vec![duplicate_of_a()], "order {order:?}");
             assert_eq!(registry, baseline_registry, "order {order:?}");
-            assert_eq!(registry.refusals().count(), 0, "order {order:?}");
-            assert_eq!(
-                set_ids(registry.candidates(Capability::ValueValidity, None)),
-                ["a"],
+            assert_eq!(refusal_ids(&registry), ["a"], "order {order:?}");
+            assert!(registry.backends().next().is_none(), "order {order:?}");
+            assert!(
+                set_ids(registry.candidates(Capability::ValueValidity, None)).is_empty(),
                 "order {order:?}"
             );
             assert_eq!(
-                set_ids(registry.candidates(Capability::ValueValidity, Some(&BackendId::new("a")))),
-                ["a"],
+                registry.candidates(Capability::ValueValidity, Some(&BackendId::new("a"))),
+                CandidateOutcome::UnknownBackend(BackendId::new("a")),
                 "order {order:?}"
-            );
-            assert_eq!(
-                registry.candidates(Capability::ValueValidity, Some(&BackendId::new("b"))),
-                CandidateOutcome::UnknownBackend(BackendId::new("b")),
-                "order {order:?}: b was never registered in this vector"
             );
         }
     }
 
-    /// DB-02: `A1`, `A1`, `A1`, `B` -- as DB-01, with `b` also held; the
-    /// unnamed item's candidates are `a` then `b`, in candidate order.
+    /// DB-02: `A1`, `A1`, `A1`, `B` -- as DB-01 for `a`, whose second and
+    /// third registrations are both refused with the one `a` refusal; `b` is
+    /// held; the unnamed item's candidates are exactly `b`.
     #[test]
     #[trace("TC-447", "FR-075-AC-7")]
-    fn db_02_identical_repeats_plus_another_identity_hold_both() {
+    fn db_02_identical_repeats_refuse_the_identity_and_leave_another_identity() {
         let pool = [a1(), a1(), a1(), b_backend()];
         let orderings = permutations(pool.len());
         let baseline_registry = build(&orderings[0], &pool).0;
 
         for order in &orderings {
             let (registry, errs) = build(order, &pool);
-            assert!(errs.is_empty(), "order {order:?}");
+            assert_eq!(errs.len(), 2, "order {order:?}");
+            assert!(
+                errs.iter().all(|err| *err == duplicate_of_a()),
+                "order {order:?}"
+            );
             assert_eq!(registry, baseline_registry, "order {order:?}");
+            assert_eq!(refusal_ids(&registry), ["a"], "order {order:?}");
             assert_eq!(
                 registry
                     .backends()
                     .map(BackendId::as_str)
                     .collect::<Vec<_>>(),
-                ["a", "b"],
+                ["b"],
                 "order {order:?}"
             );
             assert_eq!(
                 set_ids(registry.candidates(Capability::ValueValidity, None)),
-                ["a", "b"],
+                ["b"],
                 "order {order:?}"
             );
             assert_eq!(
-                set_ids(registry.candidates(Capability::ValueValidity, Some(&BackendId::new("a")))),
-                ["a"],
+                registry.candidates(Capability::ValueValidity, Some(&BackendId::new("a"))),
+                CandidateOutcome::UnknownBackend(BackendId::new("a")),
                 "order {order:?}"
             );
             assert_eq!(
@@ -1306,7 +1319,7 @@ mod permutation_equality {
     }
 
     /// FR-075-AC-2, extended to FR-075-AC-4/AC-7 (filament-specification
-    /// FR-290-AC-9/AC-10): a descriptor multiset that mixes an identical
+    /// FR-290-AC-10): a descriptor multiset that mixes an equal
     /// repeat of one identity with a conflicting pair under another
     /// identity still gives the same registry, the same refusal list (in
     /// the same order) and the same candidate sets under every registration
@@ -1332,8 +1345,8 @@ mod permutation_equality {
         let baseline_refusals: Vec<_> = baseline_registry.refusals().collect();
         assert_eq!(
             baseline_refusals.len(),
-            1,
-            "backend-c's two differing descriptors conflict as one refusal"
+            2,
+            "backend-a's equal repeat and backend-c's differing pair each conflict as one refusal"
         );
         for order in &orderings {
             let registry = build_allowing_conflicts(order, &pool);

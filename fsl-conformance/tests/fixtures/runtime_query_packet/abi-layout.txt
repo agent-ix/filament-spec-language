@@ -1,0 +1,18 @@
+    <c>   DW_AT_producer    : (indexed string: 0x10eb): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x11a3): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x1436): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x1750): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x1811): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x1c73): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x1dd4): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x1e04): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x229d): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x2357): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x32b6): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x32c0): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0x34dc): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0xb2e): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0xe19): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+    <c>   DW_AT_producer    : (indexed string: 0xf90): clang LLVM (rustc version 1.100.0 (0ef1bc386 2026-11-09))
+Joined 128
+Participation 136

@@ -107,10 +107,10 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
-    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
-    WeakAccessShape,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, CycleReads, DataRace,
+    MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError,
+    ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
+    UnboundCapacity, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -1641,16 +1641,14 @@ pub fn check_protocol(
 
 /// [`check_protocol`] storing its states on the item's allowance
 /// `retained`.
-#[implements("FR-159-AC-2", "FR-159-AC-3")]
-#[implements("FR-1048-AC-5")]
-#[implements("FR-126-AC-33", "FR-126-AC-34")]
 pub(crate) fn check_protocol_retaining(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol_retaining_inner(request, reductions, cancel, retained, None)
+    let reads = super::cycle_reads::of_item(&request.item);
+    check_protocol_reading(request, reductions, &reads, cancel, retained, None)
 }
 
 /// Decide a protocol while retaining actual entered-search metadata through native failures.
@@ -1662,13 +1660,48 @@ pub(crate) fn check_protocol_retaining_with_accounting(
     retained: &Budget,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol_retaining_inner(request, reductions, cancel, retained, Some(accounting))
+    let reads = super::cycle_reads::of_item(&request.item);
+    check_protocol_reading(
+        request,
+        reductions,
+        &reads,
+        cancel,
+        retained,
+        Some(accounting),
+    )
 }
 
+/// [`check_protocol`] with the item's identity reads supplied rather than
+/// derived from the item, for a test that holds a read set the item does not
+/// yet express. Test-support only: a read set narrower than the item's true
+/// reads drops ordinals the item reads from the cycle key and can close a
+/// loop that must not close, so production callers never choose the set.
+#[cfg(feature = "test-support")]
+pub fn check_protocol_with_cycle_reads(
+    request: ProtocolCheckRequest<'_>,
+    reads: &CycleReads,
+    cancel: &Cancel,
+) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    let retained = published_budget(&request.subject.model, cancel);
+    check_protocol_reading(
+        request,
+        &Reductions::default(),
+        reads,
+        cancel,
+        &retained,
+        None,
+    )
+}
+
+#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-1048-AC-5")]
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-621-AC-37")]
-fn check_protocol_retaining_inner(
+fn check_protocol_reading(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
+    reads: &CycleReads,
     cancel: &Cancel,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -1695,6 +1728,7 @@ fn check_protocol_retaining_inner(
                 request,
                 constraint,
                 reductions.partial_order,
+                reads,
                 cancel,
                 retained,
                 accounting.as_deref_mut(),
@@ -1848,7 +1882,7 @@ fn check_protocol_retaining_inner(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_keys(BTreeSet::new()),
+                                .with_cycle_reads(reads.clone()),
                             automaton,
                             bound,
                         )
@@ -1868,7 +1902,7 @@ fn check_protocol_retaining_inner(
                                     fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND,
                                 ))
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_keys(BTreeSet::new()),
+                                .with_cycle_reads(reads.clone()),
                             automaton,
                             Some(bound),
                         )
@@ -1887,7 +1921,7 @@ fn check_protocol_retaining_inner(
                             &system
                                 .with_channel_message_bound(channel_bound)
                                 .with_max_live_instances(live_instances)
-                                .with_cycle_keys(BTreeSet::new()),
+                                .with_cycle_reads(reads.clone()),
                             automaton,
                             Some(bound),
                         )
@@ -1936,6 +1970,7 @@ fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
     partial_order: bool,
+    reads: &CycleReads,
     cancel: &Cancel,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -2011,7 +2046,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_keys(BTreeSet::new()),
+                        .with_cycle_reads(reads.clone()),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -2043,7 +2078,7 @@ fn check_protocol_liveness(
                     &system
                         .with_channel_message_bound(channel_bound)
                         .with_max_live_instances(live_instances)
-                        .with_cycle_keys(BTreeSet::new()),
+                        .with_cycle_reads(reads.clone()),
                     Some(bound),
                     request.item,
                     request.temporal_clock_selections,
@@ -2070,7 +2105,7 @@ fn check_protocol_liveness(
                 &system
                     .with_channel_message_bound(channel_bound)
                     .with_max_live_instances(live_instances)
-                    .with_cycle_keys(BTreeSet::new()),
+                    .with_cycle_reads(reads.clone()),
                 None,
                 request.item,
                 request.temporal_clock_selections,

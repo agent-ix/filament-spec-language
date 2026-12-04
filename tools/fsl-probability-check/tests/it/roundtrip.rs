@@ -391,7 +391,12 @@ fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
     }
 }
 
-fn replace_checked_source(request: &mut Value, source: &str) {
+/// Swap the request's source (the shared `bounded::swap_source`) and re-bind
+/// only the certificate's identity and the request's item. Kept apart from
+/// `bounded::replace_source` on purpose: this file's requests carry roundtrip
+/// certificates, whose formula and keys the bounded re-binding rewrites in a way
+/// these tests do not accept (routing the calls through it fails three of them).
+fn rebind_identity_to_source(request: &mut Value, source: &str) {
     let (checked, _) = compile_source(source);
     let claim = checked
         .package()
@@ -401,8 +406,7 @@ fn replace_checked_source(request: &mut Value, source: &str) {
         .unwrap();
     let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
-    request["source"]["content"] = json!(source);
-    request["byte_provision"][0][2] = json!(source.as_bytes());
+    super::bounded::swap_source(request, source);
     request["item"] = identity.clone();
     change_certificate(request, |document| {
         document["identity"] = identity;
@@ -428,7 +432,7 @@ fn attained_minimum_and_maximum_thresholds_pass_and_stronger_bounds_fail() {
             .as_str()
             .unwrap()
             .replace(attained, beyond);
-        replace_checked_source(&mut request, &source);
+        rebind_identity_to_source(&mut request, &source);
         let (code, result) = run(&request, &[]);
         assert_eq!(code, 1, "{operator} {beyond}: {result}");
         assert_eq!(result["rule"], "threshold-missed");
@@ -459,7 +463,7 @@ fn a_real_resolved_workload_uses_checked_weights_and_admits_authored_zero_weight
         .as_str()
         .unwrap()
         .replace("weight Msg::send_a = 1", "weight Msg::send_a = 9");
-    replace_checked_source(&mut changed_weights, &source);
+    rebind_identity_to_source(&mut changed_weights, &source);
     let (code, result) = run(&changed_weights, &[]);
     assert_eq!(code, 1, "{result}");
     assert_eq!(result["rule"], "inequality-fails");
@@ -469,7 +473,7 @@ fn a_real_resolved_workload_uses_checked_weights_and_admits_authored_zero_weight
         .as_str()
         .unwrap()
         .replace(" and self.delivered = (not lost)", "");
-    replace_checked_source(&mut ambiguous, &source);
+    rebind_identity_to_source(&mut ambiguous, &source);
     let (code, result) = run(&ambiguous, &[]);
     assert_eq!(
         code, 2,
@@ -485,7 +489,7 @@ fn a_real_resolved_workload_uses_checked_weights_and_admits_authored_zero_weight
         .as_str()
         .unwrap()
         .replace("weight Msg::send_a = 1", "weight Msg::send_a = 0");
-    replace_checked_source(&mut zero, &zero_source);
+    rebind_identity_to_source(&mut zero, &zero_source);
     let (code, result) = run(&zero, &[]);
     assert_eq!(
         code, 1,
@@ -535,7 +539,7 @@ fn unsupported_claim_shapes_and_document_profiles_never_produce_acceptance() {
         if body.starts_with("eventually[") {
             source = source.replace("profile inf =", "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nprofile inf =").replace("Likely using inf", "Likely using ev");
         }
-        replace_checked_source(&mut request, &source);
+        rebind_identity_to_source(&mut request, &source);
         let (code, result) = run(&request, &[]);
         assert_eq!(code, 2, "{body}: {result}");
         assert_eq!(result["status"], status, "{body}: {result}");
