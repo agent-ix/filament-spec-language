@@ -961,16 +961,9 @@ mod tests {
             let mut forged = refuted("other", tampered);
             forged.replay = Some(driver.replay(item, &forged));
             assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
-            assert!(
-                matches!(
-                    forged.replay,
-                    Some(Recheck::Inconclusive | Recheck::Refused { .. })
-                ),
-                "{:?}",
-                forged.replay
-            );
+            assert_eq!(forged.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, forged];
-            assert_ne!(super::super::compare(&mut pair), Settlement::Agree);
+            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
         });
     }
 
@@ -988,7 +981,7 @@ mod tests {
             });
             for candidate in &backends {
                 assert!(
-                    matches!(&candidate.replay, Some(Recheck::Refused { .. })),
+                    matches!(&candidate.replay, Some(Recheck::Refused { code, .. }) if code == "resource_exhausted"),
                     "{:?}",
                     candidate.replay
                 );

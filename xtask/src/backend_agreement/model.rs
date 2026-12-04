@@ -13,7 +13,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_replay::{
     read_model_counterexample_wire, replay_model_wire, CheckedItemSource, ModelTraceSettlement,
-    ModelTraceSubject, OperationIdentities, ReplayRefusal,
+    ModelTraceSubject, OperationIdentities, ReplayRefusal, DisagreementCause,
 };
 use fsl_route::request::ItemKind;
 use ix_trace_rs::implements;
@@ -150,6 +150,12 @@ pub(super) fn recheck_model(
     match replayed {
         Ok(result) => match result.settlement {
             ModelTraceSettlement::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,
+            // An expansion that stopped while replaying completed no value:
+            // a limit, not a disagreement with the backend.
+            ModelTraceSettlement::Inconclusive(DisagreementCause::NoValue { .. }) => Recheck::Refused {
+                code: "resource_exhausted".to_owned(),
+                cause: "replay-expansion-stopped".to_owned(),
+            },
             ModelTraceSettlement::Inconclusive(_) => Recheck::Inconclusive,
             ModelTraceSettlement::FamilyIncomplete(incomplete) => Recheck::Refused {
                 code: incomplete.code,
@@ -160,6 +166,9 @@ pub(super) fn recheck_model(
                 cause: reached.limit.setting().to_owned(),
             },
         },
+        // A document that is no behaviour of the item (a step not enabled, a
+        // post-state no successor has) does not reproduce the refutation.
+        Err(refusal) if refusal.code().as_str() == "invalid_runtime_input" => Recheck::Inconclusive,
         Err(refusal) => from_refusal(&refusal),
     }
 }
