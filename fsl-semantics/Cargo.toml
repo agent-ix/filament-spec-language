@@ -56,7 +56,7 @@ thiserror = "2.0.20"
 unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
 agent-ix-extraction-frontend = { workspace = true }
-agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-semantic-ir = { workspace = true }
 
 [dev-dependencies]
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through

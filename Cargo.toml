@@ -33,9 +33,11 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "28b83af379af8181717c17386ff118759830c4ac" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "9d37f8205874a70794a140e0185f2b186507e7e0" }
-# FCD's spec-bundle lowering, which `fsl-semantics`' intake reads, and its `lift`,
-# which the integration tests lift fixtures through (`tests/support/lift_document.rs`).
+# filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
+# extraction frontend's lowering and the semantic IR; the integration tests lift
+# fixtures through the frontend (`tests/support/lift_document.rs`).
 agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 
 [package]
 name = "filament-spec-language"

@@ -5,6 +5,7 @@
 //! `lift` (FCD FR-099) writes its document to a required output path, so each
 //! call gives it a scratch directory that is removed on return.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
@@ -17,6 +18,21 @@ pub enum LiftFailure {
     Refused(Refusal),
     /// FCD produced at least one blocking diagnostic; no document was written.
     Blocked(Vec<Diagnostic>),
+}
+
+impl fmt::Display for LiftFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refusal) => write!(f, "bundle refused: {refusal}"),
+            Self::Blocked(diagnostics) => {
+                write!(
+                    f,
+                    "{} blocking diagnostic(s): {diagnostics:?}",
+                    diagnostics.len()
+                )
+            }
+        }
+    }
 }
 
 /// Lift one spec bundle to Semantic IR 2.0.0 document bytes.

@@ -1221,6 +1221,16 @@ mod tests {
         assert_eq!(fixture.pairs(), Vec::<(String, String)>::new());
     }
 
+    /// A core crate missing from the graph is an error, never a pass.
+    #[trace("TC-767", "FR-284-AC-1")]
+    #[test]
+    fn tc_767_missing_core_crate_is_an_error() {
+        let mut fixture = Fixture::clean();
+        fixture.graph.packages[0].workspace_member = false;
+        let error = check_direction(&fixture.graph, &policy()).unwrap_err();
+        assert_eq!(error.code, Code::Usage);
+    }
+
     /// `parse_graph` keeps normal edges only, marks workspace members and
     /// proc macros from the `cargo metadata` document.
     #[trace("TC-767", "FR-284-AC-1")]
