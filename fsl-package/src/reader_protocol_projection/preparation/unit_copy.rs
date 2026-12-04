@@ -198,7 +198,7 @@ fn declared(
 /// and insert_held never populates nominal rows; the table's nominal map is
 /// therefore empty here. This is not a generic arbitrary-UnitTable inspector.
 #[implements("FR-226-AC-13")]
-pub(super) fn admit(
+pub(in crate::reader_protocol_projection) fn admit(
     decision: &AdmittedEqualityDecision,
     caller: &dyn ReaderProvision,
 ) -> Result<(), AdmissionStopped> {

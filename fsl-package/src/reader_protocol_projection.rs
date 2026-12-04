@@ -1334,6 +1334,7 @@ fn first_refusal(
     }
 }
 
+#[derive(Debug)]
 enum BuildError {
     /// Private unwind; the paid entry owns the unchanged first error.
     Preparation,
@@ -3096,7 +3097,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     fn union_members(
         &self,
         declared: &CheckedNodeId,
-    ) -> Result<Option<UnionMembers<'index>>, BuildError> {
+    ) -> Result<Option<UnionMembers<'_>>, BuildError> {
         let Some(caller) = self.preparation else {
             return Ok(self.index.union_members(declared));
         };

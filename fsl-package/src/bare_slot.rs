@@ -1277,7 +1277,7 @@ impl<'p> BarePackage<'p> {
 
         let (term, site) = if checker {
             expression_term(node, op, descriptor, package, true)
-                .map_err(preparation::SlotFailure::Selection)?
+                .map_err(|failure| preparation::SlotFailure::Selection(failure.into()))?
         } else {
             slot_term_using(node, op, descriptor, package, admission)?
         };
