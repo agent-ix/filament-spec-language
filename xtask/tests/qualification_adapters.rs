@@ -912,11 +912,26 @@ fn coverage_report_class_counts_keep_each_actual_settlement_and_authored_class()
         vec![
             ("positive-fail", "failed"),
             ("positive-limit", "incomplete"),
+            // Matched whole-unsupported refusal of a Required capability with
+            // no exception: passed in the counts, retained as a Required gap.
+            ("refusal-pass", "passed"),
             ("refusal-unreadable", "tool-failure"),
             ("refusal-unsupported", "unsupported")
         ]
     );
-    assert_eq!(details[3]["actual"]["code"], "unsupported_construct");
+    assert!(
+        actual["required_gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|gap| gap["vector_id"] == "refusal-pass"
+                && gap["kind"] == "unserved-root"
+                && gap["ticket"].is_null()),
+        "{}",
+        actual["required_gaps"]
+    );
+    assert_eq!(details[4]["id"], "refusal-unsupported");
+    assert_eq!(details[4]["actual"]["code"], "unsupported_construct");
     let text = fixture.execute(&["--text"]);
     assert!(text.outcome.stdout.contains("class positive: selected=3 executed=2 unexecuted=1 passed=1 failed=1 unsupported=0 incomplete=1 tool-failure=0"), "{}", text.outcome.stdout);
     assert!(text.outcome.stdout.contains("class refusal: selected=3 executed=2 unexecuted=1 passed=1 failed=0 unsupported=1 incomplete=0 tool-failure=1"));
@@ -2356,11 +2371,15 @@ fn native_clause_envelope_matches_and_item_mutations_fail_with_null_result() {
         "{}",
         success.outcome.stdout
     );
-    assert!(report(&success)["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|part| part["part"] == "parity" && part["result"] == "passed"));
+    assert!(
+        report(&success)["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["part"] == "parity" && part["result"] == "passed"),
+        "{}",
+        success.outcome.stdout
+    );
     let bytes = &success.outputs["V1-TOOL-004-operation"];
     let actual: Value = serde_json::from_slice(bytes).unwrap();
     assert_eq!(actual, fixture.value["vectors"][0]["expected"]["value"]);
@@ -2494,6 +2513,35 @@ fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
         request["request"][member] = value;
         request["request"]["program"]["source"]["file"] = json!("unlisted.native");
         fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
+        // The three families the shared specialized-run selector names are a
+        // selected Driver route, not an excluded analysis family: the run
+        // refuses before any input is read because no host was supplied.
+        if matches!(
+            member,
+            "model_based_test" | "verification_plan" | "synthesis"
+        ) {
+            fixture.write();
+            let error = qualify(
+                &fixture.fspec,
+                vec![
+                    OsString::from("--corpus"),
+                    fixture.corpus.clone().into_os_string(),
+                ],
+            )
+            .err()
+            .unwrap_or_else(|| panic!("{member}: selected specialized route ran without a host"));
+            assert!(
+                matches!(
+                    error,
+                    xtask::error::Error::QualificationHostRefusal {
+                        cause: xtask::error::QualificationCause::MissingAnalysisHost,
+                        locus: xtask::error::QualificationLocus::AnalysisHost,
+                    }
+                ),
+                "{member}: {error:?}"
+            );
+            continue;
+        }
         let failed = fixture.execute(&[]);
         let actual = report(&failed)["capabilities"][0]["vectors"][0]["actual"].clone();
         assert_eq!(actual["cause"], "corpus-decode", "{actual}");
@@ -2534,11 +2582,15 @@ fn native_function_request_compares_the_full_execute_envelope() {
         "{}",
         success.outcome.stdout
     );
-    assert!(report(&success)["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|part| part["part"] == "parity" && part["result"] == "passed"));
+    assert!(
+        report(&success)["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["part"] == "parity" && part["result"] == "passed"),
+        "{}",
+        success.outcome.stdout
+    );
     let actual: Value = serde_json::from_slice(&success.outputs["V1-TOOL-004-operation"]).unwrap();
     assert_eq!(actual, fixture.value["vectors"][0]["expected"]["value"]);
     let path = fixture.corpus.join("inputs/run.json");
