@@ -3311,3 +3311,49 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
         })
     ));
 }
+
+/// FR-170-AC-4: the replay checker's own confirmation (an I2 read-back of the
+/// package's emitted bytes) finds the claim at its own occurrence, and at the
+/// same node with a moved ordinal it does not return a confirmation.
+#[trace("FR-170-AC-4")]
+#[test]
+fn the_confirmation_of_a_state_graph_claim_refuses_a_moved_occurrence() {
+    let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
+    let claim = world.claim("ReachesThree");
+    let own = claim.occurrence().expect("a checked claim has an occurrence");
+    assert!(matches!(
+        world.confirms_state_graph("ReachesThree", own),
+        Ok(true)
+    ));
+    let moved = filament_semantic_value::provenance::OccurrenceKey::new(
+        own.node().clone(),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            own.origin().ordinal() + 9,
+        ),
+    );
+    let refused = world.confirms_state_graph("ReachesThree", &moved);
+    assert!(!matches!(refused, Ok(true)), "{refused:?}");
+}
+
+/// As the state-graph vector, for the hyper clause: its own occurrence is
+/// confirmed and a moved one is not.
+#[trace("FR-621-AC-31")]
+#[test]
+fn the_confirmation_of_a_hyper_clause_refuses_a_moved_occurrence() {
+    let world = crate::graph_world::temporal_config_world();
+    let own = world.package.graph().hyper_clauses()[0]
+        .assembled_occurrence()
+        .expect("an assembled hyper clause has an occurrence")
+        .clone();
+    assert!(matches!(world.confirms_hyper(&own), Ok(true)));
+    let moved = filament_semantic_value::provenance::OccurrenceKey::new(
+        own.node().clone(),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            own.origin().ordinal() + 9,
+        ),
+    );
+    let refused = world.confirms_hyper(&moved);
+    assert!(!matches!(refused, Ok(true)), "{refused:?}");
+}

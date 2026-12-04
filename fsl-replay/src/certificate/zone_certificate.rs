@@ -1123,18 +1123,6 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         // Only a schedulability item carries FR-418's task-product member.
         return Ok(malformed_verdict(CertificateMember::TaskProduct));
     }
-    // A writer supplies each node zone as its own closed matrix; the checker
-    // accepts a zone only when it is its own shortest-path closure.
-    if let Some(node) = certificate
-        .nodes
-        .iter()
-        .position(|node| !node.zone.is_canonical())
-    {
-        return Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
-            rule: CertificateRule::Malformed,
-            at: at_node(node),
-        }));
-    }
     let mismatch = || ZoneCertificateRefusal::ObligationMismatch {
         certificate: Box::new(certificate.obligation.clone()),
         item: Box::new(item.clone()),
@@ -1813,6 +1801,16 @@ impl<O> Checker<'_, '_, O> {
     ) -> Step<(), O> {
         self.poll()?;
         self.budgets(limits)?;
+        // A writer supplies each node zone as its own closed matrix; the
+        // checker accepts a zone only when it is its own shortest-path
+        // closure. Each node's closure is polled and charged like the other
+        // per-node work, after the refusals and budgets above.
+        for (node, entry) in self.certificate.nodes.iter().enumerate() {
+            self.charge(1)?;
+            if !entry.zone.is_canonical() {
+                return reject(CertificateRule::Malformed, at_node(node));
+            }
+        }
         self.members()?;
         if self.claim.is_none() && self.refined.is_none() {
             // FR-232's deadlocks are not preserved by the aLU simulation:

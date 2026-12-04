@@ -73,7 +73,7 @@ pub(crate) fn admitted_clause_occurrence(
 /// not emit or read back, or the lookup does not find `expected`; or `cancel`
 /// stopped the emission.
 #[implements("FR-621-AC-31")]
-pub(crate) fn confirms_state_graph(
+pub fn confirms_state_graph(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     claim: &CheckedStateGraphClaim,
@@ -82,14 +82,11 @@ pub(crate) fn confirms_state_graph(
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
 ) -> Result<bool, ClauseRootRefusal> {
-    let held = claim
+    claim
         .occurrence()
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: claim.name().to_owned(),
         })?;
-    if held != expected {
-        return Ok(false);
-    }
     let read = read_back(
         package,
         domain_packages,
@@ -116,7 +113,7 @@ pub(crate) fn confirms_state_graph(
 /// [`ClauseRootRefusal`] when the package does not assemble the clause or read
 /// back its claim root, or when `cancel` stops emission.
 #[implements("FR-621-AC-31")]
-pub(crate) fn confirms_hyper(
+pub fn confirms_hyper(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     clause: &CheckedHyperClause,
@@ -137,13 +134,11 @@ pub(crate) fn confirms_hyper(
                 && candidate.assembled_occurrence() == clause.assembled_occurrence()
         })
         .ok_or_else(undeclared)?;
-    if assembled.assembled_occurrence() != Some(expected) {
-        return Ok(false);
-    }
-    // A pending reference literal stays in its checked representation: the
-    // checked assembled occurrence is package-owned, not the request's.
+    // A pending reference literal stays in its checked representation, which
+    // the I2 read-back cannot carry: the assembled occurrence is compared as
+    // the package holds it.
     if hyper_clause_has_reference_literal(package.graph(), clause) {
-        return Ok(true);
+        return Ok(assembled.assembled_occurrence() == Some(expected));
     }
     let read = read_back(
         package,

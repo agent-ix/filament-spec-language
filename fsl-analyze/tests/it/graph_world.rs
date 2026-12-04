@@ -502,6 +502,66 @@ impl World {
         )
     }
 
+    /// The temporal clock selections the package's emission is read under.
+    fn temporal_clock_selections(&self) -> Vec<fsl_package::TemporalClockSelection> {
+        let mut selections = crate::fill::tcb_01_event_position_selection(&self.package);
+        for hyper in self.package.graph().hyper_clauses() {
+            // FR-640: a hyper clause is configured per quantified trace.
+            for quantifier in hyper.quantifiers() {
+                let mut selection = fsl_package::TemporalClockSelection::new(
+                    self.package.graph().source().clone(),
+                    hyper.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: "test-hyper-events".into(),
+                    },
+                );
+                selection.trace = Some(quantifier.variable.as_str().into());
+                selections.push(selection);
+            }
+        }
+        selections
+    }
+
+    /// The replay checker's own confirmation that the package's emitted bytes
+    /// carry the state-graph claim `name` at `expected`.
+    pub(crate) fn confirms_state_graph(
+        &self,
+        name: &str,
+        expected: &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> Result<bool, fsl_replay::ClauseRootRefusal> {
+        fsl_replay::confirms_state_graph(
+            &self.package,
+            &self.packages,
+            self.claim(name),
+            expected,
+            &self.temporal_clock_selections(),
+            &filament_exact::Cancel::new(),
+            fsl_package::EmitLimits::fixture(),
+        )
+    }
+
+    /// As [`Self::confirms_state_graph`] for the world's one hyper clause.
+    pub(crate) fn confirms_hyper(
+        &self,
+        expected: &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> Result<bool, fsl_replay::ClauseRootRefusal> {
+        let clause = self
+            .package
+            .graph()
+            .hyper_clauses()
+            .first()
+            .expect("the world holds a hyper clause");
+        fsl_replay::confirms_hyper(
+            &self.package,
+            &self.packages,
+            clause,
+            expected,
+            &self.temporal_clock_selections(),
+            &filament_exact::Cancel::new(),
+            fsl_package::EmitLimits::fixture(),
+        )
+    }
+
     /// Recompile and replay `document` in an envelope that names `occurrence`
     /// with the obligation `kind` and the subject over `identity_keys`, while
     /// the replayed subject is over `keys`.
@@ -538,22 +598,7 @@ impl World {
             BackendId::new("fsl-en-1"),
             document,
         );
-        let mut temporal_clock_selections =
-            crate::fill::tcb_01_event_position_selection(&self.package);
-        for hyper in self.package.graph().hyper_clauses() {
-            // FR-640: a hyper clause is configured per quantified trace.
-            for quantifier in hyper.quantifiers() {
-                let mut selection = fsl_package::TemporalClockSelection::new(
-                    self.package.graph().source().clone(),
-                    hyper.span(),
-                    fsl_package::ClockConfiguration::EventPosition {
-                        sequence_authority: "test-hyper-events".into(),
-                    },
-                );
-                selection.trace = Some(quantifier.variable.as_str().into());
-                temporal_clock_selections.push(selection);
-            }
-        }
+        let temporal_clock_selections = self.temporal_clock_selections();
         let emission = fsl_package::emit_checked_with_temporal_selections(
             &self.package,
             &temporal_clock_selections,

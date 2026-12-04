@@ -2524,12 +2524,10 @@ mod tests {
     use crate::CheckItem;
     use fsl_semantics::check::ProtocolNodeId;
     use fsl_semantics::source::CheckedActivation;
-    use ix_trace_rs::trace;
 
     /// Hand-derived: `activation on each` binds a run by `max_live_instances`,
     /// `activation on origin` does not; an `on each` activation with no guard
     /// is still `on each`, and a default activation is `on origin`.
-    #[trace("FR-209-AC-1")]
     #[test]
     fn the_checker_reads_the_on_each_activation_from_the_checked_activation() {
         let on_each = |guard| CheckedActivation::OnEach {
