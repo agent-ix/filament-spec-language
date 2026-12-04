@@ -53,6 +53,7 @@ mod abstraction_relation_inert;
 mod architecture_fixture_spine;
 mod call_replay_context_items;
 mod call_requirements_items;
+mod catalog_law_selection;
 mod check_imports;
 mod checked_clause_kind_unique;
 mod checked_package_state_core;
