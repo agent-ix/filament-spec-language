@@ -334,7 +334,7 @@ pub use hybrid_replay::{
     Expect as HybridCertificateExpect, ExpressionLocus, ExpressionSite, Fired as HybridFired,
     HybridBox, HybridCertificate, HybridCertificateRule, HybridCounterexample,
     HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
-    InitialHull as HybridInitialHull, Interval as HybridInterval, JsonPointer,
+    HybridWireRefusal, InitialHull as HybridInitialHull, Interval as HybridInterval, JsonPointer,
     ModelReader as HybridModelReader, ProbeOutcome as HybridProbeOutcome,
     ProofCoverage as HybridProofCoverage, ReadStop as HybridReadStop,
     Rejection as HybridCertificateRejection, ReplayRecord, Root, StaticCheck, StaticReplay,

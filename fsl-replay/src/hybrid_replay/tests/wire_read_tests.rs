@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-450-AC-21: `from_wire` reads back what `to_wire` writes, and refuses
+//! each one-member mutation at that member's pointer.
+
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+use super::*;
+use crate::shared_wire::WireDefectKind as Kind;
+
+fn shape(pointer: &str, kind: Kind) -> HybridWireRefusal {
+    HybridWireRefusal::Shape {
+        pointer: pointer.parse().expect("a pointer"),
+        kind,
+    }
+}
+
+fn refused(pointer: &str, fault: TraceFault) -> HybridWireRefusal {
+    HybridWireRefusal::Trace(TraceRefusal {
+        pointer: pointer.parse().expect("a pointer"),
+        fault,
+    })
+}
+
+#[trace("FR-450-AC-21")]
+#[test]
+fn a_trace_and_a_formula_counterexample_read_back_to_themselves() {
+    let unit = braking_unit(FLOW, "v = 0");
+    let model = &unit.graph.hybrid_models()[0];
+    let plain = braking_trace(10, 0);
+    let mut with_delta = braking_trace(10, 0);
+    with_delta.delta = Some(Rational::new(1_i64.into(), 100_i64.into()).unwrap());
+    with_delta.loop_to = Some(0);
+    let mut finite = braking_trace(10, 0);
+    finite.end = Some(before(n(12), &[n(0), n(2), n(12)]));
+    for trace in [plain, with_delta, finite] {
+        assert_eq!(
+            HybridTrace::from_wire(&trace.to_wire(model), model),
+            Ok(trace.clone())
+        );
+        let counterexample = HybridCounterexample {
+            kind: HybridCounterexampleKind::Formula,
+            trace,
+        };
+        let wire = counterexample.to_wire(model, &|_| Value::Null);
+        assert_eq!(
+            HybridCounterexample::from_wire(&wire, model),
+            Ok(counterexample)
+        );
+    }
+}
+
+#[trace("FR-450-AC-21")]
+#[test]
+fn each_trace_member_mutation_is_refused_at_its_pointer() {
+    let unit = braking_unit(FLOW, "v = 0");
+    let model = &unit.graph.hybrid_models()[0];
+    let base = braking_trace(10, 0).to_wire(model);
+    let set = |at: &str, value: Value| {
+        let mut wire = base.clone();
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        let target = wire.pointer_mut(parent).unwrap();
+        match target {
+            Value::Array(items) => items[key.parse::<usize>().unwrap()] = value,
+            _ => {
+                target[key] = value;
+            }
+        }
+        wire
+    };
+    let remove = |at: &str| {
+        let mut wire = base.clone();
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        wire.pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        wire
+    };
+    let half = json!({"numerator": "2", "denominator": "4"});
+    let cases: Vec<(Value, HybridWireRefusal)> = vec![
+        (remove("/start"), shape("/start", Kind::Missing)),
+        (remove("/jumps"), shape("/jumps", Kind::Missing)),
+        (
+            remove("/jumps/0/transition"),
+            shape("/jumps/0/transition", Kind::Missing),
+        ),
+        (
+            remove("/jumps/0/state"),
+            shape("/jumps/0/state", Kind::Missing),
+        ),
+        (
+            remove("/start/enclosure/v"),
+            shape("/start/enclosure/v", Kind::Missing),
+        ),
+        (
+            remove("/jumps/0/before/time"),
+            shape("/jumps/0/before/time", Kind::Missing),
+        ),
+        (
+            set("/extra", json!(1)),
+            shape("/extra", Kind::UnknownMember),
+        ),
+        (
+            set("/start/enclosure/zz", json!(1)),
+            shape("/start/enclosure/zz", Kind::UnknownMember),
+        ),
+        (
+            set("/jumps/0/extra", json!(1)),
+            shape("/jumps/0/extra", Kind::UnknownMember),
+        ),
+        (set("/jumps", json!(1)), shape("/jumps", Kind::WrongKind)),
+        (set("/start", json!([])), shape("/start", Kind::WrongKind)),
+        (
+            set("/start/mode", json!(5)),
+            shape("/start/mode", Kind::WrongKind),
+        ),
+        (
+            set("/jumps/0/transition", json!("0")),
+            shape("/jumps/0/transition", Kind::WrongKind),
+        ),
+        (
+            set("/jumps/0/transition", json!(-1)),
+            shape("/jumps/0/transition", Kind::Invalid),
+        ),
+        (
+            set("/start/time/lower/numerator", json!(5)),
+            shape("/start/time/lower/numerator", Kind::WrongKind),
+        ),
+        (
+            set("/start/time/lower/numerator", json!("01")),
+            shape("/start/time/lower/numerator", Kind::Invalid),
+        ),
+        (
+            set("/start/time/lower", half),
+            shape("/start/time/lower", Kind::Invalid),
+        ),
+        (
+            set("/jumps/0/state/time/upper/denominator", json!("0")),
+            shape("/jumps/0/state/time/upper", Kind::Invalid),
+        ),
+        (
+            set("/start/mode", json!("Nope")),
+            refused("/start/mode", TraceFault::UnknownMode),
+        ),
+        (
+            set("/delta", json!({"numerator": "-1", "denominator": "1"})),
+            refused("/delta", TraceFault::NegativeDelta),
+        ),
+        (
+            set("/loop", json!(1)),
+            refused("/loop", TraceFault::LoopNotBeforeLast),
+        ),
+        (
+            set(
+                "/start/time/lower",
+                json!({"numerator": "5", "denominator": "1"}),
+            ),
+            refused("/start/time", TraceFault::InvertedInterval),
+        ),
+    ];
+    for (wire, expected) in cases {
+        assert_eq!(
+            HybridTrace::from_wire(&wire, model),
+            Err(expected),
+            "{wire}"
+        );
+    }
+}
+
+#[trace("FR-450-AC-21")]
+#[test]
+fn a_counterexample_refusal_is_prefixed_with_the_trace_pointer() {
+    let unit = braking_unit(FLOW, "v = 0");
+    let model = &unit.graph.hybrid_models()[0];
+    let formula = HybridCounterexample {
+        kind: HybridCounterexampleKind::Formula,
+        trace: braking_trace(10, 0),
+    };
+    let base = formula.to_wire(model, &|_| Value::Null);
+    let mut missing = base.clone();
+    missing["trace"].as_object_mut().unwrap().remove("start");
+    assert_eq!(
+        HybridCounterexample::from_wire(&missing, model),
+        Err(shape("/trace/start", Kind::Missing))
+    );
+    let mut looped = base.clone();
+    looped["trace"]["loop"] = json!(1);
+    assert_eq!(
+        HybridCounterexample::from_wire(&looped, model),
+        Err(refused("/trace/loop", TraceFault::LoopNotBeforeLast))
+    );
+    let mut undefined = base.clone();
+    undefined["kind"] = json!({"type": "undefined-evaluation"});
+    assert_eq!(
+        HybridCounterexample::from_wire(&undefined, model),
+        Err(shape("/kind", Kind::UnknownVariant))
+    );
+    let mut tagged = base.clone();
+    tagged["type"] = json!("model-counterexample");
+    assert_eq!(
+        HybridCounterexample::from_wire(&tagged, model),
+        Err(shape("/type", Kind::Invalid))
+    );
+    let mut extra = base;
+    extra["extra"] = json!(1);
+    assert_eq!(
+        HybridCounterexample::from_wire(&extra, model),
+        Err(shape("/extra", Kind::UnknownMember))
+    );
+}

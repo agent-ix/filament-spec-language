@@ -54,7 +54,8 @@ pub use fsl_foundation::diagnostic::JsonPointer;
 pub use interval::{Interval, Tri};
 pub use real::{ExactReal, Root};
 pub use trace::{
-    admit, ExactInterval, HybridTrace, TraceBefore, TraceFault, TraceJump, TraceRefusal, TraceState,
+    admit, ExactInterval, HybridTrace, HybridWireRefusal, TraceBefore, TraceFault, TraceJump,
+    TraceRefusal, TraceState,
 };
 
 /// The outcome of static replay (FR-450 "Outputs").
@@ -230,6 +231,63 @@ impl HybridCounterexample {
             "type": "hybrid-counterexample",
             "kind": kind,
             "trace": self.trace.to_wire(model),
+        })
+    }
+
+    /// Read FSpec FR-331's `hybrid-counterexample` wire form over `model`,
+    /// the inverse of [`Self::to_wire`] for kind `formula`; the trace reads
+    /// through [`HybridTrace::from_wire`], with pointers prefixed `/trace`.
+    /// An `undefined-evaluation` kind names a term of the checked package
+    /// and is refused at `/kind` here; the plugin reader decodes it with its
+    /// `WireGraph`.
+    ///
+    /// # Errors
+    /// [`HybridWireRefusal`] at the first member that is not a formula
+    /// counterexample of `model`.
+    #[ix_trace_rs::implements("FR-450-AC-21")]
+    pub fn from_wire(
+        wire: &serde_json::Value,
+        model: &CheckedHybridModel,
+    ) -> Result<Self, HybridWireRefusal> {
+        use crate::shared_wire::WireDefectKind as Kind;
+        let root = JsonPointer::root();
+        let refuse = |at: &str, kind| HybridWireRefusal::Shape {
+            pointer: root.clone().key(at),
+            kind,
+        };
+        let Some(map) = wire.as_object() else {
+            return Err(HybridWireRefusal::Shape {
+                pointer: root,
+                kind: Kind::WrongKind,
+            });
+        };
+        if let Some(name) = ["kind", "trace", "type"]
+            .into_iter()
+            .find(|name| !map.contains_key(*name))
+        {
+            return Err(refuse(name, Kind::Missing));
+        }
+        if let Some(name) = map
+            .keys()
+            .find(|name| !["kind", "trace", "type"].contains(&name.as_str()))
+        {
+            return Err(refuse(name, Kind::UnknownMember));
+        }
+        match map["type"].as_str() {
+            Some("hybrid-counterexample") => {}
+            Some(_) => return Err(refuse("type", Kind::Invalid)),
+            None => return Err(refuse("type", Kind::WrongKind)),
+        }
+        match map["kind"].as_str() {
+            Some("formula") => {}
+            Some(_) => return Err(refuse("kind", Kind::UnknownVariant)),
+            None if map["kind"].is_object() => return Err(refuse("kind", Kind::UnknownVariant)),
+            None => return Err(refuse("kind", Kind::WrongKind)),
+        }
+        let trace = HybridTrace::from_wire_at(&map["trace"], &root.key("trace"), model)?;
+        Ok(Self {
+            kind: HybridCounterexampleKind::Formula,
+            trace,
         })
     }
 
