@@ -177,7 +177,7 @@ population robots: Robot;
 profile v = "filament.temporal.infinite-trace/v1";
 model M = "example/config-version";
 type Lengths = Int[1,1];
-synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in Reach.steps: present(s.arguments.r) and present(s.arguments.c)) };
+synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in Reach.steps: s.arguments.r = s.arguments.r and s.arguments.c = s.arguments.c) };
 "#;
     let (exit, first) = plan_in(
         directory.path(),
