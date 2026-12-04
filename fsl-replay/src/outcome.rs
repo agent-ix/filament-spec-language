@@ -34,9 +34,9 @@ pub use counterexample::{
     read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
     replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
-    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
+    CounterexampleWireError, ProbabilisticValueSchema, ProtocolWire, ReadCounterexample,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 

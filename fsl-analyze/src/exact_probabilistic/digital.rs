@@ -4013,10 +4013,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut starts = Vec::new();
         let initial_states = match self.start_states.take() {
             Some(initial_states) => initial_states,
-            None => self
-                .timed
-                .initial()
-                .map_err(ProductRefusal::Expansion)?,
+            None => self.timed.initial().map_err(ProductRefusal::Expansion)?,
         };
         for (position, initial) in initial_states.into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;

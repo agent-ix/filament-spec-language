@@ -1644,6 +1644,22 @@ pub fn temporal_wire(
     temporal(counterexample, over, claim, None)
 }
 
+/// [`temporal_wire`] for a behaviour the engine kept without its states: `initial`
+/// is the key of the behaviour's initial state, the terminal state a
+/// terminal-stutter loop repeats when no step precedes it.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] as for [`temporal_wire`].
+pub fn temporal_wire_from_initial(
+    counterexample: &TemporalCounterexample,
+    over: Option<&ObjectReference>,
+    claim: Option<&OccurrenceKey>,
+    initial: &fsl_eval::simulation::StateKey,
+) -> Result<Json, CounterexampleWireError> {
+    temporal(counterexample, over, claim, Some(initial))
+}
+
 /// FSpec FR-190's test-trace counterexample as FR-364 writes it: the model
 /// trace `steps` from the initial state `initial_state`, `kind` `formula`,
 /// no fairness, and, for a trace that ended at a terminal state the clause is
@@ -3297,7 +3313,6 @@ mod tests {
         "FR-237-AC-12",
         "FR-364-AC-2"
     )]
-
     #[test]
     fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         let release = step(1).transition;

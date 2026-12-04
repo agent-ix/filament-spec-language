@@ -826,12 +826,8 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let emission = crate::provider::emit_selected(
-            self.package,
-            &selections,
-            self.limits.emit,
-        )
-        .map_err(|_| fault("package-emission"))?;
+        let emission = crate::provider::emit_selected(self.package, &selections, self.limits.emit)
+            .map_err(|_| fault("package-emission"))?;
         let package = super::clause_item::read_package(emission.package().bytes(), &self.limits)
             .map_err(Box::new)?;
         let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
