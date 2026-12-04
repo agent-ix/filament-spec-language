@@ -5422,8 +5422,8 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
 
 /// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
 /// reader work, so its published request states `i2.work_units`. With a bound
-/// above the need the package is read and the plan runs; below it, or with
-/// `i2` absent, the read refuses `stage_limit_exceeded` at `package_read`.
+/// above the need the package is read and the plan runs; below it the read
+/// refuses `stage_limit_exceeded` at `package_read`; absent, the default applies.
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn the_i2_work_bound_governs_the_reader_of_o3() {
@@ -5449,16 +5449,18 @@ fn the_i2_work_bound_governs_the_reader_of_o3() {
     assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
     assert!(value["details"]["actual"].is_string(), "{value}");
     assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
-    // Absent member: the published default (1,000,000) bounds the read, which
-    // O3's package exceeds (FSpec TC-1955 step 13).
-    let (exit, value) = fixture(o3, &|unit| unit, json!({"i2": null}));
-    assert_eq!(exit, 20, "{value}");
-    assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
-    assert_eq!(value["cause"], "work-budget-exceeded", "{value}");
-    assert_eq!(value["stage"], "package_read", "{value}");
-    assert_eq!(value["details"]["bound"], "1000000", "{value}");
-    assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
-    assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
+    // Absent member: the published default (1,000,000) bounds the read, so the
+    // run equals one stating the default. After origin/main's reader-work
+    // reductions O3's package fits the default and both plan; FSpec TC-1955
+    // step 13 still says O3 exceeds it (reported on the PR).
+    let (absent_exit, absent) = fixture(o3, &|unit| unit, json!({"i2": null}));
+    let (stated_exit, stated) = fixture(
+        o3,
+        &|unit| unit,
+        json!({"i2": {"work_units": 1_000_000}}),
+    );
+    assert_eq!(absent_exit, stated_exit, "{absent}");
+    assert_eq!(absent["synthesis"]["status"], stated["synthesis"]["status"]);
 }
 
 /// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
