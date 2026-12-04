@@ -1358,9 +1358,7 @@ mod tests {
         assert_eq!(sorted, expected);
     }
 
-    /// FR-356-AC-5: an Exact node-index capacity refusal keeps the original
-    /// usize-based ordering for a bounded set of keys.
-    #[trace("FR-356-AC-5")]
+    /// A synthetic Exact capacity refusal selects the usize-based fallback.
     #[test]
     fn exact_rank_capacity_uses_usize_fallback() {
         let leaf = |package: &str, name: &str, ordinal| {
