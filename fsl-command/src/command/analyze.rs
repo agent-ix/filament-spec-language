@@ -2295,12 +2295,13 @@ enum AdmittedAttempt<R> {
     Fallback,
 }
 
-/// FR-940-AC-65: the program route's relation, refinement, hyper, protocol and
-/// loop-proof items settle over the strict read-back of the program's own emission through the
-/// same package settlement a package selection reaches, on one native
-/// allowance, the request's Cancel and its deadline. The source settlement
-/// keeps what that read-back does not carry (FR-940-AC-61, AC-66): an
-/// emission only its graph survives, a read the source reports itself, or a
+/// FR-940-AC-65: the program route's relation, refinement, hyper, exact
+/// probabilistic and loop-proof items settle over the strict read-back of the
+/// program's own emission through the same package settlement a package
+/// selection reaches, on one native allowance, the request's Cancel and its
+/// deadline. The source settlement keeps what that read-back does not carry
+/// (FR-940-AC-61, AC-66): an emission only its graph survives, a read the
+/// source reports itself, a loop proof the package reader cannot project, or a
 /// request the package forms do not cover yet.
 #[implements("FR-940-AC-65")]
 #[allow(clippy::too_many_arguments)]
@@ -2335,6 +2336,11 @@ fn settle_over_admitted_package<R>(
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
     };
+    // The package program refuses a loop proof it cannot project as a finished
+    // item, where the source settlement runs it: that request keeps the source.
+    if package_loop_proofs_unreadable(&bare, routed.items.as_deref()) {
+        return AdmittedAttempt::Fallback;
+    }
     let subject = routed.subject.clone();
     let binding = subject.binding(packages, &routed.documents);
     let run = PackageRun {
@@ -3394,4 +3400,73 @@ pub(super) fn native_construction_cause(
         },
         _ => RunCause::AnalyzeFault,
     }
+}
+
+/// FR-1048-AC-4: whether the package program of a selected loop-proof item
+/// would refuse one of its repeats' proof expressions. It builds the whole
+/// protocol and writes that refusal as a finished item with no fallback, so
+/// the request stays with the source settlement, which runs the proof.
+#[implements("FR-940-AC-65")]
+fn package_loop_proofs_unreadable(
+    bare: &fsl_package::BarePackage<'_>,
+    items: Option<&[ItemSelection]>,
+) -> bool {
+    use fsl_analyze::analyze::document::ItemKindSelection;
+    use fsl_package::protocol_view::ControlOperation;
+    use fsl_package::{AnalysisView, CheckedTerm, ProtocolProofKind};
+
+    fn member<'a>(term: &'a CheckedTerm, selected: &str) -> Option<&'a CheckedTerm> {
+        let terms = match term {
+            CheckedTerm::Application { arguments, .. } => arguments,
+            CheckedTerm::Aggregate { members, .. } => members,
+            _ => return None,
+        };
+        terms.iter().find_map(|term| match term {
+            CheckedTerm::Binding { name, value, .. } if &**name == selected => Some(&**value),
+            _ => None,
+        })
+    }
+
+    items.into_iter().flatten().any(|item| {
+        let loop_item = item
+            .temporal
+            .as_ref()
+            .and_then(|temporal| temporal.item_kind)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    ItemKindSelection::LoopInvariant | ItemKindSelection::LoopTermination
+                )
+            });
+        let Some(owner) = item
+            .claim
+            .as_deref()
+            .and_then(|claim| claim.split("::").next())
+            .filter(|_| loop_item)
+        else {
+            return false;
+        };
+        let Ok(Some(form)) = bare.protocol_execution_named(owner) else {
+            return true;
+        };
+        form.controls
+            .iter()
+            .filter(|control| control.operation == ControlOperation::Repeat)
+            .any(|control| {
+                let Some(CheckedTerm::Aggregate { members, .. }) =
+                    member(&control.node.body, "proof")
+                else {
+                    return false;
+                };
+                if members.is_empty() {
+                    return false;
+                }
+                let Some(key) = bare.node_key(&control.node.node_id) else {
+                    return true;
+                };
+                [ProtocolProofKind::Invariant, ProtocolProofKind::Variant]
+                    .into_iter()
+                    .any(|kind| bare.select_protocol_proof(&key, kind).is_err())
+            })
+    })
 }
