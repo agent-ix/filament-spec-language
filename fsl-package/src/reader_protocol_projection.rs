@@ -2848,8 +2848,8 @@ struct Frame {
     /// The ordinal of the child being projected.
     waiting: usize,
 }
+
 impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
-impl<'wire> ReaderBuilder<'_, 'wire> {
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
