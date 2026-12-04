@@ -9374,7 +9374,7 @@ fn emit_package_nodes(
         }
         owner
     } else {
-        if package.source_use_owner().is_some() || !package.graph().temporal_clauses().is_empty() {
+        if package.source_use_owner().is_some() {
             return Err(EmitRefusal::SourceUseOwnerRequired);
         }
         local_budget = UseEmissionBudget::new(limits, cancel);

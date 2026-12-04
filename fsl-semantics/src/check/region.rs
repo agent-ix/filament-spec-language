@@ -583,18 +583,6 @@ impl FslCheckedGraph {
         self.mapped_original_source()?;
         region(&self.source, self.embedding.as_deref(), span)
     }
-    #[implements("FSpec-FR-322-AC-665")]
-    pub(super) fn written_temporal_region_ref(
-        &self,
-        site: &str,
-        span: Span,
-    ) -> Option<SourceRegionRef<'_>> {
-        let source = self.source_owners.get(site).unwrap_or(&self.source);
-        let embedding = (source == &self.source)
-            .then_some(self.embedding.as_deref())
-            .flatten();
-        region_ref(source, embedding, span)
-    }
     /// FR-375: the full declaration occurrence of a checked refinement.
     /// Its source span is retained by the checker rather than reconstructed
     /// from the refinement's normalized body.

@@ -643,7 +643,9 @@ impl CheckedPackage {
 
     /// The retained original owner, borrowed without rebuilding its allowance.
     #[cfg(feature = "std")]
-    pub(crate) fn source_use_owner(&self) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudget>>> {
+    pub(crate) fn source_use_owner(
+        &self,
+    ) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudget>>> {
         self.source_use_owner.as_ref()
     }
 
@@ -661,7 +663,9 @@ impl CheckedPackage {
     /// Refuses absent, foreign, or poisoned original ownership.
     #[cfg(feature = "std")]
     #[implements("FSpec-FR-322-AC-666")]
-    pub fn original_source_operation(&self) -> Result<crate::SourceEmissionOperation<'_>, EmitRefusal> {
+    pub fn original_source_operation(
+        &self,
+    ) -> Result<crate::SourceEmissionOperation<'_>, EmitRefusal> {
         crate::SourceEmissionOperation::original(self)
     }
 
@@ -672,7 +676,10 @@ impl CheckedPackage {
     /// Refuses absent/foreign capture ownership or rebinding a caller's owner.
     #[cfg(feature = "std")]
     #[implements("FSpec-FR-322-AC-666")]
-    pub fn source_emission_operation<'a>(&'a self, owner: &'a mut crate::UseEmissionBudget) -> Result<crate::SourceEmissionOperation<'a>, EmitRefusal> {
+    pub fn source_emission_operation<'a>(
+        &'a self,
+        owner: &'a mut crate::UseEmissionBudget,
+    ) -> Result<crate::SourceEmissionOperation<'a>, EmitRefusal> {
         crate::SourceEmissionOperation::caller(self, owner)
     }
 
@@ -766,7 +773,9 @@ impl CheckedPackage {
             return Err(LinkRefusal::SourceUseOwnerRequired);
         }
         let mut package = Self::link_with(graph, imports, emit)?;
-        owner.reserve_source_grant().map_err(LinkRefusal::SourceCapture)?;
+        owner
+            .reserve_source_grant()
+            .map_err(LinkRefusal::SourceCapture)?;
         package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
         Ok(package)
     }
@@ -927,16 +936,18 @@ fn check_dependency_emission(
         Some(emission) => emission,
         None => Arc::new(
             if import.package.source_use_owner().is_some() {
-                import.package.original_source_operation().and_then(|mut operation| operation.emit_checked(emit))
+                import
+                    .package
+                    .original_source_operation()
+                    .and_then(|mut operation| operation.emit_checked(emit))
             } else {
                 emit_checked(&import.package, emit)
             }
-            .map_err(|refusal| {
-            LinkRefusal::DependencyEmission {
+            .map_err(|refusal| LinkRefusal::DependencyEmission {
                 identity: import.identity.clone(),
                 refusal: Some(Box::new(refusal)),
-            }
-        })?),
+            })?,
+        ),
     };
     if !emission.omitted().is_empty() {
         return Err(LinkRefusal::DependencyEmission {
