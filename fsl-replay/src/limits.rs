@@ -762,7 +762,9 @@ mod tests {
     use super::*;
     use crate::request::StageLimits;
 
-    const MONITOR_SETTINGS: [Setting; 6] = [
+    const COMMAND_OWNED_SETTINGS: [Setting; 8] = [
+        Setting::GenerateOutputBytes,
+        Setting::GenerateWorkUnits,
         Setting::MonitorMaxWindowValues,
         Setting::MonitorRetainedPositions,
         Setting::MonitorRetainedIdentities,
@@ -913,9 +915,9 @@ mod tests {
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
         for setting in Setting::ALL {
-            // The monitor settings belong to the monitor command's own limits
+            // The monitor and generate settings belong to their command's own limits
             // (`fsl_command::command::CommandLimits`), not to a replayed stage.
-            if MONITOR_SETTINGS.contains(setting) {
+            if COMMAND_OWNED_SETTINGS.contains(setting) {
                 let operand = format!("{}=123456789", setting.name());
                 let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
                 assert_eq!(refusal.cause, UsageCause::UnavailableSetting);
