@@ -315,7 +315,10 @@ unsupported cause `DelayDistribution{operation}`.
 
 - EN-5 SHALL scale every constant to an integer by the least common
   denominator of the model's and the claim's constants, and give each clock
-  integer values capped at its largest compared constant plus one.
+  integer values capped at its largest compared constant plus one. On the
+  region route the claim's constants are the time constants the claim
+  compares with a clock (FR-922); an expected-time threshold is not one, so
+  it adds no denominator to the region unit.
 - A delay move SHALL add one unit to every clock below its cap; it SHALL be
   admissible when the state is not urgent and every applicable time
   invariant holds after it. A discrete move SHALL be ADR-026 TS-2's step with
