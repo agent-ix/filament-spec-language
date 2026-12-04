@@ -18,7 +18,7 @@ const HARNESS: &str = "#[kani::proof]\nfn proves_something() {}\n";
 
 struct Double {
     directory: tempfile::TempDir,
-    packages: Vec<(String, String)>,
+    packages: Vec<(String, String, String)>,
 }
 
 impl Double {
@@ -54,8 +54,11 @@ impl Double {
         std::fs::write(&file, source).unwrap();
         let manifest = root.join("Cargo.toml");
         std::fs::write(&manifest, "[package]\n").unwrap();
-        self.packages
-            .push((package.to_owned(), manifest.display().to_string()));
+        self.packages.push((
+            package.to_owned(),
+            manifest.display().to_string(),
+            root.join("src/lib.rs").display().to_string(),
+        ));
         self.answer(package, PASSED, 0);
     }
 
@@ -76,7 +79,16 @@ impl Double {
         let packages: Vec<_> = self
             .packages
             .iter()
-            .map(|(name, manifest)| serde_json::json!({"name": name, "manifest_path": manifest}))
+            .map(|(name, manifest, source)| {
+                serde_json::json!({
+                    "name": name,
+                    "manifest_path": manifest,
+                    "targets": [
+                        {"kind": ["lib"], "src_path": source},
+                        {"kind": ["custom-build"], "src_path": manifest.replace("Cargo.toml", "build.rs")},
+                    ],
+                })
+            })
             .collect();
         std::fs::write(
             self.directory.path().join("metadata.json"),
@@ -146,11 +158,31 @@ fn a_new_crate_with_a_harness_is_run_without_any_list_edit() {
 #[test]
 fn discovery_ignores_build_output_and_hidden_directories() {
     let mut double = Double::new();
-    double.crate_source("fsl-built", "target/debug/generated.rs", HARNESS);
-    double.crate_source("fsl-hidden", ".cache/generated.rs", HARNESS);
+    double.crate_source("fsl-built", "src/target/generated.rs", HARNESS);
+    double.crate_source("fsl-hidden", "src/.cache/generated.rs", HARNESS);
     double.run().expect("passing harnesses pass the gate");
     let calls = double.calls().join("\n");
     assert!(!calls.contains("fsl-built") && !calls.contains("fsl-hidden"));
+}
+
+#[test]
+fn a_root_package_does_not_claim_the_harnesses_of_the_members_under_it() {
+    let mut double = Double::new();
+    let root = double.directory.path().to_owned();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "fn root() {}\n").unwrap();
+    std::fs::write(root.join("build.rs"), HARNESS).unwrap();
+    double.packages.push((
+        "fsl-root".to_owned(),
+        root.join("Cargo.toml").display().to_string(),
+        root.join("src/lib.rs").display().to_string(),
+    ));
+    double.run().expect("passing harnesses pass the gate");
+    assert!(
+        !double.calls().join("\n").contains("fsl-root"),
+        "{:?}",
+        double.calls()
+    );
 }
 
 #[test]

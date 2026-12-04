@@ -429,10 +429,11 @@ fuzz-format_idempotent:
 
 # Kani proofs, one `cargo kani` run per workspace crate whose sources hold a
 # `#[kani::proof]` harness; the crates are discovered, so a new harness or crate
-# needs no edit here. A full run takes RUNTIME on top of the build.
+# needs no edit here. A full run of the 30 harnesses (fsl-eval 5,
+# fsl-replay 24, fsl-walk-grow 1) took 33 minutes on titan (2018 s wall).
 # Outside `ci` and `CI_CHECKS`, like `fuzz-deep-input`: run it by hand or from a
 # scheduled job. It fails when a harness fails, when `cargo kani` is not
-# installed, and when a listed crate runs no harness.
+# installed, and when a discovered crate runs no harness.
 proofs:
 	@cargo run --locked --package xtask -- proofs
 

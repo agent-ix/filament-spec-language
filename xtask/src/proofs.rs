@@ -126,7 +126,8 @@ struct HarnessSummary {
     total: u64,
 }
 
-/// The workspace crates whose sources hold a Kani harness, by package name.
+/// The workspace crates whose target sources hold a Kani harness, by package
+/// name.
 pub(crate) fn proof_packages(cargo: &OsStr, workspace_root: &Path) -> Result<Vec<String>> {
     let output = cargo_output(
         cargo,
@@ -153,10 +154,29 @@ pub(crate) fn proof_packages(cargo: &OsStr, workspace_root: &Path) -> Result<Vec
                 "a cargo metadata package has no name or manifest path".to_owned(),
             ));
         };
-        if let Some(directory) = Path::new(manifest).parent() {
-            if holds_harness(directory)? {
-                found.push(name.to_owned());
+        let manifest_directory = Path::new(manifest).parent();
+        let mut holds = false;
+        for target in package["targets"].as_array().into_iter().flatten() {
+            let kinds = target["kind"].as_array().into_iter().flatten();
+            let compiled = kinds
+                .filter_map(serde_json::Value::as_str)
+                .any(|kind| kind != "custom-build");
+            let Some(source) = target["src_path"].as_str().map(Path::new) else {
+                continue;
+            };
+            if !compiled {
+                continue;
             }
+            // A package at the workspace root shares its directory with the
+            // other members, so only a target's own source folder is read.
+            holds = holds
+                || match source.parent() {
+                    Some(root) if Some(root) != manifest_directory => holds_harness(root)?,
+                    _ => file_holds_harness(source)?,
+                };
+        }
+        if holds {
+            found.push(name.to_owned());
         }
     }
     found.sort();
@@ -186,10 +206,7 @@ fn holds_harness(directory: &Path) -> Result<bool> {
         let holds = if file_type.is_dir() {
             holds_harness(&path)?
         } else if path.extension() == Some(OsStr::new("rs")) {
-            fs::read_to_string(&path)
-                .map_err(|error| Error::io(&path, error))?
-                .lines()
-                .any(|line| line.trim_start().starts_with(HARNESS_ATTRIBUTE))
+            file_holds_harness(&path)?
         } else {
             false
         };
@@ -198,4 +215,12 @@ fn holds_harness(directory: &Path) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// Whether the Rust source `path` has a line that starts a harness attribute.
+fn file_holds_harness(path: &Path) -> Result<bool> {
+    Ok(fs::read_to_string(path)
+        .map_err(|error| Error::io(path, error))?
+        .lines()
+        .any(|line| line.trim_start().starts_with(HARNESS_ATTRIBUTE)))
 }
