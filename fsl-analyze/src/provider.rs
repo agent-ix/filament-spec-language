@@ -2402,8 +2402,9 @@ pub(crate) fn emit_selected_for_analysis(
     }
     let cancel = Cancel::new();
     let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
-    match package.source_emission_operation(&mut owner) {
+    let emission = match package.source_emission_operation(&mut owner) {
         Ok(mut operation) => operation.emit_for_analysis(selections, limits),
         Err(refusal) => fsl_package::AnalysisEmission::Refused(refusal),
-    }
+    };
+    emission
 }
