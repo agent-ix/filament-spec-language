@@ -401,7 +401,8 @@ pub(super) fn run_bytes(
                     overrides,
                     &input,
                 )?;
-                let (result, package_id) = super::package_run::execute_value_invariants(prepared)?;
+                let (result, package_id) =
+                    super::package_run::execute_value_invariants(prepared, settle.cancel)?;
                 ItemExecution::ValueInvariants(value_invariant_items(result, Some(&package_id)))
             } else {
                 let prepared = prepare_value_invariants(

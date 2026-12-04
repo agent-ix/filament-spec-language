@@ -1438,76 +1438,17 @@ fn settle_value_call(
         definition_catalog,
     }: ValueCall<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
-    use fsl_analyze::analyze::document::{ItemSelection, PackageRun, SubjectSelection};
-    use fsl_package::AnalysisView;
-    let graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(bytes)
+    use fsl_analyze::analyze::document::{PackageRun, SubjectSelection};
+    let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(bytes)
         .map_err(|_| RunCause::AnalyzeFault)?;
     let resolved = super::settle::resolve_held_claims_in(&graph, requirements)?;
-    let original = requirements;
-    let requirements = resolved.as_ref();
-    let declarations = bare.declared_names();
-    let owners = declarations
-        .iter()
-        .filter(|(name, _)| name == function)
-        .collect::<Vec<_>>();
-    let [(_, owner)] = owners.as_slice() else {
-        return Err(RunCause::AnalyzeFault);
-    };
-    let mut items = Vec::new();
-    let mut selections = Vec::new();
-    let mut claims = Vec::new();
-    for &position in bare.value_validity_records_of(owner) {
-        let row = bare
-            .requirement_items()
-            .get(position)
-            .ok_or(RunCause::AnalyzeFault)?;
-        if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
-            return Err(invalid(
-                "call.requirements",
-                format!("unsupported requirement kind: {:?}", row.kind),
-            ));
-        }
-        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-            bare.node_key(&row.claim).ok_or_else(|| RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::UnsupportedConstruct,
-                cause: Some("not-yet-implemented".to_owned()),
-                pointer: Some("/call/requirements".to_owned()),
-                message: "value-validity-record-unresolved-holder: typed requirement references have no document-held identity".to_owned(),
-            })?,
-            filament_exact::Origin::new(
-                filament_exact::Role::new("expression"),
-                row.occurrence.ordinal,
-            ),
-        );
-        let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
-        let named = requirements.named_for(&wire);
-        items.push(super::settle::call_item(
-            claim,
-            fsl_foundation::RequestIndex::new(position),
-            &wire,
-            requirements,
-        ));
-        selections.push(ItemSelection {
-            claim: Some(function.to_owned()),
-            kind: Some("value-validity".to_owned()),
-            backend: named
-                .backend
-                .as_ref()
-                .map(|backend| backend.as_str().to_owned()),
-            options: Some(named.options.clone()),
-            ..ItemSelection::default()
-        });
-        claims.push(wire);
-    }
-    if let Some(position) = requirements
-        .items
-        .iter()
-        .position(|entry| !claims.contains(&entry.claim))
-    {
-        return Err(RunCause::UnknownRequirementClaim {
-            claim: original.items[position].claim.clone(),
-        });
-    }
+    let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
+        bare,
+        &mut graph,
+        function,
+        resolved.as_ref(),
+        requirements,
+    )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let identity_bytes = identities
@@ -1701,6 +1642,7 @@ pub(super) fn prepare_value_invariants(
 #[implements("FR-940-AC-65", "FR-940-AC-68")]
 pub(super) fn execute_value_invariants(
     prepared: PreparedValueInvariants,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(
     std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,
@@ -1736,7 +1678,6 @@ pub(super) fn execute_value_invariants(
     let model = fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, model_limits)
         .map_err(|refusal| invalid("value_invariants", refusal.to_string()))?;
     let input = model.input();
-    let cancel = filament_exact::Cancel::new();
     let result = fsl_replay::spine::run_value_invariants(
         input.model_inputs(),
         input.types,
@@ -1750,7 +1691,7 @@ pub(super) fn execute_value_invariants(
                 observations,
                 meter,
                 &mut budget,
-                &cancel,
+                cancel,
             )
             .map_err(|failure| match failure {
                 fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
@@ -1762,6 +1703,19 @@ pub(super) fn execute_value_invariants(
             })
         },
     );
+    // A denial the cancel handle caused is the request's cancellation, never
+    // an item refusal (FR-940-AC-65).
+    if matches!(
+        result,
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(_)
+            | fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(_))
+    ) {
+        if let Some(cause) = cancel.tripped() {
+            return Err(RunCause::SpineRun(Box::new(
+                fsl_replay::spine::RunRefusal::Cancelled(cause),
+            )));
+        }
+    }
     let identity = filament_contract_model::ContractSourceV1 {
         name: package.name().into(),
         lock: package.lock().clone(),
