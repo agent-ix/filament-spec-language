@@ -20,6 +20,7 @@ use filament_contract_model::{
 };
 use filament_exact::Cancel;
 use filament_semantic_value::location::ExpressionOwner;
+use ix_trace_rs::implements;
 use quire_canonical::Node;
 
 use crate::bare::BarePackage;
@@ -97,6 +98,7 @@ impl BarePackage<'_> {
     ///
     /// [`BareTypeInvariantFailure`]: the table is absent, its funding was
     /// denied or cancelled, or a row's body or applicable type did not read.
+    #[implements("FR-366-AC-4")]
     pub fn type_invariants(
         &self,
         budget: &mut NativeJoinBudget,

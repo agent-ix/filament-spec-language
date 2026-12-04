@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use filament_contract_model::{CheckedNodeId, TypeInvariantFormRow};
 use filament_exact::NodeKey;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::EmitRefusal;
 
@@ -23,6 +24,7 @@ use super::EmitRefusal;
 /// unavailable there, never emptied or narrowed. `Some` of no rows is
 /// complete only because every carried invariant of a model-selecting unit
 /// was checked and none is eligible.
+#[implements("FR-366-AC-7")]
 pub(super) fn rows(
     graph: &CheckedGraph,
     ids: &HashMap<NodeKey, CheckedNodeId>,

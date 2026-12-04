@@ -120,7 +120,7 @@ fn invariant_outcomes(document: &Value) -> Vec<Value> {
         .collect()
 }
 
-#[trace("FR-702-AC-3", "FR-940-AC-68")]
+#[trace("FR-702-AC-3", "FR-940-AC-65", "FR-940-AC-68")]
 #[test]
 fn package_invariants_keep_each_runtime_path_after_program_source_is_deleted() {
     for (amount, expected_exit, expected_category) in [(-1, 10, "violation"), (7, 0, "success")] {

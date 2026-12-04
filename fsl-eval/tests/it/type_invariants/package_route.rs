@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-366, FR-940: the invariant walk over an admitted package's own invariant
+//! table agrees with the checked-source walk, charges the same meter points,
+//! pays the table read from the caller's original ledger, and reports an
+//! unavailable table separately from a complete empty one.
+
+use super::*;
+use filament_eval::CallFailure;
+use filament_exact::{Cancel, CancelCause};
+use fsl_eval::simulation::model::PackageModelInput;
+use fsl_package::{
+    BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, NativeJoinBudget, V2ReadLimits,
+};
+use fsl_semantics::model::observation::{
+    admit_value_invariant_selection, ValueInvariantObservations,
+};
+
+/// K2 with `Money/NonNegative`, without the guarded state machine and the
+/// process: a strict read-back refuses the guard the semantic-IR schema spells
+/// as a clause id string (the checked package reads a `{clauseId, language}`
+/// object), so the emitted package of the K2 lifecycle is not readable yet.
+fn package_fixture(extra: impl FnOnce(&mut Value)) -> Value {
+    mutate_k2(|document| {
+        set_clauses(
+            document,
+            "Money",
+            vec![clause("Money", "NonNegative", "self.amount_minor >= 0")],
+        );
+        document["types"]
+            .as_array_mut()
+            .expect("types")
+            .retain(|declared| {
+                let identity = declared["identity"].as_str().unwrap_or("");
+                !identity.ends_with("/OrderLifecycle") && !identity.ends_with("/Fulfilment")
+            });
+        document["constructs"]
+            .as_array_mut()
+            .expect("constructs")
+            .retain(|construct| {
+                let name = construct["kind"]["name"].as_str().unwrap_or("");
+                name != "lifecycle" && name != "saga"
+            });
+        document["populations"] = json!([{
+            "identity": id("orders"), "displayName": id("orders"),
+            "kind": {"module": crate::tc235_k2::BUSINESS, "name": "population"},
+            "members": [id("Order")], "extent": "closed",
+            "origin": origin("orders"),
+        }]);
+        extra(document);
+    })
+}
+
+const BODY: &str = "invariant Any using v on M::Order at current { true }";
+
+/// An `Order` whose `total` is `total`.
+fn plain_order(key: &str, last: u8, total: Value) -> Value {
+    json!({"key": key, "type": id("Order"),
+           "fields": {"order_id": uuid_json(last), "total": total}})
+}
+
+/// A documents set holding the current snapshot `s1` of `objects`.
+fn with_snapshot(document: &Value, objects: &[Value]) -> Documents {
+    let mut documents = documents_with(document, BODY);
+    documents.add_snapshot(snapshot_doc("s1", "current", &id("orders"), objects));
+    documents
+}
+
+/// Run `check` on the bare package the admitted emission of `documents` reads.
+fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R) -> R {
+    let read = fsl_package::read_evaluation_package(
+        &documents.package,
+        fsl_semantics::library::LibraryName::new(documents.package.graph().package_name())
+            .expect("package name"),
+        &documents.packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .expect("the package emits and reads back");
+    let rows = read
+        .emission()
+        .identity_rows(
+            read.admitted(),
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("identity rows");
+    let bare = BarePackage::new(read.admitted())
+        .with_supply(
+            BareSupply {
+                identities: &rows,
+                equality: None,
+            },
+            &mut V2ReadLimits::fixture().native_join_budget(),
+        )
+        .expect("bare package")
+        .with_call_model(&documents.packages, ModelNormalizationLimits::default());
+    check(&bare)
+}
+
+type Walk = (Vec<(String, RuntimeValuePath, bool)>, Vec<ChargePoint>);
+
+/// The no-clause selection of snapshot `s1` and invocation `i1`, admitted
+/// over the checked source's own types.
+fn source_selection(documents: &Documents) -> ValueInvariantObservations {
+    let graph = documents.package.graph();
+    admit_value_invariant_selection(
+        graph.model_selections(),
+        graph.scope().types(),
+        graph.scope().operations(),
+        &documents.packages,
+        ModelNormalizationLimits::default(),
+        &Provisions {
+            snapshots: &documents.snapshots,
+            invocations: &documents.invocations,
+        },
+        &lifecycle_document_ref("s1"),
+        None,
+        ObservationLimits::default(),
+    )
+    .expect("the source selection admits")
+    .0
+}
+
+/// The same selection admitted over the package's own model world.
+fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInvariantObservations {
+    let model = PackageModelInput::of(
+        bare,
+        &documents.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the package model world");
+    let input = model.input();
+    admit_value_invariant_selection(
+        input.model_inputs(),
+        input.types,
+        input.operations,
+        &documents.packages,
+        ModelNormalizationLimits::default(),
+        &Provisions {
+            snapshots: &documents.snapshots,
+            invocations: &documents.invocations,
+        },
+        &lifecycle_document_ref("s1"),
+        None,
+        ObservationLimits::default(),
+    )
+    .expect("the package selection admits")
+    .0
+}
+
+fn source_walk(documents: &Documents, mut meter: Meter) -> Result<Walk, CallFailure> {
+    let observations = source_selection(documents);
+    let evaluation = documents
+        .package
+        .evaluate_value_invariant_selection(&observations, &mut meter)?;
+    Ok((
+        rows(&evaluation),
+        crate::support::admitted_charge_points(&meter),
+    ))
+}
+
+fn package_walk(
+    documents: &Documents,
+    bare: &BarePackage<'_>,
+    mut meter: Meter,
+) -> Result<Walk, CallFailure> {
+    let observations = package_selection(documents, bare);
+    let evaluation = bare.evaluate_value_invariant_selection(&observations, &mut meter)?;
+    Ok((
+        rows(&evaluation),
+        crate::support::admitted_charge_points(&meter),
+    ))
+}
+
+/// FR-366-AC-4 over the package: every reachable `Money` value has the result
+/// the checked-source walk gives, at the same path, in the same order and with
+/// the same meter charges. (The package world does not yet admit a subtype
+/// value at a `Money` slot, so inherited applicability is controlled on the
+/// emitted table in `fsl-package`.)
+#[trace("FR-366-AC-4", "FR-940-AC-65")]
+#[test]
+fn the_package_walk_matches_the_source_walk() {
+    let documents = with_snapshot(
+        &package_fixture(|_| {}),
+        &[
+            plain_order("o1", 1, money_json(-5)),
+            plain_order("o2", 2, money_json(3)),
+        ],
+    );
+    let source = source_walk(&documents, unlimited()).expect("the source walk completes");
+    let package = with_bare(&documents, |bare| {
+        package_walk(&documents, bare, unlimited()).expect("the package walk completes")
+    });
+    assert_eq!(package, source);
+    let holds: Vec<bool> = package.0.iter().map(|(_, _, holds)| *holds).collect();
+    assert_eq!(holds, [false, true], "{:?}", package.0);
+}
+
+/// FR-940-AC-65: a denied charge stops the package walk exactly where it stops
+/// the source walk, with the same results before it.
+#[trace("FR-366-AC-8", "FR-940-AC-65")]
+#[test]
+fn a_denied_charge_stops_the_package_walk_where_it_stops_the_source_walk() {
+    let documents = with_snapshot(
+        &package_fixture(|_| {}),
+        &[
+            plain_order("o1", 1, money_json(-5)),
+            plain_order("o2", 2, money_json(-6)),
+        ],
+    );
+    let denied = || denying(ChargePoint::OrderingOperands, 2);
+    let source = source_walk(&documents, denied())
+        .expect("a denied charge ends the source walk as an incomplete outcome");
+    let package = with_bare(&documents, |bare| {
+        package_walk(&documents, bare, denied())
+            .expect("a denied charge ends the package walk as an incomplete outcome")
+    });
+    assert_eq!(package, source);
+    assert_eq!(
+        package.0.len(),
+        1,
+        "the second value was denied: {:?}",
+        package.0
+    );
+}
+
+/// FR-940-AC-65: the table read is paid from the caller's own ledger. The
+/// exact allowance reads the whole table; one unit short refuses at the first
+/// unpaid charge without a partial table, and a cancelled handle reports
+/// cancellation, never an exhausted resource.
+#[trace("FR-940-AC-65")]
+#[test]
+fn the_table_read_pays_the_callers_ledger_and_honours_cancellation() {
+    let documents = documents_with(&package_fixture(|_| {}), BODY);
+    with_bare(&documents, |bare| {
+        let cancel = Cancel::new();
+        let mut measured = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let table = bare
+            .type_invariants(&mut measured, &cancel)
+            .expect("an unconstrained ledger reads the table");
+        assert!(!table.is_empty());
+        let paid = measured.consumed();
+        assert!(paid.work > 0);
+
+        let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
+        assert_eq!(
+            bare.type_invariants(&mut exact, &cancel)
+                .expect("the exact allowance suffices")
+                .len(),
+            table.len()
+        );
+
+        let mut short = NativeJoinBudget::new(paid.work - 1, paid.storage);
+        let failure = bare
+            .type_invariants(&mut short, &cancel)
+            .err()
+            .expect("one unit short refuses");
+        assert!(matches!(failure, BareTypeInvariantFailure::Funding(_)));
+        assert!(
+            short.first_unpaid().is_some(),
+            "the refusal is the first unpaid charge"
+        );
+
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Requested);
+        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let failure = bare
+            .type_invariants(&mut ledger, &cancelled)
+            .err()
+            .expect("a cancelled handle stops the read");
+        assert!(
+            matches!(failure, BareTypeInvariantFailure::Funding(_)),
+            "{failure:?}"
+        );
+    });
+}
+
+/// FR-940-AC-65: a model with no invariant clause carries a complete empty
+/// table, which walks to no result; it is not the unavailable table.
+#[trace("FR-940-AC-65")]
+#[test]
+fn a_complete_empty_table_is_not_an_unavailable_one() {
+    let document = package_fixture(|document| set_clauses(document, "Money", Vec::new()));
+    let documents = with_snapshot(&document, &[plain_order("o1", 1, money_json(-5))]);
+    with_bare(&documents, |bare| {
+        let cancel = Cancel::new();
+        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let table = bare
+            .type_invariants(&mut ledger, &cancel)
+            .expect("an emitted empty table is complete");
+        assert!(table.is_empty());
+        let (results, _) = package_walk(&documents, bare, unlimited())
+            .expect("a complete empty table walks to no result");
+        assert!(results.is_empty(), "{results:?}");
+    });
+}

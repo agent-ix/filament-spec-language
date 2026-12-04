@@ -3381,6 +3381,12 @@ fn assemble_with_models_in(
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .map_err(|refusal| format!("intake: {refusal:?}"))?;
+    let clause_context = fsl_cst::ParserContext::new();
+    let models = models
+        .with_parsed_type_invariants(|text| {
+            fsl_forms::parse_clause_text(&clause_context, text, fsl_cst::Limits::default())
+        })
+        .map_err(|failure| format!("type invariant: {failure:?}"))?;
     PackageDeclarations::assemble(raw, package_name.to_owned(), unit, models, Vec::new())
         .map_err(|refusal| format!("{refusal:?}"))
 }
