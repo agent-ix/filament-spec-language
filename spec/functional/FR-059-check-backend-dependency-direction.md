@@ -136,6 +136,13 @@ edge. A missing policy or incomplete coverage SHALL NOT produce success.
 aggregate checks. The cross-repository direction check remains
 a separate command requiring the other repositories' checkouts.
 
+The `arch-lint fault-helpers --fsl <path> --base <revision>` check SHALL parse
+changed FSL Rust source with the Rust AST and reject a newly added free
+`fault` or `malformed` helper outside the crate's designated `fault` module.
+Methods and test-only helpers are excluded. Existing baseline helpers do not
+count as additions; source helper logic is otherwise centralized in the
+designated module.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -154,6 +161,7 @@ a separate command requiring the other repositories' checkouts.
 | FR-059-AC-13 | The layering command rejects a missing policy, unknown fields or version, duplicate package rules or edges, and unknown allow-list targets with a diagnostic rather than accepting an empty or partial policy. | Test |
 | FR-059-AC-14 | Every workspace package has exactly one policy rule; removing a rule, adding an unclassified member, or naming a nonexistent workspace package fails with that package's name. | Test |
 | FR-059-AC-15 | Forbidden optional, target-specific, renamed, normal and build dependencies fail naming the depending package, dependency package and kind; an allowed dev-only dependency passes as dev and fails as normal or build. | Test |
+| FR-059-AC-16 | The AST-based `fault-helpers` check passes a new free `fault` or `malformed` helper in the designated `fault` module and test-only helpers, ignores methods and unchanged baseline helpers, and fails a newly added local free helper outside that module. | Test |
 
 ## Dependencies
 
