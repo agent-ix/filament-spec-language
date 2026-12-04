@@ -163,7 +163,7 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     assert_eq!(checked_port("Inlet"), Some(port("tank_in")));
     assert_eq!(checked_port("Operator"), None);
 
-    let emitted = fsl_package::emit_checked(checked.package(), fsl_package::EmitLimits::fixture())
+    let emitted = fsl_package::emit_checked_for_fixture(checked.package(), fsl_package::EmitLimits::fixture())
         .expect("the checked unit emits");
     let read = crate::emit_checked_v2::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
     let schemas = fsl_package::protocol_occurrence_schemas_from_read(&read)

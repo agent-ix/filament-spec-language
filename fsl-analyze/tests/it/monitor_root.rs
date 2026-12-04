@@ -149,7 +149,7 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         names::ON_WATERMARK,
         names::ON_GAP,
     ];
-    let base = fsl_package::emit_checked(
+    let base = fsl_package::emit_checked_for_fixture(
         root.checked_unit().package(),
         SpineLimits::default().package.emit(),
     )
@@ -1569,7 +1569,8 @@ fn reach_model_type(reached: ReachedModelType) {
     )
     .unwrap()
     .into_value();
-    let base = fsl_package::emit_checked(checked.package(), limits.package.emit()).unwrap();
+    let base =
+        fsl_package::emit_checked_for_fixture(checked.package(), limits.package.emit()).unwrap();
     let mut evidence = base.evidence().clone();
     for (identity, document) in &packages {
         evidence

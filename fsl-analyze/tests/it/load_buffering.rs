@@ -429,7 +429,7 @@ fn assert_source_and_package_shapes(
         expected
     );
 
-    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
+    let emission = fsl_package::emit_checked_for_fixture(case.checked(), EmitLimits::fixture())
         .expect("fixture package emits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
