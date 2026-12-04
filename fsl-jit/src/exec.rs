@@ -70,6 +70,9 @@ pub(crate) struct EntryFrame<'a> {
     state: KernelState<'a>,
     ops: &'a [Op],
     halt: Option<Halt>,
+    /// The depth when the entry returned, kept because unwinding the open
+    /// activations brings `state.frame_depth` back to 0.
+    exit_frame_depth: u32,
 }
 
 /// The `repr(C)` offset of `EntryFrame::failed`.
@@ -96,6 +99,7 @@ impl<'a> EntryFrame<'a> {
             state: KernelState::new(meter, graph, environment, initial_live_occurrences),
             ops,
             halt: None,
+            exit_frame_depth: 0,
         }
     }
 
@@ -109,9 +113,7 @@ impl<'a> EntryFrame<'a> {
     }
 
     pub(crate) fn frame_depth(&self) -> u32 {
-        self.state
-            .frame_depth_at_stop
-            .unwrap_or(self.state.frame_depth)
+        self.exit_frame_depth
     }
 
     /// The value the entry returned.
@@ -424,9 +426,7 @@ impl Entry {
         let function: extern "C" fn(*const c_void) -> u32 =
             unsafe { std::mem::transmute(self.address) };
         let status = function(std::ptr::from_mut(frame).cast_const().cast());
-        if status == 1 {
-            frame.state.frame_depth_at_stop = Some(frame.state.frame_depth);
-        }
+        frame.exit_frame_depth = frame.state.frame_depth;
         if let Err(invariant) = frame.state.unwind_calls() {
             frame.halt = Some(Halt::Fault(invariant));
             frame.failed = 1;
