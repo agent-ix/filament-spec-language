@@ -1078,7 +1078,11 @@ fn component_checker_accepts_proof_under(fairness: &str) {
                 "d",
             );
         let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
-        assert_eq!(chatter.clause().protocol_fairness().count(), 1, "{fairness}");
+        assert_eq!(
+            chatter.clause().protocol_fairness().count(),
+            1,
+            "{fairness}"
+        );
         let selections = tcb_01_event_position_selection(&chatter.checked);
         let outcome = check_protocol(
             ProtocolCheckRequest {
@@ -1143,13 +1147,12 @@ fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
     component_checker_accepts_proof_under("fair weak each Chatter::Done;");
 }
 
-/// QSL-4214: a root target, `fair weak whole Chatter`, on a protocol that
-/// lists the clause in `requires temporal` would make the clause node name
-/// the temporal clause that names it; it refuses `unsupported_construct`
-/// with the typed construct rather than faulting (QSL-4238 tracks lowering
-/// it; untagged because it pins a departure from FR-212-AC-3).
+/// FR-212-AC-3: the package route admits a protocol root target that closes
+/// the required-temporal reference cycle, and keeps fork, join and finish in
+/// the root fairness class.
+#[trace("FR-212-AC-3")]
 #[test]
-fn a_root_fairness_target_on_a_requiring_protocol_refuses_with_a_typed_construct() {
+fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
     let body = contracts("self.v = 0")
         + &eventually_with("fair weak whole Chatter;")
         + &protocol(
@@ -1158,16 +1161,62 @@ fn a_root_fairness_target_on_a_requiring_protocol_refuses_with_a_typed_construct
             &chatter_run(),
             "d",
         );
-    let refusal = check_refusal(&body);
-    let CheckCause::ProtocolReference(cause) = &*refusal.cause else {
-        panic!("{refusal:?}");
-    };
+    let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
+    let selections = tcb_01_event_position_selection(&chatter.checked);
+    let emitted = fsl_package::emit_checked_with_temporal_selections(
+        &chatter.checked,
+        &selections,
+        EmitLimits::fixture(),
+    )
+    .expect("the root fairness target emits through the package route");
+    let wire: Value =
+        fsl_semantics::check::wire_id::resolved_package_value(emitted.package().bytes())
+            .expect("wire JSON");
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    let root = nodes
+        .iter()
+        .find(|node| node["semantic_form"] == "protocol_clause")
+        .expect("protocol root clause");
+    let fairness = nodes
+        .iter()
+        .find(|node| {
+            node["semantic_form"] == "fairness"
+                && node["body"]["operation"]["member"]["target"]["kind"] == "protocol_root"
+        })
+        .expect("root fairness node");
     assert_eq!(
-        cause.construct(),
-        Some(fsl_semantics::check::ProtocolConstruct::ProtocolRootFairnessTarget),
-        "{refusal:?}"
+        fairness["body"]["operation"]["member"]["target"]["node"], root["node_id"],
+        "the authored root target resolves to the requiring protocol's clause"
     );
-    assert_eq!(refusal.cause.code(), Code::UnsupportedConstruct);
+
+    let root_fairness = chatter
+        .fairness()
+        .into_iter()
+        .find(|member| matches!(member.target(), ProtocolTarget::Root))
+        .expect("checked root fairness member");
+    let subject = chatter.subject();
+    let system = sc_system(&subject);
+    let mut class = BTreeSet::new();
+    for state in reachable(&system) {
+        for (transition, _) in &state.steps {
+            if root_fairness.class_of(transition) == Some(ProtocolClass::Whole) {
+                class.insert((
+                    transition.kind(),
+                    transition.node().unwrap_or_default().to_owned(),
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        class,
+        BTreeSet::from([
+            (StepKind::Fork, "Main/Both".to_owned()),
+            (StepKind::Join, "Main/Both".to_owned()),
+            (StepKind::Finish, "Done".to_owned()),
+        ])
+    );
 }
 
 /// QSL-4214 part A, source route: `clause_constraints` resolves the clause's
@@ -1213,19 +1262,29 @@ fn clause_constraints_include_the_authored_protocol_target() {
         .clause_constraints(authored, &[], &transitions, &numbering)
         .expect("the constraints resolve");
     let old = fsl_eval::simulation::protocol::protocol_constraints(
-        &system.fairness_set(authored).expect("the former set builds"),
+        &system
+            .fairness_set(authored)
+            .expect("the former set builds"),
         &transitions,
-        |transition| numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered),
+        |transition| {
+            numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered)
+        },
     )
     .expect("the former constraints resolve");
     let expected = fsl_eval::simulation::protocol::protocol_constraints(
         &chatter.fairness(),
         &transitions,
-        |transition| numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered),
+        |transition| {
+            numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered)
+        },
     )
     .expect("the producer constraints resolve");
 
     assert_eq!(without.len(), old.len(), "`&[]` is the former behaviour");
-    assert_eq!(with.len(), without.len() + 1, "the authored target adds one");
+    assert_eq!(
+        with.len(),
+        without.len() + 1,
+        "the authored target adds one"
+    );
     assert_eq!(with.len(), expected.len(), "the producer's numbering");
 }

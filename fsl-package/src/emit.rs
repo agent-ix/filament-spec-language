@@ -3321,7 +3321,7 @@ fn member_value(
                 }
                 fsl_semantics::value::FairnessTarget::ProtocolRoot { node } => {
                     ir::CheckedFairnessTarget::ProtocolRoot {
-                        node: node_id(ids, node),
+                        node: node_id(ids, admitted(node)?),
                     }
                 }
                 fsl_semantics::value::FairnessTarget::AttemptNode { node } => {

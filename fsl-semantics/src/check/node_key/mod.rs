@@ -1526,6 +1526,7 @@ impl BodyTerm {
     /// pending (a reference, a literal or result type, a dependency
     /// reference, a frame entry, an abstraction target, an operation
     /// member's declaration or population), without copying the body.
+    #[implements("FR-212-AC-3")]
     pub(crate) fn for_each_ref(&self, visit: &mut impl FnMut(&NodeRef)) {
         match self {
             Self::Application(ApplicationTerm {
@@ -1543,6 +1544,13 @@ impl BodyTerm {
                     .flatten()
                     {
                         visit(&NodeRef::Admitted(key));
+                    }
+                    if let Member::Fairness {
+                        target: crate::value::member::FairnessTarget::ProtocolRoot { node },
+                        ..
+                    } = member
+                    {
+                        visit(node);
                     }
                 }
                 visit(result_type);
@@ -1688,6 +1696,7 @@ fn map_key(
     }
 }
 
+#[implements("FR-212-AC-3")]
 fn map_member(
     member: Member,
     map: &mut impl FnMut(&NodeRef) -> NodeRef,
@@ -1763,9 +1772,7 @@ fn map_member(
                     }
                 }
                 crate::value::member::FairnessTarget::ProtocolRoot { node } => {
-                    crate::value::member::FairnessTarget::ProtocolRoot {
-                        node: map_key(map, pending_member, node),
-                    }
+                    crate::value::member::FairnessTarget::ProtocolRoot { node: map(node) }
                 }
                 crate::value::member::FairnessTarget::AttemptNode { node } => {
                     crate::value::member::FairnessTarget::AttemptNode {

@@ -957,10 +957,10 @@ impl Lowering<'_> {
                 )]))
             }
         };
-        // QSL-4214: record the nodes a deferred temporal clause's protocol
-        // targets name, lower the clauses this protocol requires, then key
-        // them. The final insert below replaces this partial entry. The
-        // clause is not keyed yet, so a root target refuses.
+        // Record the nodes a deferred temporal clause's protocol targets
+        // name, lower the clauses this protocol requires, then key them. The
+        // final insert below replaces this partial entry. Root targets retain
+        // this pending clause reference for graph settlement.
         if let Some(lower_required) = members.lower_required.take() {
             let pending_clause = NodeRef::Pending(self.fresh_handle());
             self.protocol_members.insert(
@@ -974,7 +974,6 @@ impl Lowering<'_> {
                     terminal: terminal_key.clone(),
                     binders: Vec::new(),
                     expressions: Vec::new(),
-                    keying: true,
                 },
             );
             let active = self.active_protocol.take();
@@ -1061,7 +1060,6 @@ impl Lowering<'_> {
                     .protocol_expression_binders
                     .remove(name)
                     .unwrap_or_default(),
-                keying: false,
             },
         );
         Ok(Some(clause))
@@ -2387,9 +2385,6 @@ pub(crate) struct ProtocolMembers {
     pub(crate) terminal: Option<NodeRef>,
     pub(crate) binders: Vec<super::super::protocol_clause::CheckedProtocolBinderKey>,
     pub(crate) expressions: Vec<super::super::protocol_clause::CheckedProtocolExpressionBindings>,
-    /// The clause is still waiting for its required temporal clauses, so its
-    /// key is pending (QSL-4214).
-    pub(crate) keying: bool,
 }
 
 impl ProtocolMembers {

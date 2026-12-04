@@ -9138,7 +9138,7 @@ fn walked_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                     }
                     crate::value::member::FairnessTarget::ProtocolRoot { node } => {
                         walk.text("protocol_root");
-                        walk.push(PathSegment::Node(node.clone()));
+                        walk.node(node);
                     }
                     crate::value::member::FairnessTarget::AttemptNode { node } => {
                         walk.text("attempt_node");
@@ -9874,7 +9874,7 @@ mod stack_safe {
                         }
                         crate::value::member::FairnessTarget::ProtocolRoot { node } => {
                             walk.text("protocol_root");
-                            walk.push(PathSegment::Node(node.clone()));
+                            walk.node(node);
                         }
                         crate::value::member::FairnessTarget::AttemptNode { node } => {
                             walk.text("attempt_node");
