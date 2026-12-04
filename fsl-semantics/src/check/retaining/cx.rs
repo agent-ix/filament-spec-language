@@ -246,6 +246,12 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) access_views: Late<Option<Vec<crate::model::normalize::EffectiveView>>>,
+    pub(in crate::check) checked_protocols: Late<Vec<CheckedProtocol>>,
+    pub(in crate::check) protocol_bindings: Late<Vec<Vec<protocol_clause::BoundAttempt>>>,
+    pub(in crate::check) protocol_places: Late<Vec<Option<usize>>>,
+    pub(in crate::check) refinements: Late<Vec<CheckedRefinement>>,
+    pub(in crate::check) selected_protocols: Late<Vec<Option<refinement::SelectedProtocol>>>,
     pub(in crate::check) timed_models: Late<Vec<TimedModel>>,
     pub(in crate::check) evaluator_type_invariants:
         Late<Vec<filament_checked::model::type_invariant::CheckedTypeInvariant>>,
