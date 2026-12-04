@@ -274,7 +274,7 @@ pub(crate) fn source_transition(
     pointer: &str,
 ) -> Result<ModelTransition, TaskProductShapeRefusal> {
     TransitionIdentity::read_within(value, IDENTITY_LIMITS, true)
-        .map(TransitionIdentity::into_model)
+        .map(|identity| identity.into_model())
         .map_err(|defect| shared_defect(pointer, defect))
 }
 
