@@ -6463,6 +6463,66 @@ mod tests {
         );
     }
 
+    /// FR-520-AC-15 / FR-290-AC-20: an analyze item diagnostic with code
+    /// `invalid_result` keeps its separate `{code, cause, reason}` spelling
+    /// under the published schema; the same shape with an extra member, a
+    /// wrong cause, an unknown or missing reason is refused, and a general
+    /// diagnostic still validates beside it.
+    #[trace("FR-290-AC-20", "FR-520-AC-15")]
+    #[test]
+    fn invalid_result_item_diagnostic_keeps_its_code_cause_reason_shape() {
+        let terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            BackendId::new("fsl-analyze"),
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        );
+        let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
+            .with_items(vec![OutcomeItem::from_terminal(&terminal)])
+            .with_empty_analyze_members();
+        let mut base: Value = serde_json::from_slice(&document.to_bytes().expect("outcome writes"))
+            .expect("outcome is JSON");
+        base["items"][0]["record"] = json!({"settled_by": "disposition"});
+        base["items"][0]["accounting"] = serde_json::to_value(
+            accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
+        )
+        .expect("accounting writes");
+
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        let valid_with = |diagnostics: Value| {
+            let mut wire = base.clone();
+            wire["items"][0]["diagnostics"] = diagnostics;
+            schema.is_valid(&wire)
+        };
+
+        let reason = "package-graph-unreadable";
+        assert!(valid_with(json!([
+            {"code": "invalid_result", "cause": "invalid-value", "reason": reason}
+        ])));
+        assert!(valid_with(json!([{
+            "code": "invalid_runtime_input",
+            "cause": "invalid-value",
+            "details": null,
+            "locus": null,
+            "message": "admission refused",
+        }])));
+        for refused in [
+            json!([]),
+            json!([{"code": "invalid_result", "cause": "invalid-value", "reason": reason,
+                    "message": "extra"}]),
+            json!([{"code": "invalid_result", "cause": "missing-name", "reason": reason}]),
+            json!([{"code": "invalid_result", "cause": "invalid-value", "reason": "invented"}]),
+            json!([{"code": "invalid_result", "cause": "invalid-value"}]),
+        ] {
+            assert!(!valid_with(refused.clone()), "{refused}");
+        }
+    }
+
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
         OutcomeItem::from_terminal(&TerminalRecord::from_value(RequestIndex::new(index), value))
     }
