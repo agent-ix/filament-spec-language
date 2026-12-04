@@ -2225,6 +2225,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                     "emit_checked writes its own requirement rows; only a re-encoder carries them"
                 )
             }
+            Err(EmitRefusal::TypeInvariantCarry(_)) => {
+                panic!("emit_checked builds its own invariant rows; only a re-encoder carries them")
+            }
             Err(EmitRefusal::MonitorPlanAmbiguous { .. }) => Seen::MonitorPlanAmbiguous,
             Err(EmitRefusal::MonitorBaseRefused(_)) => Seen::MonitorBaseRefused,
             Err(EmitRefusal::RefinementSubjectNotEmitted) => Seen::RefinementSubjectNotEmitted,
@@ -3374,6 +3377,12 @@ fn assemble_with_models_in(
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .map_err(|refusal| format!("intake: {refusal:?}"))?;
+    let clause_context = fsl_cst::ParserContext::new();
+    let models = models
+        .with_parsed_type_invariants(|text| {
+            fsl_forms::parse_clause_text(&clause_context, text, fsl_cst::Limits::default())
+        })
+        .map_err(|failure| format!("type invariant: {failure:?}"))?;
     PackageDeclarations::assemble(raw, package_name.to_owned(), unit, models, Vec::new())
         .map_err(|refusal| format!("{refusal:?}"))
 }

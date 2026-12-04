@@ -1086,6 +1086,40 @@ fn read_equality_file(
         })
 }
 
+/// The identity rows a package run joins: a handoff's own, or, for a `{file}`
+/// selection with none, the selected-model admission of the package's declared
+/// models, so bare projection sees the same authenticated declaration
+/// identities as the source route. The admission's original typed refusal
+/// propagates before any projection row is built.
+fn selected_identities(
+    package: &filament_contract_model::CheckedPackageV2,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    identities: Option<fsl_package::ReadIdentityRows>,
+) -> Result<fsl_package::ReadIdentityRows> {
+    if let Some(identities) = identities {
+        return Ok(identities);
+    }
+    let selections: Vec<_> = package
+        .selected_model_packages()
+        .map(|identity| fsl_foundation::selection::ModelSelection {
+            alias: identity.to_owned(),
+            identity: identity.to_owned(),
+            span: fsl_foundation::Span { start: 0, end: 0 },
+            identity_span: fsl_foundation::Span { start: 0, end: 0 },
+        })
+        .collect();
+    let selected = fsl_semantics::model::intake::admit_unit(&selections, packages, model_limits)
+        .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
+    Ok(fsl_package::ReadIdentityRows::of_rows(
+        package,
+        selected.exact_declaration_rows().to_vec(),
+        selected.exact_field_rows().to_vec(),
+        Vec::new(),
+        Vec::new(),
+    ))
+}
+
 /// Run a prepared package call (FR-945): build the bare package over the
 /// admitted bytes and its witness rows, call the function and render the
 /// result as the source route renders it.
@@ -1123,35 +1157,7 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    // A `{file}` selection has no handoff rows. Reuse the selected-model
-    // admission producer for the package's declared models so bare function
-    // projection sees the same authenticated declaration identities as the
-    // source call route. Propagate its original typed refusal before any
-    // projection rows are constructed.
-    let identities = match identities {
-        Some(identities) => identities,
-        None => {
-            let selections: Vec<_> = package
-                .selected_model_packages()
-                .map(|identity| fsl_foundation::selection::ModelSelection {
-                    alias: identity.to_owned(),
-                    identity: identity.to_owned(),
-                    span: fsl_foundation::Span { start: 0, end: 0 },
-                    identity_span: fsl_foundation::Span { start: 0, end: 0 },
-                })
-                .collect();
-            let selected =
-                fsl_semantics::model::intake::admit_unit(&selections, &packages, model_limits)
-                    .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
-            fsl_package::ReadIdentityRows::of_rows(
-                &package,
-                selected.exact_declaration_rows().to_vec(),
-                selected.exact_field_rows().to_vec(),
-                Vec::new(),
-                Vec::new(),
-            )
-        }
-    };
+    let identities = selected_identities(&package, &packages, model_limits, identities)?;
     let bare = fsl_package::BarePackage::new(&package)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
@@ -1435,73 +1441,17 @@ fn settle_value_call(
         definition_catalog,
     }: ValueCall<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
-    use fsl_analyze::analyze::document::{CallItem, ItemSelection, PackageRun, SubjectSelection};
-    use fsl_package::AnalysisView;
-    let graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(bytes)
+    use fsl_analyze::analyze::document::{PackageRun, SubjectSelection};
+    let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(bytes)
         .map_err(|_| RunCause::AnalyzeFault)?;
     let resolved = super::settle::resolve_held_claims_in(&graph, requirements)?;
-    let original = requirements;
-    let requirements = resolved.as_ref();
-    let owner = bare
-        .value_function(function)
-        .ok_or(RunCause::AnalyzeFault)?
-        .node;
-    let owner = &owner;
-    let mut items = Vec::new();
-    let mut selections = Vec::new();
-    let mut claims = Vec::new();
-    for &position in bare.value_validity_records_of(owner) {
-        let row = bare
-            .requirement_items()
-            .get(position)
-            .ok_or(RunCause::AnalyzeFault)?;
-        if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
-            return Err(invalid(
-                "call.requirements",
-                format!("unsupported requirement kind: {:?}", row.kind),
-            ));
-        }
-        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-            bare.node_key(&row.claim).ok_or_else(|| RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::UnsupportedConstruct,
-                cause: Some("not-yet-implemented".to_owned()),
-                pointer: Some("/call/requirements".to_owned()),
-                message: "value-validity-record-unresolved-holder: typed requirement references have no document-held identity".to_owned(),
-            })?,
-            filament_exact::Origin::new(
-                filament_exact::Role::new("expression"),
-                row.occurrence.ordinal,
-            ),
-        );
-        let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
-        let named = requirements.named_for(&wire);
-        items.push(CallItem {
-            claim,
-            request_index: fsl_foundation::RequestIndex::new(position),
-            backend: named.backend.clone(),
-            options: named.options.clone(),
-        });
-        selections.push(ItemSelection {
-            claim: Some(function.to_owned()),
-            kind: Some("value-validity".to_owned()),
-            backend: named
-                .backend
-                .as_ref()
-                .map(|backend| backend.as_str().to_owned()),
-            options: Some(named.options.clone()),
-            ..ItemSelection::default()
-        });
-        claims.push(wire);
-    }
-    if let Some(position) = requirements
-        .items
-        .iter()
-        .position(|entry| !claims.contains(&entry.claim))
-    {
-        return Err(RunCause::UnknownRequirementClaim {
-            claim: original.items[position].claim.clone(),
-        });
-    }
+    let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
+        bare,
+        &mut graph,
+        function,
+        resolved.as_ref(),
+        requirements,
+    )?;
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let identity_bytes = identities
@@ -1531,20 +1481,203 @@ fn settle_value_call(
         settle.negotiate,
         settle.cancel,
     )
-    .map_err(|error| match error {
-        fsl_analyze::analyze::document::PackageRunError::Document(
-            fsl_analyze::analyze::document::AnalyzeDocumentError::Refused(refusal),
-        ) => RunCause::AnalyzeRefused(Box::new(refusal)),
-        other @ fsl_analyze::analyze::document::PackageRunError::Pending(_) => {
-            RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::UnsupportedConstruct,
-                cause: Some("not-yet-implemented".to_owned()),
-                pointer: Some("/call/requirements".to_owned()),
-                message: other.to_string(),
-            }
+    .map_err(super::settle::package_settlement_cause)
+}
+
+/// One `value_invariants` item prepared over a selected package (FR-652,
+/// FR-940): the admitted package with its supply, and the item's own request.
+pub(super) struct PreparedValueInvariants {
+    package: filament_contract_model::CheckedPackageV2,
+    dependencies: Vec<fsl_package::DependencyArtifact>,
+    identities: Option<fsl_package::ReadIdentityRows>,
+    equality: Option<fsl_package::ReadEqualityRows>,
+    budget: filament_contract_model::NativeJoinBudget,
+    packages: fsl_semantics::model::intake::PackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    request: fsl_replay::spine::ValueInvariantsBatchRequest,
+}
+
+/// FR-652, FR-940: read the snapshot and optional invocation documents a
+/// `value_invariants` selection names beside the selected package, as the
+/// source route reads them beside a program, and admit the package.
+///
+/// # Errors
+///
+/// The ordinary package admission and observation refusals; a selection that
+/// names no observation key.
+#[ix_trace_rs::string_edge]
+pub(super) fn prepare_value_invariants(
+    directory: &Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    overrides: &super::RequestOverrides<'_>,
+    input: &super::items::ValueInvariantInput<'_>,
+    cancel: &filament_exact::Cancel,
+) -> Result<PreparedValueInvariants> {
+    validate_request(request)?;
+    if package.source_package.is_some() {
+        return Err(invalid(
+            "package.source_package",
+            "source_package is only selected with package export",
+        ));
+    }
+    let stage = overrides.spine_limits();
+    let observation_files: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
+    let accounting: wire::Accounting = serde_json::from_value(
+        input
+            .accounting
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({})),
+    )
+    .map_err(RunCause::Json)?;
+    let requested: Option<fsl_replay::spine::ObservationLimitsWire> = input
+        .observation_limits
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(RunCause::Json)?;
+    let observation_limits = match overrides.observation_limits() {
+        Some(_) if requested.is_some() => {
+            return Err(invalid(
+                "observation_limits",
+                "request member and an observation limit override were both supplied",
+            ));
         }
-        other => invalid("call.requirements", other.to_string()),
+        Some(limits) => limits,
+        None => fsl_replay::spine::ObservationLimitsWire::resolve(requested.as_ref())
+            .map_err(|error| invalid(&error.member, error.reason))?,
+    };
+    let mut files: Vec<&str> = Vec::new();
+    for file in observation_files.values() {
+        if !files.contains(&file.as_str()) {
+            files.push(file);
+        }
+    }
+    let admitted = admit_files(directory, request, package, dependent_bytes, &files, &stage)?;
+    let mut observations = std::collections::BTreeMap::new();
+    for (key, file) in &observation_files {
+        let bytes = files
+            .iter()
+            .position(|candidate| *candidate == file.as_str())
+            .and_then(|index| admitted.observations.get(index))
+            .ok_or_else(|| invalid("items.observations", "an observation file was not read"))?;
+        let mut observation =
+            fsl_replay::spine::SuppliedObservation::from_document(key, bytes.clone())
+                .map_err(|error| invalid(&error.member, error.reason))?;
+        observation.path = Some(file.clone());
+        observations.insert(key.clone(), observation);
+    }
+    let reference = |member: &str| {
+        let key = input
+            .selection
+            .get(member)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid(member, "expected an observation key"))?;
+        observations
+            .get(key)
+            .map(|observation| observation.reference.clone())
+            .ok_or_else(|| invalid(key, "observation key is not present"))
+    };
+    let snapshot = reference("snapshot")?;
+    let invocation = input
+        .selection
+        .get("invocation")
+        .map(|_| reference("invocation"))
+        .transpose()?;
+    let mut snapshots = std::collections::BTreeMap::new();
+    let mut invocations = std::collections::BTreeMap::new();
+    for observation in observations.into_values() {
+        match observation.format.as_str() {
+            "filament.state.snapshot/v1" => {
+                snapshots.insert(observation.reference, observation.bytes);
+            }
+            "filament.state.invocation/v1" => {
+                invocations.insert(observation.reference, observation.bytes);
+            }
+            _ => return Err(invalid("observation", "unsupported document format")),
+        }
+    }
+    Ok(PreparedValueInvariants {
+        package: admitted.package,
+        dependencies: admitted.dependencies,
+        identities: admitted.identities,
+        equality: admitted.equality,
+        budget: admitted.budget,
+        packages: admitted.packages,
+        model_limits: admitted.model_limits,
+        request: fsl_replay::spine::ValueInvariantsBatchRequest {
+            snapshots,
+            invocations,
+            snapshot,
+            invocation,
+            observation_limits,
+            accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            cancel: cancel.clone(),
+        },
     })
+}
+
+/// FR-652, FR-940: run a prepared `value_invariants` item over the package's
+/// own admitted facts. The admission and accounting are the source route's own
+/// ([`fsl_replay::spine::run_value_invariants`]); only the invariant bodies'
+/// evaluator is the package's, and the funded read of its invariant table
+/// continues the one native ledger the package's admission started.
+///
+/// The outer error stops the request; the inner one is this item's refusal.
+///
+/// # Errors
+///
+/// A package whose model input or identity supply did not read.
+pub(super) fn execute_value_invariants(
+    prepared: PreparedValueInvariants,
+) -> Result<(
+    std::result::Result<
+        fsl_replay::spine::ValueInvariantsBatchOutcome,
+        fsl_replay::spine::ValueInvariantsBatchFailure,
+    >,
+    filament_contract_model::ContractSourceV1,
+)> {
+    let PreparedValueInvariants {
+        package,
+        dependencies,
+        identities,
+        equality,
+        mut budget,
+        packages,
+        model_limits,
+        request,
+    } = prepared;
+    let identities = selected_identities(&package, &packages, model_limits, identities)?;
+    let bare = fsl_package::BarePackage::new(&package)
+        .with_dependency_artifacts(&dependencies, &mut budget)
+        .and_then(|package| {
+            package
+                .with_supply(
+                    fsl_package::BareSupply {
+                        identities: &identities,
+                        equality: equality.as_ref(),
+                    },
+                    &mut budget,
+                )
+                .map_err(fsl_package::DependencyJoinRefusal::from)
+        })
+        .map_err(super::analyze::dependency_join_cause)?;
+    let cancel = request.cancel.clone();
+    let result = fsl_replay::spine::run_bare_value_invariants(
+        &bare,
+        &packages,
+        model_limits,
+        request,
+        &mut budget,
+        &cancel,
+    );
+    let identity = filament_contract_model::ContractSourceV1 {
+        name: package.name().into(),
+        lock: package.lock().clone(),
+    };
+    Ok((result, identity))
 }
 
 #[cfg(test)]

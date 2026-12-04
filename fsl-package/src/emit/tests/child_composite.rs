@@ -17,8 +17,12 @@ pub(super) mod fixture;
 /// v2 emitter with nothing omitted, and a read of the bytes with the package
 /// document as evidence.
 pub(super) fn emit_unit(unit_body: &str) -> (Emission, Value, Read) {
-    let document =
-        crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
+    emit_document(&fixture::document(), unit_body)
+}
+
+/// [`emit_unit`] over `document`.
+pub(super) fn emit_document(document: &Value, unit_body: &str) -> (Emission, Value, Read) {
+    let document = crate::emit::tests::wire_bytes(document).expect("the fixture serializes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -258,4 +262,109 @@ fn an_operation_over_a_record_parameter_emits_and_reads_back() {
         Read::Verified { .. } => {}
         other => panic!("expected Verified, got {other:?}"),
     }
+}
+
+fn with_money_invariant() -> Value {
+    let mut document = fixture::document();
+    let money = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|declared| declared["identity"] == fixture::id("Money"))
+        .expect("Money");
+    money["clauses"] = json!([fixture::clause(
+        "Money",
+        "NonNegative",
+        "self.amount_minor >= 0",
+    )]);
+    document
+}
+
+/// FR-366-AC-7, FR-940-AC-65: the shared invariant table carries the original
+/// declaring clause once, with the complete sorted applicability of its type
+/// and every descendant, and a model without an invariant carries the
+/// complete empty table rather than an absent one.
+#[trace("FR-366-AC-7", "FR-940-AC-65")]
+#[test]
+fn the_invariant_table_carries_inherited_applicability_and_a_complete_empty_table() {
+    let (_, wire, _) = emit_document(&with_money_invariant(), UNIT);
+    let rows = wire["type_invariant_forms"]
+        .as_array()
+        .expect("a model with an invariant carries the table");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["clause"], "NonNegative");
+    let applies = rows[0]["applies_to"].as_array().expect("applicability");
+    assert_eq!(applies.len(), 3, "Money, TaxedMoney and GiftTaxedMoney");
+    let mut sorted = applies.clone();
+    sorted.sort_by_key(ToString::to_string);
+    assert_eq!(&sorted, applies, "applicability is sorted");
+
+    let (_, wire, _) = emit_unit(UNIT);
+    assert_eq!(
+        wire["type_invariant_forms"],
+        json!([]),
+        "no invariant is a complete empty table"
+    );
+}
+
+/// FR-940-AC-65: resealing a package carries the original invariant rows of
+/// its base unchanged; the reseal neither drops them nor reads them as absent.
+#[trace("FR-940-AC-65")]
+#[test]
+fn resealing_a_package_carries_its_invariant_rows() {
+    let document = with_money_invariant();
+    let (emission, before, _) = emit_document(&document, UNIT);
+    assert_eq!(
+        before["type_invariant_forms"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let bytes = crate::emit::tests::wire_bytes(&document).expect("the fixture serializes");
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in before["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    evidence
+        .insert_domain_package_document(package_identity(&bytes), bytes.as_slice())
+        .expect("a fresh evidence key");
+    let admitted = match filament_contract_model::read_checked_package(
+        emission.package.bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        other => panic!("IR admits the emitted package: {other:?}"),
+    };
+    let resealed = crate::emit::emit_timed_models(&admitted, &[], crate::EmitLimits::fixture())
+        .expect("a package without timed nodes reseals");
+    assert_eq!(
+        wire(&resealed)["type_invariant_forms"],
+        before["type_invariant_forms"]
+    );
+}
+
+/// FR-940-AC-65: a package with no model selection carries no invariant
+/// table, which a reader takes as unavailable and never as a complete empty
+/// table.
+#[trace("FR-940-AC-65")]
+#[test]
+fn a_package_without_a_model_carries_no_invariant_table() {
+    let packages = fsl_semantics::model::intake::package_input([]).unwrap();
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+                profile v = \"filament.value.complete/v1\";\n\
+                function same using v(a: Boolean): Boolean pure { a }\n";
+    let graph = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the unit assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the package checks");
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    assert!(
+        wire(&emission)
+            .get("type_invariant_forms")
+            .is_none_or(Value::is_null),
+        "no model, no table"
+    );
 }
