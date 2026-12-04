@@ -249,42 +249,18 @@ pub enum Admission {
     Region(RegionCause),
 }
 
-/// The strict claims whose second cause the grid walk decides, each with the
-/// dense-oracle rows that pin its verdict (FR-922 interim, QSL-3495). A strict
-/// claim with any other second cause takes that cause's outcome.
-/// A plain deadline event is not served by this walk: it takes the region
-/// product (`Region(Strict)` routes it to the producer, QSL-3495 6.3), so the
-/// walk stands only for the other forms.
-/// Its rows that name a deadline claim now run on the region product.
-pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 4] = [
-    (
-        RegionCause::TimeLock,
-        &[
-            "row_3444_two_clock_regions_bounded_minimum_routes",
-            "a_delay_reaches_the_region_between_two_clocks_integer_crossings",
-        ],
-    ),
-    (
-        RegionCause::OtherFormula,
-        &[
-            "row_3468_time_lock_strict_routes",
-            "a_region_delay_instant_is_not_a_predicate_position",
-        ],
-    ),
-    // One window not opening at zero keeps the walk it had as `OtherFormula`
-    // when strict; closed, it is built only where `region_built` says.
-    (
-        RegionCause::SingleWindow,
-        &["a_strict_single_window_keeps_the_grid_walk"],
-    ),
-    (
-        RegionCause::OtherElapsed,
-        &[
-            "elapsed_quantile_altered_upper_value_is_rejected",
-            "elapsed_quantile_at_least_is_certified_over_regions",
-            "elapsed_quantile_tight_search_refutes",
-        ],
-    ),
+/// The second causes of a strict claim that the grid walk decides (FR-922
+/// interim, QSL-3495). A strict claim with any other second cause takes that
+/// cause's outcome. A plain deadline event is not served by this walk: it
+/// takes the region product (`Region(Strict)` routes it to the producer,
+/// QSL-3495 6.3), so the walk stands only for the other forms. One window not
+/// opening at zero keeps the walk it had as `OtherFormula` when strict;
+/// closed, it is built only where `region_built` says.
+pub const STRICT_GRID_WALK: [RegionCause; 4] = [
+    RegionCause::TimeLock,
+    RegionCause::OtherFormula,
+    RegionCause::SingleWindow,
+    RegionCause::OtherElapsed,
 ];
 
 /// The row of [`EN5_DIGITAL`] that admits `conditions`, or why none does.
@@ -297,11 +273,7 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
     if conditions.closed {
         return open;
     }
-    let walks = |cause| {
-        STRICT_GRID_WALK
-            .iter()
-            .any(|(covered, _)| *covered == cause)
-    };
+    let walks = |cause| STRICT_GRID_WALK.contains(&cause);
     match open {
         Admission::Digital => Admission::Region(RegionCause::Strict),
         Admission::DigitalIfNoTimeLock if walks(RegionCause::TimeLock) => {
@@ -638,7 +610,7 @@ mod tests {
     }
 
     /// A strict claim takes the grid walk when strictness is its only cause or
-    /// its second cause is one a green oracle row pins ([`STRICT_GRID_WALK`]:
+    /// its second cause is one the walk covers ([`STRICT_GRID_WALK`]:
     /// a time-lock, another formula, another elapsed measure). Every other
     /// second cause (mixed delays, fairness, an unweighted fraction, a delay
     /// weight, a later position) takes its own outcome.
@@ -683,14 +655,12 @@ mod tests {
             ))),
             Region(RegionCause::UnweightedTimeFraction)
         );
-        // The causes a green oracle row pins take the grid walk.
+        // The causes the walk covers take it.
         for (cause, form) in [
             (RegionCause::OtherFormula, F::OtherFormula),
             (RegionCause::OtherElapsed, F::OtherElapsed),
         ] {
-            assert!(STRICT_GRID_WALK
-                .iter()
-                .any(|(covered, _)| *covered == cause));
+            assert!(STRICT_GRID_WALK.contains(&cause));
             assert_eq!(
                 en5_admission(strict(closed(DelayClass::Given, form, Origin))),
                 Region(RegionCause::Strict)
