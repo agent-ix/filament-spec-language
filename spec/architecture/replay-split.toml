@@ -6,26 +6,31 @@
 # prefix owns a module or item path. A reference from shipped code in one
 # crate to another is upward when the target's rank is higher and sideways
 # when the ranks are equal. Both are violations; `[ratchet]` is the count
-# reached so far and may only fall. Ranks, bottom to top: envelopes (0);
-# spine (1); engine and certificate side by side (2); clause runner, result
-# settlement and planner (3). The certificate crate does not name the engine's
-# procedures and the engine does not name the certificate checkers (ADR-026
-# CF-3/CF-6, ADR-028 CE-7), so the shared document types and run items sit in
-# `envelopes`.
+# reached so far and may only fall; `items_upward` and `items_sideways` count
+# distinct crossing items, each classified in `replay-split-items.toml`.
+# Ranks, bottom to top (SR-002 of QSL-4182): envelopes (0); spine (1);
+# certificate checker (2); engine (3); clause runner, result settlement and
+# planner (4). The engine calls the checker (CE-7: the producer hands its run
+# to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
+# submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
+# `result::wire`, `outcome::accounting`) are owned by settle; `request` by the
+# spine; the spine protocol modules by the engine.
 
 version = 1
 
 [ratchet]
-upward = 118
-sideways = 14
+upward = 97
+sideways = 0
 scc_modules = 36
+items_upward = 214
+items_sideways = 0
 
 [[crates]]
 name = "envelopes"
 rank = 0
 paths = [
     "axes", "bounds", "canonical_atom", "fault", "heavy_test", "id_text", "identity",
-    "limits", "outcome", "proof_result", "reference_budget", "request", "result",
+    "limits", "outcome", "proof_result", "reference_budget", "result",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
     "witness", "witness_entry_name",
     "exact_probabilistic", "product_action", "reference_codec", "refinement_query",
@@ -42,17 +47,19 @@ name = "spine"
 rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory", "call_replay_context",
-    "call_requirements", "call_site", "compile", "object_environment", "replay_model_input",
+    "call_requirements", "call_site", "compile", "object_environment", "replay_model_input", "request",
     "source_inventory", "spine", "spine_eval_api", "written_operation",
 ]
 
 [[crates]]
 name = "engine"
-rank = 2
+rank = 3
 paths = [
     "composite", "contract_check", "execute", "instance_records",
     "model_check", "monitor_plan", "not_digitisable", "protocol_analysis",
     "refinement", "scalar", "statistical", "value_check",
+    "spine::protocol_premises", "spine::protocol_proof", "spine::protocol_structure",
+    "spine::native_result::protocol",
 ]
 
 [[crates]]
@@ -65,19 +72,22 @@ paths = [
 
 [[crates]]
 name = "clause"
-rank = 3
+rank = 4
 paths = ["clause_evaluation", "spine::clause"]
 
 [[crates]]
 name = "settle"
-rank = 3
+rank = 4
 paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
     "model_check::step_safety", "model_check::step_settle",
+    "outcome::accounting", "proof_result::cross_check", "proof_result::plugin",
+    "proof_result::plugin_read", "proof_result::plugin_replay", "witness::derivation",
+    "result::wire",
 ]
 
 [[crates]]
 name = "planner"
-rank = 3
+rank = 4
 paths = ["planner"]

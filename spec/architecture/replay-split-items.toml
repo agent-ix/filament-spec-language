@@ -1,0 +1,1518 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# QSL-4182: the class of every item that crosses a planned-crate boundary
+# upward or sideways in `replay-split.toml`, read by `arch-lint replay-split`.
+# An unclassified crossing item fails the run; an entry that no longer crosses
+# is reported as resolved and may be deleted.
+#
+# Classes:
+#   move-down  pure data or a leaf helper: move the item into the lower crate.
+#              Assigned by name; a field or body check is part of the cut
+#              (an item whose fields name a higher crate's type is `invert`).
+#   remap-up   the referencing module (or its target) is a behaviour submodule
+#              that goes up to the higher crate by a rank/path row in
+#              `replay-split.toml`; no code changes.
+#   invert     an engine, spine or settle result embedded in a lower type: the
+#              higher crate keeps its type and the lower one carries a
+#              lower-crate payload, or the type moves up with its variant.
+#   wait-4737  a boundary that touches the checker crate: PR B, after #4737
+#              (which rewrites the certificate and probability_certificate
+#              files) merges.
+#
+# `held_by` lists the open PRs (2026-12-04) whose files include a referencing
+# file; the cut waits for or coordinates with them. `note` gives the boundary.
+
+[[item]]
+item = "execute"
+class = "wait-4737"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "execute::ReplayRefusal"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "certificate -> engine, envelopes -> engine, spine -> engine"
+
+[[item]]
+item = "model_check::replay::ModelTraceSubject"
+class = "wait-4737"
+held_by = []
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::AbstractInitial"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::CandidateStep"
+class = "wait-4737"
+held_by = ["#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::ConcreteStep"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::EvalFailure"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::OpenArgumentRows"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::PackageRefinement"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementFailure"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine, envelopes -> engine"
+
+[[item]]
+item = "refinement::RefinementPosition"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementRead"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementSystems"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::RefinementWorld"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::StepRejection"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine, envelopes -> engine"
+
+[[item]]
+item = "refinement::StepVerdict"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine, envelopes -> engine"
+
+[[item]]
+item = "refinement::SubjectRefusal"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::Taken"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::Undetermined"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::check_initial"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::check_step"
+class = "wait-4737"
+held_by = ["#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::check_step_for_model"
+class = "wait-4737"
+held_by = ["#4897", "#4737"]
+note = "certificate -> engine"
+
+[[item]]
+item = "refinement::open_systems"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "certificate -> engine"
+
+[[item]]
+item = "model_check::graph_settle::GraphReplayResult"
+class = "invert"
+held_by = ["#4737", "#4556"]
+note = "engine -> settle, envelopes -> settle"
+
+[[item]]
+item = "model_check::graph_settle::GraphReplaySettlement"
+class = "invert"
+held_by = ["#4737", "#4556"]
+note = "engine -> settle, envelopes -> settle"
+
+[[item]]
+item = "model_check::graph_settle::StateGraphRecord"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "engine -> settle, envelopes -> settle"
+
+[[item]]
+item = "model_check::settle::Execution"
+class = "invert"
+held_by = ["#4897"]
+note = "engine -> settle"
+
+[[item]]
+item = "model_check::settle::ResultLabel"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "engine -> settle, envelopes -> settle"
+
+[[item]]
+item = "model_check::settle::Truth"
+class = "invert"
+held_by = ["#4897"]
+note = "engine -> settle"
+
+[[item]]
+item = "model_check::settle::checked_subject"
+class = "move-down"
+held_by = ["#4737", "#4556"]
+note = "engine -> settle"
+
+[[item]]
+item = "outcome::accounting::AccountingCount"
+class = "move-down"
+held_by = ["#4737", "#4853"]
+note = "engine -> settle"
+
+[[item]]
+item = "certificate::CertificateLocus"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::CertificateRule"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::closed_form::outcome::ClosedFormAnalysis"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::closed_form::outcome::ClosedFormOutcome"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::closure::CertificateRejection"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::product::ProductClosureCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::scc::ProofCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::Halt"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::ProofFormat"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::RefinementSmtCertificate"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::RefinementSmtRequest"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::RefutedQuery"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::SmtProofCheck"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::smt::check_refinement_smt_proof"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::state_graph::StateGraphCertificate"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::CheckedSubject"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::SubjectBinding"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::SubjectPackage"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::subject::SubjectRunLimits"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::ACTIONS"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskProductReferenceError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskProductShapeRefusal"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskProductWireError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::TaskTransitionTemplate"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::task_product::action_name"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone::Zone"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone::ZoneError"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::CertEdge"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::CertNode"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::CertificateCheckLimits"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificate"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificateReferenceError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "certificate::zone_certificate::ZoneCertificateWireError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid::BoundDimension"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid::SolverHorizon"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid::SolverMethod"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::ExactRecord"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::HybridCounterexample"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::HybridTrace"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::ReplayRecord"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "hybrid_replay::StaticReplay"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ExactProbabilityCertificate"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ExactProbabilityCertificateCheck"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ExactProbabilityGraphError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ModelKeyScope"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilisticCounterexample"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilisticSchedulerChoice"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityBoundSide"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityCertificateLocus"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityCertificateRejection"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityCertificateRule"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityDocumentError"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityDocumentIoLimits"
+class = "wait-4737"
+held_by = []
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityProductKey"
+class = "wait-4737"
+held_by = ["#4897", "#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityUndefinedWitness"
+class = "wait-4737"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ProbabilityWitnessError"
+class = "wait-4737"
+held_by = ["#4897"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ReproducedProbabilityWitness"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::ReproducedTimedChain"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "probability_certificate::SubsystemBoundKind"
+class = "wait-4737"
+held_by = ["#4555"]
+note = "envelopes -> certificate"
+
+[[item]]
+item = "spine::clause::ClauseDisposition"
+class = "invert"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "spine::clause::ClauseRefusal"
+class = "move-down"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "spine::clause::ClauseRunUsage"
+class = "invert"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "spine::clause::EvidenceLedgerReadError"
+class = "invert"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "spine::clause::model_trace::ModelRun"
+class = "invert"
+held_by = []
+note = "envelopes -> clause"
+
+[[item]]
+item = "contract_check::ContractCheckUnsupported"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "contract_check::ContractForm"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "contract_check::ReproducedContractViolation"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::hyper_smt_query::HyperProductIdentity"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::smt_query::SmtEncodingLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::smt_query::SmtEncodingRefusal"
+class = "move-down"
+held_by = ["#4737"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::InconclusiveCause"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::ProtocolAnalysisEvidence"
+class = "invert"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::ProtocolAnalysisKey"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::ProtocolAnalysisSettlement"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::ProtocolReplayResult"
+class = "invert"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::UnsupportedCause"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "protocol_analysis::node_text"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "refinement::MappingRowRef"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "refinement::ObjectKey"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "refinement::ProtocolAssumptionWitness"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "refinement::StepArgument"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "scalar::ScalarAgreement"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::BoundComparison"
+class = "invert"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::ClaimForm"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::Decision"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::IdleTailUndecided"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::MeasureHorizon"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::MeasureValue"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::SampledUndefined"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::SampledWitness"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::StatisticalLimit"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::StatisticalLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::StatisticalVerdict"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::SubjectLimits"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::TimedSampling"
+class = "move-down"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::VerdictBound"
+class = "invert"
+held_by = []
+note = "envelopes -> engine"
+
+[[item]]
+item = "statistical::WitnessValue"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "value_check::ClaimForm"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "value_check::ReproducedViolation"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> engine"
+
+[[item]]
+item = "model_check::hyper_settle::HyperRecord"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> settle"
+
+[[item]]
+item = "model_check::settle::CertificateChecker"
+class = "move-down"
+held_by = ["#4555"]
+note = "envelopes -> settle"
+
+[[item]]
+item = "model_check::settle::SmtProofSettlement"
+class = "invert"
+held_by = ["#4555"]
+note = "envelopes -> settle"
+
+[[item]]
+item = "application::CheckedClosureHandle"
+class = "move-down"
+held_by = ["#4737"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "call_site::CallSiteRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "request::ReplayRequestRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "request::StageLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CallIncomplete"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CallOutcome"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CallRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CheckedUnit"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ClauseDisposition"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ClauseRunReport"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::CompileRefusal"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::DEFAULT_WORK_UNITS"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::EmittedUnit"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FenceCheckCause"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FenceReport"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FilamentFenceCheckCause"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::FrontEndFailure"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ModelStepRead"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ModelTransitionRead"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::NativeFenceReport"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::NativeRunReadError"
+class = "invert"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::NativeRunResultError"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::OutcomeDiagnosticRead"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ParseReport"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ParsedUnitSource"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::ReasonWire"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::RunRefusal"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::SpineLimits"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::SpineStage"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::StepTag"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalUndefinedCause"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalValuation"
+class = "invert"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::TemporalVerdict"
+class = "invert"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::classify_clause_run"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::default_accounting"
+class = "move-down"
+held_by = []
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::item_record"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::kernel_undefined_reason"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::read_outcome_diagnostics"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853", "#4555"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::reference_cancel_cause"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "spine::reference_error_pointer"
+class = "move-down"
+held_by = ["#4897"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "written_operation::OperationIdentities"
+class = "move-down"
+held_by = ["#4897", "#4737", "#4853"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "written_operation::WrittenOperation"
+class = "move-down"
+held_by = ["#4897", "#4737"]
+note = "envelopes -> spine"
+
+[[item]]
+item = "certificate::task_product::source_transition"
+class = "wait-4737"
+held_by = ["#4737"]
+note = "spine -> certificate"
+
+[[item]]
+item = "spine::clause::CorrectionRefusal"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::LedgerReadError"
+class = "invert"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::OperationContractViolation"
+class = "invert"
+held_by = []
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::PackageAtomAttributionFailure"
+class = "invert"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::SAMPLE_AUTHORITY"
+class = "move-down"
+held_by = ["#4897"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::TRACE_REFUSAL_REASONS"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::read_ledger"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::run_correction"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::trace_refusal"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::verdict"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "spine::clause::write_ledger"
+class = "move-down"
+held_by = ["#4897", "#4555"]
+note = "spine -> clause"
+
+[[item]]
+item = "execute::LimitAboveReader"
+class = "invert"
+held_by = ["#4737"]
+note = "spine -> engine"
+
+[[item]]
+item = "execute::Recompiled"
+class = "invert"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::SpineUnit"
+class = "invert"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::ValueParityPreimage"
+class = "invert"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::callable_parameter_keys"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::declaration_occurrence"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::request_limits"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::run_spine_with_temporal_selections_and_execution_points"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::scalar_site::applies"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::scalar_site::in_body"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::value_parity_obligation"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "execute::value_parity_preimage"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "protocol_analysis::KeyReadError"
+class = "invert"
+held_by = ["#4897", "#4555"]
+note = "spine -> engine"
+
+[[item]]
+item = "scalar::ScalarOperator"
+class = "move-down"
+held_by = []
+note = "spine -> engine"
+
+[[item]]
+item = "call_replay_context::PackageId"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "call_replay_context::ReplayRunToken"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::BoundEntries"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::IdentityEncodeError"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::prepare_state_clause"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::process_provider_obligation"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "execute::separation_refusal"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::admit"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::ExactInterval"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::ExactReal"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::ExpressionSite"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::HybridCounterexampleKind"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::TraceBefore"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::TraceJump"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::TraceState"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::UndefinedCause"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid_replay::UndefinedInstant"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::ClaimHorizon"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::hybrid_counterexample_locus"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::hybrid_term_at_locus"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "hybrid::SolverCoverage"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "model_check::replay::StrongFairnessHint"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "object_environment::ObjectEnvironmentRef"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::arena::ArenaNames"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::choice_premises"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::Comm"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::GlobalEvent"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::GlobalEventKind"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::GlobalStructure"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::JoinPolicy"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::NodeTextError"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::OutstandingPolicy"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::pair_channels"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::PremiseRefusal"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::ProtocolPremises"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::ProtocolReplaySettlement"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::read_node_text"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::RepeatCases"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::replay_projection_counterexample"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::RunBudget"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::RunLimit"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::StructureBuildStop"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::StructureInput"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::UniformFifo"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::UnsupportedSlug"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "protocol_analysis::WalkDisagreement"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::AdmittedModels"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::CallValue"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::ExternalPackageBytes"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::replay_locus_wire"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::replay_outcome_wire"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
+[[item]]
+item = "spine::RequestClocks"
+class = "remap-up"
+note = "behaviour module goes up by the rank rows (settle; spine protocol modules to engine; request to spine)"
+
