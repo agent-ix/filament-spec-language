@@ -1662,6 +1662,7 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     delivery_reads: Option<BTreeSet<String>>,
     /// An explicit message identity read set for cycle exploration.
     message_reads: Option<BTreeSet<String>>,
+    visited_quotient: bool,
     /// Explicit business-effect identity reads for cycle-key construction.
     effect_reads: EffectReads,
     /// The model governing each `parallel`: its outermost `parallel`'s
@@ -2102,6 +2103,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            visited_quotient: false,
             effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
@@ -2326,6 +2328,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             channel_message_bound: None,
             delivery_reads: None,
             message_reads: None,
+            visited_quotient: false,
             effect_reads: EffectReads::none(),
             governing,
             weak_ancestors,
@@ -2817,7 +2820,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// compensation thread's attempt record is an `observations` entry
     /// `{"type":"attempt-record","thread"}`.
     #[implements("FR-205-AC-9")]
-    fn key_members(&self, state: &ProtocolState<M>) -> Vec<(&'static str, Enc)> {
+    fn key_members(&self, state: &ProtocolState<M>, quotient: bool) -> Vec<(&'static str, Enc)> {
         let text = |value: &str| Enc::tagged("text", vec![("value", Enc::text(value))]);
         let mut control = Vec::new();
         let mut observations = Vec::new();
@@ -3113,6 +3116,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 ));
             }
             for ((node, thread), counter) in &instance.effect_ordinals {
+                if quotient && !self.effect_reads.reads(*node) {
+                    continue;
+                }
                 let node = self
                     .program
                     .text(*node)
@@ -4066,11 +4072,33 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         })
     }
 
+    /// The concrete key: every occurrence ordinal stays, so a reported or
+    /// replayed post-state carries its occurrence keys (FR-205). A system the
+    /// certificate checker builds with [`ProtocolSystem::with_visited_quotient`]
+    /// drops the unread effect ordinals as the search's visited key does.
     fn key(&self, state: &Self::State) -> Self::Key {
         ProtocolKey {
-            members: self.key_members(state),
+            members: self.key_members(state, self.visited_quotient),
             memory: state.memory.clone(),
         }
+    }
+
+    #[implements("FR-205-AC-16")]
+    fn visited_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        if self.message_reads.is_none() {
+            return self.encoded_state_key(state, identity);
+        }
+        crate::simulation::key::canonical_state_key(
+            &ProtocolKey {
+                members: self.key_members(state, true),
+                memory: state.memory.clone(),
+            },
+            identity,
+        )
     }
 
     fn successors(
@@ -4413,7 +4441,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let canonical = self.model.canonical();
         let memory = self.memory.key_bytes(&state.memory, canonical, limits);
         Envelope {
-            members: &self.key_members(state),
+            members: &self.key_members(state, false),
             memory: &state.memory,
         }
         .to_vec(canonical, memory.as_deref(), limits)
