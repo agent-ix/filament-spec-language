@@ -1510,6 +1510,7 @@ pub(super) fn prepare_value_invariants(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     input: &super::items::ValueInvariantInput<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedValueInvariants> {
     validate_request(request)?;
     if package.source_package.is_some() {
@@ -1610,6 +1611,7 @@ pub(super) fn prepare_value_invariants(
             invocation,
             observation_limits,
             accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            cancel: cancel.clone(),
         },
     })
 }
@@ -1627,7 +1629,6 @@ pub(super) fn prepare_value_invariants(
 /// A package whose model input or identity supply did not read.
 pub(super) fn execute_value_invariants(
     prepared: PreparedValueInvariants,
-    cancel: &filament_exact::Cancel,
 ) -> Result<(
     std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,
@@ -1660,13 +1661,14 @@ pub(super) fn execute_value_invariants(
                 .map_err(fsl_package::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
+    let cancel = request.cancel.clone();
     let result = fsl_replay::spine::run_bare_value_invariants(
         &bare,
         &packages,
         model_limits,
         request,
         &mut budget,
-        cancel,
+        &cancel,
     );
     let identity = filament_contract_model::ContractSourceV1 {
         name: package.name().into(),

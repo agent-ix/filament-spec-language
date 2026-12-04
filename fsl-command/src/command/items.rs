@@ -401,9 +401,9 @@ pub(super) fn run_bytes(
                     limits.dependent_bytes,
                     overrides,
                     &input,
+                    settle.cancel,
                 )?;
-                let (result, package_id) =
-                    super::package_run::execute_value_invariants(prepared, settle.cancel)?;
+                let (result, package_id) = super::package_run::execute_value_invariants(prepared)?;
                 ItemExecution::ValueInvariants(value_invariant_items(result, Some(&package_id)))
             } else {
                 let prepared = prepare_value_invariants(
@@ -412,6 +412,7 @@ pub(super) fn run_bytes(
                     limits.dependent_bytes,
                     overrides,
                     input,
+                    settle.cancel,
                 )?;
                 set_compilation(&mut compilation, prepared.compilation)?;
                 ItemExecution::Batch {
@@ -783,6 +784,7 @@ fn prepare_value_invariants(
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     input: ValueInvariantInput<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedValueInvariants> {
     super::overrides::admit(super::overrides::RunRoute::ValueInvariants, overrides)?;
     let request: super::wire::Request = super::request_with_overrides(bytes, overrides)?;
@@ -893,6 +895,7 @@ fn prepare_value_invariants(
             invocation,
             observation_limits: inputs.observation_limits,
             accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            cancel: cancel.clone(),
         },
     })
 }
@@ -1021,8 +1024,14 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Join(refusal)) => {
             Err(super::analyze::dependency_join_cause(refusal))
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => {
-            Err(super::settle::pending_form_cause(&refusal, "/items/selections"))
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
+            super::settle::pending_form_cause(&refusal, "/items/selections"),
+        ),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Read(refusal)) => {
+            Err(super::settle::read_refusal_cause(&refusal))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::PackageName) => {
+            Err(RunCause::AnalyzeFault)
         }
     }
 }
@@ -1036,7 +1045,10 @@ fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
 /// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
 /// with the first unpaid charge, a cancel is the request's cancellation.
 fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
-    use filament_contract_model::{CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget, NativeJoinChargeKind};
+    use filament_contract_model::{
+        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
+        NativeJoinChargeKind,
+    };
     let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
         code: fsl_foundation::Code::StageLimitExceeded,
         cause: None,

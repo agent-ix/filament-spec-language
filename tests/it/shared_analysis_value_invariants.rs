@@ -458,3 +458,54 @@ fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
         "the walk stopped at its tripped charge"
     );
 }
+
+/// FR-366-AC-7, FR-940-AC-65: a `TaxedMoney` value at a `Money` slot (a
+/// subtype where its supertype is declared) is admitted and walked once at
+/// its path under the inherited `Money` invariant on the program route, which
+/// runs over its own strict read-back, and on the package route after the
+/// source is deleted, with the same violation and success at the same paths.
+#[trace("FR-366-AC-7", "FR-940-AC-65", "FR-940-AC-68")]
+#[test]
+fn a_subtype_value_at_a_supertype_slot_passes_on_both_routes() {
+    let directory = tempfile::tempdir().unwrap();
+    write_orders(directory.path(), snapshot(7));
+    let snapshot_path = directory.path().join("snapshot.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+    for (object, amount) in state["populations"][0]["objects"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([-5, 7])
+    {
+        object["fields"]["total"] = json!({"record": {
+            "type": id("TaxedMoney"),
+            "fields": {
+                "amount_minor": {"integer": amount.to_string()},
+                "currency": {"kind": "string", "text": "EUR"},
+                "tax_minor": {"integer": "20"},
+            },
+        }});
+    }
+    std::fs::write(&snapshot_path, state.to_string()).unwrap();
+
+    let reads = || fsl_package::test_support::strict_read_count();
+    let before = reads();
+    let (program_exit, program_document) = run_items(directory.path(), false);
+    assert!(
+        reads() > before,
+        "the program route walks over its own strict read-back"
+    );
+    assert_eq!(program_exit, 10, "{program_document}");
+    let program_outcomes = invariant_outcomes(&program_document);
+    let categories: Vec<_> = program_outcomes
+        .iter()
+        .map(|outcome| outcome["disposition"]["category"].clone())
+        .collect();
+    assert_eq!(categories, [json!("violation"), json!("success")]);
+
+    compile(directory.path());
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    let (package_exit, package_document) = run_items(directory.path(), true);
+    assert_eq!(package_exit, 10, "{package_document}");
+    assert_eq!(invariant_outcomes(&package_document), program_outcomes);
+}

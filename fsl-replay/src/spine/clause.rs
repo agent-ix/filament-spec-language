@@ -2588,6 +2588,8 @@ pub struct ValueInvariantsBatchRequest {
     pub observation_limits: ObservationLimits,
     /// This item's independent evaluation accounting.
     pub accounting: ScalarLimits,
+    /// The request's cancellation handle, which reaches the invariant walk.
+    pub cancel: Cancel,
 }
 
 /// Successful FR-651 batch item results, retained in request order.
@@ -2646,6 +2648,11 @@ pub enum ValueInvariantsBatchFailure {
     /// The admitted package holds a model form the package route does not
     /// read yet.
     ModelInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// The strict reader refused the program's own complete emission: the
+    /// reader's typed refusal.
+    Read(Box<fsl_package::ImportViewRefusal>),
+    /// The program's package name is no library name.
+    PackageName,
 }
 
 /// Why the mixed item batch could not use one common program compilation.
@@ -2881,59 +2888,43 @@ fn clause_matches_compilation(
 
 /// FR-940-AC-65: the program route runs a value-invariant item over the
 /// strict read-back of its own emission, through the evaluator the package
-/// route uses. Only a program with no complete read-back (the AC-61/66
-/// fallback, whose source item stays available) evaluates over the checked
-/// graph.
+/// route uses, under the request's own Cancel.
 fn run_compiled_value_invariants(
     compiled: &CompiledProgramContext,
     request: ValueInvariantsBatchRequest,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
-    use fsl_eval::value::CheckedPackageEvaluation;
-
     let package = compiled.program.checked.package();
-    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok();
-    let read = identity.and_then(|identity| {
-        fsl_package::read_evaluation_emission(
-            package,
-            compiled.program.emitted.emission(),
-            identity,
-            &compiled.packages,
-            compiled.read,
-            compiled.emit,
-            fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.emission()),
-        )
-        .ok()
-    });
-    if let Some(read) = read {
-        let mut budget = compiled.read.native_join_budget();
-        let supply = read
-            .source_supply(&mut budget)
-            .map_err(ValueInvariantsBatchFailure::Supply)?;
-        let bare = supply
-            .bare(&read, &mut budget)
-            .map_err(ValueInvariantsBatchFailure::Join)?;
-        return run_bare_value_invariants(
-            &bare,
-            &compiled.packages,
-            compiled.model_limits,
-            request,
-            &mut budget,
-            &Cancel::new(),
-        );
-    }
-    let graph = package.graph();
-    run_value_invariants(
-        graph.model_inputs(),
-        graph.scope().types(),
-        graph.scope().operations(),
+    // The program's emission is complete (an emission that is not stops the
+    // whole batch at compilation), so its strict read-back is the item's
+    // input: a reader refusal stops the item with the reader's own typed
+    // cause, and the item never evaluates over the checked graph instead.
+    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        compiled.program.emitted.emission(),
+        identity,
+        &compiled.packages,
+        compiled.read,
+        compiled.emit,
+        fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.emission()),
+    )
+    .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
+    let mut budget = compiled.read.native_join_budget();
+    let supply = read
+        .source_supply(&mut budget)
+        .map_err(ValueInvariantsBatchFailure::Supply)?;
+    let bare = supply
+        .bare(&read, &mut budget)
+        .map_err(ValueInvariantsBatchFailure::Join)?;
+    let cancel = request.cancel.clone();
+    run_bare_value_invariants(
+        &bare,
         &compiled.packages,
         compiled.model_limits,
         request,
-        |observations, meter| {
-            package
-                .evaluate_value_invariant_selection(observations, meter)
-                .map_err(ValueInvariantsBatchFailure::Evaluation)
-        },
+        &mut budget,
+        &cancel,
     )
 }
 

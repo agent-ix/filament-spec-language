@@ -24,8 +24,27 @@ fn source(file: &str, document: &str) -> Value {
     })
 }
 
+/// The K2 model without its guarded state machine and saga: the program route
+/// runs `value_invariants` over its own strict read-back, which refuses a
+/// guard the checked-package schema spells as a `{clauseId, language}` object
+/// (the semantic-IR guard string is not readable yet), so no fixture here
+/// carries one. Nothing below depends on the lifecycle.
 fn model() -> Value {
     mutate_k2(|document| {
+        document["types"]
+            .as_array_mut()
+            .expect("types")
+            .retain(|declared| {
+                let identity = declared["identity"].as_str().unwrap_or("");
+                !identity.ends_with("/OrderLifecycle") && !identity.ends_with("/Fulfilment")
+            });
+        document["constructs"]
+            .as_array_mut()
+            .expect("constructs")
+            .retain(|construct| {
+                let name = construct["kind"]["name"].as_str().unwrap_or("");
+                name != "lifecycle" && name != "saga"
+            });
         type_named_mut(document, "Money")["clauses"] =
             json!([clause("Money", "NonNegative", "self.amount_minor >= 0")]);
         let order = type_named_mut(document, "Order");
@@ -137,11 +156,11 @@ fn snapshot(amount: i64) -> Value {
 /// Runs the `items` request selecting `value_invariants` over the snapshot
 /// whose `total` is `amount`.
 fn run(directory: &Path, amount: i64) -> Output {
-    std::fs::write(
-        directory.join("model.semantic-ir.json"),
-        model().to_string(),
-    )
-    .unwrap();
+    run_with_model(directory, amount, model())
+}
+
+fn run_with_model(directory: &Path, amount: i64, model: Value) -> Output {
+    std::fs::write(directory.join("model.semantic-ir.json"), model.to_string()).unwrap();
     std::fs::write(directory.join("unit.native"), UNIT).unwrap();
     std::fs::write(
         directory.join("snapshot.json"),
@@ -267,4 +286,29 @@ fn value_invariants_selection_checks_invocation_parameters() {
         "{document}"
     );
     assert!(document["items"][0].get("path").is_none(), "{document}");
+}
+
+/// FR-940-AC-66: a program whose complete emission the strict reader refuses
+/// stops its `value_invariants` item with the reader's own code and runs no
+/// item, rather than evaluating over the checked graph instead. The guarded
+/// state machine is the refused form today.
+#[trace("FR-940-AC-66")]
+#[test]
+fn a_refused_read_back_stops_the_program_value_invariants_item() {
+    let directory = tempfile::tempdir().unwrap();
+    let guarded = mutate_k2(|document| {
+        type_named_mut(document, "Money")["clauses"] =
+            json!([clause("Money", "NonNegative", "self.amount_minor >= 0")]);
+        document["populations"] = json!([{
+            "identity": id("orders"), "displayName": id("orders"),
+            "kind": {"module": BUSINESS, "name": "population"},
+            "members": [id("Order")], "extent": "closed",
+            "origin": origin("orders"),
+        }]);
+    });
+    let output = run_with_model(directory.path(), 7, guarded);
+    assert_eq!(output.status.code(), Some(20), "{output:?}");
+    assert!(output.stdout.is_empty(), "no item ran: {output:?}");
+    let refusal: Value = serde_json::from_slice(&output.stderr).expect("a refusal envelope");
+    assert_eq!(refusal["code"], "invalid_package", "{refusal}");
 }

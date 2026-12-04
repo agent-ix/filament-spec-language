@@ -147,7 +147,7 @@ impl BarePackage<'_> {
             })
             .collect();
         let mut invariants = Vec::with_capacity(forms.len());
-        for (index, form) in forms.iter().enumerate() {
+        for form in forms.iter() {
             let row = form.row;
             let Some(CheckedNodeOwner::Model { identity, .. }) = owners.get(&row.owner).copied()
             else {
@@ -174,6 +174,10 @@ impl BarePackage<'_> {
                     _ => return Err(fault("type-invariant-applies-to-a-model-type").into()),
                 });
             }
+            let clause = DeclarationKey {
+                package: identity.to_string(),
+                node: clause_identity.to_owned(),
+            };
             let body = key(&row.body)?;
             let receiver = key(&row.self_parameter)?;
             let projection = walker
@@ -181,7 +185,7 @@ impl BarePackage<'_> {
                     &body,
                     std::slice::from_ref(&receiver),
                     ExpressionOwner::TypeDeclaration {
-                        name: format!("type invariant {index}"),
+                        name: fsl_semantics::check::type_invariant_site(&clause),
                     },
                 )
                 .map_err(walk_failure)?;
@@ -192,10 +196,7 @@ impl BarePackage<'_> {
                 .into());
             }
             invariants.push(BareTypeInvariant {
-                clause: DeclarationKey {
-                    package: identity.to_string(),
-                    node: clause_identity.to_owned(),
-                },
+                clause,
                 applies_to,
                 reads_self: projection.local_slot(&receiver) == Some(0),
                 projection,

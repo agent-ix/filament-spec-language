@@ -554,11 +554,13 @@ const TEST_PACKAGE_NAME: &str = "pkg";
 
 #[cfg(feature = "std")]
 mod dependency_artifact;
-mod source_supply;
 #[cfg(feature = "std")]
 mod package_admission;
 #[cfg(feature = "std")]
+mod source_supply;
+#[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
+#[cfg(feature = "std")]
 pub use source_supply::{SourceSupply, SourceSupplyRefusal};
 #[cfg(feature = "std")]
 pub use package_admission::{

@@ -9,6 +9,7 @@
 //! the shared carrier (`type_invariant_forms`) names these nodes, and a
 //! reader of the emitted package finds the invariant through that carrier.
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -20,28 +21,28 @@ use crate::check::node_key::LeafTerm;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::type_invariant::{CheckedTypeInvariant, LoweredTypeInvariant, TypeSlot};
 
-/// The `Origin::TypeDeclaration` name of the `type_invariant`-th checked type
-/// invariant's expression tree. Spaced, so it names no declared type.
-pub(crate) fn type_invariant_site(index: usize) -> String {
-    format!("type invariant {index}")
+/// The `Origin::TypeDeclaration` name of the checked type invariant keyed by
+/// `clause`, the original key the compiler and the package reader both hold.
+/// Spaced, so it names no declared type.
+pub fn type_invariant_site(clause: &DeclarationKey) -> String {
+    format!("type invariant {}/{}", clause.package, clause.node)
 }
 
 /// The root location of [`type_invariant_site`].
-fn type_invariant_location(index: usize) -> Location {
+fn type_invariant_location(clause: &DeclarationKey) -> Location {
     Location::root(Origin::TypeDeclaration {
-        name: type_invariant_site(index),
+        name: type_invariant_site(clause),
     })
 }
 
 impl Lowering<'_> {
     /// Lower and key the checked type invariant `invariant`, the
-    /// `index`-th of the unit's, returning the nodes the shared carrier names.
+    /// one keyed by its clause, returning the nodes the shared carrier names.
     pub(crate) fn type_invariant(
         &mut self,
-        index: usize,
         invariant: &CheckedTypeInvariant,
     ) -> Result<LoweredTypeInvariant, SemanticCheckRefusal> {
-        let at = type_invariant_location(index);
+        let at = type_invariant_location(&invariant.clause);
         let unkeyable = || super::fault(&at, KeyFault::UnkeyableRequirements);
         let [(name, receiver)] = invariant.parameters.as_slice() else {
             return Err(unkeyable());
@@ -83,17 +84,17 @@ impl Lowering<'_> {
     }
 }
 
-/// The `Origin::TypeDeclaration` name of the `index`-th type invariant's
+/// The `Origin::TypeDeclaration` name of the type invariant keyed by its clause's
 /// expression tree, apart from [`type_invariant_site`] (its receiver and
 /// types): the declaration's span locates the one, expression spans the other.
-pub(crate) fn type_invariant_expression_site(index: usize) -> String {
-    format!("type invariant {index} expression")
+pub(crate) fn type_invariant_expression_site(clause: &DeclarationKey) -> String {
+    format!("{} expression", type_invariant_site(clause))
 }
 
 /// The root location of [`type_invariant_expression_site`].
-pub(crate) fn type_invariant_expression_location(index: usize) -> Location {
+pub(crate) fn type_invariant_expression_location(clause: &DeclarationKey) -> Location {
     Location::root(Origin::TypeDeclaration {
-        name: type_invariant_expression_site(index),
+        name: type_invariant_expression_site(clause),
     })
 }
 
@@ -103,5 +104,5 @@ pub(crate) fn type_invariant_expression_location(index: usize) -> Location {
 pub(crate) fn is_type_invariant_expression_site(name: &str) -> bool {
     name.strip_prefix("type invariant ")
         .and_then(|rest| rest.strip_suffix(" expression"))
-        .is_some_and(|index| index.parse::<usize>().is_ok())
+        .is_some()
 }

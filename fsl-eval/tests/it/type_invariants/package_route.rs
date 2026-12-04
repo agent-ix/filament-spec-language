@@ -307,3 +307,38 @@ fn a_complete_empty_table_is_not_an_unavailable_one() {
         assert!(results.is_empty(), "{results:?}");
     });
 }
+
+/// FR-366-AC-7, FR-940-AC-65: a `TaxedMoney` value at a `Money` slot is
+/// admitted over the package's own model world and walked once at its path
+/// under the inherited invariant, with the result, order and meter charges
+/// the checked-source walk gives it.
+#[trace("FR-366-AC-7", "FR-940-AC-65")]
+#[test]
+fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
+    let document = package_fixture(with_taxed_money);
+    let taxed = record_json(
+        "TaxedMoney",
+        json!({"amount_minor": {"integer": "-5"}, "currency": string_json("EUR"),
+               "tax_minor": {"integer": "20"}}),
+    );
+    let documents = with_snapshot(
+        &document,
+        &[
+            plain_order("o1", 1, taxed),
+            plain_order("o2", 2, money_json(3)),
+        ],
+    );
+    let (source, source_points) =
+        source_walk(&documents, unlimited()).expect("the source walk completes");
+    with_bare(&documents, |bare| {
+        let (package, package_points) =
+            package_walk(&documents, bare, unlimited()).expect("the package walk completes");
+        assert_eq!(package, source);
+        assert_eq!(package_points, source_points);
+        assert_eq!(
+            package.iter().map(|(_, _, holds)| *holds).collect::<Vec<_>>(),
+            [false, true],
+            "the taxed value violates at o1 and the plain one holds at o2"
+        );
+    });
+}

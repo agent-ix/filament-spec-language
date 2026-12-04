@@ -145,6 +145,7 @@ mod key_order;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 mod layer;
 pub(crate) mod lowering;
+pub use lowering::type_invariant_site;
 pub(crate) use assemble::variant_type_declarations;
 pub(crate) use lowering::record_node_key;
 pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
@@ -4505,14 +4506,14 @@ impl PackageDeclarations {
             drafts.iter().map(|(_, body, _)| &body.body).collect();
         for invariant in &self.type_invariants {
             type_spans.insert(
-                lowering::type_invariant_site(type_invariants.len()),
+                lowering::type_invariant_site(&invariant.invariant.clause),
                 invariant.span,
             );
             type_spans.insert(
-                lowering::type_invariant_expression_site(type_invariants.len()),
+                lowering::type_invariant_expression_site(&invariant.invariant.clause),
                 invariant.span,
             );
-            let location = lowering::type_invariant_expression_location(type_invariants.len());
+            let location = lowering::type_invariant_expression_location(&invariant.invariant.clause);
             let declarations = state_clause::ClauseDeclarations {
                 unit: None,
                 scope: &scope,
@@ -7522,7 +7523,7 @@ impl PackageDeclarations {
             if !type_invariant_carried[index] {
                 continue;
             }
-            match lowering.type_invariant(index, invariant) {
+            match lowering.type_invariant(invariant) {
                 Ok(lowered) => invariant.lowered = Some(lowered),
                 Err(refusal) => {
                     refusals.push(refusal);

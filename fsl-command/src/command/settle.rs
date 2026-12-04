@@ -238,8 +238,7 @@ fn admitted_read<'p>(
     cancel: &Cancel,
 ) -> Option<fsl_package::AdmittedPackageRead<'p>> {
     let package = checked.package();
-    let identity =
-        fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
+    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok()?;
     let fsl_package::AnalysisEmission::Complete(emission) =
         fsl_package::emit_checked_for_analysis_with_cancel(
             package,
@@ -301,20 +300,13 @@ fn settle_admitted_call(
     } = call;
     let mut graph = fsl_analyze::analyze::DocumentGraphs::of_bytes(read.canonical_bytes())
         .map_err(|_| RunCause::AnalyzeFault)?;
-    let ValueCallItems { items, selections } = value_call_items(
-        read,
-        &mut graph,
-        members.function(),
-        selection,
-        original,
-    )?;
+    let ValueCallItems { items, selections } =
+        value_call_items(read, &mut graph, members.function(), selection, original)?;
     // The settlement's allowance: one ledger the supply, the join and the
     // settlement continue. The strict reader's own ledger is internal to
     // Contract IR's `read_checked_package`, which returns no consumed ledger.
     let mut budget = limits.read.native_join_budget();
-    let supply = read
-        .source_supply(&mut budget)
-        .map_err(supply_cause)?;
+    let supply = read.source_supply(&mut budget).map_err(supply_cause)?;
     let bare = supply
         .bare(read, &mut budget)
         .map_err(super::analyze::dependency_join_cause)?;
@@ -356,6 +348,26 @@ pub(super) fn supply_cause(refusal: fsl_package::SourceSupplyRefusal) -> RunCaus
             fsl_package::DependencyJoinRefusal::Native(failure),
         ),
         fsl_package::SourceSupplyRefusal::Incomplete(_) => RunCause::AnalyzeFault,
+    }
+}
+
+/// The strict reader's refusal of a program's own complete emission, with the
+/// reader's code, cause and pointer, as the analyze route reports it; a host
+/// allocation failure and a refusal that is no input judgement keep their own
+/// outcomes.
+pub(super) fn read_refusal_cause(refusal: &fsl_package::ImportViewRefusal) -> RunCause {
+    match fsl_package::PackageAdmissionRefusal::of_import_view(refusal, None) {
+        Some(typed) => match typed.reader_failure.as_deref() {
+            Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+                RunCause::AnalyzeRefused(Box::new(
+                    fsl_analyze::analyze::AnalyzeRefusal::HostAllocationFailed(*failure),
+                ))
+            }
+            _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
+                typed,
+            ))),
+        },
+        None => RunCause::AnalyzeFault,
     }
 }
 

@@ -330,6 +330,12 @@ impl BarePackage<'_> {
                     view.record_key().clone(),
                     row.original_identity.as_ref(),
                     CompositeShape::Record(fields),
+                )
+                .with_supertypes(
+                    self.record_supertypes
+                        .get(view.record_key())
+                        .cloned()
+                        .unwrap_or_default(),
                 ),
             ));
         }

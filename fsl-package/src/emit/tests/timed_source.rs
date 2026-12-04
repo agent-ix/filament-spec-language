@@ -722,6 +722,12 @@ fn the_timed_model_writer_carries_value_validity_rows_through_a_rename() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(reread) => reread,
         other => panic!("the re-emitted value-validity rows read: {other:?}"),
     };
+    // The reseal of a package with a timed selection carries the base's
+    // invariant table as it is: complete, here empty, never absent.
+    assert_eq!(
+        super::wire(&re_emitted)["type_invariant_forms"],
+        wire["type_invariant_forms"]
+    );
     let source_id = |package: &filament_contract_model::CheckedPackageV2| {
         package
             .resolved_graph()

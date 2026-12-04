@@ -143,9 +143,10 @@ pub(crate) use temporal::{
 };
 pub(crate) use terminal::{terminal_location, terminal_site, TerminalInput, TerminalSite};
 pub(crate) use timed_clause::TimedClauseInput;
+pub use type_invariant::type_invariant_site;
 pub(crate) use type_invariant::{
     is_type_invariant_expression_site, type_invariant_expression_location,
-    type_invariant_expression_site, type_invariant_site,
+    type_invariant_expression_site,
 };
 
 /// A node's place in its recursion group (FR-092 "Recursion groups"): the

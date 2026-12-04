@@ -477,34 +477,6 @@ pub(crate) fn evaluate_selection(
     )
 }
 
-/// FR-366, FR-940: the clause-bearing observations over an admitted package's
-/// own invariant table, walked as the checked-source form walks them.
-#[implements("FR-366-AC-4", "FR-940-AC-65")]
-pub(super) fn evaluate_over_package(
-    package: &BarePackage<'_>,
-    invariants: &[fsl_package::BareTypeInvariant],
-    observations: &AdmittedObservations,
-    meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
-    over_package(package, invariants, meter, |types| {
-        collect(types, observations)
-    })
-}
-
-/// FR-652: the current snapshot's reachable values over an admitted package's
-/// own invariant table.
-#[implements("FR-366-AC-4", "FR-940-AC-65")]
-pub(super) fn evaluate_current_over_package(
-    package: &BarePackage<'_>,
-    invariants: &[fsl_package::BareTypeInvariant],
-    current: &Observation,
-    meter: &mut Meter,
-) -> Result<ValueInvariantEvaluation, CallFailure> {
-    over_package(package, invariants, meter, |types| {
-        collect_current(types, current)
-    })
-}
-
 /// FR-652, FR-940: the no-clause selection over an admitted package's own
 /// invariant table and nodes, the reachable values walked exactly as the
 /// checked-source form walks them. `invariants` were read under the caller's
