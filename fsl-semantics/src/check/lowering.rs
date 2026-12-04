@@ -6207,9 +6207,9 @@ impl<'a> Lowering<'a> {
                     .map(LowerStep::Lowered);
             }
         }
-        return Ok(LowerStep::Lowered(CapturedLeaf::atomic(
+        Ok(LowerStep::Lowered(CapturedLeaf::atomic(
             LeafTerm::reference_node(key),
-        )));
+        )))
     }
 
     fn lower_convert_text<'n>(
@@ -6480,7 +6480,7 @@ impl<'a> Lowering<'a> {
             return Err(fault(node.location(), KeyFault::RecordSlotCount));
         }
         let members = Vec::with_capacity(slots.len());
-        return self.record_members(
+        self.record_members(
             Box::new(RecordFrame {
                 node,
                 semantic_type,
@@ -6489,7 +6489,7 @@ impl<'a> Lowering<'a> {
                 members,
             }),
             frames,
-        );
+        )
     }
 
     fn lower_convert_scalar<'n>(

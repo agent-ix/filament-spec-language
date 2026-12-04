@@ -3181,11 +3181,11 @@ impl<'a> Typer<'a> {
             return Ok(Step::Descend(Goal::Infer(inner, None, inner_location)));
         }
         frames.push(frame);
-        return Ok(Step::Descend(Goal::Infer(
+        Ok(Step::Descend(Goal::Infer(
             receiver,
             None,
             receiver_location,
-        )));
+        )))
     }
 
     /// Start `left op right`: a connective checks both operands Boolean;
