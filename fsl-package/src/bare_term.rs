@@ -1727,11 +1727,9 @@ impl<'p> BarePackage<'p> {
                                 filament_contract_model::CheckedUseLocationReadError::NativeBudgetDenied { .. }
                             ) {
                                 if let Some(denied) = work.budget.first_unpaid() {
-                                    return Err(crate::occurrence_source::UseSourceRefusal::Native(
-                                        crate::native_row::NativeRowError::exhausted(
-                                            denied,
-                                            work.budget,
-                                        ),
+                                    return Err(crate::native_row::NativeRowError::exhausted(
+                                        denied,
+                                        work.budget,
                                     )
                                     .into());
                                 }
