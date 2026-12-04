@@ -39,8 +39,8 @@ mod disposition_walk;
 mod late_data;
 mod ledger_wire;
 pub(crate) mod model_trace;
-mod package_state;
 mod package_authentication;
+mod package_state;
 mod progress;
 mod temporal;
 mod trace_refusal;
@@ -58,13 +58,12 @@ pub use correction::{
 };
 pub use ledger_wire::{read_ledger, write_ledger, LedgerReadError};
 pub use model_trace::{run_package_behaviours, PackageBehaviours};
-pub use package_state::{
-    package_function_claim_refusal, package_function_claim_report,
-    package_function_claim_snapshot_refusal, run_package_state_clause,
-    PackageStateClauseRequest,
-};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
+};
+pub use package_state::{
+    package_function_claim_refusal, package_function_claim_report,
+    package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
 pub use progress::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
@@ -1673,7 +1672,12 @@ impl ClauseRunUsage {
             trace_positions: 0,
             ledger_positions: 0,
             evaluation_consumed: evaluation.map_or_else(
-                || filament_exact::LimitKind::ALL.iter().map(|kind| (*kind, 0)).collect(),
+                || {
+                    filament_exact::LimitKind::ALL
+                        .iter()
+                        .map(|kind| (*kind, 0))
+                        .collect()
+                },
                 |usage| usage.consumed.clone(),
             ),
         }
@@ -3368,39 +3372,83 @@ fn check_clause_with_path(
     checked.report
 }
 
+/// What the consequent-event walk does at one node, the same for a node of a
+/// checked source graph and of an admitted package projection.
+#[derive(Clone, Copy)]
+pub(crate) enum ConsequentShape {
+    /// An authored implication: it yields one event.
+    Implies,
+    /// A conjunction: its right operand is skipped when it decided `false`.
+    And,
+    /// A disjunction: its right operand is skipped when it decided `true`.
+    Or,
+    /// A conditional: the branch its decision did not take is skipped.
+    If,
+    /// A call, whose body the claim-level trail does not cover.
+    Call,
+    /// A quantifier, fold or sequence: nodes beneath it run per element.
+    Binder,
+    /// Any other node.
+    Other,
+}
+
+/// The reads the consequent-event walk makes of a clause's nodes.
+/// [`consequent_events_over`] is the one walk over a checked source graph
+/// and an admitted package projection.
+pub(crate) trait ConsequentNodes {
+    /// A handle on one node.
+    type Node: Copy;
+
+    /// The clause body's root.
+    fn root(&self) -> Self::Node;
+
+    /// The node's shape; `None` when the node does not read.
+    fn shape(&self, node: Self::Node) -> Option<ConsequentShape>;
+
+    /// The decision S6a recorded at `node`.
+    fn decision(&self, node: Self::Node) -> Option<bool>;
+
+    /// The node's children, in operand order.
+    fn children(&self, node: Self::Node) -> Vec<Self::Node>;
+
+    /// The source regions of the implication at `node` and of its
+    /// consequent.
+    fn implication_regions(
+        &self,
+        node: Self::Node,
+    ) -> Option<(
+        fsl_foundation::source::provenance::SourceRegion,
+        fsl_foundation::source::provenance::SourceRegion,
+    )>;
+}
+
 /// Derive the source event for every authored implication consequent from
 /// the evaluator's checked-node decision trail. The trail covers only the
 /// claim's own level, so a consequent whose decision it cannot hold is
 /// refused unless an enclosing recorded decision proves it unreached.
 #[implements("FR-109-AC-11", "FR-109-AC-12", "FR-109-AC-17")]
-fn derive_consequent_source_events(
-    graph: &CheckedGraph,
-    clause: &CheckedStateClause,
-    evaluation: &fsl_eval::value::ClauseEvaluation,
-) -> ConsequentSourceEvents {
+pub(crate) fn consequent_events_over<W: ConsequentNodes>(nodes: &W) -> ConsequentSourceEvents {
     let mut events = Vec::new();
     // (node, provably unreached, under a binder)
-    let mut pending = vec![(clause.body(), false, false)];
+    let mut pending = vec![(nodes.root(), false, false)];
     while let Some((node, unreached, binder)) = pending.pop() {
-        let decision = evaluation.decision(node.location());
+        let Some(shape) = nodes.shape(node) else {
+            return ConsequentSourceEvents::Unavailable;
+        };
+        let decision = nodes.decision(node);
         // The operand position the node's recorded decision proves skipped.
-        let skipped_child = match node.kind() {
-            NodeKind::Connective(Connective::Implies | Connective::And, _, _, _) => {
+        let skipped_child = match shape {
+            ConsequentShape::Implies | ConsequentShape::And => {
                 (decision == Some(false)).then_some(1)
             }
-            NodeKind::Connective(Connective::Or, _, _, _) => (decision == Some(true)).then_some(1),
-            NodeKind::If { .. } => decision.map(|taken| if taken { 2 } else { 1 }),
+            ConsequentShape::Or => (decision == Some(true)).then_some(1),
+            ConsequentShape::If => decision.map(|taken| if taken { 2 } else { 1 }),
             _ => None,
         };
-        if !unreached
-            && matches!(
-                node.kind(),
-                NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. }
-            )
-        {
+        if !unreached && matches!(shape, ConsequentShape::Call) {
             return ConsequentSourceEvents::Refused(ConsequentEventRefusal::CalledFunction);
         }
-        if let NodeKind::Connective(Connective::Implies, _, _, consequent) = node.kind() {
+        if matches!(shape, ConsequentShape::Implies) {
             let state = if unreached {
                 ConsequentState::NotReached
             } else if binder {
@@ -3416,11 +3464,7 @@ fn derive_consequent_source_events(
                     }
                 }
             };
-            let consequent = node.at(*consequent);
-            let (Some(implication), Some(consequent)) = (
-                graph.region(node.location()),
-                graph.region(consequent.location()),
-            ) else {
+            let Some((implication, consequent)) = nodes.implication_regions(node) else {
                 return ConsequentSourceEvents::Refused(
                     ConsequentEventRefusal::SourceRegionUnavailable,
                 );
@@ -3434,12 +3478,8 @@ fn derive_consequent_source_events(
                 state,
             });
         }
-        let child_binder = binder
-            || matches!(
-                node.kind(),
-                NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. }
-            );
-        for (position, child) in node.children_iter().enumerate().rev() {
+        let child_binder = binder || matches!(shape, ConsequentShape::Binder);
+        for (position, child) in nodes.children(node).into_iter().enumerate().rev() {
             pending.push((
                 child,
                 unreached || skipped_child == Some(position),
@@ -3448,6 +3488,74 @@ fn derive_consequent_source_events(
         }
     }
     ConsequentSourceEvents::Produced(events)
+}
+
+/// A checked source graph's clause body.
+struct SourceConsequentNodes<'g, 'e> {
+    graph: &'g CheckedGraph,
+    clause: &'g CheckedStateClause,
+    evaluation: &'e fsl_eval::value::ClauseEvaluation,
+}
+
+impl<'g> ConsequentNodes for SourceConsequentNodes<'g, '_> {
+    type Node = fsl_semantics::source::CheckedNode<'g>;
+
+    fn root(&self) -> Self::Node {
+        self.clause.body()
+    }
+
+    fn shape(&self, node: Self::Node) -> Option<ConsequentShape> {
+        Some(match node.kind() {
+            NodeKind::Connective(Connective::Implies, _, _, _) => ConsequentShape::Implies,
+            NodeKind::Connective(Connective::And, _, _, _) => ConsequentShape::And,
+            NodeKind::Connective(Connective::Or, _, _, _) => ConsequentShape::Or,
+            NodeKind::If { .. } => ConsequentShape::If,
+            NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
+                ConsequentShape::Call
+            }
+            NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. } => {
+                ConsequentShape::Binder
+            }
+            _ => ConsequentShape::Other,
+        })
+    }
+
+    fn decision(&self, node: Self::Node) -> Option<bool> {
+        self.evaluation.decision(node.location())
+    }
+
+    fn children(&self, node: Self::Node) -> Vec<Self::Node> {
+        node.children_iter().collect()
+    }
+
+    fn implication_regions(
+        &self,
+        node: Self::Node,
+    ) -> Option<(
+        fsl_foundation::source::provenance::SourceRegion,
+        fsl_foundation::source::provenance::SourceRegion,
+    )> {
+        let NodeKind::Connective(Connective::Implies, _, _, consequent) = node.kind() else {
+            return None;
+        };
+        let consequent = node.at(*consequent);
+        Some((
+            self.graph.region(node.location())?,
+            self.graph.region(consequent.location())?,
+        ))
+    }
+}
+
+fn derive_consequent_source_events(
+    graph: &CheckedGraph,
+    clause: &CheckedStateClause,
+    evaluation: &fsl_eval::value::ClauseEvaluation,
+) -> ConsequentSourceEvents {
+    consequent_events_over(&SourceConsequentNodes {
+        graph,
+        clause,
+        evaluation,
+    })
 }
 
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
@@ -3778,12 +3886,9 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
         )),
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
-        CallFailure::Unsupported(_) | CallFailure::Limit(_) => {
-            ClauseDisposition::EvaluateFault(InternalFault::new(
-                "call",
-                "interpreter-returns-no-prepare-refusal",
-            ))
-        }
+        CallFailure::Unsupported(_) | CallFailure::Limit(_) => ClauseDisposition::EvaluateFault(
+            InternalFault::new("call", "interpreter-returns-no-prepare-refusal"),
+        ),
     }
 }
 

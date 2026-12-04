@@ -271,104 +271,92 @@ fn named_reads(projection: &fsl_package::ReaderProtocolProjection) -> Vec<(Strin
 
 /// FR-109's consequent source events of the clause, over the admitted
 /// projection: one per authored implication, with the state native evaluation
-/// observed, as [`super::derive_consequent_source_events`] derives them from
-/// the checked body.
+/// observed, by the walk [`super::consequent_events_over`] makes of the
+/// checked body.
+#[implements("FR-109-AC-11", "FR-109-AC-12", "FR-109-AC-17")]
 fn derive_consequent_source_events(
     package: &fsl_package::BarePackage<'_>,
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &ClauseEvaluation,
 ) -> ConsequentSourceEvents {
-    let decision_at = |node: usize| {
-        if let Some(location) = projection.location(node) {
-            evaluation.decision(location)
-        } else {
-            projection
-                .runtime_position(node)
-                .and_then(|position| evaluation.runtime_decision(position))
-        }
-    };
-    let mut events = Vec::new();
-    // (node, provably unreached, under a binder)
-    let mut pending = vec![(projection.root(), false, false)];
-    while let Some((node, unreached, binder)) = pending.pop() {
-        let Some(kind) = projection.kind(node) else {
-            return ConsequentSourceEvents::Unavailable;
-        };
-        let decision = decision_at(node);
-        // The operand position the node's recorded decision proves skipped.
-        let skipped_child = match kind {
-            NodeKind::Connective(Connective::Implies | Connective::And, _, _, _) => {
-                (decision == Some(false)).then_some(1)
+    super::consequent_events_over(&ProjectionConsequentNodes {
+        package,
+        projection,
+        evaluation,
+    })
+}
+
+struct ProjectionConsequentNodes<'a, 'p> {
+    package: &'a fsl_package::BarePackage<'p>,
+    projection: &'a fsl_package::ReaderProtocolProjection,
+    evaluation: &'a ClauseEvaluation,
+}
+
+impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
+    type Node = usize;
+
+    fn root(&self) -> usize {
+        self.projection.root()
+    }
+
+    fn shape(&self, node: usize) -> Option<super::ConsequentShape> {
+        use super::ConsequentShape as Shape;
+        Some(match self.projection.kind(node)? {
+            NodeKind::Connective(Connective::Implies, _, _, _) => Shape::Implies,
+            NodeKind::Connective(Connective::And, _, _, _) => Shape::And,
+            NodeKind::Connective(Connective::Or, _, _, _) => Shape::Or,
+            NodeKind::If { .. } => Shape::If,
+            NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
+                Shape::Call
             }
-            NodeKind::Connective(Connective::Or, _, _, _) => (decision == Some(true)).then_some(1),
-            NodeKind::If { .. } => decision.map(|taken| if taken { 2 } else { 1 }),
-            _ => None,
-        };
-        if !unreached
-            && matches!(
-                kind,
-                NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. }
-            )
-        {
-            return ConsequentSourceEvents::Refused(ConsequentEventRefusal::CalledFunction);
+            NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. } => Shape::Binder,
+            _ => Shape::Other,
+        })
+    }
+
+    fn decision(&self, node: usize) -> Option<bool> {
+        if let Some(location) = self.projection.location(node) {
+            self.evaluation.decision(location)
+        } else {
+            self.projection
+                .runtime_position(node)
+                .and_then(|position| self.evaluation.runtime_decision(position))
         }
-        if let NodeKind::Connective(Connective::Implies, _, _, consequent) = kind {
-            let state = if unreached {
-                ConsequentState::NotReached
-            } else if binder {
-                return ConsequentSourceEvents::Refused(ConsequentEventRefusal::UnderBinder);
-            } else {
-                match decision {
-                    Some(true) => ConsequentState::Entered,
-                    Some(false) => ConsequentState::Skipped,
-                    None => {
-                        return ConsequentSourceEvents::Refused(
-                            ConsequentEventRefusal::DecisionNotRecorded,
-                        );
-                    }
-                }
-            };
-            let region = |node: usize| {
-                projection
-                    .location(node)
-                    .and_then(|location| projection.source_at_location(package, location).ok())
-                    .flatten()
-            };
-            let (Some(implication), Some(consequent)) = (region(node), region(*consequent)) else {
-                return ConsequentSourceEvents::Refused(
-                    ConsequentEventRefusal::SourceRegionUnavailable,
-                );
-            };
-            events.push(ConsequentSourceEvent {
-                occurrence: None,
-                context: None,
-                index: events.len(),
-                implication,
-                consequent,
-                state,
-            });
-        }
-        let child_binder = binder
-            || matches!(
-                kind,
-                NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. }
-            );
-        for (position, child) in projection
+    }
+
+    fn children(&self, node: usize) -> Vec<usize> {
+        self.projection
             .children(node)
             .unwrap_or_default()
             .iter()
             .copied()
-            .enumerate()
-            .rev()
-        {
-            pending.push((
-                child,
-                unreached || skipped_child == Some(position),
-                child_binder,
-            ));
-        }
+            .collect()
     }
-    ConsequentSourceEvents::Produced(events)
+
+    fn implication_regions(
+        &self,
+        node: usize,
+    ) -> Option<(
+        fsl_foundation::source::provenance::SourceRegion,
+        fsl_foundation::source::provenance::SourceRegion,
+    )> {
+        let NodeKind::Connective(Connective::Implies, _, _, consequent) =
+            self.projection.kind(node)?
+        else {
+            return None;
+        };
+        let region = |node: usize| {
+            self.projection
+                .location(node)
+                .and_then(|location| {
+                    self.projection
+                        .source_at_location(self.package, location)
+                        .ok()
+                })
+                .flatten()
+        };
+        Some((region(node)?, region(*consequent)?))
+    }
 }
 
 /// FR-867, FR-1039: the refusal a function claim over a package gets before
