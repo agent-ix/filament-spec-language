@@ -250,39 +250,103 @@ pub fn node_keys_within<'a>(
 
 /// The dense rank of each of `keys` in `NodeKey` order, in input order; equal
 /// keys, built apart or shared, have one rank. Also the number of distinct
-/// ranks, which bounds every rank.
+/// ranks, which bounds every rank. If Exact's u32 node-index capacity is
+/// exceeded, the original usize-based `Ranking` handles the batch instead.
 ///
-/// The table is built under a policy that admits every reservation, so its
-/// only failures are the allocator refusing storage or more than 2^32 - 1
-/// pointer-distinct nodes. The helpers this serves grew their own vectors and
-/// maps without a fallible path, so exhausting storage is the same abort it
-/// always was, and they stay infallible for callers that cannot refuse
-/// (`FromIterator`, iterator getters).
+/// Both paths admit every logical reservation. A physical allocation failure
+/// remains the same abort as the infallible vectors and maps these helpers
+/// replace, so callers such as `FromIterator` and iterator getters stay
+/// infallible.
+#[implements("FR-356-AC-5")]
 fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
     let mut admit = |_: RankRequest| Ok::<(), Infallible>(());
-    let table = match NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit) {
-        Ok(table) => table,
-        Err(error) => storage_exhausted(error),
-    };
-    let ranks = keys
-        .map(|key| {
-            // Every input of `build` is recorded under its sharing address,
-            // even when an equal key already held the entry, so the lookup
-            // finds it.
-            table
-                .rank_index(key)
-                .expect("every key the table was built from has a rank")
-        })
-        .collect();
-    (ranks, table.len())
+    let built = NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit);
+    batch_ranks_from_build(keys, built)
 }
 
-/// Abort as an allocation the table could not make, as a failed `Vec` growth does.
-fn storage_exhausted(error: RankError<Infallible>) -> ! {
-    let requested = match error {
-        RankError::Policy(never) => match never {},
-        RankError::Allocation { requested } | RankError::Capacity { requested } => requested,
-    };
+/// Use Exact's dense ranks when representable; keep the original usize-based
+/// ranking for inputs beyond Exact's u32 node-index limit.
+#[implements("FR-356-AC-5")]
+fn batch_ranks_from_build<'k>(
+    keys: impl Iterator<Item = &'k NodeKey> + Clone,
+    built: Result<NodeRankTable<'k, NodeKey>, RankError<Infallible>>,
+) -> (Vec<usize>, usize) {
+    match built {
+        Ok(table) => {
+            let ranks = keys
+                .map(|key| {
+                    // Every input of `build` is recorded under its sharing address,
+                    // even when an equal key already held the entry, so the lookup
+                    // finds it.
+                    table
+                        .rank_index(key)
+                        .expect("every key the table was built from has a rank")
+                })
+                .collect();
+            (ranks, table.len())
+        }
+        Err(RankError::Capacity { .. }) => fallback_ranks(keys),
+        Err(RankError::Allocation { requested }) => storage_allocation_failed(requested as u128),
+        Err(RankError::Policy(never)) => match never {},
+    }
+}
+
+#[implements("FR-356-AC-5")]
+fn fallback_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
+    let mut ranking = SourceUseKeyOrder::new();
+    let mut budget = UnmeteredBudget;
+    let locus = SourceUseLocus::Root(0);
+    let classes: Vec<usize> = keys
+        .clone()
+        .map(|key| {
+            ranking
+                .class(key, &mut budget, locus)
+                .unwrap_or_else(|error| unmetered_ranking_failed(error))
+        })
+        .collect();
+    let ranks = classes
+        .into_iter()
+        .map(|class| {
+            ranking
+                .rank(class, &mut budget, locus)
+                .unwrap_or_else(|error| unmetered_ranking_failed(error))
+        })
+        .collect();
+    (ranks, ranking.ranking.representative.len())
+}
+
+struct UnmeteredBudget;
+
+impl SourceUseBudget for UnmeteredBudget {
+    type Error = Infallible;
+
+    fn charge(
+        &mut self,
+        _: NativeJoinChargeKind,
+        _: u128,
+        _: SourceUseLocus,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+fn unmetered_ranking_failed(error: SourceUseRefusal<Infallible>) -> ! {
+    match error {
+        SourceUseRefusal::Budget(never) => match never {},
+        SourceUseRefusal::Allocation { requested, .. } => storage_allocation_failed(requested),
+        SourceUseRefusal::EntryAllocation { .. } => {
+            std::alloc::handle_alloc_error(Layout::new::<u8>())
+        }
+        SourceUseRefusal::MissingRoot
+        | SourceUseRefusal::Inconsistent(_)
+        | SourceUseRefusal::SizeOverflow(_) => {
+            panic!("the usize key-order fallback could not rank a valid key")
+        }
+    }
+}
+
+fn storage_allocation_failed(requested: u128) -> ! {
+    let requested = usize::try_from(requested).unwrap_or(usize::MAX);
     let size = requested.min(isize::MAX as usize);
     std::alloc::handle_alloc_error(
         Layout::from_size_align(size, 1).unwrap_or_else(|_| Layout::new::<u8>()),
@@ -1292,6 +1356,42 @@ mod tests {
         let mut expected = parents;
         expected.sort();
         assert_eq!(sorted, expected);
+    }
+
+    /// FR-356-AC-5: an Exact node-index capacity refusal keeps the original
+    /// usize-based ordering for a bounded set of keys.
+    #[trace("FR-356-AC-5")]
+    #[test]
+    fn exact_rank_capacity_uses_usize_fallback() {
+        let leaf = |package: &str, name: &str, ordinal| {
+            NodeKey::new(package, vec![text(name)], ordinal).unwrap()
+        };
+        let nested = chain(32, "p");
+        let keys = [
+            leaf("q", "a", 0),
+            leaf("p", "a", 1),
+            NodeKey::new("p", vec![PathSegment::Node(nested.clone())], 0).unwrap(),
+            leaf("p", "a", 0),
+            leaf("p", "a", 0),
+            nested,
+        ];
+        let capacity = RankError::Capacity {
+            requested: u32::MAX as usize,
+        };
+
+        let (ranks, distinct) =
+            batch_ranks_from_build(keys.iter(), Err::<NodeRankTable<'_, NodeKey>, _>(capacity));
+
+        for (left, a) in keys.iter().enumerate() {
+            for (right, b) in keys.iter().enumerate() {
+                assert_eq!(ranks[left].cmp(&ranks[right]), a.cmp(b));
+            }
+        }
+        assert!(ranks.iter().all(|&rank| rank < distinct));
+        assert_eq!(
+            ranks[3], ranks[4],
+            "equal independently built keys share a rank"
+        );
     }
 
     /// Shared-prefix, nested and duplicate-owner shapes sort to the order the
