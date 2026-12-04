@@ -10,18 +10,19 @@
 //! (QSL-381: depth is unbounded).
 //!
 //! [`sorted_by_key`] instead ranks every distinct key reachable from the
-//! input once, children before parents. A key's place among ranked keys is
-//! decided by its own package, texts and ordinal and by its children's
-//! ranks, so ranking one key costs its own width times a logarithmic rank
+//! input once in Exact's batch [`NodeRankTable`], children before parents,
+//! so ranking one key costs its own width times a logarithmic rank
 //! comparison, never its depth. The order it produces is exactly
 //! `NodeKey::cmp`'s.
 
+use std::alloc::Layout;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use filament_contract_model::NativeJoinChargeKind;
-use filament_exact::{NodeKey, NodeKeyView, PathSegmentView};
+use filament_exact::{NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, RankError, RankRequest};
 use ix_trace_rs::implements;
 
 use super::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
@@ -121,19 +122,6 @@ pub fn source_use_text_order<B: SourceUseBudget>(
         locus,
     }
     .compare_text(left, right)
-}
-
-struct Unmetered;
-impl SourceUseBudget for Unmetered {
-    type Error = std::convert::Infallible;
-    fn charge(
-        &mut self,
-        _: NativeJoinChargeKind,
-        _: u128,
-        _: SourceUseLocus,
-    ) -> Result<(), Self::Error> {
-        Ok(())
-    }
 }
 
 struct Payment<'a, B: SourceUseBudget> {
@@ -248,38 +236,72 @@ impl<B: SourceUseBudget> Payment<'_, B> {
 
 /// `items` ascending by `key` in `NodeKey` order; items with equal keys keep
 /// their relative order.
+#[implements("FR-356-AC-5")]
 pub(crate) fn sorted_by_key<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
     if items.len() < 2 {
         return items;
     }
-    let mut ranking = Ranking::new();
-    let classes: Vec<usize> = items.iter().map(|item| ranking.class(key(item))).collect();
-    let positions = ranking.positions();
-    drop(ranking);
-    let mut keyed: Vec<(usize, T)> = classes
-        .into_iter()
-        .map(|class| positions[class])
-        .zip(items)
-        .collect();
-    keyed.sort_by_key(|(position, _)| *position);
+    let ranks = batch_ranks(items.iter().map(&key));
+    let mut keyed: Vec<(usize, T)> = ranks.into_iter().zip(items).collect();
+    keyed.sort_by_key(|(rank, _)| *rank);
     keyed.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Whether every key of `subset` equals some key of `superset`, in time
-/// independent of how deep the keys nest: both are ranked once, equal keys
-/// sharing a class, so no comparison of two keys walks a shared chain
-/// (FR-356-AC-5).
+/// independent of how deep the keys nest: both are ranked in one batch table,
+/// equal keys sharing a rank, so no comparison of two keys walks a shared
+/// chain (FR-356-AC-5).
+#[implements("FR-356-AC-5")]
 pub fn node_keys_within<'a>(
     subset: impl IntoIterator<Item = &'a NodeKey>,
     superset: impl IntoIterator<Item = &'a NodeKey>,
 ) -> bool {
-    let mut ranking = Ranking::new();
-    let mut present =
-        std::collections::HashSet::with_hasher(BuildHasherDefault::<IdentityHasher>::default());
-    present.extend(superset.into_iter().map(|key| ranking.class(key)));
-    subset
-        .into_iter()
-        .all(|key| present.contains(&ranking.class(key)))
+    let subset: Vec<&NodeKey> = subset.into_iter().collect();
+    let superset: Vec<&NodeKey> = superset.into_iter().collect();
+    let ranks = batch_ranks(subset.iter().chain(&superset).copied());
+    let (wanted, held) = ranks.split_at(subset.len());
+    let mut present = vec![false; ranks.len()];
+    for &rank in held {
+        present[rank] = true;
+    }
+    wanted.iter().all(|&rank| present[rank])
+}
+
+/// The dense rank of each of `keys` in `NodeKey` order, in input order; equal
+/// keys, built apart or shared, have one rank.
+///
+/// The table is built under a policy that admits every reservation, so its
+/// only failures are the allocator refusing storage or more than 2^32 - 1
+/// pointer-distinct nodes. The helpers this serves grew their own vectors and
+/// maps without a fallible path, so exhausting storage is the same abort it
+/// always was, and they stay infallible for callers that cannot refuse
+/// (`FromIterator`, iterator getters).
+fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> Vec<usize> {
+    let mut admit = |_: RankRequest| Ok::<(), Infallible>(());
+    let table = match NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit) {
+        Ok(table) => table,
+        Err(error) => storage_exhausted(error),
+    };
+    keys.map(|key| {
+        // Every input of `build` is recorded under its sharing address, even
+        // when an equal key already held the entry, so the lookup finds it.
+        table
+            .rank_index(key)
+            .expect("every key the table was built from has a rank")
+    })
+    .collect()
+}
+
+/// Abort as an allocation the table could not make, as a failed `Vec` growth does.
+fn storage_exhausted(error: RankError<Infallible>) -> ! {
+    let requested = match error {
+        RankError::Policy(never) => match never {},
+        RankError::Allocation { requested } | RankError::Capacity { requested } => requested,
+    };
+    let size = requested.min(isize::MAX as usize);
+    std::alloc::handle_alloc_error(
+        Layout::from_size_align(size, 1).unwrap_or_else(|_| Layout::new::<u8>()),
+    )
 }
 
 /// No tree link.
@@ -414,18 +436,6 @@ impl<'k> Ranking<'k> {
         payment.reserve_entry(&mut self.ids)?;
         self.ids.insert(identity(key), shape);
         Ok(())
-    }
-
-    /// The class of `key`, retaining the existing unmetered helper contract.
-    fn class(&mut self, key: &'k NodeKey) -> usize {
-        self.class_using(
-            key.view(),
-            &mut Payment::<Unmetered> {
-                budget: None,
-                locus: SourceUseLocus::Root(0),
-            },
-        )
-        .expect("unmetered key ranking has no admission refusal")
     }
 
     #[implements("FR-531-AC-67", "FR-531-AC-68")]
@@ -780,26 +790,6 @@ impl<'k> Ranking<'k> {
         Ok(order)
     }
 
-    /// Every class's rank, by an in-order walk.
-    fn positions(&self) -> Vec<usize> {
-        let mut positions = vec![0; self.representative.len()];
-        let mut stack = Vec::new();
-        let mut current = self.root;
-        let mut next = 0;
-        while current != NIL || !stack.is_empty() {
-            while current != NIL {
-                stack.push(current);
-                current = self.left[current];
-            }
-            let Some(node) = stack.pop() else {
-                break;
-            };
-            positions[node] = next;
-            next += 1;
-            current = self.right[node];
-        }
-        positions
-    }
 }
 
 impl<'k> Frame<'k> {
@@ -1300,25 +1290,62 @@ mod tests {
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
-        let mut ranking = Ranking::new();
-        let child = ranking.class(&shared);
-        assert_eq!(
-            ranking.class(&shared_clone),
-            child,
-            "a clone is its key's class"
+        let ranks = batch_ranks(
+            [&shared, &shared_clone, &parents[0], &parents[1], &parents[2], &parent_clone]
+                .into_iter(),
         );
-        let classes: Vec<usize> = parents.iter().map(|key| ranking.class(key)).collect();
-        assert_eq!(ranking.class(&parent_clone), classes[0]);
-        assert_eq!(
-            ranking.class(&shared),
-            child,
-            "the shared child is ranked once"
-        );
-        drop(ranking);
+        assert_eq!(ranks[0], ranks[1], "a clone has its key's rank");
+        assert_eq!(ranks[2], ranks[5], "a parent's clone has its rank");
+        let mut distinct = ranks.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 4, "shared child once, three parents");
         let sorted = sorted_by_key(parents.clone(), |key| key);
         let mut expected = parents;
         expected.sort();
         assert_eq!(sorted, expected);
+    }
+
+    /// Shared-prefix, nested and duplicate-owner shapes sort to the order the
+    /// token stream defines: package, then segments (text before a nested
+    /// key, a shorter path first), then ordinal; equal keys keep input order.
+    #[trace("TC-902", "FR-356-AC-5")]
+    #[test]
+    fn shape_table_sorts_in_token_stream_order() {
+        let leaf = |package: &str, name: &str, ordinal| {
+            NodeKey::new(package, vec![text(name)], ordinal).unwrap()
+        };
+        let inner = leaf("p", "a", 0);
+        let wrap = |name: &str, ordinal| {
+            NodeKey::new(
+                "p",
+                vec![text(name), PathSegment::Node(inner.clone())],
+                ordinal,
+            )
+            .unwrap()
+        };
+        let nested_only = NodeKey::new("p", vec![PathSegment::Node(inner.clone())], 0).unwrap();
+        let empty_path = NodeKey::new("p", Vec::new(), 0).unwrap();
+        // (key, owner): owner 1 and 4 hold equal keys built apart.
+        let table = [
+            (nested_only.clone(), 0),
+            (wrap("a", 1), 1),
+            (leaf("q", "a", 0), 2),
+            (leaf("p", "ab", 0), 3),
+            (wrap("a", 1).try_clone().unwrap(), 4),
+            (leaf("p", "a", 1), 5),
+            (inner.clone(), 6),
+            (empty_path.clone(), 7),
+            (wrap("a", 0), 8),
+            (leaf("p", "a", 0), 9),
+        ];
+        let owners: Vec<i32> = sorted_by_key(table.to_vec(), |(key, _)| key)
+            .into_iter()
+            .map(|(_, owner)| owner)
+            .collect();
+        // empty path, "a"#0 (6, 9 equal, input order), "a"#1, "a"+node#0,
+        // "a"+node#1 (1, 4 equal), "ab", node-only, package q.
+        assert_eq!(owners, vec![7, 6, 9, 5, 8, 1, 4, 3, 0, 2]);
     }
 
     fn text(value: &str) -> PathSegment {
