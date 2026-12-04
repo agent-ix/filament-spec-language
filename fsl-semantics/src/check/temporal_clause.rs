@@ -1676,10 +1676,17 @@ fn check_clause(
     // before an earlier capture's ill-typed initializer; both are single
     // refusals with their own code, and AC-8's vectors hold.
     for (position, parameter) in parameters(form).into_iter().enumerate() {
-        let resolved = super::type_form::resolve_form(
-            &declarations.scope.for_declaration(&form.name.name),
-            &parameter.value_type,
-        )
+        let names = declarations.scope.for_declaration(&form.name.name);
+        // FSpec FR-828: the step identity types are admitted as a capture's
+        // declared type only.
+        let resolved = if position >= binders {
+            super::type_form::resolve_form(
+                &super::type_form::CaptureTypeNames::new(names, declarations.package_name),
+                &parameter.value_type,
+            )
+        } else {
+            super::type_form::resolve_form(&names, &parameter.value_type)
+        }
         .map_err(|error| {
             refuse(TemporalCause::ParameterType {
                 parameter: parameter.name.name.clone(),

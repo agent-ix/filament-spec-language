@@ -171,6 +171,7 @@ mod protocol_reference;
 mod protocol_relationship;
 mod protocol_requirement;
 mod protocol_slots;
+pub(crate) mod step_read;
 mod references;
 mod refinement;
 mod refusal;
@@ -5578,6 +5579,7 @@ impl PackageDeclarations {
             &source,
             &package_name,
         );
+        scope.set_step_targets(&package_name, &checked_protocols);
         let temporal_declarations = temporal_clause::TemporalDeclarations {
             scope: &scope,
             selections: &self.temporal_selections,
