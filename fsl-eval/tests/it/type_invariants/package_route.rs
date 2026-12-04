@@ -390,3 +390,48 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
         );
     });
 }
+
+/// FR-940-AC-67: the state-machine and process object types are charged to
+/// the invocation's cumulative native ledger before they are admitted. The
+/// exact native allowance builds the input; one unit short refuses as the
+/// world's native-join denial, whose first unpaid charge is the state-object
+/// type environment.
+#[trace("FR-940-AC-67")]
+#[test]
+fn the_state_object_types_pay_the_invocations_native_ledger() {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    let documents = with_snapshot(&package_fixture(|_| {}), &[]);
+    with_bare(&documents, |bare| {
+        let build = |work: u64| {
+            let mut ledger = NativeJoinBudget::new(work, u64::MAX);
+            PackageModelInput::of_cancellable(
+                bare,
+                &documents.packages,
+                ModelNormalizationLimits::default(),
+                &Cancel::new(),
+                Some(&mut ledger),
+            )
+            .map(|_| ())
+        };
+        let ceiling = 1_u64 << 40;
+        assert!(build(ceiling).is_ok());
+        let (mut low, mut high) = (0_u64, ceiling);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if build(middle).is_ok() {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        match build(high - 1) {
+            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
+                failure,
+            ))) => {
+                let text = format!("{failure:?}");
+                assert!(text.contains("state-object-type-environment"), "{text}");
+            }
+            other => panic!("one unit short is the native-join denial: {other:?}"),
+        }
+    });
+}
