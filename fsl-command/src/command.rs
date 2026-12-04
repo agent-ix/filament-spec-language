@@ -2281,6 +2281,13 @@ fn reject_current_parameters_before_sources(
     Ok(())
 }
 
+/// The checked packages this thread has admitted for a run, for tests that
+/// count the reads an items request makes.
+#[cfg(feature = "test-support")]
+pub fn package_admissions() -> usize {
+    package_run::admission_count()
+}
+
 /// Read a native-run/1 job and execute it locally with fresh, bounded stage
 /// state. A call carrying `requirements` settles its items with the linked
 /// engines alone, each negotiated by `negotiate` (FR-961 "plain
@@ -3352,6 +3359,7 @@ pub fn prepare_run_with_overrides(
             limits.dependent_bytes,
             overrides,
             &mut sources,
+            None,
         )
     })
     .map_err(|mut error| {
@@ -5287,9 +5295,17 @@ fn prepare_run_bytes(
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
+    cache: Option<&package_run::AdmissionCache>,
 ) -> Result<PreparedRun> {
     let mut sources = crate::Sources::default();
-    prepare_run_bytes_with_sources(directory, bytes, dependent_bytes, overrides, &mut sources)
+    prepare_run_bytes_with_sources(
+        directory,
+        bytes,
+        dependent_bytes,
+        overrides,
+        &mut sources,
+        cache,
+    )
 }
 
 fn prepare_run_bytes_with_sources(
@@ -5298,6 +5314,7 @@ fn prepare_run_bytes_with_sources(
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     admitted_sources: &mut crate::Sources,
+    cache: Option<&package_run::AdmissionCache>,
 ) -> Result<PreparedRun> {
     if let Some(member) =
         relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
@@ -5340,7 +5357,14 @@ fn prepare_run_bytes_with_sources(
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
         let prepared =
-            package_run::prepare(directory, &request, package, dependent_bytes, overrides);
+            package_run::prepare(
+            directory,
+            &request,
+            package,
+            dependent_bytes,
+            overrides,
+            cache,
+        );
         if let Ok(prepared) = &prepared {
             *admitted_sources = prepared.sources();
         }

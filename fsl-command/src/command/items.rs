@@ -335,6 +335,8 @@ pub(super) fn run_bytes(
     }
 
     let mut prepared = Vec::with_capacity(expanded.len());
+    // FR-1039-AC-16: a package the selections run over is read once.
+    let admission = super::package_run::AdmissionCache::default();
     let mut compilation = None;
     for (index, kind, value, object, missing_population) in expanded {
         if let Some(population) = missing_population {
@@ -403,7 +405,13 @@ pub(super) fn run_bytes(
                 call_output: None,
             }
         } else {
-            match prepare_run_bytes(directory, &single_bytes, limits.dependent_bytes, overrides) {
+            match prepare_run_bytes(
+                directory,
+                &single_bytes,
+                limits.dependent_bytes,
+                overrides,
+                Some(&admission),
+            ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();
                     if let (Some(parameter), Some(object)) =
@@ -472,7 +480,8 @@ pub(super) fn run_bytes(
                         if let (Some(parameter), Some(object)) =
                             (population_parameters.get(&index), object.as_ref())
                         {
-                            package.bind_population_argument(parameter, selected_object(object)?)?;
+                            package
+                                .bind_population_argument(parameter, selected_object(object)?)?;
                         }
                     }
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(

@@ -278,6 +278,7 @@ pub(super) fn prepare(
     package: &wire::RunPackageSelection,
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
+    cache: Option<&AdmissionCache>,
 ) -> Result<PreparedPackageRun> {
     validate_request(request)?;
     let stage = overrides.spine_limits();
@@ -312,6 +313,7 @@ pub(super) fn prepare(
             clause,
             dependent_bytes,
             overrides,
+            cache,
         );
     }
     if let Some(member) = &request.tl_lowering {
@@ -333,13 +335,14 @@ pub(super) fn prepare(
         .map(|value| super::requirements::read(value, "/call/requirements"))
         .transpose()?;
     let mut spine_call = super::read_call(call, request)?;
-    let admitted = admit(
+    let admitted = admit_cached(
         directory,
         request,
         package,
         dependent_bytes,
         call.snapshot.as_deref(),
         &stage,
+        cache,
     )?;
     if let Some(bytes) = &admitted.snapshot {
         let limits = overrides.observation_limits().unwrap_or_default();
@@ -394,6 +397,7 @@ fn prepare_clause(
     clause: &wire::ClauseRun,
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
+    cache: Option<&AdmissionCache>,
 ) -> Result<PreparedPackageRun> {
     use fsl_replay::spine::{
         read_clause_selection, ClauseRunSelection, ClauseSelectionPartsKind, SuppliedObservation,
@@ -465,7 +469,15 @@ fn prepare_clause(
     if let Some(ledger) = clause.selection.ledger_path() {
         files.push(ledger);
     }
-    let admitted = admit_files(directory, request, package, dependent_bytes, &files, &stage)?;
+    let admitted = admit_files(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        &files,
+        &stage,
+        cache,
+    )?;
     let mut observations = std::collections::BTreeMap::new();
     for (key, file) in &clause.observations {
         let index = files
@@ -904,6 +916,27 @@ pub(super) fn admit(
     snapshot: Option<&str>,
     stage: &fsl_replay::spine::SpineLimits,
 ) -> Result<AdmittedPackage> {
+    admit_cached(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        snapshot,
+        stage,
+        None,
+    )
+}
+
+/// [`admit`] reading the package once for every request that shares `cache`.
+fn admit_cached(
+    directory: &Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    snapshot: Option<&str>,
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<AdmittedPackage> {
     let mut admitted = admit_files(
         directory,
         request,
@@ -911,6 +944,7 @@ pub(super) fn admit(
         dependent_bytes,
         snapshot.as_slice(),
         stage,
+        cache,
     )?;
     admitted.snapshot = admitted.observations.pop();
     Ok(admitted)
@@ -927,7 +961,133 @@ pub(super) fn admit_files(
     dependent_bytes: usize,
     files: &[&str],
     stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedPackage> {
+    let cached = cache.and_then(AdmissionCache::get);
+    let (core, budget, mut intake) = match cached {
+        Some(core) => {
+            let mut intake = super::intake_with_bytes(
+                directory,
+                FileCounts {
+                    programs: 0,
+                    models: 0,
+                    observations: files.len(),
+                    extensions: 0,
+                },
+                dependent_bytes,
+            )?;
+            intake.remaining = core.remaining;
+            (core, stage.imports.native_join_budget(), intake)
+        }
+        None => {
+            let (core, budget, intake) = admit_core(
+                directory,
+                request,
+                package,
+                dependent_bytes,
+                files.len(),
+                stage,
+            )?;
+            if let Some(cache) = cache {
+                cache.put(&core);
+            }
+            (core, budget, intake)
+        }
+    };
+    let relationship_navigation = if let Some(selection) = request
+        .call
+        .as_ref()
+        .and_then(|call| call.relationships.as_ref())
+    {
+        Some(super::relationships::validate_package_mappings(
+            selection,
+            core.package
+                .selected_model_packages()
+                .map(ToOwned::to_owned),
+            &core.packages,
+        )?)
+    } else {
+        None
+    };
+    let observations = files
+        .iter()
+        .map(|file| intake.file(file, intake.remaining))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(AdmittedPackage {
+        dependencies: core.dependencies,
+        package: core.package,
+        package_bytes: core.package_bytes,
+        identities: core.identities,
+        equality: core.equality,
+        budget,
+        definition_catalog: core.definition_catalog,
+        packages: core.packages,
+        model_limits: stage.model,
+        relationship_navigation,
+        snapshot: None,
+        observations,
+        selection: core.selection,
+        models: core.models,
+        sources: core.sources,
+    })
+}
+
+/// What one read of the selected package yields, apart from the observation
+/// files a selection names and the budget its read charged.
+#[derive(Clone)]
+struct AdmissionCore {
+    dependencies: Vec<fsl_package::DependencyArtifact>,
+    package: filament_contract_model::CheckedPackageV2,
+    package_bytes: Vec<u8>,
+    identities: Option<fsl_package::ReadIdentityRows>,
+    equality: Option<fsl_package::ReadEqualityRows>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+    packages: fsl_semantics::model::intake::PackageInput,
+    selection: serde_json::Value,
+    models: Vec<fsl_foundation::Source>,
+    sources: Vec<fsl_foundation::Source>,
+    /// The intake bytes left after the package and its inputs were read.
+    remaining: usize,
+}
+
+/// FR-1039-AC-16: the one admission of an items request's package, shared by
+/// every selection that runs over it.
+#[derive(Default)]
+pub(super) struct AdmissionCache(std::cell::RefCell<Option<AdmissionCore>>);
+
+impl AdmissionCache {
+    fn get(&self) -> Option<AdmissionCore> {
+        self.0.borrow().clone()
+    }
+
+    fn put(&self, core: &AdmissionCore) {
+        *self.0.borrow_mut() = Some(core.clone());
+    }
+}
+
+thread_local! {
+    static ADMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The package reads this thread has made, for tests that count them.
+#[cfg(feature = "test-support")]
+pub(super) fn admission_count() -> usize {
+    ADMISSIONS.with(std::cell::Cell::get)
+}
+
+fn admit_core<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    observed: usize,
+    stage: &fsl_replay::spine::SpineLimits,
+) -> Result<(
+    AdmissionCore,
+    filament_contract_model::NativeJoinBudget,
+    super::Intake<'d>,
+)> {
+    ADMISSIONS.with(|count| count.set(count.get() + 1));
     // FR-1039: `equality` is a string admitted on the file form only, and
     // refuses before any selected file is opened.
     let equality_file = match &package.equality {
@@ -978,7 +1138,7 @@ pub(super) fn admit_files(
                 Selected::Directory(_) => 2,
             },
             models: request.models.len(),
-            observations: files.len() + request.sources.as_ref().map_or(0, Vec::len),
+            observations: observed + request.sources.as_ref().map_or(0, Vec::len),
             extensions: request.extensions.len(),
         },
         dependent_bytes,
@@ -1080,43 +1240,23 @@ pub(super) fn admit_files(
                 .map(|source| source.source().clone())
         })
         .collect::<Result<Vec<_>>>()?;
-    let relationship_navigation = if let Some(selection) = request
-        .call
-        .as_ref()
-        .and_then(|call| call.relationships.as_ref())
-    {
-        Some(super::relationships::validate_package_mappings(
-            selection,
-            admitted.selected_model_packages().map(ToOwned::to_owned),
-            &supplied,
-        )?)
-    } else {
-        None
-    };
-    let observations = files
-        .iter()
-        .map(|file| intake.file(file, intake.remaining))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(AdmittedPackage {
+    let core = AdmissionCore {
         dependencies,
         package: admitted,
         package_bytes,
         identities,
         equality,
-        budget,
         definition_catalog,
         packages: supplied,
-        model_limits: stage.model,
-        relationship_navigation,
-        snapshot: None,
-        observations,
         selection,
         models: documents
             .iter()
             .map(|document| document.source().clone())
             .collect(),
         sources,
-    })
+        remaining: intake.remaining,
+    };
+    Ok((core, budget, intake))
 }
 
 /// The form of a `package` selection.

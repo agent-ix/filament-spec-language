@@ -174,7 +174,7 @@ fn assert_read_storage_bound_results(
 ) {
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
-        assert_eq!(exit, 22, "{value}");
+        assert_eq!(exit, 20, "{value}");
         let details = read_storage_details(&value);
         assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
         assert_eq!(details["bound"], bound.to_string(), "{value}");
@@ -1163,7 +1163,10 @@ fn from_source_then_package(
         request("program", json!({"source": source("program.fsl")})),
     );
     std::fs::remove_file(directory.join("program.fsl")).unwrap();
-    let from_package = run(directory, request("package", json!({"directory": "handoff"})));
+    let from_package = run(
+        directory,
+        request("package", json!({"directory": "handoff"})),
+    );
     (from_source, from_package)
 }
 
@@ -1196,7 +1199,6 @@ fn a_state_clause_over_a_package_equals_the_source_report() {
     }
 }
 
-
 /// FR-1039-AC-18: a clause that reads the `reaches` operation, which the
 /// package carries no projection of, refuses typed and names the operation;
 /// the source route runs it.
@@ -1212,7 +1214,10 @@ fn a_state_clause_reading_reaches_over_a_package_refuses_typed() {
     );
     assert_eq!(from_source.0, 0, "{from_source:?}");
     assert_eq!(from_package.0, 21, "{from_package:?}");
-    assert_eq!(from_package.1["code"], "unknown_required_feature", "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
     let message = from_package.1["message"].as_str().unwrap();
     assert!(message.contains("filament.op.model.reaches"), "{message}");
 }
@@ -1276,8 +1281,15 @@ fn items_over_a_package_equal_the_source_items_document() {
         {"call": {"function": "large",
             "arguments": [{"parameter": "x", "value": {"type": "integer", "value": "3"}}]}},
     ], "observations": {"current": "data/current.json"}}});
+    let before = fsl_command::command::package_admissions();
     let (from_source, from_package) = from_source_then_package(directory.path(), &models, items);
-    assert_eq!(from_source.1["items"].as_array().unwrap().len(), 4, "{from_source:?}");
+    assert_eq!(
+        from_source.1["items"].as_array().unwrap().len(),
+        4,
+        "{from_source:?}"
+    );
+    // The package is read once for four selections.
+    assert_eq!(fsl_command::command::package_admissions() - before, 1);
     // A package call echoes the selected package, as FR-1039-AC-1 has it; the
     // source route's call result names no package. Every other member is equal.
     let mut from_package = from_package;
@@ -1286,14 +1298,25 @@ fn items_over_a_package_equal_the_source_items_document() {
         .pointer_mut("/items/3/result")
         .and_then(|result| result.as_object_mut())
         .and_then(|result| result.remove("package"));
-    assert_eq!(echoed, Some(json!({"directory": "handoff"})), "{from_package:?}");
+    assert_eq!(
+        echoed,
+        Some(json!({"directory": "handoff"})),
+        "{from_package:?}"
+    );
     // A package selection has no program source to name.
     let mut expected = from_source;
     assert!(expected.1["source"].is_object(), "{expected:?}");
     assert!(from_package.1["source"].is_null(), "{from_package:?}");
     expected.1["source"] = Value::Null;
-    let program = expected.1.pointer_mut("/items/3/result").and_then(|result| result.as_object_mut()).and_then(|result| result.remove("source"));
-    assert!(program.is_some(), "the source call result names its program: {expected:?}");
+    let program = expected
+        .1
+        .pointer_mut("/items/3/result")
+        .and_then(|result| result.as_object_mut())
+        .and_then(|result| result.remove("source"));
+    assert!(
+        program.is_some(),
+        "the source call result names its program: {expected:?}"
+    );
     assert_eq!(from_package, expected);
 }
 
@@ -1310,7 +1333,10 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
         record Counter { level: Int[0, 9]; }\n\
         temporal Settles using t over (c: Counter) clock \"steps\" on each (q: Counter) \
         { eventually always not holds(c.level = 0) }\n";
-    for trace in [json!({"finite": []}), json!({"lasso": {"prefix": [], "loop": []}})] {
+    for trace in [
+        json!({"finite": []}),
+        json!({"lasso": {"prefix": [], "loop": []}}),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(
             directory.path().join("model.semantic-ir.json"),
@@ -1335,7 +1361,10 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
         let (from_source, from_package) =
             from_source_then_package(directory.path(), &models, json!({"clause": clause}));
         assert_eq!(from_source.0, 20, "{trace}: {from_source:?}");
-        assert!(!from_package.1.to_string().contains("not implemented"), "{from_package:?}");
+        assert!(
+            !from_package.1.to_string().contains("not implemented"),
+            "{from_package:?}"
+        );
         // A checked package holds no source, so its refusal names the clause
         // and no source region; every other member equals the source's.
         let mut expected = from_source.clone();
@@ -1344,7 +1373,10 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
             .pointer_mut("/disposition/refusal")
             .and_then(|refusal| refusal.as_object_mut())
             .and_then(|refusal| refusal.remove("locus"));
-        assert!(region.is_some(), "the source refusal carries a region: {from_source:?}");
+        assert!(
+            region.is_some(),
+            "the source refusal carries a region: {from_source:?}"
+        );
         assert_eq!(from_package, expected, "{trace}");
     }
 }

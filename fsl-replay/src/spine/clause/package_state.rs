@@ -25,16 +25,14 @@ use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_observations, ClauseFacts, ClauseSelection, ClauseSelectionInput, DocumentRef,
-    ModelSelections,
-    ObservationLimits, OperationFacts, Provisions,
+    ModelSelections, ObservationLimits, OperationFacts, Provisions,
 };
 use ix_trace_rs::implements;
 
 use super::{
-    settle_state_clause_report, state_clause_failure, undecided_report,
-    ClauseDisposition, ClauseRunReport, ConsequentEventRefusal, ConsequentSourceEvent,
-    ClauseRunUsage, ConsequentSourceEvents, ConsequentState, PackageSelectionNotRead, RunBinding,
-    RunRefusal,
+    settle_state_clause_report, state_clause_failure, undecided_report, ClauseDisposition,
+    ClauseRunReport, ClauseRunUsage, ConsequentEventRefusal, ConsequentSourceEvent,
+    ConsequentSourceEvents, ConsequentState, PackageSelectionNotRead, RunBinding, RunRefusal,
     StateClauseSettlement,
 };
 
@@ -174,11 +172,8 @@ pub fn run_package_state_clause(
                 None,
             ) {
                 Ok(evaluation) => {
-                    consequent_source_events = derive_consequent_source_events(
-                        request.package,
-                        projection,
-                        &evaluation,
-                    );
+                    consequent_source_events =
+                        derive_consequent_source_events(request.package, projection, &evaluation);
                     match crate::witness::derive_package_separating_witness(projection, &evaluation)
                     {
                         Err(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -241,16 +236,13 @@ pub fn run_package_state_clause(
 /// FR-391 "Evaluation": each domain-package population the clause body names,
 /// by its declaration identity, with the observation it is read at, in body
 /// order and once each.
-fn named_reads(
-    projection: &fsl_package::ReaderProtocolProjection,
-) -> Vec<(String, Observation)> {
+fn named_reads(projection: &fsl_package::ReaderProtocolProjection) -> Vec<(String, Observation)> {
     let pre: Vec<_> = projection.pre_read_locations().into_iter().collect();
     let mut reads: Vec<(String, Observation)> = Vec::new();
     let mut stack = vec![projection.root()];
     while let Some(node) = stack.pop() {
-        if let Some(
-            NodeKind::AllInstances { population } | NodeKind::Lookup { population, .. },
-        ) = projection.kind(node)
+        if let Some(NodeKind::AllInstances { population } | NodeKind::Lookup { population, .. }) =
+            projection.kind(node)
         {
             if let Some(NodeKind::NamedPopulation { population, .. }) = projection.kind(*population)
             {
@@ -428,10 +420,9 @@ pub fn package_function_claim_report(
         Ok(CallOutcome::Completed(CallValue::Written(form))) => {
             // A canonical package call writes a Boolean as a typed canonical
             // value; a function claim reads it as the Boolean it is.
-            let boolean = (form.get("type").and_then(serde_json::Value::as_str)
-                == Some("boolean"))
-            .then(|| form.get("value").and_then(serde_json::Value::as_bool))
-            .flatten();
+            let boolean = (form.get("type").and_then(serde_json::Value::as_str) == Some("boolean"))
+                .then(|| form.get("value").and_then(serde_json::Value::as_bool))
+                .flatten();
             ClauseDisposition::Evaluate(CallOutcome::Completed(match boolean {
                 Some(held) => CallValue::Boolean(held),
                 None => CallValue::Written(form),
