@@ -2040,6 +2040,43 @@ fn the_removed_rows_leave_no_sharing_of_their_items() {
     }
 }
 
+/// Failing first on d60ed805, where replay's graph checker names the producer's
+/// `explore_digital_state_graph` and `DigitalStateGraph` (S-11), the root
+/// re-exports `same_source_transition` and the native-result reader calls
+/// `task_product::source_transition` (P-9): with rows S-11 and P-9 taken out,
+/// the check reports no sharing of those items.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn rows_s_11_and_p_9_leave_no_sharing_of_their_items() {
+    const REMOVED: [&str; 2] = ["S-11", "P-9"];
+    let exceptions: Vec<ExceptionRow> = data::FSL
+        .exceptions
+        .iter()
+        .filter(|row| !REMOVED.contains(&row.id))
+        .copied()
+        .collect();
+    let entries: Vec<Entry> = data::FSL
+        .entries
+        .iter()
+        .filter(|entry| !REMOVED.contains(&entry.row))
+        .copied()
+        .collect();
+    let policy = Policy {
+        exceptions: Box::leak(exceptions.into_boxed_slice()),
+        entries: Box::leak(entries.into_boxed_slice()),
+        ..data::FSL
+    };
+    let report = check(repository(), &policy).unwrap().report();
+    for item in [
+        "digital_state_graph::DigitalStateGraph",
+        "digital_state_graph::explore_digital_state_graph",
+        "wire::same_source_transition",
+        "wire::source_transition",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
