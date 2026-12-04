@@ -430,7 +430,21 @@ impl Lowering<'_> {
                     let target = match &constraint.target {
                 crate::check::temporal_clause::CheckedProtocolTarget::Root => {
                     FairnessTarget::ProtocolRoot {
-                        node: require_admitted(members.clause.clone(), &location)?,
+                        node: match &members.clause {
+                            super::NodeRef::Admitted(key) => key.clone(),
+                            // QSL-4214: the clause that lists this temporal
+                            // clause is still being keyed.
+                            super::NodeRef::Pending(_) if members.keying => {
+                                return Err(super::protocol::not_emitted(
+                                    crate::check::ProtocolConstruct::ProtocolRootFairnessTarget,
+                                    &location,
+                                ));
+                            }
+                            // A pending clause of a recursion cycle is a fault.
+                            super::NodeRef::Pending(_) => {
+                                return Err(fault(&location, KeyFault::UnresolvedDraft));
+                            }
+                        },
                     }
                 }
                 crate::check::temporal_clause::CheckedProtocolTarget::AttemptNode { node } => {

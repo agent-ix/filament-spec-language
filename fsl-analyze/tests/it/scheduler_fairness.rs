@@ -1132,7 +1132,6 @@ fn component_checker_accepts_proof_under(fairness: &str) {
 /// QSL-4214: an authored branch target, `fair weak whole Chatter::Both::s`.
 #[trace("FR-212-AC-3")]
 #[test]
-#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
 fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
     component_checker_accepts_proof_under("fair weak whole Chatter::Both::s;");
 }
@@ -1140,9 +1139,35 @@ fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
 /// QSL-4214: an authored attempt-node target, `fair weak each Chatter::Done`.
 #[trace("FR-212-AC-3")]
 #[test]
-#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
 fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
     component_checker_accepts_proof_under("fair weak each Chatter::Done;");
+}
+
+/// QSL-4214: a root target, `fair weak whole Chatter`, on a protocol that
+/// lists the clause in `requires temporal` would make the clause node name
+/// the temporal clause that names it; it refuses `unsupported_construct`
+/// with the typed construct rather than faulting (QSL-4238 tracks lowering
+/// it; untagged because it pins a departure from FR-212-AC-3).
+#[test]
+fn a_root_fairness_target_on_a_requiring_protocol_refuses_with_a_typed_construct() {
+    let body = contracts("self.v = 0")
+        + &eventually_with("fair weak whole Chatter;")
+        + &protocol(
+            "Chatter",
+            &format!("{CHANNEL} requires temporal Eventually; terminal any;"),
+            &chatter_run(),
+            "d",
+        );
+    let refusal = check_refusal(&body);
+    let CheckCause::ProtocolReference(cause) = &*refusal.cause else {
+        panic!("{refusal:?}");
+    };
+    assert_eq!(
+        cause.construct(),
+        Some(fsl_semantics::check::ProtocolConstruct::ProtocolRootFairnessTarget),
+        "{refusal:?}"
+    );
+    assert_eq!(refusal.cause.code(), Code::UnsupportedConstruct);
 }
 
 /// QSL-4214 part A, source route: `clause_constraints` resolves the clause's

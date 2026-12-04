@@ -1247,6 +1247,9 @@ pub(crate) struct Lowering<'a> {
     /// the clause, so a protocol requiring one is left unkeyed without a
     /// second refusal of its own.
     refused_temporals: BTreeSet<usize>,
+    /// Source indices of protocols whose clause waits for a temporal clause
+    /// that carries a protocol-node fairness target (QSL-4214).
+    fairness_deferred_protocols: BTreeSet<usize>,
     /// Parameter nodes minted while lowering one protocol's expression
     /// bodies, by enclosing protocol declaration.
     protocol_binder_keys:
@@ -2387,6 +2390,7 @@ impl<'a> Lowering<'a> {
             protocol_compensations: Vec::new(),
             temporal_keys: BTreeMap::new(),
             refused_temporals: BTreeSet::new(),
+            fairness_deferred_protocols: BTreeSet::new(),
             protocol_binder_keys: BTreeMap::new(),
             protocol_expression_binders: BTreeMap::new(),
             related_renames: Vec::new(),
