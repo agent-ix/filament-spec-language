@@ -100,7 +100,9 @@ fn obligations(item: &Value) -> &Vec<Value> {
     "TC-2800",
     "FR-896-AC-1",
     "FR-990-AC-1",
-    "FSpec-FR-059-AC-1"
+    "FSpec-FR-059-AC-1",
+    "FR-990-AC-12",
+    "FR-990-AC-14"
 )]
 #[test]
 fn matching_implementations_conform_globally() {
@@ -135,6 +137,16 @@ fn matching_implementations_conform_globally() {
         .filter_map(|p| p["role"].as_str())
         .collect();
     assert_eq!(roles, ["Buyer", "Seller"]);
+    let rows = obligations(&item);
+    assert_eq!(
+        rows.first().expect("channel obligation")["obligation"]["kind"],
+        "channel-premise"
+    );
+    assert_eq!(
+        rows.last().expect("instance closure")["obligation"]["kind"],
+        "closure"
+    );
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
 }
 
 /// FR-125-AC-13 and FR-990: global conformance over a bounded subject with no

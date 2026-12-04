@@ -33,6 +33,7 @@ mod elapsed_region;
 mod general_source_oracles;
 mod region_idle;
 mod region_successor;
+mod region_tails;
 mod region_walks;
 mod reset_long_run;
 mod tie_elapsed;

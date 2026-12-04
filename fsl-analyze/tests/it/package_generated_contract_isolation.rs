@@ -17,6 +17,7 @@ use crate::analyze_cli_support::{
     analyze, analyze_with_providers, label, package_selection, request_over, Workspace,
 };
 use crate::graph_world::{config_version, CONFIG_CONTRACT};
+use crate::provider_test_support::answers;
 
 const OPERATION_CONTRACT: &str = r#"abstraction A using v {
   type Config::ConfigVersion to "store::Version" { versionNumber to "number"; };
@@ -125,9 +126,12 @@ impl ExternalProvider for CheckerCalls {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         self.0.fetch_add(1, Ordering::Relaxed);
-        vec![ProviderVerdict::Proved; request.items().len()]
+        answers(
+            request,
+            vec![ProviderVerdict::Proved; request.items().len()],
+        )
     }
 }
 

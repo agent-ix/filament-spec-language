@@ -57,6 +57,7 @@ fn plan_request(member: &Value) -> super::Result<super::plan_request::PlanReques
 #[implements("FSpec-FR-819-AC-3")]
 fn plan_refusal(refusal: super::plan_request::PlanRequestRefusal) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         reason: refusal.to_string(),
         path: refusal.pointer,
         code: fsl_foundation::Code::InvalidRuntimeInput,
@@ -67,6 +68,7 @@ fn plan_refusal(refusal: super::plan_request::PlanRequestRefusal) -> super::RunC
 #[implements("FSpec-FR-819-AC-3")]
 fn refused(pointer: &str, cause: &'static str) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         reason: format!("{cause} at {pointer}"),
         path: pointer.to_owned(),
         code: fsl_foundation::Code::InvalidRuntimeInput,
@@ -540,6 +542,7 @@ fn provider_validates_final_mode_candidate(
     };
     if let Err(trace_error) = answer.check_trace_bounds() {
         return Err(super::RunCause::SynthesisRequest {
+            last_stage: None,
             reason: format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
             path: trace_error.pointer,
             code: fsl_foundation::Code::InvalidRuntimeInput,
@@ -847,6 +850,7 @@ fn fresh_mode_goal_name(source: &str) -> String {
 /// no provider for hybrid temporal satisfaction.
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunResult> {
     let HybridPlanRun {
         directory,
@@ -861,10 +865,11 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         settle,
         started,
     } = context;
-    let request = plan_request(member)?;
+    let request = plan_request(member).map_err(super::synthesis::after_package_read)?;
     request
         .check_grammar(true, "/request/synthesis")
-        .map_err(plan_refusal)?;
+        .map_err(plan_refusal)
+        .map_err(super::synthesis::after_package_read)?;
     let make_sources = || {
         crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -881,12 +886,14 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         .lengths()
         .lower()
         .to_u64()
-        .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))?;
+        .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))
+        .map_err(super::synthesis::after_package_read)?;
     let maximum = synthesis
         .lengths()
         .upper()
         .to_u64()
-        .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))?;
+        .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))
+        .map_err(super::synthesis::after_package_read)?;
     let model = synthesis.model_form();
     let checked_graph = compiled.checked.package().graph();
     let Some(checked_model) = checked_graph.hybrid_models().get(synthesis.model().get()) else {
@@ -912,7 +919,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
     let grid = request
         .dwell_grid
         .as_ref()
-        .ok_or_else(|| refused("/request/synthesis/dwell_grid", "missing-member"))?;
+        .ok_or_else(|| refused("/request/synthesis/dwell_grid", "missing-member"))
+        .map_err(super::synthesis::after_package_read)?;
 
     let mut meter = SearchMeter::new(&request, started);
     if let Err(stop) = meter.admit_state() {
@@ -1230,28 +1238,32 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
 }
 
 #[implements("FSpec-FR-819-AC-3")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run_unsupported_if_missing_provider(
     package: &str,
     declaration: &str,
     member: &Value,
     settle: &super::settle::Settle<'_>,
 ) -> super::Result<super::RunResult> {
-    let request = super::plan_request::PlanRequest::read(member, "/request/synthesis").map_err(
-        |refusal| super::RunCause::SynthesisRequest {
+    let request = super::plan_request::PlanRequest::read(member, "/request/synthesis")
+        .map_err(|refusal| super::RunCause::SynthesisRequest {
+            last_stage: None,
             reason: refusal.to_string(),
             path: refusal.pointer,
             code: fsl_foundation::Code::InvalidRuntimeInput,
             cause: refusal.cause.name(),
-        },
-    )?;
+        })
+        .map_err(super::synthesis::after_package_read)?;
     request
         .check_grammar(true, "/request/synthesis")
         .map_err(|refusal| super::RunCause::SynthesisRequest {
+            last_stage: None,
             reason: refusal.to_string(),
             path: refusal.pointer,
             code: fsl_foundation::Code::InvalidRuntimeInput,
             cause: refusal.cause.name(),
-        })?;
+        })
+        .map_err(super::synthesis::after_package_read)?;
     let supported = settle.engines.registrations().any(|descriptor| {
         descriptor.advertises().any(|(kind, mode)| {
             kind == Capability::TemporalSatisfaction && mode == fsl_route::Mode::Bounded

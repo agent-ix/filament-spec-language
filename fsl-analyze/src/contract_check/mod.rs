@@ -40,7 +40,8 @@ use fsl_replay::contract_check::{
     ContractForm, ContractSelection, ContractSimulationInput, ContractSubject, ContractTarget,
     ReproducedContractViolation,
 };
-use fsl_replay::{Cancel, DeclineCode, ProofRefusalCause, SubjectRefusal};
+use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
@@ -160,6 +161,13 @@ pub struct ContractRequest<'a> {
     pub max_cases: Option<NonZeroU64>,
 }
 
+fn case_budget(request: &ContractRequest<'_>) -> u64 {
+    request
+        .max_cases
+        .unwrap_or(manifest::DEFAULT_MAX_CASES)
+        .get()
+}
+
 /// Decide `request` (FSpec FR-483, FR-485).
 ///
 /// # Errors
@@ -172,10 +180,7 @@ pub fn check_contract(
     let form = request.claim.form();
     let meter = request.subject.meter;
     let max_candidates = request.subject.expansion.max_candidates;
-    let budget = request
-        .max_cases
-        .unwrap_or(manifest::DEFAULT_MAX_CASES)
-        .get();
+    let budget = case_budget(&request);
     if let Some(reason) = request.claim.refusal() {
         return Err(ContractRefusal::Unsupported(form, reason));
     }
@@ -548,6 +553,7 @@ fn incomplete_input() -> Refusal {
 /// lacks a required node, or a bound item that reads an element with no
 /// abstraction binding, is `declined` `incomplete-input`; none of them runs
 /// a check (FSpec FR-483 "The check input", FR-485 "The oracle").
+#[implements("FR-286-AC-31")]
 pub fn contract_item<'a>(
     index: RequestIndex,
     package: &CheckedPackage,
@@ -571,30 +577,7 @@ pub fn contract_item<'a>(
                     return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
                 }
             };
-            match check_contract(request, cancel) {
-                Ok(outcome) => EngineReport::Contract(Box::new(ContractReport::Found(outcome))),
-                Err(ContractRefusal::Unsupported(form, reason)) => {
-                    EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
-                }
-                Err(ContractRefusal::CrossModelState(form, models)) => {
-                    EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
-                }
-                Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
-                    CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                )),
-                Err(ContractRefusal::Expansion(stop)) => {
-                    EngineReport::Refused(match stop.allocation_requested {
-                        Some(requested) => Refusal::Allocation {
-                            requested,
-                            location: None,
-                        },
-                        None => Refusal::Failed(stop.cause),
-                    })
-                }
-                Err(ContractRefusal::Fault(fault)) => {
-                    EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
-                }
-            }
+            check_item(index, request, cancel)
         },
     )
 }
@@ -640,7 +623,7 @@ pub(crate) fn package_step_relation_item<'a>(
 }
 
 /// A generated package refinement item settled by the shared contract checker.
-#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-54", "FR-286-AC-31")]
 pub(crate) fn package_simulation_item<'a>(
     index: RequestIndex,
     claim: OccurrenceKey,
@@ -673,7 +656,8 @@ pub(crate) fn package_simulation_item<'a>(
                         .catalog_code(),
                 ));
             }
-            match check_contract(
+            check_item(
+                index,
                 ContractRequest {
                     package: None,
                     input: Some(ContractInput::Simulation(&*simulation)),
@@ -683,33 +667,70 @@ pub(crate) fn package_simulation_item<'a>(
                     max_cases,
                 },
                 cancel,
-            ) {
-                Ok(outcome) => EngineReport::Contract(Box::new(ContractReport::Found(outcome))),
-                Err(ContractRefusal::Unsupported(form, reason)) => {
-                    EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
-                }
-                Err(ContractRefusal::CrossModelState(form, models)) => {
-                    EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
-                }
-                Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
-                    CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                )),
-                Err(ContractRefusal::Expansion(stop)) => {
-                    EngineReport::Refused(match stop.allocation_requested {
-                        Some(requested) => Refusal::Allocation {
-                            requested,
-                            location: None,
-                        },
-                        None => Refusal::Failed(stop.cause),
-                    })
-                }
-                Err(ContractRefusal::Fault(fault)) => {
-                    EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
-                }
-            }
+            )
         },
     )
     .claimed(claim)
+}
+
+/// Capture the case budget at the native check entry and retain its typed stops.
+#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
+fn check_item(index: RequestIndex, request: ContractRequest<'_>, cancel: &Cancel) -> EngineReport {
+    let accounting =
+        ItemAccounting::new(index, AccountingSettlement::Result).and_then(|mut record| {
+            record.set_limit(
+                ModelCheckLimit::ContractCheckMaxCases.as_str(),
+                case_budget(&request),
+            )?;
+            Ok(record)
+        });
+    let outcome = check_contract(request, cancel);
+    let accounting = accounting.and_then(|mut record| {
+        let reached = match &outcome {
+            Ok(ContractOutcome::MaxCases(value)) => {
+                Some((ModelCheckLimit::ContractCheckMaxCases, *value))
+            }
+            Ok(ContractOutcome::Stopped {
+                stop,
+                max_candidates,
+                ..
+            }) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
+                Some((ModelCheckLimit::MaxCandidates, *max_candidates))
+            }
+            _ => None,
+        };
+        if let Some((limit, value)) = reached {
+            record.set_limit(limit.as_str(), value)?;
+            record.mark_reached(limit.as_str())?;
+        }
+        Ok(record)
+    });
+    let report = match outcome {
+        Ok(outcome) => EngineReport::Contract(Box::new(ContractReport::Found(outcome))),
+        Err(ContractRefusal::Unsupported(form, reason)) => {
+            EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
+        }
+        Err(ContractRefusal::CrossModelState(form, models)) => {
+            EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
+        }
+        Err(ContractRefusal::Expansion(stop)) => {
+            EngineReport::Refused(match stop.allocation_requested {
+                Some(requested) => Refusal::Allocation {
+                    requested,
+                    location: None,
+                },
+                None => Refusal::Failed(stop.cause),
+            })
+        }
+        Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        )),
+        Err(ContractRefusal::Fault(fault)) => {
+            EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
+        }
+    };
+    report.with_accounting(accounting)
 }
 
 /// Settle the arm's report as the item's FR-331 terminal record (FSpec

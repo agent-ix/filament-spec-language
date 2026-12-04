@@ -160,8 +160,23 @@ fn monitor_schemas_reject_invalid_settlement_and_extra_members() {
         summary_line
     );
     assert!(summary_schema.is_valid(&summary_golden));
+    fsl_command::command::monitor::validate_summary_context(
+        &summary_golden,
+        fsl_analyze::monitor_session::MonitorTraceKind::Finite,
+    )
+    .expect("golden finite summary context");
     let summary = json!({"format":"filament.monitor-summary/1","clauses":[],"records":0,"refused":0,"ledger":null});
     assert!(summary_schema.is_valid(&summary));
+    assert!(fsl_command::command::monitor::validate_summary_context(
+        &summary,
+        fsl_analyze::monitor_session::MonitorTraceKind::Finite
+    )
+    .is_err());
+    fsl_command::command::monitor::validate_summary_context(
+        &summary,
+        fsl_analyze::monitor_session::MonitorTraceKind::Progressed,
+    )
+    .expect("existing progress summary nullable ledger");
     let mut bad_summary = summary;
     bad_summary["ledger_extra"] = json!([]);
     assert!(!summary_schema.is_valid(&bad_summary));
