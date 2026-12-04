@@ -1,12 +1,12 @@
-# Independent original-profile positive (RUN006)
+# Original-profile positive oracle value (RUN006)
 
 `fixture.json`, `monitor.native`, `model.semantic-ir.json` and `progress.request.json` are the original independently authored source, model and progress descriptor (`fixture.original.json` and `progress.request.original.json` in the off-repo packet; only the progress file name differs). They are the only system-under-test inputs. The native producer and owner run on them unchanged; no package, ledger or golden mode is substituted.
 
 ## Expected value (R6 package, counters pinned owner-observed)
 
-`expected-observation.json` is the independently derived ORIGINAL-PROFILE-R6 expected value (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with exactly two member values replaced (below). Its SHA256 is `f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c`. It was authored off-repo without running the product and is never a system input.
+`expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with exactly two member values replaced (below). Its SHA256 is `f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c`. It was authored off-repo without running the product and is never a system input.
 
-Compared exactly against the independent oracle: the package bytes (`payload.package_bytes`, 9,189,759 bytes with no trailing newline, SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`, byte-identical to `monitor-package.expected.r6.native.canonical-bytes.json`) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
+Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, 9,189,759 bytes with no trailing newline, SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`, byte-identical to `monitor-package.expected.r6.native.canonical-bytes.json`) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
 
 `expected-observation.json` is 10.8 MB (10,838,242 B) because it carries the 9,189,759 B package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
 

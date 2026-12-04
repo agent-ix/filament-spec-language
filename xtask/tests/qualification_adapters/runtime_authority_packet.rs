@@ -167,7 +167,7 @@ fn positive_vector(report: &Value) -> &Value {
 /// four budget counters are owner-observed regression pins, not independently
 /// derived; residuals are +96 B read storage and -11/-12 work (QSL-4221).
 #[test]
-#[trace("FR-1062-AC-1", "FR-1060-AC-5")]
+#[trace("FR-1060-AC-1")]
 fn independent_original_positive_corpus_matches_whole_expected_value() {
     let fixture = positive_packet();
     let report = execute(&fixture);
@@ -199,7 +199,7 @@ fn independent_original_positive_corpus_matches_whole_expected_value() {
 /// one package_bytes byte, owner, variant) must fail the comparison and cannot
 /// alter the native observation.
 #[test]
-#[trace("FR-1062-AC-1", "FR-1060-AC-5")]
+#[trace("FR-1060-AC-1")]
 fn independent_original_positive_expected_fields_are_compared() {
     let mut fixture = positive_packet();
     let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
@@ -247,6 +247,7 @@ fn independent_original_positive_expected_fields_are_compared() {
     }
 }
 
+#[test]
 #[trace("FR-1062-AC-4", "FR-1063-AC-4")]
 fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     let fixture = packet();
