@@ -1132,7 +1132,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
 /// QSL-4214: an authored branch target, `fair weak whole Chatter::Both::s`.
 #[trace("FR-212-AC-3")]
 #[test]
-#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (fsl-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
+#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
 fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
     component_checker_accepts_proof_under("fair weak whole Chatter::Both::s;");
 }
@@ -1140,7 +1140,7 @@ fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
 /// QSL-4214: an authored attempt-node target, `fair weak each Chatter::Done`.
 #[trace("FR-212-AC-3")]
 #[test]
-#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (fsl-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
+#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
 fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
     component_checker_accepts_proof_under("fair weak each Chatter::Done;");
 }
