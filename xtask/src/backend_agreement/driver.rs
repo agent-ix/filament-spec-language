@@ -11,14 +11,16 @@ use filament_exact::{Cancel, Value as RuntimeValue};
 use fsl_analyze::analyze::document::{
     resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
 };
-use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SubjectBinding};
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, ItemForm, SubjectBinding};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest};
 use fsl_replay::value_check::{ValueTarget, Verdict};
 use fsl_route::Registry;
-use fsl_semantics::model::intake::package_input;
+use fsl_semantics::check::Capability;
+use fsl_semantics::model::intake::{package_input, PackageInput};
 use fsl_semantics::model::observation::DocumentProvision;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::super::{self as corpus, ConsumerType, InputKind, Vector};
@@ -211,7 +213,29 @@ impl Provider for Driver {
     }
 
     fn replay(&self, item: &Item<'_>, record: &CandidateRecord) -> Recheck {
-        recheck_value(item, record)
+        recheck(item, record)
+    }
+}
+
+/// FR-448-AC-4: re-check a refutation by the resolved item's kind, never by
+/// the payload a backend supplied. Each arm is one function over the same
+/// `Recheck` vocabulary; a kind with no arm yet is a typed refusal, which the
+/// gate leaves not compared and never counts as agreement.
+#[implements("FR-448-AC-4", "FR-448-AC-9")]
+fn recheck(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
+    match (&item.claim.item.kind, &item.claim.item.form) {
+        (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
+            if super::model::is_model_formula(form) =>
+        {
+            super::model::recheck_model(item, form, record)
+        }
+        // Protocol, undefined-evaluation and hybrid arms plug in here, one
+        // function each.
+        (Capability::TemporalSatisfaction, _) => Recheck::Refused {
+            code: "evaluator_unsupported".to_owned(),
+            cause: "not-a-value-target".to_owned(),
+        },
+        _ => recheck_value(item, record),
     }
 }
 
@@ -328,6 +352,8 @@ struct CompiledVector {
     claims: Vec<fsl_analyze::analyze::document::ResolvedClaim>,
     request: Value,
     unresolved: Vec<Entry>,
+    packages: PackageInput,
+    documents: DocumentProvision,
 }
 
 fn retain_resolution(
@@ -533,6 +559,8 @@ fn compile(
         claims,
         request,
         unresolved,
+        packages,
+        documents,
     })
 }
 
@@ -627,6 +655,8 @@ pub(super) fn execute_with_items(
                 request: &vector.request,
                 limits: &prepared.limits,
                 overrides: &prepared.args.limits,
+                packages: &vector.packages,
+                documents: &vector.documents,
             };
             let mut candidates = Vec::new();
             let mut failure = None;
@@ -755,8 +785,215 @@ mod tests {
             request: &compiled.request,
             limits: &limits,
             overrides: &[],
+            packages: &packages,
+            documents: &documents,
         };
         test(&driver, &item);
+    }
+
+    const COUNTER_SOURCE: &[u8] =
+        include_bytes!("../../../fsl-conformance/cases/counter-step.native");
+    const COUNTER_PACKAGE: &[u8] =
+        include_bytes!("../../../fsl-conformance/cases/counter-step-package.json");
+    const COUNTER_START: &[u8] =
+        include_bytes!("../../../fsl-conformance/cases/counter-step-v0.json");
+
+    /// The counter model whose clause `P` is broken at value 2, compiled by the
+    /// gate's own spine and resolved over its default subject, with the one
+    /// real counterexample the model checker finds for it.
+    fn with_model_item(
+        limits: fsl_replay::CallerLimits,
+        test: impl FnOnce(&Driver, &Item<'_>, Value),
+    ) {
+        let cancel = Cancel::new();
+        let identity = SourceIdentity::new("agent-ix", "counter-step.native");
+        let parsed = spine::parse(
+            &ParseRequest {
+                source: &identity,
+                path: "counter-step.native",
+                bytes: COUNTER_SOURCE,
+            },
+            limits.spine.source,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let packages = package_input([COUNTER_PACKAGE]).unwrap();
+        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
+            .unwrap()
+            .into_value();
+        let checked = spine::check(
+            &parsed,
+            "counter-step.native".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let mut documents = DocumentProvision::default();
+        documents.insert(
+            fsl_semantics::model::observation::document_reference(COUNTER_START).unwrap(),
+            COUNTER_START.to_vec(),
+        );
+        let driver = Driver::new(Path::new("/unused/fsl")).unwrap();
+        let subject = SubjectSelection::default_over(&documents);
+        let binding = subject.binding(&packages, &documents);
+        let selection = [fsl_analyze::analyze::document::ItemSelection {
+            claim: Some("P".to_owned()),
+            kind: Some("temporal-satisfaction".to_owned()),
+            ..Default::default()
+        }];
+        let mut resolved = resolve_items(
+            checked.package(),
+            &subject,
+            Some(&selection),
+            driver.registry(),
+            &[checked.source().reference().clone()],
+            &binding,
+            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        );
+        assert_eq!(resolved.len(), 1, "the request names one clause");
+        let Some(ResolvedItem::Claim(claim)) = resolved.pop() else {
+            panic!("the clause resolves")
+        };
+        let Some(ItemForm::Temporal(form)) = &claim.item.form else {
+            panic!("a clause resolves with its temporal form")
+        };
+        // The checker's own counterexample, as a backend writes it.
+        let provision = fsl_analyze::analyze::SourceProvision::single(
+            checked.source().reference(),
+            checked.source().text().as_bytes(),
+        );
+        let clause = fsl_analyze::analyze::ClauseSubject::from_provision(
+            &fsl_analyze::analyze::RunInput::source(checked.package()),
+            binding.clone(),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &provision,
+            &claim.item.claim,
+            fsl_analyze::analyze::ClauseLimits {
+                limits: form.limits.limits,
+                max_depth: form.max_depth,
+                max_candidates: form.max_candidates,
+            },
+            form.proof_bounds.clone(),
+        )
+        .unwrap()
+        .configured(form.clone());
+        let mut engines = Engines::default();
+        engines
+            .with(fsl_analyze::analyze::Engine::model_check().unwrap())
+            .unwrap();
+        let records = fsl_analyze::analyze::analyze_items(
+            &engines,
+            vec![clause.item(fsl_foundation::RequestIndex::new(0))],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
+        let (_, found) = fsl_analyze::analyze::split_records(records, checked.package());
+        let wire = found[0].wire.clone().expect("the found counterexample is spelled");
+        let item = Item {
+            checked: &checked,
+            claim: &claim,
+            request: &Value::Null,
+            limits: &limits,
+            overrides: &[],
+            packages: &packages,
+            documents: &documents,
+        };
+        test(&driver, &item, wire);
+    }
+
+    fn refuted(backend: &str, counterexample: Value) -> CandidateRecord {
+        CandidateRecord {
+            backend: backend.to_owned(),
+            disposition: Negotiated::Supported,
+            record: Some(json!({
+                "category": "violation",
+                "record": {"result": "refuted", "settled_by": "engine", "backend": backend},
+                "counterexample": counterexample,
+            })),
+            declared_domain: None,
+            replay: None,
+            not_compared: None,
+        }
+    }
+
+    #[test]
+    #[trace("TC-1193", "FR-448-AC-1", "FR-448-AC-4")]
+    #[implements("FR-448-AC-1", "FR-448-AC-4")]
+    fn a_model_item_refuted_by_two_backends_is_reproduced_and_agrees() {
+        with_model_item(fsl_replay::CallerLimits::default(), |driver, item, wire| {
+            let mut backends = ["en-1", "other"].map(|name| {
+                let mut candidate = refuted(name, wire.clone());
+                candidate.replay = Some(driver.replay(item, &candidate));
+                candidate
+            });
+            for candidate in &backends {
+                assert_eq!(
+                    candidate.replay,
+                    Some(Recheck::ReproducedWithEvaluatedWitness),
+                    "{wire}"
+                );
+            }
+            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+        });
+    }
+
+    #[test]
+    #[trace("TC-1193", "FR-448-AC-4")]
+    #[implements("FR-448-AC-4")]
+    fn a_tampered_post_state_does_not_reproduce_and_the_item_conflicts() {
+        with_model_item(fsl_replay::CallerLimits::default(), |driver, item, wire| {
+            let mut tampered = wire.clone();
+            let text = tampered.to_string();
+            assert!(text.contains("\"2\""), "the counterexample reaches value 2: {text}");
+            // The last step's post-state claims a value no step reaches.
+            tampered = serde_json::from_str(&text.replacen("\"2\"", "\"1\"", 1)).unwrap();
+            assert_ne!(tampered, wire);
+            let mut honest = refuted("en-1", wire);
+            honest.replay = Some(driver.replay(item, &honest));
+            let mut forged = refuted("other", tampered);
+            forged.replay = Some(driver.replay(item, &forged));
+            assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
+            assert!(
+                matches!(
+                    forged.replay,
+                    Some(Recheck::Inconclusive | Recheck::Refused { .. })
+                ),
+                "{:?}",
+                forged.replay
+            );
+            let mut pair = [honest, forged];
+            assert_ne!(super::super::compare(&mut pair), Settlement::Agree);
+        });
+    }
+
+    #[test]
+    #[trace("TC-1193", "FR-448-AC-9")]
+    #[implements("FR-448-AC-9")]
+    fn a_zero_replay_limit_refuses_the_replay_and_the_item_is_not_compared() {
+        let mut limits = fsl_replay::CallerLimits::default();
+        limits.replay = fsl_replay::ReplayLimits::default().with_input_bytes(0);
+        with_model_item(limits, |driver, item, wire| {
+            let mut backends = ["en-1", "other"].map(|name| {
+                let mut candidate = refuted(name, wire.clone());
+                candidate.replay = Some(driver.replay(item, &candidate));
+                candidate
+            });
+            for candidate in &backends {
+                assert!(
+                    matches!(&candidate.replay, Some(Recheck::Refused { .. })),
+                    "{:?}",
+                    candidate.replay
+                );
+            }
+            assert_eq!(
+                super::super::compare(&mut backends),
+                Settlement::NotCompared
+            );
+        });
     }
 
     #[test]
