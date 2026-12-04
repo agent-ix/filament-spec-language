@@ -895,7 +895,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Residual<T> {
 }
 
 impl<T> Residual<T> {
-    fn constant(value: bool) -> Self {
+    pub(super) fn constant(value: bool) -> Self {
         if value {
             Self::Accept
         } else {
