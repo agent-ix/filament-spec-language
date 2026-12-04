@@ -89,10 +89,12 @@ unsound, and the checker rejects a certificate that states it.
   (`Region(Strict)` in the route admission table) SHALL be decided by the
   region product when its form is a plain deadline event (FR-196-AC-22; the
   digital product with the region successor), an expected elapsed time
-  (boundary regions above) or an elapsed quantile over free delays, and for
-  every other form (an elapsed measure over given delays, a labelled formula)
-  by the grid walk below. The grid-walk verdict is only as sound as the dense
-  oracle rows that pin it. A strict claim with a second cause takes the grid
+  (boundary regions above) or an elapsed quantile over free, given or mixed
+  delays, and every bounded-window formula other than a plain deadline event
+  by the window walk below. An elapsed event over a region product settles
+  `not_yet` (its certificate is digital only), as a time-window measure does.
+  The window walk's verdict is only as sound as the dense oracle rows that pin
+  it. A strict claim with a second cause takes the grid
   walk only for these causes, which `STRICT_GRID_WALK` declares as data: a
   time-lock, another formula, a single window not opening at zero, and
   another elapsed measure. The region route's clock unit SHALL be the plain
@@ -126,14 +128,11 @@ unsound, and the checker rejects a certificate that states it.
   claims read a time-lock" states (ADR-038 RL-7):
   `row_3468_time_lock_closed_early_routes` and
   `row_3468_time_lock_closed_later_routes` are live.
-- Remaining gaps against ADR-038 RL-3 (a walk over a finer grid settles no
-  exact probabilistic timed claim), each a grid walk on this head: the window
-  monitor's obligation-clock walk (QSL-4210); the checker's plain-deadline
-  walk, the producer's default-branch walk and the idle-ready/idle-delayed
-  walk of a form with no tail rule (QSL-4211). No wrong verdict is known on
-  them; a wrong verdict there is a defect closed by those tickets, and the
-  grid walk is not checked against the dense oracle for a claim outside the
-  oracle rows.
+- The remaining gap against ADR-038 RL-3 (a walk over a finer grid settles no
+  exact probabilistic timed claim) is the window monitor's obligation-clock
+  walk (QSL-4210). No wrong verdict is known on it; a wrong verdict there is a
+  defect closed by that ticket, and the walk is not checked against the dense
+  oracle for a claim outside the oracle rows.
 - EN-5 SHALL build a region product only within three limits, each a setting
   of FR-255: `exact_prob.max_clocks` (the clock count, default 10 clocks),
   `exact_prob.max_clock_scale` (the plain LCD scale of the

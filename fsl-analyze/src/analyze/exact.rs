@@ -1377,6 +1377,22 @@ fn run_timed(
     if window && (region || free_under_workload || free_timed_steps) {
         return not_yet();
     }
+    // An elapsed event over a region product has no checked certificate
+    // (FR-204 "Pending QSL-3683" names the measure forms; the event's
+    // certificate is digital only, FR-921).
+    let elapsed_event = matches!(
+        &claim.form,
+        ProbForm::Probability {
+            event: Event::Compare {
+                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                ..
+            },
+            ..
+        }
+    );
+    if elapsed_event && region {
+        return not_yet();
+    }
     let route = if region {
         TimedProbabilityRoute::Region
     } else {
