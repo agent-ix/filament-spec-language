@@ -236,31 +236,41 @@ impl Query<'_, '_, '_> {
         Ok(Some(merged))
     }
 
-    /// The delays one exploration offers each state, ascending.
-    fn delays(&self, set: Delays) -> Option<Vec<Rational>> {
+    /// The delays one exploration offers each state, ascending. The list's
+    /// length is charged to `work` before anything is allocated, so a horizon
+    /// too large for `exact_prob.max_iterations` (or for `i64`) stops at the
+    /// limit and never builds the list.
+    fn delays(&self, set: Delays, work: &mut SearchWork<'_>) -> Result<Vec<Rational>, Stop> {
+        let horizon = u64::try_from(self.horizon()).unwrap_or(u64::MAX);
+        let count = match set {
+            Delays::Grid(refinement) => horizon
+                .saturating_mul(u64::try_from(refinement).unwrap_or(u64::MAX))
+                .saturating_add(1),
+            Delays::Boundary(_) => horizon.saturating_mul(4).saturating_add(1),
+        };
+        work.charge(usize::try_from(count).unwrap_or(usize::MAX))?;
         let horizon = self.horizon();
         let mut delays = Vec::new();
         match set {
             Delays::Grid(refinement) => {
-                for tick in 0..=horizon.checked_mul(refinement)? {
-                    delays.push(ratio(tick, refinement)?);
+                for tick in 0..=horizon * refinement {
+                    delays.push(ratio(tick, refinement).ok_or(Stop::Declined)?);
                 }
             }
             Delays::Boundary(offset) => {
-                for half in 0..=horizon.checked_mul(2)? {
-                    delays.push(ratio(half, 2)?);
+                for half in 0..=horizon * 2 {
+                    delays.push(ratio(half, 2).ok_or(Stop::Declined)?);
                 }
                 for whole in 1..=horizon {
-                    delays.push(ratio(whole.checked_mul(offset)?.checked_sub(1)?, offset)?);
-                    delays.push(ratio(whole.checked_mul(offset)?.checked_add(1)?, offset)?);
+                    let scaled = whole.checked_mul(offset).ok_or(Stop::Declined)?;
+                    delays.push(ratio(scaled - 1, offset).ok_or(Stop::Declined)?);
+                    delays.push(ratio(scaled + 1, offset).ok_or(Stop::Declined)?);
                 }
-                delays.sort_by(|left, right| {
-                    left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
-                });
+                delays.sort();
                 delays.dedup();
             }
         }
-        Some(delays)
+        Ok(delays)
     }
 
     /// Explore the concrete timed states from the initial one with every
@@ -293,7 +303,6 @@ impl Query<'_, '_, '_> {
             if !goal {
                 for delay in delays {
                     work.charge(1)?;
-                    let delay = delay.clone();
                     let Some(delayed) = self
                         .timed
                         .delay(&state, &delay)
@@ -702,8 +711,9 @@ pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
                 .map(|offset| Delays::Boundary(*offset)),
         );
     for set in sets {
-        let Some(delays) = query.delays(set) else {
-            continue;
+        let delays = match query.delays(set, &mut work) {
+            Ok(delays) => delays,
+            Err(stop) => return stopped(stop),
         };
         let grid = match query.explore(&delays, &mut work) {
             Ok(grid) => grid,

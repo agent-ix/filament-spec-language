@@ -710,16 +710,9 @@ fn row_h4_retry_loop_four_and_three_nine_nine_nine_differ_by_value_only() {
     assert!(refuted(&below.verdict), "{below:?}");
 }
 
-/// A refuting-chain search stopped by `exact_prob.max_iterations` leaves
-/// `<= 3.9 ms` undecided: the record is `incomplete` naming that setting.
-#[trace("FR-922-AC-6")]
-#[test]
-fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
-    let world = models::retry_loop(&claim("<= 3.9 ms"));
-    let limits = ExactProbLimits {
-        max_iterations: 100,
-        ..Default::default()
-    };
+/// The terminal value the retry loop's `Late` claim settles to under `limits`.
+fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
+    let world = models::retry_loop(&claim(bound));
     let request = ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
@@ -741,13 +734,80 @@ fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
         fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
+    record
+        .terminal()
+        .expect("a terminal record")
+        .value()
+        .clone()
+}
+
+/// The typed outcome of a refuting-chain search that the work limit stopped.
+fn iteration_limit(value: u64) -> TerminalValue {
+    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        limit: ModelCheckLimit::ExactProbMaxIterations,
+        value,
+        required: None,
+    })
+}
+
+/// A refuting-chain search stopped by `exact_prob.max_iterations` leaves
+/// `<= 3.9 ms` undecided: the record is `incomplete` naming that setting.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
+    let limits = ExactProbLimits {
+        max_iterations: 100,
+        ..Default::default()
+    };
+    assert_eq!(settled_under("<= 3.9 ms", limits), iteration_limit(100));
+}
+
+/// A claim whose largest constant is a million milliseconds has a delay list
+/// of a million entries. The search charges that length to the work limit
+/// before building it, so `>= 1000000 ms` (hand: every run is below 4 ms, so
+/// the bound fails) stops at `max_iterations = 1000` with the typed limit.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_a_huge_horizon_stops_at_the_work_limit() {
+    let limits = ExactProbLimits {
+        max_iterations: 1000,
+        ..Default::default()
+    };
     assert_eq!(
-        record.terminal().expect("a terminal record").value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxIterations,
-            value: 100,
-            required: None,
-        }),
-        "{record:#?}"
+        settled_under(">= 1000000 ms", limits),
+        iteration_limit(1000)
+    );
+}
+
+/// A horizon past `i64` (the grid would run `0..=i64::MAX`) stops at the
+/// same limit and never builds the list.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_work_limit() {
+    let limits = ExactProbLimits {
+        max_iterations: 1000,
+        ..Default::default()
+    };
+    assert_eq!(
+        settled_under(">= 9223372036854775807 ms", limits),
+        iteration_limit(1000)
+    );
+}
+
+/// The boundary phase offers delays within `1/M` of a whole unit and the
+/// halves, never within `1/M` of 1/2. In `half_loop` every delay `t` is in
+/// (0, 1/2) and E = 2t in (0, 1), the supremum 1 ms unattained; hand: `t =
+/// 4999/10000` gives E = 4999/5000 = 0.9998 > 0.999, so `<= 0.999 ms` is
+/// refuted in dense time. The search cannot offer that delay, and the answer
+/// ends `unsupported:not-yet-implemented` (the typed answer of a found-nothing
+/// search, as before this change): neither proved nor refuted.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_half_loop_unattained_bound_off_a_whole_unit_stays_not_yet_implemented() {
+    let world = models::half_loop(&claim("<= 0.999 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(
+        matches!(&answer.verdict, Verdict::Declined(text) if text == "unsupported:not-yet-implemented"),
+        "{answer:?}"
     );
 }
