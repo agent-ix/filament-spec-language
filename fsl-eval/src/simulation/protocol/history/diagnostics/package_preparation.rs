@@ -12,7 +12,7 @@ use super::super::admission::ProjectionStop;
 use super::super::native;
 use super::super::package::PreparedSlot;
 use super::super::producer::Producers;
-use super::super::program::Program;
+use crate::simulation::protocol::program::Program;
 use super::super::values::ValueConstructionStop;
 use super::{field_setup_slot, point_fault, visit_program_rows, SetupStop};
 use crate::simulation::model::{

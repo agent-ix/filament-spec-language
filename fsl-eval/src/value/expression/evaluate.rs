@@ -1063,7 +1063,7 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// evaluators have no table and keep their existing point behavior.
     diagnostic_points: Option<&'a super::diagnostic::PreparedDiagnosticPoints<'a>>,
     diagnostic_copies: Option<&'m dyn super::diagnostic::NativeCopies>,
-    diagnostic_locus: std::cell::RefCell<Option<Option<OccurrenceKey>>>,
+    diagnostic_locus: std::cell::RefCell<Option<Option<filament_semantic_value::provenance::OccurrenceKey>>>,
     diagnostic_report_override: Option<(N, World<'a>)>,
     diagnostic_imported_world: Option<World<'a>>,
     diagnostic_native_stop:
@@ -1631,7 +1631,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         world: World<'a>,
         node: N,
         location: Option<&Location>,
-    ) -> Result<(Option<Location>, Option<OccurrenceKey>), InternalFault> {
+    ) -> Result<(Option<Location>, Option<filament_semantic_value::provenance::OccurrenceKey>), InternalFault> {
         let Some(points) = self.diagnostic_points else {
             return Ok((location.cloned(), None));
         };

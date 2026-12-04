@@ -1560,7 +1560,7 @@ pub(super) fn declaration_text(
 /// The original reference projection, retaining its funded canonical bytes
 /// as UTF-8 without constructing a second identity representation.
 #[implements("FR-226-AC-13")]
-pub(super) fn reference_text(
+pub(in crate::simulation) fn reference_text(
     value: &filament_exact::ObjectReference,
     identity: IdentityLimits,
     budget: &mut dyn super::RunValueBudget,
@@ -1573,7 +1573,7 @@ pub(super) fn reference_text(
 
 /// The original typed native value projection for one argument's identity.
 #[implements("FR-226-AC-13")]
-pub(super) fn value_text(
+pub(in crate::simulation) fn value_text(
     value: &Value,
     typing: Typing<'_>,
     identity: IdentityLimits,
@@ -1589,7 +1589,7 @@ pub(super) fn value_text(
 /// storage. The native transition implementation retains its own validation
 /// and embedding contract; this does not replace that original codec.
 #[implements("FR-226-AC-13")]
-pub(super) fn transition_bytes(
+pub(in crate::simulation) fn transition_bytes(
     transition: &filament_semantic_value::model_transition::ModelTransition,
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,

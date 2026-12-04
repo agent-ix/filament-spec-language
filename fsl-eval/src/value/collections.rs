@@ -22,7 +22,6 @@ use filament_exact::{
     LimitKind, Meter, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueArc, ValueType,
 };
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
-use std::cmp::Ordering;
 
 /// Why a collection operation did not produce a value.
 #[derive(Debug)]
