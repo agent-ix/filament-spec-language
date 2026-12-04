@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
+# Long lanes outside `ci` and `CI_CHECKS`: `fuzz-deep-input` and `proofs` (the
+# Kani harnesses, which need `cargo kani` on PATH). Run them by hand or from a
+# scheduled job.
+.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -423,6 +426,14 @@ fuzz-format_idempotent:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" format_idempotent -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
 
+
+# Kani proofs of the checker kernels (zone, interval and schedulability), one
+# `cargo kani` run per crate that holds harnesses. A full run takes RUNTIME.
+# Outside `ci` and `CI_CHECKS`, like `fuzz-deep-input`: run it by hand or from a
+# scheduled job. It fails when a harness fails, when `cargo kani` is not
+# installed, and when a listed crate runs no harness.
+proofs:
+	@cargo run --locked --package xtask -- proofs
 
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
