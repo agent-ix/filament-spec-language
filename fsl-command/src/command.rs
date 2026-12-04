@@ -717,6 +717,12 @@ impl PreparedFunctionRun {
         self.data.requirements.as_ref()
     }
 
+    pub(in crate::command) fn extension_catalog(
+        &self,
+    ) -> Option<&fsl_semantics::library::bundle::DefinitionCatalog> {
+        self.data.extension_catalog.as_ref()
+    }
+
     pub(in crate::command) fn certification_override(&self) -> Option<CertificationPolicy> {
         self.data.certification_override
     }
@@ -6235,6 +6241,7 @@ fn execute_prepared(
                     members,
                     selection,
                     &prepared.packages,
+                    prepared.extension_catalog.as_ref(),
                     prepared.item_limits,
                     settle,
                     analyze::certification_for_profile(

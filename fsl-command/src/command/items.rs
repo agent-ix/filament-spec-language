@@ -28,6 +28,7 @@ struct CallOutput {
     requirements: Option<super::requirements::Requirements>,
     certification_override: Option<fsl_replay::CertificationPolicy>,
     packages: fsl_semantics::model::intake::PackageInput,
+    extension_catalog: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
 }
 
 pub(super) struct ValueInvariantInput<'a> {
@@ -453,6 +454,7 @@ pub(super) fn run_bytes(
                 Ok(super::PreparedRun::Function(prepared_function)) => {
                     let requirements = prepared_function.requirements().cloned();
                     let certification_override = prepared_function.certification_override();
+                    let extension_catalog = prepared_function.extension_catalog().cloned();
                     let mut input = prepared_function.into_input();
                     if let (Some(parameter), Some(object)) =
                         (population_parameters.get(&index), object.as_ref())
@@ -468,6 +470,7 @@ pub(super) fn run_bytes(
                         requirements: requirements.clone(),
                         certification_override,
                         packages: input.packages.clone(),
+                        extension_catalog,
                     });
                     ItemExecution::Batch {
                         selection: Some(Box::new(fsl_replay::spine::ProgramBatchSelection::Call {
@@ -620,6 +623,7 @@ pub(super) fn run_bytes(
                                     &requirements,
                                     &selection,
                                     &call_output.packages,
+                                    call_output.extension_catalog.as_ref(),
                                     *call_output.item_limits,
                                     settle,
                                     super::analyze::certification_for_profile(

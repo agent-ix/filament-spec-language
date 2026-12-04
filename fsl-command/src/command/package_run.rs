@@ -1478,20 +1478,7 @@ fn settle_value_call(
         settle.negotiate,
         settle.cancel,
     )
-    .map_err(|error| match error {
-        fsl_analyze::analyze::document::PackageRunError::Document(
-            fsl_analyze::analyze::document::AnalyzeDocumentError::Refused(refusal),
-        ) => RunCause::AnalyzeRefused(Box::new(refusal)),
-        other @ fsl_analyze::analyze::document::PackageRunError::Pending(_) => {
-            RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::UnsupportedConstruct,
-                cause: Some("not-yet-implemented".to_owned()),
-                pointer: Some("/call/requirements".to_owned()),
-                message: other.to_string(),
-            }
-        }
-        other => invalid("call.requirements", other.to_string()),
-    })
+    .map_err(super::settle::package_settlement_cause)
 }
 
 /// One `value_invariants` item prepared over a selected package (FR-652,
