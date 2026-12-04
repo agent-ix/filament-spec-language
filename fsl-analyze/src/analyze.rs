@@ -4145,7 +4145,15 @@ fn run(
             backend,
             IncompleteCause::Cancelled { source },
         )));
-        cancelled.accounting = ran.accounting;
+        // Only a result-settled owner carries over: a report `settle` turned
+        // into a disposition holds disposition identity, which the cancelled
+        // (result-settled) item must not inherit.
+        if let Ok(owner) = ran.accounting {
+            if owner.settled_by() == fsl_replay::outcome::accounting::AccountingSettlement::Result
+            {
+                cancelled.accounting = Ok(owner);
+            }
+        }
         accounting::finish(&mut cancelled, engine);
         return cancelled;
     }
@@ -6269,6 +6277,48 @@ mod tests {
         assert_eq!(records[1].terminal().map(TerminalRecord::value), cancelled);
         assert_eq!(records[2].terminal().map(TerminalRecord::value), cancelled);
         assert!(!third_ran.get());
+    }
+    /// FR-621-AC-37: an engine refusal that settles as a disposition, followed
+    /// by a verdict-phase cancel, still yields a valid result-settled accounting.
+    #[trace("FR-621-AC-37")]
+    #[test]
+    fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_result_accounting() {
+        let mut engines = Engines::default();
+        engines.with(engine_all("test-all")).expect("one engine");
+        let item = AnalyzeItem::new(
+            RequestIndex::new(0),
+            Capability::OperationContract,
+            Some(DeclarationFamily::StateModel),
+            Mode::Bounded,
+            "test-all",
+            |cancel: &Cancel| {
+                cancel.cancel(CancelCause::Requested);
+                assert!(cancel.poll(), "the item's last charge sees the cancel");
+                EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                    "unsupported_construct",
+                    "not-yet-implemented",
+                )))
+            },
+        );
+        let records = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        );
+
+        assert_eq!(
+            records[0].terminal().map(TerminalRecord::value),
+            Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }))
+        );
+        let accounting = records[0].accounting.as_ref().expect("valid accounting");
+        assert_eq!(
+            accounting.settled_by(),
+            fsl_replay::outcome::accounting::AccountingSettlement::Result
+        );
+        assert!(accounting.tool().is_some());
     }
     /// FR-621-AC-37: a cancellation observed after the engine ran settles the
     /// item incomplete but keeps the engine's limits and tool in its accounting.
