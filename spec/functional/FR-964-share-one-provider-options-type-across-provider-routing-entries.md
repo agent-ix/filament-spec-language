@@ -93,9 +93,9 @@ One `ProviderOptions` value per entry call.
 - When a caller requests an infinite-trace temporal item with `EngineSet::Empty`
   and no provider, the routing entry SHALL settle it `unsupported` with a
   diagnostic naming `temporal-satisfaction` (FR-332).
-- If a supplied provider repeats a registered `BackendId`, then the routing entry
-  SHALL refuse the request `invalid-request` naming `providers`, for either
-  starting registry.
+- When a supplied provider repeats a registered `BackendId`, the routing
+  entry SHALL refuse the request `invalid-request` naming `providers`, for
+  either starting registry.
 
 ## Acceptance Criteria
 
