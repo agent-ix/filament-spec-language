@@ -5,14 +5,13 @@
 //!
 //! Each equality vector is run as an `=` / `!=` pair and the result of `!=`
 //! must be the negation of `=`, so a constant-true or constant-false
-//! evaluator cannot satisfy it. The Bytes and JsonObject source forms are
-//! reported unimplemented (QSL-2242) by strict `#[ignore]`d tests that state
-//! the specified outcome; nothing here fakes them.
+//! evaluator cannot satisfy it.
 
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    FieldValue, Meter, Outcome, ScalarLimits, TextPayload, TextProfile, TextType, Uuid, Value,
+    FieldValue, Integer, JsonObject, Meter, Outcome, ScalarLimits, TextPayload, TextProfile,
+    TextType, Uuid, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -302,9 +301,8 @@ fn durations_are_quantities_of_seconds_and_compare_after_explicit_conversion() {
 }
 
 /// E1 to E13 and the L literals over `Bytes`.
-#[trace("TC-1231")]
+#[trace("TC-1231", "FR-091-AC-56", "FR-093-AC-78")]
 #[test]
-#[ignore = "QSL-2242: native Bytes source type, literal and eq/length/concat operations do not exist yet"]
 fn bytes_equality_length_concat_and_literals() {
     let package = package(
         "function eqb using v(a: Bytes, b: Bytes): Boolean pure { a = b }\n\
@@ -314,6 +312,7 @@ fn bytes_equality_length_concat_and_literals() {
          function lit using v(): Boolean pure { eqb(Bytes(\"00ff\"), Bytes(\"00ff\")) }\n",
     );
     let bytes = |octets: &[u8]| Value::Bytes(octets.to_vec());
+    assert_pair(&package, ("eqb", "neb"), bytes(&[]), bytes(&[]), true);
     assert_pair(
         &package,
         ("eqb", "neb"),
@@ -329,18 +328,36 @@ fn bytes_equality_length_concat_and_literals() {
         false,
     );
     assert_pair(&package, ("eqb", "neb"), bytes(&[]), bytes(&[0]), false);
+    assert_pair(
+        &package,
+        ("eqb", "neb"),
+        bytes(&[0, 255]),
+        bytes(&[0, 255, 0]),
+        false,
+    );
+    for (octets, expected) in [(&[][..], 0), (&[222, 173, 190, 239][..], 4)] {
+        assert_eq!(
+            run(&package, "lenb", vec![bytes(octets)]).unwrap(),
+            Outcome::Completed(Value::Integer(Integer::from(expected))),
+        );
+    }
     let joined = run(&package, "catb", vec![bytes(&[0, 255]), bytes(&[16])]).unwrap();
     assert!(
         matches!(joined, Outcome::Completed(Value::Bytes(ref octets)) if octets == &[0, 255, 16]),
         "{joined:?}"
     );
+    for (left, right) in [(&[][..], &[0, 255][..]), (&[0, 255][..], &[][..])] {
+        assert_eq!(
+            run(&package, "catb", vec![bytes(left), bytes(right)]).unwrap(),
+            Outcome::Completed(bytes(&[0, 255])),
+        );
+    }
     assert!(truth(&package, "lit", vec![]));
 }
 
 /// E14 to E21 and the L literals over `JsonObject`.
-#[trace("TC-1231")]
+#[trace("TC-1231", "FR-091-AC-56")]
 #[test]
-#[ignore = "QSL-2242: native JsonObject source type, literal and equality operations do not exist yet"]
 fn json_object_equality_and_literals() {
     let package = package(
         "function eqj using v(x: JsonObject, y: JsonObject): Boolean pure { x = y }\n\
@@ -348,4 +365,16 @@ fn json_object_equality_and_literals() {
          function lit using v(): Boolean pure { JsonObject(\"{\\\"a\\\":1}\") = JsonObject(\"{\\\"a\\\":1}\") }\n",
     );
     assert!(truth(&package, "lit", vec![]));
+    let json = |text| Value::JsonObject(JsonObject::from_json_text(text).unwrap());
+    for (left, right, expected) in [
+        (r#"{"a":1,"b":[true,null]}"#, r#"{"a":1,"b":[true,null]}"#, true),
+        (r#"{"a":1,"b":[true,null]}"#, r#"{"a":1,"b":[null,true]}"#, false),
+        (r#"{"a":1,"b":[true,null]}"#, r#"{"a":2,"b":[true,null]}"#, false),
+        (r#"{"a":1,"b":[true,null]}"#, r#"{"a":1}"#, false),
+        ("{}", "{}", true),
+        ("[]", "{}", false),
+        ("null", "0", false),
+    ] {
+        assert_pair(&package, ("eqj", "nej"), json(left), json(right), expected);
+    }
 }
