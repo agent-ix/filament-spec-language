@@ -5315,15 +5315,31 @@ fn with_settlement<'a, R>(
                                 .into());
                             }
                             Some(
-                                SolverStatus::MissingTool
+                                status @ (SolverStatus::MissingTool
                                 | SolverStatus::StoppedAtInputLimit
                                 | SolverStatus::StoppedAtWallClockLimit
                                 | SolverStatus::StoppedAtOutputLimit
                                 | SolverStatus::MalformedResponse
                                 | SolverStatus::ProcessFailed
-                                | SolverStatus::Cancelled,
-                            )
-                            | None => base_record.clone(),
+                                | SolverStatus::Cancelled),
+                            ) => {
+                                // A stop status proves and refutes nothing: only a
+                                // non-decisive record survives it.
+                                if matches!(
+                                    base_record.value(),
+                                    TerminalValue::Proved { .. } | TerminalValue::Refuted
+                                ) {
+                                    return Err(
+                                        TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                            request_index: index,
+                                            status,
+                                        }
+                                        .into(),
+                                    );
+                                }
+                                base_record.clone()
+                            }
+                            None => base_record.clone(),
                         }
                     };
                     let run = evidence

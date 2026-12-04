@@ -583,16 +583,18 @@ fn assert_process_failure(verdict: ProviderVerdict, cause: ToolFailure) {
     let written: serde_json::Value =
         serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("JSON outcome");
     assert_eq!(written["items"][0]["result"], "failed");
-    assert_eq!(
-        written["items"][0]["cause"],
-        serde_json::json!({
-            "kind": "tool-failure", "defect": cause.defect(),
-        })
-    );
+    let mut expected = serde_json::json!({
+        "kind": "tool-failure", "defect": cause.defect(),
+    });
+    if let ToolFailure::FrameLength { limit, value } | ToolFailure::TotalBytes { limit, value } = cause {
+        expected["limit"] = limit.into();
+        expected["value"] = value.into();
+    }
+    assert_eq!(written["items"][0]["cause"], expected);
 }
 
 /// Explicit memory breaches preserve the observed FR-462 process death.
-#[trace("FR-291-AC-1")]
+#[trace("FR-291-AC-4")]
 #[test]
 fn process_memory_limits_settle_typed_failures_through_both_entries() {
     assert_eq!(ProviderLimit::MaxMemoryBytes.as_str(), "max_memory_bytes");
@@ -608,7 +610,7 @@ fn process_memory_limits_settle_typed_failures_through_both_entries() {
 }
 
 /// A CPU-limit signal is a crash; no unobserved CPU count is fabricated.
-#[trace("FR-291-AC-1")]
+#[trace("FR-291-AC-4")]
 #[test]
 fn process_cpu_limits_settle_typed_failures_through_both_entries() {
     assert_eq!(ProviderLimit::MaxCpuMs.as_str(), "max_cpu_ms");
@@ -622,7 +624,7 @@ fn process_cpu_limits_settle_typed_failures_through_both_entries() {
 }
 
 /// A process death with no evidence of which limit fired retains only its defect.
-#[trace("FR-291-AC-1")]
+#[trace("FR-291-AC-4")]
 #[test]
 fn process_deaths_without_limit_evidence_keep_only_the_observed_cause() {
     for cause in [ToolFailure::Crash, ToolFailure::NonzeroExit] {
@@ -631,7 +633,7 @@ fn process_deaths_without_limit_evidence_keep_only_the_observed_cause() {
 }
 
 /// A malformed process verdict is rejected, rather than accepted as a limit breach.
-#[trace("FR-291-AC-1")]
+#[trace("FR-291-AC-4")]
 #[test]
 fn process_failure_verdicts_reject_nonprocess_and_mismatched_causes() {
     for verdict in [
@@ -652,6 +654,98 @@ fn process_failure_verdicts_reject_nonprocess_and_mismatched_causes() {
     ] {
         let (analyzed, _) = process_failure_result(verdict);
         assert_eq!(analyzed.records[0].value(), &TerminalValue::Failed);
+    }
+}
+
+/// Frame and total byte limits accept only their own typed failure.
+#[trace("FR-291-AC-4")]
+#[test]
+fn process_byte_limits_settle_typed_failures_through_both_entries() {
+    let frame = ToolFailure::FrameLength {
+        limit: 10,
+        value: 11,
+    };
+    let total = ToolFailure::TotalBytes {
+        limit: 10,
+        value: 11,
+    };
+    assert_process_failure(
+        ProviderVerdict::Failed {
+            limit: ProviderLimit::MaxFrameBytes,
+            cause: frame,
+        },
+        frame,
+    );
+    assert_process_failure(
+        ProviderVerdict::Failed {
+            limit: ProviderLimit::MaxTotalBytes,
+            cause: total,
+        },
+        total,
+    );
+}
+
+/// Every limit refuses each failure it does not accept (`limit-cause-mismatch`),
+/// and a process failure refuses every cause but `Crash` and `NonzeroExit`
+/// (`process-cause-mismatch`); none settles as a typed tool failure.
+#[trace("FR-291-AC-4")]
+#[test]
+fn limit_and_process_failures_refuse_non_accepted_causes() {
+    let frame = ToolFailure::FrameLength {
+        limit: 10,
+        value: 11,
+    };
+    let total = ToolFailure::TotalBytes {
+        limit: 10,
+        value: 11,
+    };
+    let all = [
+        ToolFailure::Crash,
+        ToolFailure::NonzeroExit,
+        ToolFailure::MalformedFrame,
+        ToolFailure::NoncanonicalFrame,
+        frame,
+        total,
+        ToolFailure::UnknownProtocol,
+        ToolFailure::MissingTerminalRecord,
+    ];
+    let accepts = |limit: ProviderLimit, cause: ToolFailure| match limit {
+        ProviderLimit::MaxMemoryBytes => {
+            matches!(cause, ToolFailure::Crash | ToolFailure::NonzeroExit)
+        }
+        ProviderLimit::MaxCpuMs => matches!(cause, ToolFailure::Crash),
+        ProviderLimit::MaxFrameBytes => matches!(cause, ToolFailure::FrameLength { .. }),
+        ProviderLimit::MaxTotalBytes => matches!(cause, ToolFailure::TotalBytes { .. }),
+    };
+    for limit in [
+        ProviderLimit::MaxMemoryBytes,
+        ProviderLimit::MaxCpuMs,
+        ProviderLimit::MaxFrameBytes,
+        ProviderLimit::MaxTotalBytes,
+    ] {
+        for cause in all {
+            if accepts(limit, cause) {
+                continue;
+            }
+            let (analyzed, served) = process_failure_result(ProviderVerdict::Failed { limit, cause });
+            assert_eq!(
+                analyzed.records[0].value(),
+                &TerminalValue::Failed,
+                "{limit:?} {cause:?}"
+            );
+            assert_eq!(analyzed.records, served.records);
+        }
+    }
+    for cause in all {
+        if matches!(cause, ToolFailure::Crash | ToolFailure::NonzeroExit) {
+            continue;
+        }
+        let (analyzed, _) = process_failure_result(ProviderVerdict::ProcessFailed { cause });
+        assert_eq!(
+            analyzed.records[0].value(),
+            &TerminalValue::Failed,
+            "{cause:?}"
+        );
     }
 }
 
