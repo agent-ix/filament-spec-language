@@ -574,6 +574,15 @@ impl FslCheckedGraph {
             .filter(|mapping| mapping.body().reference() == &self.source)
             .map(|mapping| mapping.original().reference())
     }
+    /// The original-document region of a span of this primary body, through
+    /// the native embedding that authenticates the original source (FR-096-AC-1:
+    /// embedded locations resolve under the document, shifted by the offset).
+    /// `None` without such an embedding or when the map splits the span.
+    #[implements("FR-096-AC-1", "FSpec-FR-322-AC-665")]
+    pub fn mapped_body_region(&self, span: Span) -> Option<SourceRegion> {
+        self.mapped_original_source()?;
+        region(&self.source, self.embedding.as_deref(), span)
+    }
     #[implements("FSpec-FR-322-AC-665")]
     pub(super) fn written_temporal_region_ref(
         &self,

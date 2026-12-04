@@ -8367,6 +8367,69 @@ fn move_model_roots_to_end(
     *source_map = other_entries;
 }
 
+/// The owner spelling a row names for a source-declared node: the original
+/// document when the primary body is embedded in one, else the owner itself
+/// (FR-096-AC-1; the node `owner` and the rows must agree).
+fn owner_spelling<'a>(graph: &'a CheckedGraph, authority: &'a str, identity: &'a str) -> (&'a str, &'a str) {
+    match graph.mapped_original_source() {
+        Some(original)
+            if authority == graph.source().authority() && identity == graph.source().identity() =>
+        {
+            (original.authority(), original.identity())
+        }
+        _ => (authority, identity),
+    }
+}
+
+/// FSpec FR-096-AC-1 and Contract IR FR-038-AC-155: for a body embedded in a
+/// document, every location resolves under the document, and a source-owned
+/// declaration's region names its owner's source. The writer therefore maps a
+/// body-source region through the native embedding to the original document
+/// and names that document as the owner of each body-source node. A region
+/// the embedding splits has no original region and refuses.
+#[implements("FR-096-AC-1", "FSpec-FR-322-AC-665")]
+fn map_embedded_body_to_original(
+    graph: &CheckedGraph,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+    sources: &mut BTreeSet<CheckedSourceRef>,
+) -> Result<(), EmitRefusal> {
+    let Some(original) = graph.mapped_original_source() else {
+        return Ok(());
+    };
+    let body = source_artifact(graph.source());
+    let original = source_artifact(original);
+    for entry in source_map.iter_mut() {
+        for region in &mut entry.regions {
+            if region.source != body {
+                continue;
+            }
+            let span = fsl_foundation::Span {
+                start: usize::try_from(region.start).map_err(encoding)?,
+                end: usize::try_from(region.end).map_err(encoding)?,
+            };
+            let mapped = graph
+                .mapped_body_region(span)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            *region = CheckedSourceRegion {
+                source: source_artifact(mapped.source()),
+                start: mapped.start(),
+                end: mapped.end(),
+            };
+        }
+    }
+    for node in nodes {
+        if let Some(CheckedNodeOwner::Source { authority, identity }) = node.owner.as_mut() {
+            if *authority == body.authority && *identity == body.identity {
+                authority.clone_from(&original.authority);
+                identity.clone_from(&original.identity);
+            }
+        }
+    }
+    sources.insert(original);
+    Ok(())
+}
+
 /// FR-322 / contract-ir model occurrence rule: each model-owned declaration
 /// node carries one generated occurrence at its selected model root region.
 /// Type references discovered while emitting a declaration do not create
@@ -10009,6 +10072,7 @@ fn emit_package_nodes(
     // FSpec FR-322-AC-137: selected-model roots and their source-map entries
     // follow every other emitted node and source-map entry.
     move_model_roots_to_end(&mut nodes, &mut source_map);
+    map_embedded_body_to_original(graph, &mut nodes, &mut source_map, &mut sources)?;
     let (mut profile_selections, mut laws) = split_laws(&order);
     for refinement in emitted_refinements {
         let selection = CheckedSelection {
@@ -10297,8 +10361,8 @@ fn emit_package_nodes(
             };
             Some(filament_contract_model::SelectedSourceUnitRow::new(
                 structural_node,
-                owner.authority.as_str(),
-                owner.identity.as_str(),
+                owner_spelling(graph, owner.authority.as_str(), owner.identity.as_str()).0,
+                owner_spelling(graph, owner.authority.as_str(), owner.identity.as_str()).1,
                 unit.declaration()?
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -10638,8 +10702,8 @@ pub(crate) fn source_enum_rows(
                 member_key.clone(),
                 filament_contract_model::SelectedEnumMemberRow::new(
                     node.clone(),
-                    declaration.owner.authority(),
-                    declaration.owner.identity(),
+                    owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).0,
+                    owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).1,
                     structural_node.clone(),
                     declaration.qualified_declaration.clone(),
                     member.case(),
@@ -10652,8 +10716,8 @@ pub(crate) fn source_enum_rows(
             key.clone(),
             filament_contract_model::SelectedEnumDeclarationRow::new(
                 structural_node.clone(),
-                declaration.owner.authority(),
-                declaration.owner.identity(),
+                owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).0,
+                owner_spelling(graph, declaration.owner.authority(), declaration.owner.identity()).1,
                 declaration.qualified_declaration.clone(),
                 key,
                 shape,
@@ -10713,8 +10777,8 @@ fn source_union_rows(
         )?;
         rows.push(filament_contract_model::SelectedSourceUnionRow::new(
             structural_node.clone(),
-            owner.authority(),
-            owner.identity(),
+            owner_spelling(graph, owner.authority(), owner.identity()).0,
+            owner_spelling(graph, owner.authority(), owner.identity()).1,
             qualified
                 .iter()
                 .map(|segment| segment.as_str().into())
@@ -10869,8 +10933,8 @@ fn source_record_rows_over<'d>(
             node_key.clone(),
             SelectedSourceRecordRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner.authority().into(),
-                source_identity: owner.identity().into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
+                source_identity: owner_spelling(graph, owner.authority(), owner.identity()).1.into(),
                 qualified_declaration: qualified
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -11250,7 +11314,7 @@ fn source_object_rows(
         rows.push((
             filament_contract_model::SelectedSourceObjectRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner.authority().into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
                 source_identity: source_identity.as_str().into(),
                 is_abstract: object.abstract_type,
                 supertypes,
@@ -11295,7 +11359,7 @@ fn source_operation_rows(
             .owner(graph)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
         rows.push(filament_contract_model::SelectedSourceOperationRow {
-            source_authority: owner.authority().into(),
+            source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
             source_identity: format!("{}::{}", operation.type_name, operation.operation_name)
                 .into(),
             anchor_id: structural_node.clone(),
@@ -11364,8 +11428,8 @@ fn source_tuple_rows_over<'d>(
             node_key.clone(),
             filament_contract_model::SelectedSourceTupleRow {
                 structural_node: structural_node.clone(),
-                source_authority: owner.authority().into(),
-                source_identity: owner.identity().into(),
+                source_authority: owner_spelling(graph, owner.authority(), owner.identity()).0.into(),
+                source_identity: owner_spelling(graph, owner.authority(), owner.identity()).1.into(),
                 qualified_declaration: qualified
                     .iter()
                     .map(|segment| segment.as_str().into())
@@ -12204,10 +12268,21 @@ fn claim_name_rows(
                 ))
                 .and_then(|entries| entries.first().copied())
                 .and_then(|entry| entry.regions.first())
-                .map(|region| CheckedSourceRegion {
-                    source: region.source.clone(),
-                    start,
-                    end,
+                .map(|region| {
+                    graph
+                        .mapped_body_region(span)
+                        .map_or_else(
+                            || CheckedSourceRegion {
+                                source: region.source.clone(),
+                                start,
+                                end,
+                            },
+                            |mapped| CheckedSourceRegion {
+                                source: source_artifact(mapped.source()),
+                                start: mapped.start(),
+                                end: mapped.end(),
+                            },
+                        )
                 })
                 .ok_or(EmitRefusal::SourceMapInvariant)?
         };
@@ -12323,11 +12398,21 @@ fn claim_name_rows(
 /// regions"): the whole declaration's span, under the source of the
 /// occurrence's own `source_map` region.
 fn declaration_region(
+    graph: &CheckedGraph,
     source_map: &[CheckedSourceMapEntry],
     declaration: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     span: fsl_foundation::Span,
 ) -> Result<CheckedSourceRegion, EmitRefusal> {
+    // An embedded body's span resolves under the original document, shifted by
+    // the embedding (FR-096-AC-1).
+    if let Some(mapped) = graph.mapped_body_region(span) {
+        return Ok(CheckedSourceRegion {
+            source: source_artifact(mapped.source()),
+            start: mapped.start(),
+            end: mapped.end(),
+        });
+    }
     let source = source_map
         .iter()
         .find(|entry| {
@@ -12423,6 +12508,7 @@ fn temporal_binding_rows(
             declaration_key,
             filament_contract_model::TemporalClauseName {
                 declaration_region: declaration_region(
+                    graph,
                     source_map,
                     &declaration,
                     &claim_occurrence(temporal.claim().ordinal()),
@@ -12842,6 +12928,7 @@ fn temporal_binding_rows(
             site.identity.clone(),
             filament_contract_model::TemporalClauseName {
                 declaration_region: declaration_region(
+                    graph,
                     source_map,
                     &declaration,
                     &claim_occurrence(site.claim.ordinal()),
