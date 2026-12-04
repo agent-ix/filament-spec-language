@@ -1,0 +1,4 @@
+cee3e5acdf6e72d0b89a6e9de6d28b6255709af5524251d4e26345856719b4bf  /home/peter/dev/worktrees/QSL-4169-runtime-block/xtask/src/qualification/adapters/runtime_authority.rs
+de84b7fadb2121a7f9f8d23c5b3be69555f18cf90598e84c76a77f7f179e97ce  /home/peter/dev/worktrees/QSL-4169-runtime-block/xtask/src/qualification/adapters/runtime_authority_input.rs
+7357f86f24e737cf73fb86b8319bdbe73d6dc2727f044d629f7b378611f5a1cc  /home/peter/dev/worktrees/QSL-4169-runtime-block/xtask/src/qualification/adapters/runtime_authority_observation.rs
+671a5bc2fd0e1dc2a4b940953b8a3161c49eae01f8792e90b23fc6e348e7de58  /home/peter/dev/worktrees/QSL-4169-runtime-block/fsl-conformance/src/runtime_authority.rs

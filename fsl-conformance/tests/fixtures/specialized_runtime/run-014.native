@@ -1,0 +1,11 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "test/counters";
+function Noop using v(): Boolean pure { true }
+pre CanInc using v on M::Counter::inc { self.value < 5 }
+post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }
+pre CanReset using v on M::Counter::reset { self.value = 5 }
+post Reset using v on M::Counter::reset { self.value = 0 }
+pre CanJam using v on M::Counter::jam { self.value > 5 }
+post Jam using v on M::Counter::jam { self.value = 0 }
+invariant Low using v on M::Counter at current { self.value <= 3 }

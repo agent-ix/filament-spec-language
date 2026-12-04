@@ -2,6 +2,8 @@
 //! FR-563: exercise the corpus adapter and default seeded generator through
 //! the public parity operation.
 
+mod runtime_specialized;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};

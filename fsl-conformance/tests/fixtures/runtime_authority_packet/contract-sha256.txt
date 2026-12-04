@@ -1,0 +1,2 @@
+b60a3e6ce09e1e8f02aac2a6f1567540121dc847cac85d972863107c56071df5  /home/peter/dev/worktrees/QSL-4169-runtime-block/spec/functional/FR-1060-qualify-admitted-runtime-authority-and-query-results.md
+6e41d9c2d8dda6d51e7b371b898a5f48f8e12187789f5e758df485208ce2635e  /home/peter/dev/worktrees/QSL-4169-runtime-block/spec/functional/FR-1062-stage-plan-authority-fixture-constructor-inputs.md

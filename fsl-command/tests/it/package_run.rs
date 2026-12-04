@@ -172,9 +172,11 @@ fn assert_read_storage_bound_results(
     minimum: u64,
     expect_admitted: impl Fn(u8, &Value),
 ) {
+    // An I2 reader limit is a refusal, exit 20: `RunCause::PackageReadLimit` has
+    // category Refusal (#4901). No FSL criterion states this exit.
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
-        assert_eq!(exit, 22, "{value}");
+        assert_eq!(exit, 20, "{value}");
         let details = read_storage_details(&value);
         assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
         assert_eq!(details["bound"], bound.to_string(), "{value}");
@@ -300,9 +302,9 @@ fn package_run_and_synthesis_honor_exact_strict_read_storage_bounds() {
         synthesis,
         synthesis_minimum,
         |exit, value| {
-            assert_ne!(
-                exit, 22,
-                "the strict read was admitted before synthesis validation: {value}"
+            assert!(
+                !has_read_storage_refusal(value),
+                "the strict read was admitted before synthesis validation: {exit} {value}"
             );
         },
     );

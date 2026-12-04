@@ -1,0 +1,61 @@
+{
+  "basis": "Original immutable constructor inputs only. This is authored input evidence, not an executable carrier or expected Evaluation.",
+  "producer": "producer.original.json",
+  "package": ["native-linked-package/1", "package:refund", "1", "0101010101010101010101010101010101010101010101010101010101010101"],
+  "binding": ["binding:refund", "source:payments", "schema:refund/v1", "signal:refund", "trigger:refund-request", "USD", "ix://agent-ix/commerce/type/Order", true],
+  "root": ["ix://agent-ix/commerce/type/Order", "order:O1"],
+  "effect_kind": "ix://agent-ix/commerce/type/Shipment",
+  "relationship_declaration": "ix://agent-ix/commerce/relationship/Order-shipment",
+  "value_type": "signed-integer",
+  "record_profile": "timestamped-external-present",
+  "assignment": "owner-record-and-membership",
+  "relationship_extents": [["ix://agent-ix/commerce/relationship/Order-shipment", "complete"]],
+  "required_relationships": [],
+  "observation_sources": ["source:payments"],
+  "completeness_dependencies": ["completeness:refunds"],
+  "progress_dependencies": ["progress:refunds"],
+  "clock": ["clock:event-time", "1"],
+  "membership_complete": true,
+  "closure": ["closure-definition:windows", "0404040404040404040404040404040404040404040404040404040404040404"],
+  "authority": ["definition:qobs-owner", "1", "0909090909090909090909090909090909090909090909090909090909090909"],
+  "revision": 1,
+  "predecessor": null,
+  "cases": [
+    {
+      "name": "first-window",
+      "scope": ["window", "window:O1", "0", "30"],
+      "records": [["relationship:refund:0", "shipment:start", "1", "10", "0", "1", "0"], ["relationship:refund:1", "shipment:last", "1", "10", "29", "30", "0"]],
+      "members": [["member:refund:0", 0, "10"], ["member:refund:1", 1, "10"]],
+      "resource_limits": [2, 2, 2, 0],
+      "exposure_record_indices": [0, 1],
+      "capture_anchor": "10",
+      "boundary": ["timestamped-event", "0", "29", "30", "30"],
+      "cutoff": ["clock:event-time", "1", "40", "ingestion-time-at-or-before", "1"],
+      "activation_intervals": [["8", "12"], ["0", "29"], ["30", "30"], ["8", "12"], ["10", "20"]]
+    },
+    {
+      "name": "second-window",
+      "scope": ["window", "window:O1-next", "30", "60"],
+      "records": [["relationship:refund:0", "shipment:boundary", "1", "30", "30", "31", "0"]],
+      "members": [["member:refund:0", 0, "30"]],
+      "resource_limits": [1, 1, 1, 0],
+      "exposure_record_indices": [0],
+      "capture_anchor": "30",
+      "boundary": ["timestamped-event", "30", "59", "60", "60"],
+      "cutoff": ["clock:event-time", "1", "70", "ingestion-time-at-or-before", "1"],
+      "activation_intervals": [["8", "12"], ["30", "59"], ["60", "60"], ["8", "12"], ["10", "20"]]
+    },
+    {
+      "name": "snapshot",
+      "scope": ["snapshot", "snapshot:O1", "0", "30"],
+      "records": [["relationship:refund:0", "shipment:S1", "4", "10", "-100", "-99", "0"], ["relationship:refund:1", "shipment:S2", "6", "10", "100", "101", "0"]],
+      "members": [["member:refund:0", 0, "10"], ["member:refund:1", 1, "10"]],
+      "resource_limits": [2, 2, 2, 0],
+      "exposure_record_indices": [1, 0],
+      "capture_anchor": "10",
+      "boundary": ["timestamped-event", "0", "29", "30", "30"],
+      "cutoff": ["clock:event-time", "1", "40", "ingestion-time-at-or-before", "1"],
+      "activation_intervals": [["8", "12"], ["0", "29"], ["30", "30"], ["8", "12"], ["10", "20"]]
+    }
+  ]
+}
