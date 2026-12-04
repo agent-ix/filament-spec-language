@@ -279,9 +279,9 @@ fn missing_or_unknown_item_evidence_is_preserved_not_substituted() {
 
 /// FR-075-AC-14: descriptors identical but for their evidence sets conflict:
 /// the identity is refused `duplicate-backend`, withdrawn, and has no
-/// candidate; equal descriptors repeat harmlessly.
+/// candidate; equal descriptors are refused as well (FR-075-AC-7).
 #[test]
-#[trace("TC-981", "TC-983", "FR-075-AC-14")]
+#[trace("TC-981", "TC-983", "FR-075-AC-14", "FR-075-AC-7")]
 fn an_evidence_difference_is_a_duplicate_backend_conflict() {
     let statistical = ItemEvidence::Kind(EvidenceKind::Statistical);
     let exact = ItemEvidence::Kind(EvidenceKind::Exact);
@@ -290,10 +290,16 @@ fn an_evidence_difference_is_a_duplicate_backend_conflict() {
     repeat
         .register(probabilistic("p", &["statistical"]))
         .unwrap();
-    repeat
+    let refusal = repeat
         .register(probabilistic("p", &["statistical"]))
-        .unwrap();
-    assert_eq!(item(&repeat, &statistical, None), ["p"]);
+        .expect_err("an equal repeat is a second registration");
+    assert_eq!(
+        refusal.catalog_code().to_string(),
+        "invalid_capability/duplicate-backend"
+    );
+    assert!(repeat.descriptors().next().is_none());
+    assert!(item(&repeat, &statistical, None).is_empty());
+    assert_eq!(repeat.refusals().count(), 1);
 
     for reversed in [false, true] {
         let a = probabilistic("p", &["statistical"]);
