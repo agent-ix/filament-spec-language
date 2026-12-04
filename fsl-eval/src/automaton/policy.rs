@@ -29,6 +29,10 @@ pub struct StepPolicy {
 
 const EVENTUAL_MONITOR_V1: &[u8] = b"fsl-eventual-monitor/v1";
 const SAFETY_MONITOR_V1: &[u8] = b"fsl-safety-monitor/v1";
+const BOUNDED_MONITOR_V1: &[u8] = b"fsl-bounded-monitor/v1";
+/// A compact bounded state is one byte: 0 accepted, 1 rejected, and
+/// `2 + remaining` for an open debt. The largest horizon it holds.
+const BOUNDED_COMPACT_UPPER: u64 = 253;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -370,7 +374,10 @@ impl StepPolicy {
     /// per already ordered instance.
     #[implements("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
     pub const fn uses_compact_source_monitor(&self) -> bool {
-        matches!(self.kind, Kind::Safety | Kind::Eventually)
+        match self.kind {
+            Kind::Safety | Kind::Eventually => true,
+            Kind::Bounded { upper, .. } => upper <= BOUNDED_COMPACT_UPPER,
+        }
     }
 
     /// Encode this policy's ordered instance states in its compact source
@@ -378,7 +385,7 @@ impl StepPolicy {
     /// admitted instance order for the lifetime of a plan search.
     ///
     /// # Errors
-    /// A bounded policy, incompatible state, or the original
+    /// A bounded policy past the compact horizon, an incompatible state, or the original
     /// accounting, cancellation or allocation refusal.
     #[implements("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
     pub fn encode_source_monitor(
@@ -390,6 +397,7 @@ impl StepPolicy {
         let version = match self.kind {
             Kind::Safety => SAFETY_MONITOR_V1,
             Kind::Eventually => EVENTUAL_MONITOR_V1,
+            Kind::Bounded { upper, .. } if upper <= BOUNDED_COMPACT_UPPER => BOUNDED_MONITOR_V1,
             Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
         };
         if states.len() != instance_count {
@@ -413,6 +421,12 @@ impl StepPolicy {
             let tag = match (self.kind, *state) {
                 (Kind::Safety, PolicyState::Safety(SafetyState::Carried))
                 | (Kind::Eventually, PolicyState::Eventually(false)) => 0,
+                (Kind::Bounded { .. }, PolicyState::Bounded(BoundedState::Accept)) => 0,
+                (Kind::Bounded { .. }, PolicyState::Bounded(BoundedState::Reject)) => 1,
+                (Kind::Bounded { .. }, PolicyState::Bounded(BoundedState::Open { remaining })) => {
+                    u8::try_from(remaining.checked_add(2).ok_or(PolicyStateError::Invalid)?)
+                        .map_err(|_| PolicyStateError::Invalid)?
+                }
                 (Kind::Safety, PolicyState::Safety(SafetyState::Rejected))
                 | (Kind::Eventually, PolicyState::Eventually(true)) => 1,
                 _ => return Err(PolicyStateError::Invalid),
@@ -427,7 +441,7 @@ impl StepPolicy {
     /// checked source context that fixes those positions.
     ///
     /// # Errors
-    /// A bounded policy, malformed framing or tag, or the original
+    /// A bounded policy past the compact horizon, malformed framing or tag, or the original
     /// accounting, cancellation or allocation refusal.
     #[implements("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
     pub fn admit_source_monitor(
@@ -439,6 +453,7 @@ impl StepPolicy {
         let version = match self.kind {
             Kind::Safety => SAFETY_MONITOR_V1,
             Kind::Eventually => EVENTUAL_MONITOR_V1,
+            Kind::Bounded { upper, .. } if upper <= BOUNDED_COMPACT_UPPER => BOUNDED_MONITOR_V1,
             Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
         };
         let budget = Budget {
@@ -483,6 +498,13 @@ impl StepPolicy {
                 (Kind::Safety, 1) => PolicyState::Safety(SafetyState::Rejected),
                 (Kind::Eventually, 0) => PolicyState::Eventually(false),
                 (Kind::Eventually, 1) => PolicyState::Eventually(true),
+                (Kind::Bounded { .. }, 0) => PolicyState::Bounded(BoundedState::Accept),
+                (Kind::Bounded { .. }, 1) => PolicyState::Bounded(BoundedState::Reject),
+                (Kind::Bounded { upper, .. }, open @ 2..) if u64::from(open - 2) <= upper => {
+                    PolicyState::Bounded(BoundedState::Open {
+                        remaining: u64::from(open - 2),
+                    })
+                }
                 _ => return Err(PolicyStateError::Invalid),
             };
             states.push(state);

@@ -893,7 +893,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
             "o5-robot-routing",
             json!({"type": "integer", "value": "10"}),
         ),
-        ("o6-autoscaling", decimal("80")),
+        ("o6-autoscaling", json!({"type": "decimal", "coefficient": "8000", "scale": "4"})),
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
@@ -5317,3 +5317,21 @@ fn a_refinement_transfer_refuses_an_output_override() {
     assert_eq!(value["code"], "invalid-request", "{value}");
     names(&value, "output override");
 }
+
+/// FSpec FR-800-AC-1 and FR-810-AC-6: a step's `arguments` field that every
+/// operation takes reads at its own type, so O6's objective converts
+/// `s.arguments.r`; the `if` over decimal literals types from context.
+#[test]
+#[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
+#[trace("FSpec-TC-1950", "FSpec-FR-800-AC-1")]
+fn autoscaling_reads_step_arguments_at_their_own_type() {
+    let (exit, value) = fixture("o6-autoscaling", &|unit| unit, json!({}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    // Exactly 0.80 at the declared `Cost` scale of 4.
+    assert_eq!(
+        value["synthesis"]["objective"]["value"],
+        json!({"type": "decimal", "coefficient": "8000", "scale": "4"})
+    );
+}
+
