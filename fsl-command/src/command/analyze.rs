@@ -2078,7 +2078,7 @@ pub(super) fn settle_items<'u>(
 }
 
 /// Whether `items` select only relation, refinement, universal hyper and exact
-/// probabilistic claims of `package` and name nothing the admitted package
+/// probabilistic claims of `package`, and claimless simulation items, and name nothing the admitted package
 /// route reads differently: the families whose admitted forms qualify the
 /// program route for the package settlement (FR-940-AC-65).
 fn selects_only_admitted_families(
@@ -2092,7 +2092,7 @@ fn selects_only_admitted_families(
     graph.source_packages().is_empty()
         && items.iter().all(|item| {
             let Some(claim) = item.claim.as_deref() else {
-                return false;
+                return admitted_simulation(item);
             };
             let names_family = graph
                 .refinements()
@@ -2136,6 +2136,35 @@ fn selects_only_admitted_families(
                 && item.assessment.is_none()
                 && item.simulation.is_none()
         })
+}
+
+/// Whether `item` is a claimless `simulation` item (FR-634) with nothing but
+/// its `simulation` settings: both routes run it through the one simulator over
+/// the request's model subject, so the admitted read-back settles it as the
+/// source settlement does. A backend, option, own subject or any member the
+/// simulator does not read keeps the source settlement.
+#[implements("FR-940-AC-65")]
+fn admitted_simulation(item: &ItemSelection) -> bool {
+    item.claim.is_none()
+        && item.kind.as_deref() == Some(fsl_analyze::analyze::document::SIMULATION_KIND)
+        && item.simulation.is_some()
+        && item.backend.is_none()
+        && item.required.is_none()
+        && item.temporal.is_none()
+        && item.probabilistic.is_none()
+        && item.hybrid.is_none()
+        && item.check.is_none()
+        && item.options.is_none()
+        && item.reductions.is_none()
+        && item.correspondence.is_none()
+        && item.premises.is_none()
+        && item.assessed_root.is_none()
+        && item.trace.is_none()
+        && item.traces.is_none()
+        && item.recording.is_none()
+        && item.effect_decisions.is_none()
+        && item.population.is_none()
+        && item.assessment.is_none()
 }
 
 /// Whether `item` names the probabilistic claim `claim` of `graph` and asks for

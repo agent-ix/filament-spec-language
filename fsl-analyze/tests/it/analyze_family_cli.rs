@@ -2140,3 +2140,62 @@ fn exact_probability_items_settle_over_the_program_read_back() {
         );
     }
 }
+
+/// FR-940-AC-65, FR-940-AC-66, FR-634: a claimless `simulation` item with only
+/// its settings (alone, or beside a relation claim) settles over the one strict
+/// read-back of the program's own emission, and its item document equals the
+/// source settlement's (the same program whose emission only its graph
+/// survives, which starts no strict read). A simulation item that states a
+/// member the gate does not carry (`temporal`) starts no strict read on the
+/// complete emission: it keeps the source settlement.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn simulation_items_settle_over_the_program_read_back() {
+    use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
+    use crate::relation_claims_support::DETERMINISTIC;
+    let (unit, model, snapshots) =
+        request_files_over_starts(Vault::Secure, false, &STARTS, DETERMINISTIC);
+    let enumerate = json!({"kind": "simulation", "simulation": {"mode": "enumerate"}});
+    let sample = json!({"kind": "simulation",
+        "simulation": {"mode": "sample", "seed": 7, "samples": 2, "max_steps": 3}});
+    // Each request, and whether the gate carries it.
+    let requests = [
+        ("enumerate", json!([enumerate]), true),
+        ("sample", json!([sample]), true),
+        ("beside-relation", json!([{"claim": "Det"}, sample]), true),
+        (
+            "own-temporal",
+            json!([{"kind": "simulation", "temporal": {},
+                "simulation": {"mode": "enumerate"}}]),
+            false,
+        ),
+        (
+            "no-backend-option",
+            json!([{"kind": "simulation", "options": {"unrouted": "value"},
+                "simulation": {"mode": "enumerate"}}]),
+            false,
+        ),
+    ];
+    for (name, items, admitted) in requests {
+        let run = |dir: &str, with_clock: bool| {
+            let ws = Workspace::new(&format!("simulation-read-back-{name}-{dir}"));
+            let path = request_over(&ws, &unit, &model, &snapshots, json!({"items": items}));
+            analyze_with_unused_temporal(&ws, &path, with_clock)
+        };
+        let (complete, reads) = run("complete", true);
+        let (graph_only, graph_reads) = run("graph-only", false);
+        assert_eq!(graph_reads, 0, "{name}: the source graph settles");
+        assert_eq!(complete.exit, graph_only.exit, "{name}");
+        assert_eq!(
+            complete.document()["items"],
+            graph_only.document()["items"],
+            "{name}: the program route equals the source settlement"
+        );
+        if admitted {
+            assert_eq!(reads, 1, "{name}: one strict read, reused");
+            assert_eq!(complete.exit, 0, "{name}: {}", complete.document());
+        } else {
+            assert_eq!(reads, 0, "{name}: kept on the source settlement");
+        }
+    }
+}
