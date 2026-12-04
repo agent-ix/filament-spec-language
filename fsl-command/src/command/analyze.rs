@@ -2136,6 +2136,55 @@ fn selects_only_relation_refinement_and_hyper(
         })
 }
 
+/// Whether `items` select only temporal-clause and state-graph claims of a
+/// timed `package` and name nothing the admitted package route reads
+/// differently: the timed family whose admitted facts (time sources, clocks,
+/// resets, urgency, captures) qualify the program route for the package
+/// settlement (FR-940-AC-65). Hybrid items, derived time-lock and race items,
+/// probabilistic claims (retx, elapsed, mean time) and every member the
+/// package route settles `unsupported` keep the source settlement.
+fn selects_only_timed_claims(
+    package: &fsl_package::CheckedPackage,
+    items: Option<&[ItemSelection]>,
+) -> bool {
+    let graph = package.graph();
+    let Some(items) = items.filter(|items| !items.is_empty()) else {
+        return false;
+    };
+    graph.source_packages().is_empty()
+        && !graph.timed_models().is_empty()
+        && items.iter().all(|item| {
+            let Some(claim) = item.claim.as_deref() else {
+                return false;
+            };
+            let names_claim = graph
+                .temporal_clauses()
+                .iter()
+                .any(|clause| clause.clause().name() == claim)
+                || graph
+                    .state_graph_claims()
+                    .iter()
+                    .any(|graph_claim| graph_claim.name() == claim);
+            names_claim
+                && item
+                    .temporal
+                    .as_ref()
+                    .is_none_or(|temporal| temporal.abstract_subject.is_none())
+                && item.probabilistic.is_none()
+                && item.hybrid.is_none()
+                && item.reductions.is_none()
+                && item.correspondence.is_none()
+                && item.premises.is_none()
+                && item.assessed_root.is_none()
+                && item.trace.is_none()
+                && item.traces.is_none()
+                && item.recording.is_none()
+                && item.population.is_none()
+                && item.assessment.is_none()
+                && item.simulation.is_none()
+        })
+}
+
 /// Whether `hyper` is the universal infinite-trace form the admitted package
 /// route settles: its other forms and profiles settle `unsupported` there where
 /// the source settlement runs them.
@@ -2279,7 +2328,9 @@ fn with_settled_items<'u, R>(
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
-        if selects_only_relation_refinement_and_hyper(package, routed.items.as_deref()) {
+        if selects_only_relation_refinement_and_hyper(package, routed.items.as_deref())
+            || selects_only_timed_claims(package, routed.items.as_deref())
+        {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
                 settle_over_admitted_package(
                     package, packages, selections, catalog, routed, settle, &mut visit,
