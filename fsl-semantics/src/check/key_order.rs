@@ -22,7 +22,9 @@ use std::convert::Infallible;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use filament_contract_model::NativeJoinChargeKind;
-use filament_exact::{NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, RankError, RankRequest};
+use filament_exact::{
+    NodeKey, NodeKeyView, NodeRankTable, PathSegmentView, RankError, RankRequest,
+};
 use ix_trace_rs::implements;
 
 use super::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
@@ -64,13 +66,9 @@ impl<'k> SourceUseKeyOrder<'k> {
             return Err(SourceUseRefusal::Inconsistent(first));
         }
         self.failed = Some(locus);
-        let result = self.ranking.class_using(
-            key.view(),
-            &mut Payment {
-                budget: Some(budget),
-                locus,
-            },
-        );
+        let result = self
+            .ranking
+            .class_using(key.view(), &mut Payment { budget, locus });
         if result.is_ok() {
             self.failed = None;
         }
@@ -94,13 +92,9 @@ impl<'k> SourceUseKeyOrder<'k> {
             return Err(SourceUseRefusal::Inconsistent(locus));
         }
         self.failed = Some(locus);
-        let result = self.ranking.rank_using(
-            class,
-            &mut Payment {
-                budget: Some(budget),
-                locus,
-            },
-        );
+        let result = self
+            .ranking
+            .rank_using(class, &mut Payment { budget, locus });
         if result.is_ok() {
             self.failed = None;
         }
@@ -117,15 +111,11 @@ pub fn source_use_text_order<B: SourceUseBudget>(
     budget: &mut B,
     locus: SourceUseLocus,
 ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
-    Payment {
-        budget: Some(budget),
-        locus,
-    }
-    .compare_text(left, right)
+    Payment { budget, locus }.compare_text(left, right)
 }
 
 struct Payment<'a, B: SourceUseBudget> {
-    budget: Option<&'a mut B>,
+    budget: &'a mut B,
     locus: SourceUseLocus,
 }
 
@@ -136,12 +126,9 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         kind: NativeJoinChargeKind,
         amount: u128,
     ) -> Result<(), SourceUseRefusal<B::Error>> {
-        if let Some(budget) = &mut self.budget {
-            budget
-                .charge(kind, amount, self.locus)
-                .map_err(SourceUseRefusal::Budget)?;
-        }
-        Ok(())
+        self.budget
+            .charge(kind, amount, self.locus)
+            .map_err(SourceUseRefusal::Budget)
     }
 
     #[implements("FR-531-AC-68")]
@@ -155,7 +142,7 @@ impl<B: SourceUseBudget> Payment<'_, B> {
             self.charge(NativeJoinChargeKind::Storage, 1)?;
         }
         self.charge(NativeJoinChargeKind::Storage, 1)?;
-        if self.budget.is_some() && values.len() == values.capacity() {
+        if values.len() == values.capacity() {
             let required = values
                 .len()
                 .checked_add(1)
@@ -191,24 +178,21 @@ impl<B: SourceUseBudget> Payment<'_, B> {
             self.charge(NativeJoinChargeKind::Storage, 1)?;
         }
         self.charge(NativeJoinChargeKind::Storage, 1)?;
-        if self.budget.is_some() {
-            entries
-                .len()
-                .checked_add(1)
-                .and_then(|len| len.checked_mul(std::mem::size_of::<(K, V)>()))
-                .ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
-            if entries.len() == entries.capacity() && !entries.is_empty() {
-                self.work(entries.len() as u128)?;
-            }
-            entries
-                .try_reserve(1)
-                .map_err(|source| SourceUseRefusal::EntryAllocation {
-                    additional: 1,
-                    source,
-                    locus: self.locus,
-                })?;
+        entries
+            .len()
+            .checked_add(1)
+            .and_then(|len| len.checked_mul(std::mem::size_of::<(K, V)>()))
+            .ok_or(SourceUseRefusal::SizeOverflow(self.locus))?;
+        if entries.len() == entries.capacity() && !entries.is_empty() {
+            self.work(entries.len() as u128)?;
         }
-        Ok(())
+        entries
+            .try_reserve(1)
+            .map_err(|source| SourceUseRefusal::EntryAllocation {
+                additional: 1,
+                source,
+                locus: self.locus,
+            })
     }
 
     #[implements("FR-531-AC-68")]
@@ -217,9 +201,6 @@ impl<B: SourceUseBudget> Payment<'_, B> {
         left: &str,
         right: &str,
     ) -> Result<Ordering, SourceUseRefusal<B::Error>> {
-        if self.budget.is_none() {
-            return Ok(left.cmp(right));
-        }
         // Pay the actual compared byte prefix, including the first differing
         // byte; equal prefixes do not cause another scan of the full strings.
         for index in 0..left.len().min(right.len()) {
@@ -793,7 +774,6 @@ impl<'k> Ranking<'k> {
             .insert(pair, if reverse { order.reverse() } else { order });
         Ok(order)
     }
-
 }
 
 impl<'k> Frame<'k> {
@@ -941,10 +921,7 @@ mod tests {
             locus: SourceUseLocus,
         ) -> (Ranking<'a>, usize, usize) {
             let mut ranking = Ranking::new();
-            let mut payment = Payment {
-                budget: Some(budget),
-                locus,
-            };
+            let mut payment = Payment { budget, locus };
             // Reverse native order so class-index order cannot satisfy the oracle.
             for key in [right, left] {
                 ranking
@@ -980,7 +957,7 @@ mod tests {
                 a,
                 b,
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -992,7 +969,7 @@ mod tests {
             .rank_using(
                 ranking.class_of[a],
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -1001,7 +978,7 @@ mod tests {
             .class_using(
                 before_both.view(),
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -1010,7 +987,7 @@ mod tests {
             .rank_using(
                 ranking.class_of[a],
                 &mut Payment {
-                    budget: Some(&mut budget),
+                    budget: &mut budget,
                     locus,
                 },
             )
@@ -1023,7 +1000,7 @@ mod tests {
                     a,
                     b,
                     &mut Payment {
-                        budget: Some(&mut budget),
+                        budget: &mut budget,
                         locus,
                     },
                 )
@@ -1041,7 +1018,7 @@ mod tests {
                     a,
                     b,
                     &mut Payment {
-                        budget: Some(&mut short),
+                        budget: &mut short,
                         locus,
                     },
                 )
@@ -1084,7 +1061,7 @@ mod tests {
                 .text_using(
                     value,
                     &mut Payment {
-                        budget: Some(&mut budget),
+                        budget: &mut budget,
                         locus,
                     },
                 )
@@ -1101,7 +1078,7 @@ mod tests {
                     a,
                     b,
                     &mut Payment {
-                        budget: Some(&mut budget),
+                        budget: &mut budget,
                         locus,
                     },
                 )
@@ -1295,8 +1272,15 @@ mod tests {
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
         let (ranks, _) = batch_ranks(
-            [&shared, &shared_clone, &parents[0], &parents[1], &parents[2], &parent_clone]
-                .into_iter(),
+            [
+                &shared,
+                &shared_clone,
+                &parents[0],
+                &parents[1],
+                &parents[2],
+                &parent_clone,
+            ]
+            .into_iter(),
         );
         assert_eq!(ranks[0], ranks[1], "a clone has its key's rank");
         assert_eq!(ranks[2], ranks[5], "a parent's clone has its rank");
@@ -1313,7 +1297,7 @@ mod tests {
     /// Shared-prefix, nested and duplicate-owner shapes sort to the order the
     /// token stream defines: package, then segments (text before a nested
     /// key, a shorter path first), then ordinal; equal keys keep input order.
-    #[trace("TC-902", "FR-356-AC-5")]
+    #[trace("NFR-141-AC-14")]
     #[test]
     fn shape_table_sorts_in_token_stream_order() {
         let leaf = |package: &str, name: &str, ordinal| {
