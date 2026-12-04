@@ -4892,6 +4892,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-620-AC-19")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-290-AC-16")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -5321,15 +5322,31 @@ fn with_settlement<'a, R>(
                                 .into());
                             }
                             Some(
-                                SolverStatus::MissingTool
+                                status @ (SolverStatus::MissingTool
                                 | SolverStatus::StoppedAtInputLimit
                                 | SolverStatus::StoppedAtWallClockLimit
                                 | SolverStatus::StoppedAtOutputLimit
                                 | SolverStatus::MalformedResponse
                                 | SolverStatus::ProcessFailed
-                                | SolverStatus::Cancelled,
-                            )
-                            | None => base_record.clone(),
+                                | SolverStatus::Cancelled),
+                            ) => {
+                                // A stop status proves and refutes nothing: only a
+                                // non-decisive record survives it.
+                                if matches!(
+                                    base_record.value(),
+                                    TerminalValue::Proved { .. } | TerminalValue::Refuted
+                                ) {
+                                    return Err(
+                                        TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                            request_index: index,
+                                            status,
+                                        }
+                                        .into(),
+                                    );
+                                }
+                                base_record.clone()
+                            }
+                            None => base_record.clone(),
                         }
                     };
                     let run = evidence
