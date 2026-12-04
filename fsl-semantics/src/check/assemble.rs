@@ -2990,6 +2990,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                 multiplicity,
                 key_source,
                 bound,
+                ..
             } => {
                 let key_type = match key_source {
                     MapKeySource::NativeText => ValueType::String,
