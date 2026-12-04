@@ -457,6 +457,7 @@ fn evaluate_package_timed_with_context(
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = PackageLetters {
         aggregates: None,
+        window_stamps: None,
         context,
         evaluator,
         clause,
@@ -2090,6 +2091,9 @@ fn package_reading(
 
 struct PackageLetters<'a> {
     aggregates: Option<(&'a BTreeMap<usize, source::CheckedAggregate>, u64)>,
+    /// The exact clock stamps a `duration` aggregate window reads, when the
+    /// trace is timestamped.
+    window_stamps: Option<WindowTrace>,
     context: Option<PackageUseContext<'a>>,
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
     clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
@@ -2247,8 +2251,15 @@ impl PackageLetters<'_> {
         };
         let aggregate = AggregateAtom::of_checked(checked, threshold)
             .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
+        let window_trace = match &checked.window {
+            AggregateWindow::Duration(_) => self
+                .window_stamps
+                .clone()
+                .ok_or_else(|| fault("duration-window-reads-stamps"))?,
+            AggregateWindow::Positions { .. } => WindowTrace::positions(len),
+        };
         let reading = aggregate.evaluate_valuation_with_visits(
-            &WindowTrace::positions(len),
+            &window_trace,
             &mut PackageAggregateSource {
                 letters: self,
                 formula_ordinal,
@@ -2752,6 +2763,7 @@ fn evaluate_package_finite_window_with_context(
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
             aggregates: aggregates.map(|facts| (facts, valuations.max_window_values)),
+            window_stamps: trace.timed_window_trace().ok(),
             context,
             evaluator,
             clause,
@@ -2945,6 +2957,7 @@ fn package_observed_valuation_with_context(
 ) -> Result<ObservedValuation, ValuationStop> {
     let mut letters = PackageLetters {
         aggregates: None,
+        window_stamps: None,
         context,
         evaluator,
         clause,
@@ -3135,6 +3148,7 @@ fn package_positions_run(
     let PackageClause { clause, key } = subject;
     let mut letters = PackageLetters {
         aggregates,
+        window_stamps: None,
         context,
         evaluator,
         clause,
