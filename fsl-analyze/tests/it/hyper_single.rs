@@ -12,10 +12,9 @@
 //! enumerates every lasso of at most three steps and decides the claim without
 //! the product.
 //!
-//! The replay of a witness lasso and of a trap, the product-closure
-//! certificate and the settlement of an HP-5 outcome (the `proved` and
-//! `refuted` records of FR-181-AC-1 to AC-6) are not built, so no test below
-//! claims them. Remaining work: QSL-964.
+//! The settlement half of FR-181-AC-1 to AC-6 (product-closure certificate,
+//! lasso and trap replay, `proved` / `refuted` / `inconclusive` / `incomplete`
+//! records) is in the `settlement_ac_*` tests at the end of this file.
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, Undefined};
@@ -57,6 +56,16 @@ fn settle_instance(
     instance: &ExistentialInstanceOutcome,
     limits: ModelCheckLimits,
 ) -> fsl_replay::ExistentialRecord {
+    settle_at_depth(world, instance, limits, None)
+}
+
+/// [`settle_instance`] with the method's search horizon `max_depth`.
+fn settle_at_depth(
+    world: &World,
+    instance: &ExistentialInstanceOutcome,
+    limits: ModelCheckLimits,
+    max_depth: Option<u64>,
+) -> fsl_replay::ExistentialRecord {
     let subjects = [world.subject()];
     let request = ProductClosureRequest {
         package: &world.package,
@@ -70,7 +79,7 @@ fn settle_instance(
         instance,
         &StateGraphMethod {
             limits,
-            max_depth: None,
+            max_depth,
             seed: 0,
             state_constraint: false,
         },
@@ -462,7 +471,7 @@ fn settles(world: &World, witness: &LassoWitness, initial: usize, secret: i64) {
 /// `step(1)` and the loop `step(1)` that the oracle reads back, source
 /// `Explored`; the product exploration completed with no open node.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-1")]
 #[test]
 fn the_secure_vault_is_witnessed_by_a_step_1_loop_per_initial_state() {
@@ -489,7 +498,7 @@ fn the_secure_vault_is_witnessed_by_a_step_1_loop_per_initial_state() {
 /// initial state's block of 64, and the record's sampled lassos are the
 /// outcome's.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-1")]
 #[test]
 fn sampled_witnesses_name_their_walk_by_seed_and_trace_index() {
@@ -642,7 +651,7 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
 /// The request's seed names phase 0's walks: another seed draws other walks,
 /// and the run is a function of the seed.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-1")]
 #[test]
 fn the_seed_names_the_walks_and_the_run_is_reproducible() {
@@ -678,7 +687,7 @@ fn the_seed_names_the_walks_and_the_run_is_reproducible() {
 /// empty stem: each initial state's part of the product is closed and holds no
 /// fair accepting cycle, and the first in subject order is named.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-2")]
 #[test]
 fn an_unreachable_output_traps_the_first_initial_state() {
@@ -760,7 +769,7 @@ fn a_clean_fingerprinted_hp5_no_witness_run_is_inconclusive() {
 /// at `l = 1` has `always holds(v.l @ b = 0)` false at its position 0, and
 /// the start before it settles.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-2")]
 #[test]
 fn the_trap_is_the_first_initial_state_with_no_witness() {
@@ -801,7 +810,7 @@ fn the_trap_is_the_first_initial_state_with_no_witness() {
 /// of `step(1)` leaves `reset` enabled and untaken, and a loop that takes
 /// `reset` has `l = 0`; the same clause with no fairness set is `Witnessed`.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-3")]
 #[test]
 fn a_fairness_set_on_the_existential_variable_changes_the_verdict() {
@@ -835,7 +844,7 @@ fn a_fairness_set_on_the_existential_variable_changes_the_verdict() {
 /// loop `reset`, and a fairness set on an operation the loop does not need
 /// does not hide a witness.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-3")]
 #[test]
 fn a_loop_that_takes_the_fair_operation_is_a_witness() {
@@ -858,7 +867,7 @@ fn a_loop_that_takes_the_fair_operation_is_a_witness() {
 /// horizon are open with cause `MaxDepth`, which the possible family's map
 /// settles `BoundReached{depth: 1}`.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-4")]
 #[test]
 fn a_horizon_of_one_leaves_the_states_at_depth_one_open() {
@@ -900,7 +909,7 @@ fn witnessed_or_unchecked(outcome: &ExistentialOutcome) -> &[LassoWitness] {
 /// witness lasso per initial state looping `step(0)` at `(h, 0)`, which does
 /// not settle the item.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-615", "FR-181-AC-5")]
 #[test]
 fn an_undefined_letter_refutes_although_every_initial_state_has_a_witness() {
@@ -953,7 +962,7 @@ fn an_undefined_letter_refutes_although_every_initial_state_has_a_witness() {
 /// 0 although the start's part is also closed with no fair accepting cycle:
 /// the letter is read before the automaton steps, so it comes first.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-615", "FR-181-AC-5")]
 #[test]
 fn an_undefined_letter_at_a_trapped_start_is_undefined_not_trapped() {
@@ -978,7 +987,7 @@ fn an_undefined_letter_at_a_trapped_start_is_undefined_not_trapped() {
 /// order: `holds(l = 1)` is false at the starts, so no fair accepting cycle
 /// is left, and the division is undefined only after `step(1)`.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-615", "FR-181-AC-5")]
 #[test]
 fn a_trap_comes_before_a_later_undefined_letter() {
@@ -1007,7 +1016,7 @@ fn a_trap_comes_before_a_later_undefined_letter() {
 /// completed with no open node; the same run under `max_depth` 2 has open
 /// states at the horizon and is not.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-615", "FR-181-AC-5")]
 #[test]
 fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
@@ -1033,7 +1042,7 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
 /// with the run's end and open causes; with `witness_samples` 0 the same run
 /// is `NoDecision` with the same end.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-616", "FR-181-AC-6")]
 #[test]
 fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
@@ -1423,7 +1432,7 @@ fn walks_the_step_ceiling_stopped_are_counted() {
 /// entry at its end. A walk reaching the terminal state revisits nothing, so
 /// it is explored.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-1")]
 #[test]
 fn a_terminal_state_is_a_stutter_lasso() {
@@ -1456,7 +1465,7 @@ fn a_terminal_state_is_a_stutter_lasso() {
 /// lasso it returns is one the oracle reads back. Where an initial state has
 /// none, the trap names the first such, in subject order.
 ///
-/// Engine half of the criterion: the outcome shape. Remaining work: QSL-964 (replay, certificate, settlement).
+/// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-606", "FR-181-AC-1", "FR-181-AC-2", "FR-181-AC-3")]
 #[test]
 fn the_engine_agrees_with_a_brute_force_search_of_lassos() {
@@ -1983,4 +1992,218 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
     .expect("the body translates");
     product.start().expect("the initial states read");
     read(&product)
+}
+
+// ---------------------------------------------------------------------------
+// FR-181-AC-1 to AC-6, settlement half (QSL-964): each test runs the engine,
+// then `settle_existential`, which checks the FR-163 product-closure
+// certificate before `proved` and replays the lasso or the product trap.
+// ---------------------------------------------------------------------------
+
+fn lasso_evidence_len(settled: &fsl_replay::ExistentialRecord) -> usize {
+    match &settled.evidence {
+        Some(fsl_replay::GraphEvidence::Witness { paths, .. }) => paths.len(),
+        other => panic!("expected witness evidence, got {other:?}"),
+    }
+}
+
+/// AC-1: witness_samples 0 settles `proved`, `decisive-witness`, from explored
+/// lassos whose replay reproduced; the default samples settle `proved` too and
+/// the record names each witness's source.
+#[trace("TC-606", "FR-181-AC-1")]
+#[test]
+fn settlement_ac_1_witnessed_settles_proved_decisive_witness() {
+    let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
+    let limits = unsampled();
+    let run = single(&world, limits);
+    let settled = settle_instance(&world, &run, limits);
+    assert_eq!(settled.record.label, ResultLabel::Proved);
+    assert_eq!(settled.record.basis, SettlementBasis::DecisiveWitness);
+    assert_eq!(
+        settled.record.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Witness {
+                sources: vec![WitnessSource::Explored, WitnessSource::Explored]
+            },
+            certification: Certification::Certified,
+        }
+    );
+    assert_eq!(lasso_evidence_len(&settled), 2);
+
+    let limits = ModelCheckLimits::default();
+    let run = single(&world, limits);
+    let sources: Vec<_> = witnessed(&run.outcome)
+        .iter()
+        .map(|witness| witness.source.clone())
+        .collect();
+    assert!(sources
+        .iter()
+        .all(|source| matches!(source, WitnessSource::Sampled(_))));
+    let settled = settle_instance(&world, &run, limits);
+    assert_eq!(settled.record.label, ResultLabel::Proved);
+    assert_eq!(
+        settled.record.value,
+        TerminalValue::Proved {
+            basis: ProofBasis::Witness { sources },
+            certification: Certification::Certified,
+        }
+    );
+    assert_eq!(lasso_evidence_len(&settled), 2);
+}
+
+/// AC-2: the trap replays through the product and settles `refuted`,
+/// `closed-scope`.
+#[trace("TC-606", "FR-181-AC-2")]
+#[test]
+fn settlement_ac_2_trapped_settles_refuted_closed_scope() {
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &clause("", "eventually holds(v.l @ b != v.l @ b)"),
+    );
+    let limits = unsampled();
+    let run = single(&world, limits);
+    assert!(matches!(run.outcome, ExistentialOutcome::Trapped { .. }));
+    let settled = settle_instance(&world, &run, limits);
+    assert_eq!(settled.record.label, ResultLabel::Refuted);
+    assert_eq!(settled.record.basis, SettlementBasis::ClosedScope);
+    assert_eq!(settled.record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        settled.evidence,
+        Some(fsl_replay::GraphEvidence::Trap {
+            closure: fsl_replay::TrapClosure::Product,
+            ..
+        })
+    ));
+}
+
+/// AC-3: under `fair weak reset` the claim settles `refuted`, `closed-scope`;
+/// with no fairness set it settles `proved`.
+#[trace("TC-606", "FR-181-AC-3")]
+#[test]
+fn settlement_ac_3_fairness_changes_refuted_to_proved() {
+    let limits = unsampled();
+    let fair = World::new(Vault::Secure, true, &STARTS, &clause(weak(), SETTLES));
+    let settled = settle_instance(&fair, &single(&fair, limits), limits);
+    assert_eq!(settled.record.label, ResultLabel::Refuted);
+    assert_eq!(settled.record.basis, SettlementBasis::ClosedScope);
+    assert!(settled.evidence.is_some());
+
+    let free = World::new(Vault::Secure, true, &STARTS, &clause("", SETTLES));
+    let settled = settle_instance(&free, &single(&free, limits), limits);
+    assert_eq!(settled.record.label, ResultLabel::Proved);
+    assert_eq!(settled.record.basis, SettlementBasis::DecisiveWitness);
+}
+
+/// AC-4: `max_depth` 1 settles `inconclusive`, `BoundReached{depth: 1}`, and
+/// a witness whose loop's last step is removed is refused by replay.
+#[trace("TC-606", "FR-181-AC-4")]
+#[test]
+fn settlement_ac_4_horizon_is_bound_reached_and_open_loop_is_refused() {
+    let limits = unsampled();
+    let mut world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
+    world.max_depth = Some(1);
+    let run = single(&world, limits);
+    assert!(matches!(run.outcome, ExistentialOutcome::NoDecision { .. }));
+    let settled = settle_at_depth(&world, &run, limits, Some(1));
+    assert_eq!(settled.record.label, ResultLabel::Inconclusive);
+    assert_eq!(
+        settled.record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
+    );
+    assert!(settled.evidence.is_none());
+
+    let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
+    let mut run = single(&world, limits);
+    let ExistentialOutcome::Witnessed { lassos } = &mut run.outcome else {
+        panic!("witnessed")
+    };
+    lassos[0].lasso.path.steps.pop().expect("the loop's step");
+    let settled = settle_instance(&world, &run, limits);
+    assert_eq!(settled.record.label, ResultLabel::Inconclusive);
+    assert!(matches!(
+        settled.record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
+    ));
+    assert!(settled.evidence.is_none());
+}
+
+/// AC-5: an undefined letter settles `refuted`, `decisive-counterexample`,
+/// naming the undefined evaluation; a witnessed claim settles `proved` only
+/// from a completed product with no open node.
+#[trace("TC-615", "FR-181-AC-5")]
+#[test]
+fn settlement_ac_5_undefined_refutes_and_proved_needs_a_complete_product() {
+    let body = "eventually always holds(remainder(1 - v.l @ b) = 0 and v.l @ b = 0)";
+    let world = World::new_with_kernel_function(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &clause("", body),
+        KERNEL_REMAINDER,
+    );
+    for limits in [unsampled(), ModelCheckLimits::default()] {
+        let run = single(&world, limits);
+        let settled = settle_instance(&world, &run, limits);
+        assert_eq!(settled.record.label, ResultLabel::Refuted, "{:?}", settled.record);
+        assert_eq!(settled.record.basis, SettlementBasis::DecisiveCounterexample);
+        let undefined = settled.record.undefined.as_ref().expect("the undefined evaluation");
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero)
+        );
+        assert!(matches!(
+            settled.evidence,
+            Some(fsl_replay::GraphEvidence::Undefined { .. })
+        ));
+    }
+
+    // Proved only after a complete product: the horizon leaves open nodes, so
+    // the sampled witnesses are unchecked and the item is not proved.
+    let mut world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
+    let limits = ModelCheckLimits::default();
+    let run = single(&world, limits);
+    assert_eq!(
+        settle_instance(&world, &run, limits).record.label,
+        ResultLabel::Proved
+    );
+    world.max_depth = Some(2);
+    let run = single(&world, limits);
+    let settled = settle_at_depth(&world, &run, limits, Some(2));
+    assert_ne!(settled.record.label, ResultLabel::Proved);
+    assert!(matches!(
+        settled.record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::WellDefinednessUnchecked { .. })
+    ));
+}
+
+/// AC-6: a stopped exploration with sampled witnesses settles `inconclusive`,
+/// `WellDefinednessUnchecked`; with `witness_samples` 0 it settles
+/// `incomplete`, `LimitReached` naming `max_states`.
+#[trace("TC-616", "FR-181-AC-6")]
+#[test]
+fn settlement_ac_6_stopped_run_is_unchecked_or_incomplete() {
+    let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_states = 2;
+    let run = single(&world, limits);
+    let settled = settle_instance(&world, &run, limits);
+    assert_eq!(settled.record.label, ResultLabel::Inconclusive);
+    assert!(matches!(
+        settled.record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::WellDefinednessUnchecked { .. })
+    ));
+
+    let mut limits = unsampled();
+    limits.limits.max_states = 2;
+    let run = single(&world, limits);
+    let settled = settle_instance(&world, &run, limits);
+    assert!(matches!(
+        settled.record.value,
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::MaxStates,
+            ..
+        })
+    ));
 }
