@@ -122,7 +122,7 @@ pub enum CanonicalAtomError {
     EnumDeclarationKey,
     /// The expression is malformed.
     #[error("checked expression is malformed: {0}")]
-    Malformed(Malformation),
+    Malformed(#[source] Malformation),
     /// A text literal does not encode as JSON.
     #[error("{0}")]
     Json(serde_json::Error),

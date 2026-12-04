@@ -524,10 +524,6 @@ fn index_reference(index: u64) -> DocumentRef {
     }
 }
 
-fn fault(what: &'static str) -> ClauseRefusal {
-    ClauseRefusal::Fault(InternalFault::new("clause-state", what))
-}
-
 /// A physical construction failure advances no clause state and caches no verdict.
 #[implements("FR-643-AC-12", "FR-820-AC-3")]
 fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
@@ -576,7 +572,9 @@ impl<'a> ClauseState<'a> {
             .iter()
             .any(|node| std::ptr::eq(node, clause));
         if !declared {
-            return Err(fault("clause-is-declared-in-the-package"));
+            return Err(crate::fault::clause_state(
+                "clause-is-declared-in-the-package",
+            ));
         }
         let sampled =
             request.over.is_none() && matches!(clause.clause().over().1, ValueType::Composite(_));
@@ -659,7 +657,9 @@ impl<'a> ClauseState<'a> {
                         exhausted = Some(incomplete);
                         None
                     }
-                    Err(_) => return Err(fault("infinite-trace-clause-streams")),
+                    Err(_) => {
+                        return Err(crate::fault::clause_state("infinite-trace-clause-streams"))
+                    }
                 }
             }
             // A snapshot stream carries the report of a `Finite` trace and
@@ -851,17 +851,22 @@ impl<'a> ClauseState<'a> {
         if self.open.kind == ClauseTraceKind::Timed
             && self.timed_stamps.len() != self.seen.len().saturating_add(1)
         {
-            return Err(fault("timed-advance-carries-an-exact-stamp"));
+            return Err(crate::fault::clause_state(
+                "timed-advance-carries-an-exact-stamp",
+            ));
         }
         // FR-194: only a timestamped state evaluates absent valuations; any
         // other kind would drop or fingerprint them without reading them.
         if !position.absent.is_empty() && self.open.kind != ClauseTraceKind::Timestamped {
-            return Err(fault("absent-valuations-need-a-timestamped-trace"));
+            return Err(crate::fault::clause_state(
+                "absent-valuations-need-a-timestamped-trace",
+            ));
         }
         if self.reading == Reading::Streamed {
             return self.advance_streamed(position, cancel);
         }
-        let index = u64::try_from(self.seen.len()).map_err(|_| fault("position-in-u64"))?;
+        let index = u64::try_from(self.seen.len())
+            .map_err(|_| crate::fault::clause_state("position-in-u64"))?;
         let mark = self.mark();
         let mut meter = Meter::new(self.open.limits.accounting).with_cancel(cancel.clone());
         self.fresh_snapshot = match &position.value {
@@ -929,7 +934,7 @@ impl<'a> ClauseState<'a> {
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
         if self.open.kind != ClauseTraceKind::Timed {
-            return Err(fault("timed-stamp-needs-timed-state"));
+            return Err(crate::fault::clause_state("timed-stamp-needs-timed-state"));
         }
         let mark = self.mark();
         self.timed_stamps.push(stamp);
@@ -956,7 +961,7 @@ impl<'a> ClauseState<'a> {
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
         if self.open.kind != ClauseTraceKind::Timed {
-            return Err(fault("through-needs-timed-state"));
+            return Err(crate::fault::clause_state("through-needs-timed-state"));
         }
         cancelled(cancel)?;
         let mark = self.mark();
@@ -1036,9 +1041,10 @@ impl<'a> ClauseState<'a> {
         position: AdmittedPosition<'_>,
         cancel: &Cancel,
     ) -> Result<Advance, ClauseRefusal> {
-        let index = u64::try_from(self.seen.len()).map_err(|_| fault("position-in-u64"))?;
+        let index = u64::try_from(self.seen.len())
+            .map_err(|_| crate::fault::clause_state("position-in-u64"))?;
         let AdmittedValue::Sample(sample) = position.value else {
-            return Err(fault("streamed-position-is-a-sample"));
+            return Err(crate::fault::clause_state("streamed-position-is-a-sample"));
         };
         let mut meter = Meter::new(self.open.limits.accounting).with_cancel(cancel.clone());
         let mut stream = self.stream.clone();
@@ -1504,7 +1510,7 @@ impl<'a> ClauseState<'a> {
             *held = Some(shape);
         }
         std::cell::Ref::filter_map(cell.borrow(), Option::as_ref)
-            .map_err(|_| fault("carried-trace-is-held"))
+            .map_err(|_| crate::fault::clause_state("carried-trace-is-held"))
     }
 
     /// The trace of the first `seen` positions under `assertion`, as the
@@ -1999,7 +2005,9 @@ impl<'a> ClauseState<'a> {
         let trace = TraceInput::Finite(vec![index_reference(0)]);
         let report = self.run(&trace, 1, false, cancel, meter);
         if report.category() != filament_semantic_value::catalog::Category::Refusal {
-            return Err(fault("finite-sample-reading-is-refused"));
+            return Err(crate::fault::clause_state(
+                "finite-sample-reading-is-refused",
+            ));
         }
         Ok(report)
     }
@@ -2185,7 +2193,9 @@ impl<'a> ClauseState<'a> {
         let binding = match self.open.authentication.as_deref() {
             Some(authentication) => {
                 clause_trace_binding(self.package, clause.name(), authentication.temporal())
-                    .ok_or_else(|| fault("closed-trace-clause-has-a-clock-row"))?
+                    .ok_or_else(|| {
+                        crate::fault::clause_state("closed-trace-clause-has-a-clock-row")
+                    })?
             }
             None => TraceBinding {
                 profile: clause.profile().identity().to_owned(),
@@ -2198,7 +2208,8 @@ impl<'a> ClauseState<'a> {
         let Some(last) = self.seen.len().checked_sub(1) else {
             return Ok(None);
         };
-        let last = u64::try_from(last).map_err(|_| fault("position-count-in-u64"))?;
+        let last =
+            u64::try_from(last).map_err(|_| crate::fault::clause_state("position-count-in-u64"))?;
         let progress = match (clause.profile(), self.open.kind, assertion) {
             (
                 TemporalProfile::FixedSampleFalseExtension,
@@ -2339,16 +2350,18 @@ impl<'a> ClauseState<'a> {
         let captures = self
             .captures
             .iter()
-            .map(|value| capture_json(value).ok_or_else(|| fault("capture-has-a-state-form")))
+            .map(|value| {
+                capture_json(value)
+                    .ok_or_else(|| crate::fault::clause_state("capture-has-a-state-form"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let stream = match (&self.stream, self.exhausted.is_some()) {
             (Some(stream), false) => stream
                 .to_state()
                 .and_then(|bytes| stream_json(&bytes))
-                .ok_or_else(|| fault("stream-has-a-state-form"))?,
-            (None, _) | (Some(_), true) => {
-                stream_json(b"null").ok_or_else(|| fault("stream-has-a-state-form"))?
-            }
+                .ok_or_else(|| crate::fault::clause_state("stream-has-a-state-form"))?,
+            (None, _) | (Some(_), true) => stream_json(b"null")
+                .ok_or_else(|| crate::fault::clause_state("stream-has-a-state-form"))?,
         };
         let mut document = json!({
             "format": CLAUSE_STATE_FORMAT,
@@ -2375,9 +2388,10 @@ impl<'a> ClauseState<'a> {
                 stamps: self.timed_stamps.as_slice(),
                 through: self.through,
             })
-            .map_err(|_| fault("timed-state-serializes"))?;
+            .map_err(|_| crate::fault::clause_state("timed-state-serializes"))?;
         }
-        document_bytes(document, stream).ok_or_else(|| fault("state-serializes"))
+        document_bytes(document, stream)
+            .ok_or_else(|| crate::fault::clause_state("state-serializes"))
     }
 
     /// FR-820: read back a state [`Self::to_bytes`] wrote for `clause`, under

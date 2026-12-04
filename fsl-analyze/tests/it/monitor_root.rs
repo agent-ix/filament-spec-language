@@ -578,7 +578,7 @@ fn a_timed_clause_cannot_hold_an_aggregate_atom() {
     else {
         panic!("a recompile refusal");
     };
-    let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = *compile else {
+    let fsl_replay::spine::CompileRefusal::Check { refusals } = *compile else {
         panic!("a check refusal");
     };
     let CheckCause::Temporal(cause) = &*refusals[0].cause else {

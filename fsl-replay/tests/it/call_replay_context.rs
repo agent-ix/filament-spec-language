@@ -659,7 +659,7 @@ fn an_unproved_divisor_refuses_the_public_call_context_before_evaluation() {
     let RunRefusal::Compile(compile) = refused.as_ref() else {
         panic!("the source fails during compilation: {refused:?}");
     };
-    let spine::CompileRefusal::Check { refusals, .. } = compile.as_ref() else {
+    let spine::CompileRefusal::Check { refusals } = compile.as_ref() else {
         panic!("the source fails at S3: {refused:?}");
     };
     assert!(refusals.iter().any(|refusal| {

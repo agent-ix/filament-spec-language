@@ -2612,7 +2612,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
 }
 
 fn has_timed_trace_subject_refusal(refusal: &CompileRefusal) -> bool {
-    let CompileRefusal::Check { refusals, .. } = refusal else {
+    let CompileRefusal::Check { refusals } = refusal else {
         return false;
     };
     refusals.iter().any(|refusal| {

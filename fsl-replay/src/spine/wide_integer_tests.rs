@@ -165,7 +165,7 @@ fn a_literal_outside_i128_refuses_at_the_literal() {
     for (body, literal) in cases {
         let source = unit(&parameter, &body);
         let refusal = compile(&source).expect_err("the literal is outside i128");
-        let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+        let CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("{body}: not a check refusal: {refusal}");
         };
         let [only] = refusals.as_slice() else {

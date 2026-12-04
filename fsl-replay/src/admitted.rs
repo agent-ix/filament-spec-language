@@ -21,6 +21,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape};
 use filament_semantic_value::quantity::{QuantityUnit, UnitTable};
 use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
+use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::wire_id::WireGraph;
@@ -650,7 +651,7 @@ pub enum AdmittedRefusal {
     Resource(AdmittedResource),
     /// An FSL invariant the compile relies on did not hold.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
-    Fault(InternalFault),
+    Fault(FaultEnvelope),
 }
 
 impl From<ReplayRefusal> for AdmittedRefusal {
@@ -665,7 +666,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             ReplayRefusal::LimitAboveReader(limit) => {
                 Self::Resource(AdmittedResource::AboveReader(limit))
             }
-            ReplayRefusal::Fault(fault) => Self::Fault(fault),
+            ReplayRefusal::Fault(fault) => Self::Fault(FaultEnvelope::new(fault)),
             // The compile path raises no replay-only refusal; one here is a
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
@@ -733,9 +734,8 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::ModelTrace(_)
             | ReplayRefusal::HybridTrace(_)
             | ReplayRefusal::HybridCertificate(_)
-            | ReplayRefusal::UnfairLasso { .. } => Self::Fault(InternalFault::new(
-                "replay",
-                "compile-refuses-only-compile-refusals",
+            | ReplayRefusal::UnfairLasso { .. } => Self::Fault(FaultEnvelope::new(
+                InternalFault::new("replay", "compile-refuses-only-compile-refusals"),
             )),
         }
     }
@@ -815,7 +815,7 @@ pub(crate) fn context_of(
     package: &CheckedPackage,
     name: &LibraryName,
     package_bytes: &[u8],
-) -> Result<AdmittedContext, InternalFault> {
+) -> Result<AdmittedContext, FaultEnvelope> {
     let enums = enum_table(package.graph())?;
     let composites = composite_table(package.graph())?;
     let UnitTables {
@@ -913,12 +913,13 @@ struct UnitTables {
     table: UnitTable,
 }
 
-fn qualified_name(segments: &[String]) -> Result<Vec<Identifier>, InternalFault> {
+fn qualified_name(segments: &[String]) -> Result<Vec<Identifier>, FaultEnvelope> {
     segments
         .iter()
         .map(|segment| {
-            Identifier::new(segment)
-                .map_err(|_| InternalFault::new("replay", "admitted-unit-names-are-identifiers"))
+            Identifier::new(segment).map_err(|error| {
+                crate::fault::with_source("replay", "admitted-unit-names-are-identifiers", error)
+            })
         })
         .collect()
 }
@@ -972,7 +973,7 @@ type DeclaredKeys = (Vec<NodeKey>, Vec<NodeKey>);
 
 /// The node ids of `graph`'s declared units and the dimensions they name,
 /// for a dependency's `Foreign` refusals: no names, no unit values.
-fn unit_keys(graph: &CheckedGraph) -> Result<DeclaredKeys, InternalFault> {
+fn unit_keys(graph: &CheckedGraph) -> Result<DeclaredKeys, FaultEnvelope> {
     let (units, dimensions) = declared_nodes(graph.scope().types().units())?;
     Ok((
         units.iter().map(|unit| unit.key().clone()).collect(),
@@ -987,7 +988,7 @@ fn unit_keys(graph: &CheckedGraph) -> Result<DeclaredKeys, InternalFault> {
 /// from the unit table the checked type environment holds (the table the
 /// checker resolved `Quantity<u>` against, so each [`AdmittedUnit::id`] is the
 /// id the checked signatures carry).
-fn unit_tables(graph: &CheckedGraph) -> Result<UnitTables, InternalFault> {
+fn unit_tables(graph: &CheckedGraph) -> Result<UnitTables, FaultEnvelope> {
     let table = graph.scope().types().units().clone();
     let (declared, named_dimensions) = declared_nodes(&table)?;
     let mut units = BTreeMap::new();
@@ -1110,10 +1111,11 @@ fn union_members(
 
 /// Every enum declaration of `graph`, keyed by its declaration node, with
 /// each case's member key as the checker admitted it.
-fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, InternalFault> {
+fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, FaultEnvelope> {
     let identifier = |text: &str| {
-        Identifier::new(text)
-            .map_err(|_| InternalFault::new("replay", "admitted-enum-names-are-identifiers"))
+        Identifier::new(text).map_err(|error| {
+            crate::fault::with_source("replay", "admitted-enum-names-are-identifiers", error)
+        })
     };
     let mut enums = BTreeMap::new();
     for binding in graph.scope().enums() {
@@ -1128,7 +1130,7 @@ fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, I
                     variant: member.variant(),
                 })
             })
-            .collect::<Result<Vec<_>, InternalFault>>()?;
+            .collect::<Result<Vec<_>, FaultEnvelope>>()?;
         let qualified_name = declaration
             .qualified_declaration()
             .iter()
@@ -1146,4 +1148,23 @@ fn enum_table(graph: &CheckedGraph) -> Result<BTreeMap<NodeKey, AdmittedEnum>, I
         );
     }
     Ok(enums)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::qualified_name;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-090-AC-28")]
+    fn invalid_admitted_identifier_keeps_its_concrete_source() {
+        let error = qualified_name(&[String::new()]).expect_err("empty name is not an identifier");
+
+        assert_eq!(error.identity().stage(), "replay");
+        assert_eq!(
+            error.identity().invariant(),
+            "admitted-unit-names-are-identifiers"
+        );
+        assert!(std::error::Error::source(&error).is_some());
+    }
 }

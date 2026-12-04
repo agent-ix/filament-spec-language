@@ -38,7 +38,7 @@ mod correction;
 mod disposition_walk;
 mod late_data;
 mod ledger_wire;
-mod model_trace;
+pub(crate) mod model_trace;
 mod package_authentication;
 mod progress;
 mod temporal;

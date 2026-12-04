@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
-use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
@@ -103,10 +103,6 @@ pub struct StatisticalRequest<'a> {
     pub symmetry: Vec<SymmetryDeclaration>,
     /// The timed sampler settings (FR-254); ignored for untimed subjects.
     pub timed_sampling: TimedSampling,
-}
-
-fn fault(invariant: &'static str) -> StatisticalRefusal {
-    StatisticalRefusal::Internal(InternalFault::new("statistical", invariant))
 }
 
 /// FR-875 "Profile boundary": read the instance set of an `on each` claim
@@ -314,7 +310,7 @@ fn check_statistical_inner(
     let package = subject
         .simulation
         .source_package()
-        .ok_or_else(|| fault("the-statistical-check-reads-source-forms"))?;
+        .ok_or_else(|| crate::fault::statistical("the-statistical-check-reads-source-forms"))?;
     let scope = filament_exact::WorkScope::new(scalar_limits);
     let worker_reading = reading.worker_copy();
     let worker_factory = WorkerFactory {
@@ -526,19 +522,21 @@ fn open<'s, 'a, 'c>(
     cancel: &'s Cancel,
 ) -> Result<(Shared<'s, 'a, 'c>, Vec<TestSubject>), StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler else {
-        return Err(fault("a-statistical-claim-is-under-a-workload"));
+        return Err(crate::fault::statistical(
+            "a-statistical-claim-is-under-a-workload",
+        ));
     };
     let workload = system
         .input()
         .probabilistic
         .workload(name)
-        .ok_or_else(|| fault("claim-workload-is-declared"))?;
+        .ok_or_else(|| crate::fault::statistical("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
         == Some(TemporalProfile::Timed)
     {
         Some(
             TimedSystem::for_subject(system, &claim.subject)
-                .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
+                .map_err(|_| crate::fault::statistical("timed-claim-subject-is-admitted"))?,
         )
     } else {
         None
@@ -563,7 +561,7 @@ fn open<'s, 'a, 'c>(
             SampleStop::GeneratorMismatch { supplied } => {
                 StatisticalRefusal::GeneratorMismatch { supplied }
             }
-            _ => fault("a-sampler-refuses-only-its-generator"),
+            _ => crate::fault::statistical("a-sampler-refuses-only-its-generator"),
         })?;
     let shared = Shared {
         generator,
@@ -598,19 +596,21 @@ fn open_worker<'s, 'a, 'c>(
     sample_truths: SampleTruths,
 ) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler else {
-        return Err(fault("a-statistical-claim-is-under-a-workload"));
+        return Err(crate::fault::statistical(
+            "a-statistical-claim-is-under-a-workload",
+        ));
     };
     let workload = system
         .input()
         .probabilistic
         .workload(name)
-        .ok_or_else(|| fault("claim-workload-is-declared"))?;
+        .ok_or_else(|| crate::fault::statistical("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
         == Some(TemporalProfile::Timed)
     {
         Some(
             TimedSystem::new(system, &claim.subject.alias)
-                .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
+                .map_err(|_| crate::fault::statistical("timed-claim-subject-is-admitted"))?,
         )
     } else {
         None
@@ -620,7 +620,7 @@ fn open_worker<'s, 'a, 'c>(
             SampleStop::GeneratorMismatch { supplied } => {
                 StatisticalRefusal::GeneratorMismatch { supplied }
             }
-            _ => fault("a-sampler-refuses-only-its-generator"),
+            _ => crate::fault::statistical("a-sampler-refuses-only-its-generator"),
         })?;
     Ok(Shared {
         generator,
@@ -662,13 +662,13 @@ fn block_key(
         );
         let swapped = system
             .permute(canonical.0, &swap)
-            .map_err(|_| fault("a-canonical-state-permutes"))?;
+            .map_err(|_| crate::fault::statistical("a-canonical-state-permutes"))?;
         let swapped = system
             .state_key(
                 &swapped,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
-            .map_err(|_| fault("a-permuted-state-has-a-key"))?;
+            .map_err(|_| crate::fault::statistical("a-permuted-state-has-a-key"))?;
         if swapped.0 == canonical.1 {
             return Ok(member.clone());
         }
@@ -698,7 +698,7 @@ fn orbit_representatives(
         let start = usize::try_from(test.initial)
             .ok()
             .and_then(|index| initial.get(index))
-            .ok_or_else(|| fault("a-test-starts-at-an-initial-state"))?;
+            .ok_or_else(|| crate::fault::statistical("a-test-starts-at-an-initial-state"))?;
         let key_of = |state: &ModelSimState| {
             system
                 .state_key(
@@ -706,12 +706,12 @@ fn orbit_representatives(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map(|(key, _)| key)
-                .map_err(|_| fault("an-initial-state-has-a-key"))
+                .map_err(|_| crate::fault::statistical("an-initial-state-has-a-key"))
         };
         let own = key_of(start)?;
         let (canonical, carry) = system
             .canonicalise(start, group)
-            .map_err(|_| fault("an-initial-state-canonicalises"))?;
+            .map_err(|_| crate::fault::statistical("an-initial-state-canonicalises"))?;
         let canonical_key = key_of(&canonical)?;
         let block = match &test.binding {
             None => None,
@@ -761,7 +761,7 @@ fn bindings(
         return Ok(vec![(None, None)]);
     };
     let ValueType::Reference(object) = &over.value_type else {
-        return Err(fault("over-is-an-object-type"));
+        return Err(crate::fault::statistical("over-is-an-object-type"));
     };
     let instances = system
         .claim_instances(&over.value_type)
@@ -795,7 +795,7 @@ fn instancing_refusal(failure: NoClaimInstances) -> StatisticalRefusal {
         InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => StatisticalRefusal::NoTest,
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => StatisticalRefusal::NoInstance,
         InstanceStop::Inconclusive(_) | InstanceStop::Refused(_) => {
-            fault("over-instances-classify")
+            crate::fault::statistical("over-instances-classify")
         }
     }
 }
@@ -1091,7 +1091,7 @@ fn reduce(
         confidence.beta.clone(),
         confidence.indifference.clone(),
     )
-    .map_err(|_| fault("checked-confidence-is-in-the-unit-interval"))?;
+    .map_err(|_| crate::fault::statistical("checked-confidence-is-in-the-unit-interval"))?;
     let mut written_quantile = None;
     let (form, bound, reading) = match &claim.form {
         ProbForm::Probability { bound, event } => {
@@ -1102,7 +1102,7 @@ fn reduce(
                     timed_horizon,
                 } => {
                     let profile = TemporalProfile::from_identity(claim.profile.identity())
-                        .ok_or_else(|| fault("claim-profile-is-temporal"))?;
+                        .ok_or_else(|| crate::fault::statistical("claim-profile-is-temporal"))?;
                     Reading::Formula {
                         formula,
                         profile,
@@ -1122,7 +1122,8 @@ fn reduce(
                     measure,
                     bound: threshold,
                 } => Reading::Measure {
-                    measure: measure_of(measure).ok_or_else(|| fault("a-measure-is-bounded"))?,
+                    measure: measure_of(measure)
+                        .ok_or_else(|| crate::fault::statistical("a-measure-is-bounded"))?,
                     judge: MeasureJudge::Compare {
                         threshold: threshold.clone(),
                         claim: bound_of(bound).comparison,
@@ -1142,7 +1143,8 @@ fn reduce(
             };
             let (event, bound) = reduce_quantile(q.clone(), comparison, c.clone());
             written_quantile = Some((q.clone(), comparison, c.clone()));
-            let measure = measure_of(measure).ok_or_else(|| fault("a-quantile-measure-ends"))?;
+            let measure = measure_of(measure)
+                .ok_or_else(|| crate::fault::statistical("a-quantile-measure-ends"))?;
             (
                 ClaimForm::Quantile,
                 bound,
@@ -1191,7 +1193,8 @@ fn reduce(
         }
         None => StatisticalClaim::new(form, bound, confidence),
     };
-    let mut claim = built.map_err(|_| fault("a-checked-claim-has-an-indifference-region"))?;
+    let mut claim = built
+        .map_err(|_| crate::fault::statistical("a-checked-claim-has-an-indifference-region"))?;
     claim.timed = is_timed;
     claim.set_timed_horizon(timed_horizon);
     Ok((claim, reading))

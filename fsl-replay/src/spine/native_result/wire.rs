@@ -532,6 +532,41 @@ impl InternalFault {
             invariant: invariant.to_owned(),
         }
     }
+
+    /// Projects an in-memory FSL fault to the unchanged wire identity.
+    #[implements("FR-100-AC-26")]
+    pub(super) fn from_envelope(fault: &fsl_foundation::diagnostic::FaultEnvelope) -> Self {
+        Self {
+            stage: fault.identity().stage().to_owned(),
+            invariant: fault.identity().invariant().to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod fault_tests {
+    use super::InternalFault;
+    use filament_semantic_value::catalog::InternalFault as FaultIdentity;
+    use fsl_foundation::diagnostic::FaultEnvelope;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-100-AC-26")]
+    fn source_envelope_projects_to_the_existing_wire_object() {
+        let fault = FaultEnvelope::with_source(
+            FaultIdentity::new("S6a", "checked-program-invariant"),
+            std::io::Error::other("diagnostic context"),
+        );
+
+        let wire = InternalFault::from_envelope(&fault);
+        assert_eq!(
+            serde_json::to_value(wire).expect("serialize wire fault"),
+            serde_json::json!({
+                "stage": "S6a",
+                "invariant": "checked-program-invariant"
+            })
+        );
+    }
 }
 
 /// One member of a refusal record's `fields`: text, or the list of FR-645's
@@ -1056,13 +1091,17 @@ pub(super) struct Disposition {
 
 impl Disposition {
     /// An empty disposition at `stage` with the catalog `category`.
-    pub(super) fn new(stage: super::super::ClauseRunStage, category: Category) -> Self {
+    pub(super) fn new(
+        stage: super::super::ClauseRunStage,
+        category: Category,
+        fault: Option<&fsl_foundation::diagnostic::FaultEnvelope>,
+    ) -> Self {
         Self {
             stage: Stage::of(stage),
             category,
             truth: None,
             outcome: None,
-            internal_fault: None,
+            internal_fault: fault.map(InternalFault::from_envelope),
             refusal: None,
             temporal: None,
             operation_contract: None,

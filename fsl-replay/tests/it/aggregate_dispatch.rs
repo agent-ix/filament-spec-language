@@ -804,7 +804,7 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
     let refusal = refusal
         .into_refused()
         .expect("the alias leakage case stops with a refusal");
-    let spine::CompileRefusal::Check { refusals, .. } = *refusal else {
+    let spine::CompileRefusal::Check { refusals } = *refusal else {
         panic!("expected an unbound qualified-name refusal, got {refusal:?}");
     };
     assert!(refusals.iter().any(|refusal| matches!(
