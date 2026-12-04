@@ -1375,12 +1375,7 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
 /// FR-322-AC-305, FR-322-AC-361, FR-322-AC-364: each `compensate` node has
 /// one binding row per `declaration` occurrence it carries, whose `occurrence`
 /// is that occurrence's ordinal and whose name is the template clock text.
-#[trace(
-    "FSpec-FR-322-AC-305",
-    "FSpec-FR-322-AC-361",
-    "FSpec-FR-322-AC-364",
-    "TC-134"
-)]
+#[trace("FSpec-FR-322-AC-305", "FSpec-FR-322-AC-361", "FSpec-FR-322-AC-364", "TC-134")]
 #[test]
 fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
     let graph = tc134_timed_graph();
