@@ -86,8 +86,8 @@ the environment contract.
    repository `agent-ix/filament-eval`. It SHALL be built in every build of
    that crate: `filament-eval` has no feature that adds or removes it.
 2. `filament-eval`'s `[dependencies]` SHALL stay within FR-401's set
-   (`filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk`
-   and `thiserror`, each without `std`). It SHALL take `filament-checked`
+   (`filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk`,
+   `thiserror` and `ix-trace-rs`, each without `std`). It SHALL take `filament-checked`
    without its `construct` feature: the evaluator reads checked terms and
    never builds one (ADR-011 FB-14). A collection whose iteration order
    reaches an evaluation, a refusal, a loss list, a charge or a reported
@@ -223,8 +223,17 @@ parameter `ValueType`s of the callee, in order, it decides:
    every object reference inside an argument that the environment's object
    closure does not contain refuses `InputRefusal::DanglingReference`
    naming the parameter.
-5. **Cancellation.** The run polls the session's handle at FR-277's poll
-   points, as FR-262's Begin states.
+5. **Cancellation.** Begin's own argument admission runs a supplied-value run
+   over a fresh `Cancel` that no caller holds, so a handle the meter carries
+   never ends Begin: Begin admits over the fresh handle and returns a session
+   whenever the arguments are admitted. The meter's installed handle is first
+   polled at the application's `function.call` charge, so a handle that is
+   already cancelled gives that charge's located `Incomplete`
+   (`limit_kind: work_units`, `limit` equal to `consumed`, no admitted charge),
+   as FR-262-AC-10 and FR-403-AC-4 state. Only a caller-supplied run
+   (`SuppliedRun`) polls its own handle at FR-277's poll points during
+   admission, and a handle cancelled there is the pre-charge
+   `CallFailure::Cancelled`.
 
 A failure is a pre-charge Begin failure: `CallFailure::Input`,
 `CallFailure::Cancelled`, `CallFailure::Supplied`,
@@ -413,7 +422,7 @@ the switch, and FR-405-AC-4 states what holds after it.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-403-AC-1 | `filament-eval`'s manifest names only `filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk` and `thiserror` as normal dependencies, with default features off, and `cargo tree -p filament-eval -e features -i filament-checked` in `agent-ix/filament-eval`'s gate shows no `construct` feature. It declares no feature that adds or removes the evaluator. | Test (TC-1121) |
+| FR-403-AC-1 | `filament-eval`'s manifest names only `filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk`, `thiserror` and `ix-trace-rs` as normal dependencies, with default features off, and `cargo tree -p filament-eval -e normal,features -i filament-checked` in `agent-ix/filament-eval`'s gate shows no `construct` feature (a dev-dependency of `filament-eval` may enable `construct` for its tests; the check lists normal edges only). It declares no feature that adds or removes the evaluator. | Test (TC-1121) |
 | FR-403-AC-2 | `fsl_semantics::value::divide`, `fsl_semantics::value::modulo`, `fsl_semantics::model::refusal::render_identity` and `fsl_semantics::value::supplied::SuppliedRun` fail to compile from another crate, and each resolves at its new path. With a package's admitted integer division law, `-7 div 2` and `-7 mod 2` evaluated through each evaluator return the value and admitted charges that `filament_exact::divide` and `filament_exact::modulo`, called directly with that law's profile and a fresh meter, return. | Test (TC-1121) |
 | FR-403-AC-3 | Over FR-401-AC-5's fixture (a package with `f(x: Int[0, 9]): Boolean`, an FR-151 dispatched member call, and a dependency with `g(): Integer`), a registry the `no_std` evaluator creates from the package's checked graph returns `Accepted`, `SignatureMismatch`, `Accepted`, `CallableNotAdmitted` and `CallableNotAdmitted` for the five registrations FR-401-AC-5 lists, equal to the reference adapter's results. | Test (TC-1121) |
 | FR-403-AC-4 | For each vector, the `no_std` evaluator and the reference return equal results, equal FR-096 refusal records, equal consumed counters and equal ordered admitted charges. `count(3)` completes with `3`, with four `function.call` charges among its admitted charges. `function d(x: Int[0, 9]): Integer pure { 10 div x }` called with `0` returns the reference's non-completed outcome, located at the `div` node. `f` called with `10` returns `CallFailure::Input` from `filament-eval`'s argument admission, with no charge. `f` called with two arguments returns `CallFailure::Input(InputRefusal::Arity)`, with no charge. `f` called with `3` over a meter whose installed handle is already cancelled returns the located `Incomplete` at its `function.call` charge, with `limit_kind` `work_units`, `limit` equal to `consumed` and no admitted charge; called with a supplied-value run whose handle is already cancelled, it returns `CallFailure::Cancelled` from argument admission, with no charge. `count(3)` with `work_units` one below its measured spend returns `Incomplete` naming `work_units` at the reference's denied charge point, with that charge unrecorded and the earlier spend kept. | Test (TC-1121) |

@@ -82,7 +82,7 @@ record and call failure is the same before and after the move.
    `thumbv7em-none-eabi`.
 4. `filament-eval`'s `[dependencies]` SHALL be drawn only from
    `filament-checked` (C), `filament-semantic-value` (SV), `filament-exact` (K),
-   `filament-walk` (W) and `thiserror`, each without `std`, and SHALL declare
+   `filament-walk` (W), `thiserror` and `ix-trace-rs` (the requirement-tag attribute macros, which carry no runtime), each without `std`, and SHALL declare
    each only when its source names an item of it. It SHALL NOT depend on any
    crate of the FSL repository, in any dependency table.
 5. FSL SHALL take `filament-eval` as a git dependency at `branch = "main"`, as
@@ -367,7 +367,7 @@ model index, which are not leaf vocabulary. No slice of this requirement moves
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-401-AC-1 | `filament-eval`'s manifest names as normal dependencies only crates from `filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk` and `thiserror`, each with default features off, and only those its source names an item of, and names no FSL crate in any table; its crate root is `#![no_std]`, its manifest forbids unsafe code, and it builds for `thumbv7em-none-eabi`. | Test |
+| FR-401-AC-1 | `filament-eval`'s manifest names as normal dependencies only crates from `filament-checked`, `filament-semantic-value`, `filament-exact`, `filament-walk`, `thiserror` and `ix-trace-rs`, each with default features off, and only those its source names an item of, and names no FSL crate in any table; its crate root is `#![no_std]`, its manifest forbids unsafe code, and it builds for `thumbv7em-none-eabi`. | Test |
 | FR-401-AC-2 | In FSL, TC-390's table check asserts that `fsl-eval` and `fsl-replay` name `filament-eval` in `[dependencies]` and that `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package` and `fsl-route` name it in no table; a fixture manifest in which `fsl-semantics` depends on `filament-eval` fails the check, naming the crate and the table. | Test |
 | FR-401-AC-3 | `filament_eval::{Evaluation, CallFailure, FamilyOutcome, FamilyResult, EvalOutcome}`, `filament_semantic_value::catalog::{Category, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedRecord, UndefinedReason, InternalFault}`, `filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedStop, UnsupportedHelperStop}` and `filament_semantic_value::call::WrongSnapshotCause` resolve; `fsl_eval::value::Evaluation`, `fsl_eval::value::CallFailure`, `fsl_semantics::family::FamilyOutcome`, `fsl_semantics::family::FamilyResult`, `fsl_semantics::family::EvalOutcome`, `fsl_foundation::diagnostic::InternalFault`, `fsl_foundation::InternalFault`, `fsl_semantics::value::supplied::SuppliedStop`, `fsl_semantics::check::WrongSnapshotCause` and `fsl_replay::Category` each fail to compile from another crate. | Test |
 | FR-401-AC-4 | With no edit to any expected value, the `fsl-eval`, `fsl-replay` and `fsl-analyze` suites, `fsl-bench`'s build, the FR-262 tests, the FR-096 refusal-record tests and the FSL conformance run over the FSpec checked-package fixtures pass: every `Evaluation` outcome, location and loss list (including the located `incomplete` result of a charge a cancelled handle denies, which FR-262 keeps as an evaluation rather than `CallFailure::Cancelled`), every `CallFailure` arm and category, and every refusal record built through the `fsl-foundation` and `fsl-eval` functions that replace the two moved methods equal the values before the move. | Test |

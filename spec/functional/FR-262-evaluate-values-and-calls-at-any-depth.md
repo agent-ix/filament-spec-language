@@ -173,19 +173,22 @@ an imported callable, or substitute a nested `ChildRequest.site`. If an
 admitted callable has no checked body root location, Begin SHALL return
 `CallFailure::Fault` with stage `filament-eval` and invariant
 `root-call-site-absent`, no session or charge, leaving the registry open.
+
 Begin's argument admission, for a callable's arguments and for a checked
 expression's parameter values, SHALL take the session's meter. The
 supplied-value run it admits arguments with
 ([FR-277](FR-277-bound-every-lifecycle-operation-by-caller-limits.md))
-SHALL poll the meter's installed handle at FR-277's poll points; those
+SHALL poll its own handle at FR-277's poll points; those
 points are the only places admission observes cancellation. Admission
 charges the meter nothing. A handle that is already cancelled, or is
 cancelled at one of those points, ends Begin with the pre-charge
 `CallFailure::Cancelled` carrying the handle's cause, with no session and no
 `function.call` charge. Begin takes no supplied-value run from its caller:
-the run it admits with is its own, at FR-277's default limits, over the
-meter's installed handle, or over a handle no caller holds when the meter
-has none.
+the run it admits with is its own, at FR-277's default limits, over a
+fresh handle no caller holds, never over the meter's installed handle, so
+a handle the meter carries does not end Begin: a meter whose installed
+handle is already cancelled begins and stops at the application's
+`function.call` charge (FR-262-AC-10, FR-403-AC-4).
 
 A caller MAY instead admit the arguments itself, under a supplied-value run
 it holds, and then begin with them already admitted (the pre-admitted
@@ -325,7 +328,7 @@ verdict exploration keep their existing separate owners and limits.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-262-AC-1 | On a thread with a 512 KiB stack, the recursive function `function count using v(n: Int[0, 1000000]): Integer pure decreases(n) { if n = 0 then 0 else count(n - 1) + 1 }`, called with `100000` under a `work_units` budget sized for it, completes with `100000`. With `work_units` one below the run's measured spend, the same call returns `incomplete { limit_kind: work_units }` at the denied charge, and completes once `work_units` is raised to the measured spend. | Test |
-| FR-262-AC-2 | On a thread with a 512 KiB stack, a recursive list value 100,000 long (`record List { head: Int[0, 9]; tail: List?; }`), built by a recursive function, evaluates; it keys as simulation state, and its state-key bytes equal the RFC 8785 text of its canonical JSON form; it compares equal to its clone, and it and its clone drop. A `ValueType` of 100,000 nested `Option`s around `Boolean` clones, compares equal to its clone, hashes equal to its clone, formats for debug and drops on the same thread. | Test |
+| FR-262-AC-2 | On a thread with a 512 KiB stack, a recursive list value 100,000 long (`record List { head: Int[0, 9]; tail: List?; }`), built by a recursive function, evaluates under limits that fit its spend: `result_units` grows quadratically with the list's length (about 5,000,000,000 units for 100,000 levels, above `u32::MAX`) and the run sets `result_units`, like `work_units`, high enough for that spend (for example `u64::MAX / 2`); it keys as simulation state, and its state-key bytes equal the RFC 8785 text of its canonical JSON form; it compares equal to its clone, and it and its clone drop. A `ValueType` of 100,000 nested `Option`s around `Boolean` clones, compares equal to its clone, hashes equal to its clone, formats for debug and drops on the same thread. | Test |
 | FR-262-AC-3 | The core has no checker/package dependency or RT/CG access to its internals, and registration cannot create checked authority or substitute another closure. In an open registry, registering valid factory A for admitted identity F returns `Accepted`; registering valid factory B for the same identity/signature, or A again, returns `DuplicateBinding` without changing A's binding. A failed Begin leaves registration open; successful Begin seals it. Registering B for F after that Begin returns `RegistrySealed` (before duplicate), as does registering a different admitted identity. That session and later sessions keep A for F, and session termination does not reopen registration. Registration invokes neither factory and makes no application charge. | Test |
 | FR-262-AC-4 | A generated body calls a second generated body that calls an interpreted function. Stepping between every handoff and return produces the reference result and charge sequence, resumes each caller once, preserves locals and call-site locations, and never recursively invokes the evaluator. | Test |
 | FR-262-AC-5 | A source call with two argument applications charges them left to right before its own call charge and body work. Steps add no charge; a standalone literal charges no `function.call`; rejected root inputs cause no charge or body invocation. | Test |
