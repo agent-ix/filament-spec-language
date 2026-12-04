@@ -2,7 +2,7 @@
 //! The replay adapter for CG's existing refinement run-record byte format.
 
 use filament_exact::Cancel;
-use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::diagnostic::FaultEnvelope;
 
 use crate::model_check::limits::ModelCheckLimit;
 use crate::{
@@ -17,7 +17,7 @@ use super::{refinement_step_rows, RefinementQueryRequest};
 pub enum RefinementHandoffRefusal {
     /// Unknown tag, truncated or nonrepresentable field, or trailing bytes.
     #[error("malformed refinement SMT handoff")]
-    Malformed,
+    Malformed(#[source] FaultEnvelope),
     /// Missing, duplicate or out-of-range Base/Step record or absent byte field.
     #[error("refinement SMT handoff does not match the selected rows")]
     Shape,
@@ -25,8 +25,8 @@ pub enum RefinementHandoffRefusal {
     #[error("refinement SMT handoff stopped: {0:?}")]
     Stopped(IncompleteCause),
     /// The retained request broke an established invariant.
-    #[error("refinement SMT handoff invariant failed: {0:?}")]
-    Fault(InternalFault),
+    #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
+    Fault(FaultEnvelope),
 }
 
 struct Budget<'a> {
@@ -37,10 +37,11 @@ struct Budget<'a> {
 impl Budget<'_> {
     fn poll(&self) -> Result<(), RefinementHandoffRefusal> {
         if self.cancel.poll() {
-            let source = self
-                .cancel
-                .cause()
-                .ok_or_else(|| fault("a cancelled handle has a cause"))?;
+            let source = self.cancel.cause().ok_or_else(|| {
+                RefinementHandoffRefusal::Fault(crate::fault::refinement_handoff_fault(
+                    "a cancelled handle has a cause",
+                ))
+            })?;
             return Err(RefinementHandoffRefusal::Stopped(
                 IncompleteCause::Cancelled { source },
             ));
@@ -68,10 +69,6 @@ impl Budget<'_> {
     }
 }
 
-fn fault(invariant: &'static str) -> RefinementHandoffRefusal {
-    RefinementHandoffRefusal::Fault(InternalFault::new("refinement-smt-handoff", invariant))
-}
-
 fn exhausted() -> RefinementHandoffRefusal {
     RefinementHandoffRefusal::Stopped(IncompleteCause::ResourceExhausted)
 }
@@ -82,25 +79,32 @@ struct Cursor<'a> {
 
 impl<'a> Cursor<'a> {
     fn take(&mut self, length: usize) -> Result<&'a [u8], RefinementHandoffRefusal> {
-        let (value, remaining) = self
-            .remaining
-            .split_at_checked(length)
-            .ok_or(RefinementHandoffRefusal::Malformed)?;
+        let (value, remaining) = self.remaining.split_at_checked(length).ok_or_else(|| {
+            RefinementHandoffRefusal::Malformed(crate::fault::malformed_refinement_handoff(
+                std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    format!(
+                        "expected {length} bytes but only {} remain",
+                        self.remaining.len()
+                    ),
+                ),
+            ))
+        })?;
         self.remaining = remaining;
         Ok(value)
     }
 
     fn number(&mut self) -> Result<u64, RefinementHandoffRefusal> {
-        let octets = self
-            .take(8)?
-            .try_into()
-            .map_err(|_| RefinementHandoffRefusal::Malformed)?;
+        let octets = self.take(8)?.try_into().map_err(|source| {
+            RefinementHandoffRefusal::Malformed(crate::fault::malformed_refinement_handoff(source))
+        })?;
         Ok(u64::from_le_bytes(octets))
     }
 
     fn field(&mut self) -> Result<&'a [u8], RefinementHandoffRefusal> {
-        let length =
-            usize::try_from(self.number()?).map_err(|_| RefinementHandoffRefusal::Malformed)?;
+        let length = usize::try_from(self.number()?).map_err(|source| {
+            RefinementHandoffRefusal::Malformed(crate::fault::malformed_refinement_handoff(source))
+        })?;
         self.take(length)
     }
 }
@@ -164,10 +168,16 @@ pub(super) fn assemble(
         ModelCheckLimit::CertificateMaxBytes,
     )?;
     let rows = refinement_step_rows(request.closure.checked_package(), &request.refinement)
-        .ok_or_else(|| fault("the request names a refinement of its package"))?;
-    let count = rows
-        .checked_add(1)
-        .ok_or_else(|| fault("the selected row count fits a certificate"))?;
+        .ok_or_else(|| {
+            RefinementHandoffRefusal::Fault(crate::fault::refinement_handoff_fault(
+                "the request names a refinement of its package",
+            ))
+        })?;
+    let count = rows.checked_add(1).ok_or_else(|| {
+        RefinementHandoffRefusal::Fault(crate::fault::refinement_handoff_fault(
+            "the selected row count fits a certificate",
+        ))
+    })?;
     let mut cursor = Cursor { remaining: bytes };
     if cursor.number()? != count {
         return Err(RefinementHandoffRefusal::Shape);
@@ -181,7 +191,12 @@ pub(super) fn assemble(
     // Every encoded record has at least a tag and two lengths. Validate that
     // many records can be framed before allocating selected-row slots.
     if count > cursor.remaining.len() / 17 {
-        return Err(RefinementHandoffRefusal::Malformed);
+        return Err(RefinementHandoffRefusal::Malformed(
+            crate::fault::malformed_refinement_handoff(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "record count exceeds the available framed bytes",
+            )),
+        ));
     }
     let mut parts = Vec::new();
     parts.try_reserve_exact(count).map_err(|_| exhausted())?;
@@ -199,21 +214,35 @@ pub(super) fn assemble(
                 usize::try_from(row.checked_add(1).ok_or(RefinementHandoffRefusal::Shape)?)
                     .map_err(|_| RefinementHandoffRefusal::Shape)?
             }
-            _ => return Err(RefinementHandoffRefusal::Malformed),
+            _ => {
+                return Err(RefinementHandoffRefusal::Malformed(
+                    crate::fault::malformed_refinement_handoff(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("unexpected record tag {tag}"),
+                    )),
+                ));
+            }
         };
         let part = Part {
             query: Some(cursor.field()?),
             proof: Some(cursor.field()?),
         };
-        let place = parts
-            .get_mut(slot)
-            .ok_or_else(|| fault("a record slot lies inside the part table"))?;
+        let place = parts.get_mut(slot).ok_or_else(|| {
+            RefinementHandoffRefusal::Fault(crate::fault::refinement_handoff_fault(
+                "a record slot lies inside the part table",
+            ))
+        })?;
         if place.replace(part).is_some() {
             return Err(RefinementHandoffRefusal::Shape);
         }
     }
     if !cursor.remaining.is_empty() {
-        return Err(RefinementHandoffRefusal::Malformed);
+        return Err(RefinementHandoffRefusal::Malformed(
+            crate::fault::malformed_refinement_handoff(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{} trailing bytes", cursor.remaining.len()),
+            )),
+        ));
     }
     assemble_parts(&parts, &budget)
 }
@@ -251,6 +280,17 @@ fn assemble_parts(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-090-AC-28")]
+    #[test]
+    fn malformed_handoff_retains_its_parser_source() {
+        let mut cursor = Cursor { remaining: &[1] };
+        let Err(RefinementHandoffRefusal::Malformed(fault)) = cursor.take(2) else {
+            panic!("a truncated field must remain a malformed refusal");
+        };
+        let source = std::error::Error::source(&fault).expect("parser source is retained");
+        assert_eq!(source.to_string(), "expected 2 bytes but only 1 remain");
+    }
 
     #[trace("TC-1275", "FR-492-AC-9")]
     #[test]
