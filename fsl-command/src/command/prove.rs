@@ -166,7 +166,20 @@ pub fn prove_with_providers_and_limits_and_certification(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::outcome::accounting::AccountingSettlement;
     use ix_trace_rs::trace;
+
+    /// The shared owner's FR-331 accounting record for item 0, as a native item carries it.
+    fn item_accounting(settled_by: AccountingSettlement) -> serde_json::Value {
+        serde_json::to_value(
+            fsl_replay::outcome::accounting::ItemAccounting::new(
+                fsl_replay::RequestIndex::new(0),
+                settled_by,
+            )
+            .expect("shared accounting owner builds the item accounting"),
+        )
+        .expect("accounting writes")
+    }
 
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
@@ -193,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-833-AC-20")]
+    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-37")]
     fn a_prove_disposition_has_no_invented_terminal_result() {
         let mut document = serde_json::json!({
             "format": "filament-outcome/1",
@@ -203,7 +216,8 @@ mod tests {
             "items": [{
                 "request_index": 0,
                 "category": "refusal",
-                "record": {"settled_by": "disposition"}
+                "record": {"settled_by": "disposition"},
+                "accounting": item_accounting(AccountingSettlement::Disposition)
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -230,7 +244,8 @@ mod tests {
             "items": [{
                 "request_index": 0,
                 "category": "success",
-                "result": "proved"
+                "result": "proved",
+                "accounting": item_accounting(AccountingSettlement::Result)
             }],
             "diagnostics": [],
             "artifacts": [],
@@ -242,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-833-AC-20")]
+    #[trace("FSpec-FR-833-AC-20", "FR-621-AC-37")]
     fn a_result_settled_prove_item_keeps_its_fr331_record_and_result() {
         let document = serde_json::json!({
             "format": "filament-outcome/1",
@@ -253,7 +268,8 @@ mod tests {
                 "request_index": 0,
                 "category": "success",
                 "result": "proved",
-                "record": {"settled_by": "result", "result": "proved"}
+                "record": {"settled_by": "result", "result": "proved"},
+                "accounting": item_accounting(AccountingSettlement::Result)
             }],
             "diagnostics": [],
             "artifacts": [],
