@@ -43,10 +43,10 @@ here.
 A verification operator asks whether a vault can settle into a public
 output of 1 for good, from every start. The engine finds, per initial
 state, a lasso of `step(1)` steps on which the claim holds, and the result
-is `proved` with those lassos. Asked whether the output can reach 2, which
-its type never allows, the engine examines each start's whole product and
-returns `refuted` with basis `closed-scope`, since no single trace can show
-that no trace exists.
+is `proved` with those lassos. Asked whether the output can differ from itself, a value no trace reaches,
+the engine examines each start's whole product and returns `refuted` with
+basis `closed-scope`, since no single trace can show that no trace exists.
+A claim of 2 is refused statically by the checker as `BodyUnproved`.
 
 ## Inputs
 

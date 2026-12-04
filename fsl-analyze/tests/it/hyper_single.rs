@@ -31,6 +31,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters, UndefinedCause,
 };
+use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     Certification, ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause,
     InconclusiveCause, LassoWitness, ModelCheckLimit, ModelCheckLimits, ModelLasso, ModelPath,
@@ -2120,12 +2121,25 @@ fn settlement_ac_4_horizon_is_bound_reached_and_open_loop_is_refused() {
         panic!("witnessed")
     };
     lassos[0].lasso.path.steps.pop().expect("the loop's step");
+    // The cause (as `LoopOpen { entry: 1, steps: 1 }`): with
+    // the loop's one step removed the lasso is a terminal stutter, but its
+    // state still enables a transition.
+    let shortened = lassos[0].lasso.clone();
+    let steps = shortened.path.steps.len();
+    assert_eq!((shortened.loop_entry as usize, steps), (1, 1));
+    let oracle = Oracle::new(&world);
+    let nodes = oracle.replayed(&shortened);
+    let last = nodes.last().expect("a state");
+    assert!(
+        !oracle.expansions.successors(last).is_empty(),
+        "the stutter state is not terminal, so the loop is open"
+    );
     let settled = settle_instance(&world, &run, limits);
     assert_eq!(settled.record.label, ResultLabel::Inconclusive);
-    assert!(matches!(
+    assert_eq!(
         settled.record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
-    ));
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
+    );
     assert!(settled.evidence.is_none());
 }
 
@@ -2146,9 +2160,21 @@ fn settlement_ac_5_undefined_refutes_and_proved_needs_a_complete_product() {
     for limits in [unsampled(), ModelCheckLimits::default()] {
         let run = single(&world, limits);
         let settled = settle_instance(&world, &run, limits);
-        assert_eq!(settled.record.label, ResultLabel::Refuted, "{:?}", settled.record);
-        assert_eq!(settled.record.basis, SettlementBasis::DecisiveCounterexample);
-        let undefined = settled.record.undefined.as_ref().expect("the undefined evaluation");
+        assert_eq!(
+            settled.record.label,
+            ResultLabel::Refuted,
+            "{:?}",
+            settled.record
+        );
+        assert_eq!(
+            settled.record.basis,
+            SettlementBasis::DecisiveCounterexample
+        );
+        let undefined = settled
+            .record
+            .undefined
+            .as_ref()
+            .expect("the undefined evaluation");
         assert_eq!(
             undefined.cause,
             UndefinedCause::Kernel(Undefined::DivisionByZero)
