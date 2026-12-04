@@ -522,46 +522,6 @@ impl World {
         selections
     }
 
-    /// The replay checker's own confirmation that the package's emitted bytes
-    /// carry the state-graph claim `name` at `expected`.
-    pub(crate) fn confirms_state_graph(
-        &self,
-        name: &str,
-        expected: &filament_semantic_value::provenance::OccurrenceKey,
-    ) -> Result<bool, fsl_replay::ClauseRootRefusal> {
-        fsl_replay::confirms_state_graph(
-            &self.package,
-            &self.packages,
-            self.claim(name),
-            expected,
-            &self.temporal_clock_selections(),
-            &filament_exact::Cancel::new(),
-            fsl_package::EmitLimits::fixture(),
-        )
-    }
-
-    /// As [`Self::confirms_state_graph`] for the world's one hyper clause.
-    pub(crate) fn confirms_hyper(
-        &self,
-        expected: &filament_semantic_value::provenance::OccurrenceKey,
-    ) -> Result<bool, fsl_replay::ClauseRootRefusal> {
-        let clause = self
-            .package
-            .graph()
-            .hyper_clauses()
-            .first()
-            .expect("the world holds a hyper clause");
-        fsl_replay::confirms_hyper(
-            &self.package,
-            &self.packages,
-            clause,
-            expected,
-            &self.temporal_clock_selections(),
-            &filament_exact::Cancel::new(),
-            fsl_package::EmitLimits::fixture(),
-        )
-    }
-
     /// Recompile and replay `document` in an envelope that names `occurrence`
     /// with the obligation `kind` and the subject over `identity_keys`, while
     /// the replayed subject is over `keys`.

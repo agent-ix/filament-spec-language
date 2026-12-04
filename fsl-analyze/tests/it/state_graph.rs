@@ -3312,44 +3312,54 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
     ));
 }
 
-/// FR-170-AC-4: the replay checker's own confirmation (an I2 read-back of the
-/// package's emitted bytes) finds the claim at its own occurrence, and at the
-/// same node with a moved ordinal it does not return a confirmation. The
-/// refusal comes from the I2 lookup of the moved key; the equality after the
-/// lookup (`root.occurrence() == expected`) is not reached with a false value,
-/// and replacing it by `true` leaves this vector passing (mutation-checked).
+/// FR-170-AC-4, hyper route: an envelope that names the hyper clause's own
+/// occurrence is resolved to that clause (and confirmed against the package's
+/// emitted bytes), so replay goes past `claim_identity`; the same node at a
+/// moved ordinal resolves neither a claim nor a hyper clause and is refused
+/// there. The document is a state-graph one, which the hyper route does not
+/// replay, so the honest half asserts only where the refusal is not.
 #[trace("FR-170-AC-4")]
 #[test]
-fn the_confirmation_of_a_state_graph_claim_refuses_a_moved_occurrence() {
-    let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
-    let claim = world.claim("ReachesThree");
-    let own = claim.occurrence().expect("a checked claim has an occurrence");
-    assert!(matches!(
-        world.confirms_state_graph("ReachesThree", own),
-        Ok(true)
-    ));
-    let moved = filament_semantic_value::provenance::OccurrenceKey::new(
-        own.node().clone(),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            own.origin().ordinal() + 9,
-        ),
-    );
-    let refused = world.confirms_state_graph("ReachesThree", &moved);
-    assert!(!matches!(refused, Ok(true)), "{refused:?}");
-}
-
-/// As the state-graph vector, for the hyper clause: its own occurrence is
-/// confirmed and a moved one is not.
-#[trace("FR-621-AC-31")]
-#[test]
-fn the_confirmation_of_a_hyper_clause_refuses_a_moved_occurrence() {
+fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
     let world = crate::graph_world::temporal_config_world();
     let own = world.package.graph().hyper_clauses()[0]
         .assembled_occurrence()
         .expect("an assembled hyper clause has an occurrence")
         .clone();
-    assert!(matches!(world.confirms_hyper(&own), Ok(true)));
+    let claim = world.claim("ReachesTwo");
+    let evidence = GraphEvidence::Trap {
+        stem: ModelPath {
+            initial: 0,
+            steps: Vec::new(),
+        },
+        closure: fsl_replay::TrapClosure::StateGraph,
+        over: Vec::new(),
+    };
+    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+        let document = crate::fixture_ids::evidence_document(
+            &world.package,
+            world.subject(&["a"], crate::counter::UNLIMITED).simulation,
+            claim,
+            &evidence,
+        );
+        world.replay_envelope(
+            key,
+            fsl_route::deadlock::ObligationKind::StateGraphAuthored(key.clone()),
+            &["a"],
+            document,
+            &["a"],
+            ReplayLimits::default(),
+        )
+    };
+    let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {
+        matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity"
+            })
+        )
+    };
+    assert!(!claim_identity(&replay_at(&own)));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         own.node().clone(),
         filament_exact::Origin::new(
@@ -3357,6 +3367,5 @@ fn the_confirmation_of_a_hyper_clause_refuses_a_moved_occurrence() {
             own.origin().ordinal() + 9,
         ),
     );
-    let refused = world.confirms_hyper(&moved);
-    assert!(!matches!(refused, Ok(true)), "{refused:?}");
+    assert!(claim_identity(&replay_at(&moved)));
 }

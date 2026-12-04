@@ -73,7 +73,7 @@ pub(crate) fn admitted_clause_occurrence(
 /// not emit or read back, or the lookup does not find `expected`; or `cancel`
 /// stopped the emission.
 #[implements("FR-621-AC-31")]
-pub fn confirms_state_graph(
+pub(crate) fn confirms_state_graph(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     claim: &CheckedStateGraphClaim,
@@ -113,7 +113,7 @@ pub fn confirms_state_graph(
 /// [`ClauseRootRefusal`] when the package does not assemble the clause or read
 /// back its claim root, or when `cancel` stops emission.
 #[implements("FR-621-AC-31")]
-pub fn confirms_hyper(
+pub(crate) fn confirms_hyper(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     clause: &CheckedHyperClause,

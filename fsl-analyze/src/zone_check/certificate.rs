@@ -286,13 +286,20 @@ pub(super) fn stored_zone(
     dim: usize,
     bounds: impl IntoIterator<Item = Option<(BigInt, bool)>>,
 ) -> Option<Zone> {
-    Zone::from_stored_bounds(
-        dim,
-        bounds
-            .into_iter()
-            .map(|bound| bound.map(|(value, strict)| (Integer::from_big(value), strict))),
-    )
-    .ok()
+    let cells: Vec<_> = bounds
+        .into_iter()
+        .map(|bound| {
+            bound.map(|(value, strict)| {
+                let twice = value * BigInt::from(2);
+                Integer::from_big(if strict {
+                    twice
+                } else {
+                    twice + BigInt::from(1)
+                })
+            })
+        })
+        .collect();
+    (cells.len() == dim.checked_mul(dim)?).then_some(Zone { dim, cells })
 }
 
 /// `zone` as the core's zone, which the certificate carries: the same matrix

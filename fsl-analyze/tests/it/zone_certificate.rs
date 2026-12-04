@@ -69,30 +69,19 @@ pub(crate) fn node(index: usize) -> CertificateLocus {
     }
 }
 
-/// `forged` with node `target`'s zone rebuilt with its first finite bound
-/// lowered by 1000, stored as given and so not its own closure.
+/// `certificate` with node `target`'s first finite zone bound lowered by 1000,
+/// stored as given and so not its own closure.
 fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     let mut forged = certificate.clone();
-    let zone = &forged.nodes[target].zone;
-    let dim = zone.dim();
-    let mut bounds = Vec::new();
-    let mut lowered = false;
-    for i in 0..dim {
-        for j in 0..dim {
-            let bound = zone.bound(i, j).expect("a cell inside the zone");
-            bounds.push(bound.map(|(value, strict)| {
-                if lowered {
-                    (value, strict)
-                } else {
-                    lowered = true;
-                    (value.sub(&filament_exact::Integer::from(1000_i64)), strict)
-                }
-            }));
-        }
-    }
-    assert!(lowered, "a zone with a finite bound");
-    forged.nodes[target].zone =
-        Zone::from_stored_bounds(dim, bounds).expect("dim * dim bounds");
+    let zone = &mut forged.nodes[target].zone;
+    let cell = zone
+        .cells
+        .iter()
+        .position(Option::is_some)
+        .expect("a zone with a finite bound");
+    zone.cells[cell] = zone.cells[cell]
+        .clone()
+        .map(|encoded| encoded.sub(&filament_exact::Integer::from(1000_i64)));
     assert!(!forged.nodes[target].zone.is_canonical());
     forged
 }
