@@ -10,7 +10,7 @@ use fsl_analyze::protocol_analysis::{
     project as project_with_cancel, unsupported_construct, ProjectionOutcome, ProjectionRefusal,
     ProjectionRequest,
 };
-use fsl_package::protocol_view::clause_activation_trigger;
+use fsl_package::protocol_view::{clause_activation_trigger, Port};
 use fsl_replay::protocol_analysis::{
     replay_projection_counterexample, AnalysisOutcome, AssessedRootDraft, CapacityPremise,
     ChoiceBasis, DecisionOwner, GlobalStructure, InconclusiveCause, JoinPolicy, LocalEventKind,
@@ -1580,6 +1580,39 @@ fn a_replicated_role_that_sends_first_is_refuted() {
     );
 }
 
+#[trace("FR-276-AC-7", "FR-890-AC-5")]
+#[test]
+fn replicated_role_counterexample_is_discarded_if_cancelled_after_its_witness() {
+    use filament_exact::CancelCause;
+
+    let members = "role Buyer on M::Cell;\nrole Pool each M::Cell from cells max 2 lifetime workflow;\n\
+        channel Job from Pool to Buyer carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;";
+    let package = admitted_source(&source(
+        members,
+        "sequence Main { send J via Job as (j: Ack) { true }; \
+          receive K via Job of J as (got_job: Ack) { true }; }",
+    ));
+    let mut asked = request(&package, "Pool");
+    asked.profile = Some("bounded".to_owned());
+    let structure =
+        GlobalStructure::from_package(&package, &clause(&package), RunBudget::default())
+            .expect("the protocol structure builds");
+    let threshold = usize::try_from(structure.transition_count())
+        .expect("the fixture transition count fits usize")
+        + 3;
+    let (cancel, polls) = cancel_after_polls(threshold);
+
+    assert!(matches!(
+        project_with_cancel(&package, asked, &cancel),
+        Err(ProjectionRefusal::Cancelled(CancelCause::Requested))
+    ));
+    assert_eq!(
+        polls.load(std::sync::atomic::Ordering::Relaxed),
+        threshold,
+        "cancellation after witness construction is polled before counterexample return"
+    );
+}
+
 /// FR-890-AC-5: a bounded replicated role projects to one class graph whose
 /// first action is the receive that pins later sends to the acting instance.
 #[trace("TC-2522", "FR-890-AC-5")]
@@ -1850,5 +1883,63 @@ fn projection_stops_at_the_cancelled_work_poll() {
         &TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
         })
+    );
+}
+
+#[trace("FR-276-AC-7")]
+#[test]
+fn projection_cancellation_is_polled_during_structure_edge_charge() {
+    use filament_exact::CancelCause;
+
+    let package = parallel_flow("unordered");
+    let (cancel, polls) = cancel_after_polls(2);
+
+    assert!(matches!(
+        project_with_cancel(&package, request(&package, "Seller"), &cancel),
+        Err(ProjectionRefusal::Cancelled(CancelCause::Requested))
+    ));
+    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
+#[trace("FR-276-AC-7", "FR-570-AC-4")]
+#[test]
+fn nested_run_merge_stops_at_each_cancelled_charge() {
+    use filament_exact::CancelCause;
+
+    let inner = format!(
+        "choice Inner by Seller visible (got.ok) {{\n\
+           case a when {{ got.ok }} sequence InnerA {{ {PICK} }}\n\
+           case b when {{ not got.ok }} sequence InnerB {{ {PICK2} }}\n}}"
+    );
+    let package = worked(&inner, PICK3, "");
+    let role = named(&package, "Warehouse");
+    let structure =
+        GlobalStructure::from_package(&package, &clause(&package), RunBudget::default())
+            .expect("the protocol structure builds");
+    let decision = fsl_package::protocol_view::PortRef {
+        node: named(&package, "Decide"),
+        port: Port::Enter,
+    };
+    let point = structure
+        .decision_point(&decision)
+        .expect("the outer choice has a decision point");
+    assert_eq!(
+        structure.classify(&role, &decision),
+        Some(ChoiceBasis::MustMerge)
+    );
+    let [first, second] = point.cases.as_slice() else {
+        panic!("the outer choice has two cases");
+    };
+    let (cancel, polls) = cancel_after_polls(2);
+    let mut calls = 8;
+
+    assert_eq!(
+        structure.merge_with_cancel(&role, &decision, first, second, 64, &mut calls, &cancel),
+        Err(CancelCause::Requested)
+    );
+    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(
+        calls, 7,
+        "the first comparison is charged before cancellation"
     );
 }

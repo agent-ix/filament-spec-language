@@ -145,11 +145,19 @@ pub(super) fn project_accounted(
         .flatten();
     capture(request.budget);
     poll_cancel(cancel)?;
-    let structure = match GlobalStructure::from_package(package, &request.protocol, request.budget)
-    {
+    let structure = match GlobalStructure::from_package_with_cancel(
+        package,
+        &request.protocol,
+        request.budget,
+        cancel,
+    ) {
         Ok(structure) => structure,
         Err(StructureError::Limit(limit)) => {
+            poll_cancel(cancel)?;
             return Ok(result(key, AnalysisOutcome::Failed(limit)));
+        }
+        Err(StructureError::Cancelled(cause)) => {
+            return Err(ProjectionRefusal::Cancelled(cause));
         }
         Err(other) => return Err(ProjectionRefusal::Structure(other)),
     };
@@ -174,11 +182,13 @@ pub(super) fn project_accounted(
                     prior.at != candidate.at && structure.precedes(&prior.at, &candidate.at)
                 })
         }) {
+            poll_cancel(cancel)?;
             let position = structure
                 .depth(&event.at)
                 .map(|depth| usize::try_from(depth.saturating_sub(1)).unwrap_or(usize::MAX))
                 .unwrap_or_default();
             let separating_witness = root.record(&event.at.node, position)?;
+            poll_cancel(cancel)?;
             return Ok(result(
                 key.clone(),
                 AnalysisOutcome::Refuted(ProjectionCounterexample {
@@ -224,20 +234,22 @@ pub(super) fn project_accounted(
         if basis == ChoiceBasis::MustMerge {
             for (first, case_first) in cases.iter().enumerate() {
                 for case_second in &cases[first + 1..] {
-                    // A branch comparison consumes the remaining transition
-                    // budget inside `merge`; poll at the same work boundary.
-                    poll_cancel(cancel)?;
-                    match structure.merge(
-                        role,
-                        &event.at,
-                        case_first,
-                        case_second,
-                        max_depth,
-                        &mut merge_calls,
-                    ) {
+                    let merge = structure
+                        .merge_with_cancel(
+                            role,
+                            &event.at,
+                            case_first,
+                            case_second,
+                            max_depth,
+                            &mut merge_calls,
+                            cancel,
+                        )
+                        .map_err(ProjectionRefusal::Cancelled)?;
+                    match merge {
                         BranchMerge::Merged(pairs) => merged.extend(pairs),
                         BranchMerge::Cut => cut = true,
                         BranchMerge::Exhausted => {
+                            poll_cancel(cancel)?;
                             return Ok(result(
                                 key,
                                 AnalysisOutcome::Failed(RunLimit {
@@ -292,6 +304,7 @@ pub(super) fn project_accounted(
         });
     }
 
+    poll_cancel(cancel)?;
     if let Some(candidate) = best {
         let counterexample = candidate.finish(&structure, key.clone(), role, &root)?;
         let outcome = match replay_projection_counterexample(&structure, &counterexample, max_depth)
@@ -299,6 +312,7 @@ pub(super) fn project_accounted(
             Ok(()) => AnalysisOutcome::Refuted(counterexample),
             Err(_) => AnalysisOutcome::Inconclusive(InconclusiveCause::ReplayDisagreed),
         };
+        poll_cancel(cancel)?;
         return Ok(result(key, outcome));
     }
     if cut {
@@ -308,6 +322,7 @@ pub(super) fn project_accounted(
         ));
     }
     let activation = clause_activation_trigger(package, &request.protocol)?;
+    poll_cancel(cancel)?;
     match witness(
         &structure,
         key.clone(),
@@ -316,8 +331,14 @@ pub(super) fn project_accounted(
         evidence,
         activation,
     ) {
-        Ok(witness) => Ok(result(key, AnalysisOutcome::Proved(witness))),
-        Err(limit) => Ok(result(key, AnalysisOutcome::Failed(limit))),
+        Ok(witness) => {
+            poll_cancel(cancel)?;
+            Ok(result(key, AnalysisOutcome::Proved(witness)))
+        }
+        Err(limit) => {
+            poll_cancel(cancel)?;
+            Ok(result(key, AnalysisOutcome::Failed(limit)))
+        }
     }
 }
 
