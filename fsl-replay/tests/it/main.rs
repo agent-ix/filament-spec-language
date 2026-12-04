@@ -54,6 +54,7 @@ mod native_run_result_reader;
 mod outcome_facade;
 mod parse_outcome_facade;
 mod probability_certificate;
+mod protocol_round_trip;
 mod quantity_namespace_source;
 mod quantity_type_source;
 mod query_proof;
