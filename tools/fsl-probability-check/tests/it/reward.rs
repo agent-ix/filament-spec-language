@@ -894,13 +894,13 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
             let fsl_foundation::diagnostic::StageFailure::Refused(refusal) = &failure else {
                 panic!("the negative reward retains its S3 refusal: {failure:?}");
             };
-            let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+            let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
                 panic!("the negative reward is a checking refusal: {refusal:?}");
             };
-            let [fsl_semantics::check::SemanticCheckRefusal { cause, .. }] = refusals.as_slice()
-            else {
+            let [located] = refusals.as_slice() else {
                 panic!("one negative-reward refusal: {refusals:?}");
             };
+            let cause = &located.cause;
             let fsl_semantics::check::CheckCause::Probabilistic(cause) = cause.as_ref() else {
                 panic!("one negative-reward refusal: {refusals:?}");
             };

@@ -402,12 +402,13 @@ fn strict_rows_boundaries_and_quantitative_source_scope_are_closed() {
         let fsl_foundation::diagnostic::StageFailure::Refused(refusal) = &failure else {
             panic!("threshold {threshold} retains its S3 refusal: {failure:?}");
         };
-        let fsl_replay::spine::CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+        let fsl_replay::spine::CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("threshold {threshold} is a checking refusal: {refusal:?}");
         };
-        let [fsl_semantics::check::SemanticCheckRefusal { cause, .. }] = refusals.as_slice() else {
+        let [located] = refusals.as_slice() else {
             panic!("one refusal for threshold {threshold}: {refusals:?}");
         };
+        let cause = &located.cause;
         let fsl_semantics::check::CheckCause::Probabilistic(cause) = cause.as_ref() else {
             panic!("one refusal for threshold {threshold}: {refusals:?}");
         };

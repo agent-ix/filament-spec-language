@@ -15,15 +15,18 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
     use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TemporalCause};
 
     let refusal = CompileRefusal::Check {
-        refusals: vec![SemanticCheckRefusal {
-            location: ExpressionLocation::root(ExpressionOwner::Expression),
-            cause: Box::new(CheckCause::Temporal(Edge::new(
-                TemporalCause::TimedTraceSubject {
-                    span: fsl_foundation::Span { start: 0, end: 1 },
-                },
-            ))),
-        }],
-        region: None,
+        refusals: crate::spine::CheckRefusals::at_first(
+            vec![SemanticCheckRefusal {
+                location: ExpressionLocation::root(ExpressionOwner::Expression),
+                cause: Box::new(CheckCause::Temporal(Edge::new(
+                    TemporalCause::TimedTraceSubject {
+                        span: fsl_foundation::Span { start: 0, end: 1 },
+                    },
+                ))),
+            }],
+            None,
+        )
+        .expect("a check refusal names a cause"),
     };
     let report = ClauseRunReport {
         binding: None,

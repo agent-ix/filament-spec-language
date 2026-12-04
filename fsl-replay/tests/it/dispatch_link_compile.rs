@@ -351,8 +351,7 @@ fn execution_point_refuses_unknown_clause_keys_and_mismatched_operation_names() 
     assert!(
         matches!(
             ordinary.as_ref(),
-            CompileRefusal::Check { refusals, .. }
-                | CompileRefusal::CheckDiagnostics { refusals, .. }
+            CompileRefusal::Check { refusals }
                 if refusals.iter().any(|refusal| matches!(
                     refusal.cause.as_ref(),
                     CheckCause::AmbiguousName { ref name, .. } if name == "Before"
@@ -363,8 +362,7 @@ fn execution_point_refuses_unknown_clause_keys_and_mismatched_operation_names() 
     let refusal = compile_text_with_execution_points(&collision_text, &packages, &unknown, limits)
         .expect_err("the existing clause/function ambiguity wins before bad map keys");
     match refusal.as_ref() {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => assert!(
+        CompileRefusal::Check { refusals } => assert!(
             refusals.iter().any(|refusal| {
                 matches!(
                     refusal.cause.as_ref(),
@@ -378,7 +376,8 @@ fn execution_point_refuses_unknown_clause_keys_and_mismatched_operation_names() 
     let refusal = compile_with_execution_points(&document, declaration, &unknown, limits)
         .expect_err("a non-clause key refuses");
     match refusal.as_ref() {
-        CompileRefusal::Check { refusals, region } => {
+        CompileRefusal::Check { refusals } => {
+            let region = refusals.first_region();
             assert!(matches!(
                 refusals[0].cause.as_ref(),
                 CheckCause::MissingName(ref name) if name == "NotAClause"
@@ -399,7 +398,8 @@ fn execution_point_refuses_unknown_clause_keys_and_mismatched_operation_names() 
     let refusal = compile_with_execution_points(&document, declaration, &mismatched, limits)
         .expect_err("a point for another operation refuses");
     match refusal.as_ref() {
-        CompileRefusal::Check { refusals, region } => {
+        CompileRefusal::Check { refusals } => {
+            let region = refusals.first_region();
             assert!(matches!(
                 refusals[0].cause.as_ref(),
                 CheckCause::ExecutionPointBinding(
@@ -430,7 +430,8 @@ fn execution_point_refuses_unknown_clause_keys_and_mismatched_operation_names() 
     let refusal = compile_with_execution_points(&document, declaration, &inapplicable, limits)
         .expect_err("an inapplicable point variant refuses");
     match refusal.as_ref() {
-        CompileRefusal::Check { refusals, region } => {
+        CompileRefusal::Check { refusals } => {
+            let region = refusals.first_region();
             assert!(matches!(
                 refusals[0].cause.as_ref(),
                 CheckCause::ExecutionPointBinding(
@@ -628,7 +629,7 @@ fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
 
     let refusal = compile(&document, declarations, limits_with_family_steps(2))
         .expect_err("the family walk is past the limit");
-    let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     let [failed] = refusals.as_slice() else {
@@ -702,9 +703,10 @@ fn unit_compile_checks_a_bodys_arity_and_type_against_its_operation() {
         let refusal = compile(&document, &add_unit(body), SpineLimits::default())
             .expect_err("the body does not match its operation");
         assert_eq!(refusal.code(), Code::IllTyped, "{body}");
-        let CompileRefusal::Check { refusals, region } = refusal.as_ref() else {
+        let CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("an S3 refusal for {body}, got {refusal:?}");
         };
+        let region = refusals.first_region();
         let [refusal] = refusals.as_slice() else {
             panic!("one refusal for {body}, got {refusals:?}");
         };
@@ -832,7 +834,7 @@ fn a_family_with_no_body_for_a_concrete_subtype_refuses_at_s3() {
     )
     .expect_err("A has no applicable candidate");
     assert_eq!(refusal.code(), Code::AmbiguousDispatch);
-    let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     let [refusal] = refusals.as_slice() else {
@@ -931,7 +933,7 @@ fn abstract_type(document: &[u8], name: &str) -> Vec<u8> {
 }
 
 fn refused_family(refusal: &CompileRefusal) -> &fsl_semantics::check::DispatchLinkCause {
-    let CompileRefusal::Check { refusals, .. } = refusal else {
+    let CompileRefusal::Check { refusals } = refusal else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     let [failed] = refusals.as_slice() else {
@@ -1010,7 +1012,7 @@ fn an_unrelated_family_of_the_same_name_refuses_only_when_a_call_reaches_it() {
     )
     .expect_err("Lone has no `size`");
     assert_eq!(refusal.code(), Code::MissingDeclaration);
-    let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     assert_eq!(refusals[0].cause.cause(), Some("missing-name"));
@@ -1020,9 +1022,10 @@ fn an_unrelated_family_of_the_same_name_refuses_only_when_a_call_reaches_it() {
 /// The first refusal of the S3 refusal `refusal` is located at the clause
 /// `clause`, and the refusal carries a source region.
 fn assert_at_clause(refusal: &CompileRefusal, clause: &str) {
-    let CompileRefusal::Check { refusals, region } = refusal else {
+    let CompileRefusal::Check { refusals } = refusal else {
         panic!("an S3 refusal, got {refusal:?}");
     };
+    let region = refusals.first_region();
     assert!(
         matches!(&refusals[0].location.origin, Origin::StateClause { clause: found, .. } if found == clause),
         "{:?}",
@@ -1096,7 +1099,7 @@ fn a_dispatched_call_in_an_operation_body_refuses_ill_typed() {
     )
     .expect_err("a body cannot dispatch");
     assert_eq!(refusal.code(), Code::IllTyped);
-    let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     assert_eq!(refusals[0].cause.cause(), Some("operator-ineligible"));
@@ -1230,9 +1233,7 @@ fn diamond() -> Vec<u8> {
 /// The failing subtypes of `refusal`, as `(operation, cause, subtype)` in
 /// report order.
 fn failures(refusal: &CompileRefusal) -> Vec<(String, &'static str, String)> {
-    let (CompileRefusal::Check { refusals, .. }
-    | CompileRefusal::CheckDiagnostics { refusals, .. }) = refusal
-    else {
+    let (CompileRefusal::Check { refusals }) = refusal else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     refusals
@@ -1864,9 +1865,10 @@ fn an_uncalled_body_is_checked_for_its_type_and_arity() {
         let refusal = compile(&document, body, SpineLimits::default())
             .expect_err("the uncalled body does not match its operation");
         assert_eq!(refusal.code(), Code::IllTyped, "{body}");
-        let CompileRefusal::Check { refusals, region } = refusal.as_ref() else {
+        let CompileRefusal::Check { refusals } = refusal.as_ref() else {
             panic!("an S3 refusal for {body}, got {refusal:?}");
         };
+        let region = refusals.first_region();
         let [refusal] = refusals.as_slice() else {
             panic!("one refusal for {body}, got {refusals:?}");
         };
@@ -1897,7 +1899,7 @@ fn an_uncalled_body_with_a_dispatched_call_refuses_operator_ineligible() {
     )
     .expect_err("a dispatched call in a body refuses");
     assert_eq!(refusal.code(), Code::IllTyped);
-    let CompileRefusal::Check { refusals, .. } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     let [refusal] = refusals.as_slice() else {
@@ -1935,9 +1937,10 @@ fn a_body_on_an_operation_without_a_declared_result_refuses_type_mismatch() {
     )
     .expect_err("a body with no declared result to check against refuses");
     assert_eq!(refusal.code(), Code::IllTyped);
-    let CompileRefusal::Check { refusals, region } = refusal.as_ref() else {
+    let CompileRefusal::Check { refusals } = refusal.as_ref() else {
         panic!("an S3 refusal, got {refusal:?}");
     };
+    let region = refusals.first_region();
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal, got {refusals:?}");
     };

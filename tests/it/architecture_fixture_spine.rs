@@ -416,12 +416,11 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
         let refusal = spine_check(&text, &packages)
             .err()
             .unwrap_or_else(|| panic!("M::{record} is not a value type"));
-        let fsl_replay::spine::CompileRefusal::Assembly {
-            refusal,
-            region: Some(region),
-            ..
-        } = refusal.as_ref()
+        let fsl_replay::spine::CompileRefusal::Assembly { refusal, regions } = refusal.as_ref()
         else {
+            panic!("M::{record} refuses at the assembler: {refusal:?}");
+        };
+        let Some(region) = regions.first().and_then(Option::as_ref) else {
             panic!("M::{record} refuses at the assembler: {refusal:?}");
         };
         let written = format!("M::{record}");
