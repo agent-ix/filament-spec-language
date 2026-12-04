@@ -209,7 +209,7 @@ pub(super) fn resolve_held_claims_in<'a>(
                         || at.clone(),
                         |(segment, _)| format!("{at}/path/{segment}/node"),
                     ),
-                    reason: message,
+                    reason: message.to_string(),
                 }
             })?;
         entry.claim["node"] = node;

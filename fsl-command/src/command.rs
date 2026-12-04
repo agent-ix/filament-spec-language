@@ -67,7 +67,7 @@ pub use prove::{
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
-pub use tl::{record as tl_record, AtomMapping, TlRecord};
+pub use tl::{record as tl_record, AtomMapping, TlLoweringError, TlRecord};
 pub use wire::{
     model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
     read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,
@@ -4646,7 +4646,7 @@ fn check_sources<T>(
         Option<
             std::result::Result<
                 filament_contract_model::source_obligation::SourceInventoryOutcome,
-                String,
+                crate::emit_checked_v2::InventoryError,
             >,
         >,
         &fsl_semantics::library::bundle::DefinitionCatalog,
@@ -4865,7 +4865,7 @@ fn check_sources<T>(
                     &checked_result,
                     sources[0].identity(),
                 )
-                .map_err(|refusal| refusal.to_string()),
+                .map_err(crate::emit_checked_v2::InventoryError::Refused),
             );
         }
         let checked = checked_result.map_err(failure)?.into_value();

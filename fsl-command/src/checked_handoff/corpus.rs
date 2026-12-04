@@ -888,8 +888,11 @@ fn build_cases(
     // FR-322 "Operand index segments": the cases are authored against the
     // resolved form, whose node ids name graph positions, and written back
     // with operand slots and rows.
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut value)
-        .map_err(|detail| Error::ReadBackDiffers { detail })?;
+    fsl_semantics::check::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
+        Error::ReadBackDiffers {
+            detail: detail.to_string(),
+        }
+    })?;
     let mut manifest_cases = Vec::new();
     let mut files = Vec::new();
     for case in cases.into_iter().filter(|case| case.home == home) {

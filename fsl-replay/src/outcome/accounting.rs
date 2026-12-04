@@ -909,7 +909,7 @@ impl<W: Serialize> AccountingRecord<W> {
         validate_native_node_shapes(&value)?;
         graph
             .structural_value(&value)
-            .map_err(|message| AccountingReadError::Reference(message.into_boxed_str()))?;
+            .map_err(|message| AccountingReadError::Reference(message.to_string().into_boxed_str()))?;
         Ok(())
     }
 }
