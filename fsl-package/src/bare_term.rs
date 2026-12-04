@@ -1556,6 +1556,31 @@ impl<'p> BarePackage<'p> {
                 .map_err(|original| SlotFailure::Selection(walk_failure(original)))?,
         };
         validate(&projection, &root)?;
+        // Structurally equal expressions of two clauses share one node; the
+        // clause's own declaration region names which occurrence is this clause's.
+        if let Some(row) = package
+            .claim_names()
+            .unwrap_or_default()
+            .iter()
+            .find(|row| {
+                row.declaration == node.node_id
+                    && crate::analysis_view::qualified_name_matches(
+                        &row.qualified_name
+                            .iter()
+                            .map(AsRef::as_ref)
+                            .collect::<Vec<&str>>(),
+                        name,
+                    )
+            })
+        {
+            projection.select_occurrences_within(package.source_map(), &row.declaration_region);
+        }
+        let world = self.world()?;
+        if projection.has_unrepresented_types(world.types()) {
+            return Err(BareSelectionFailure::Unsupported(Box::new(
+                UnsupportedView::missing_type(package.name(), root.clone()),
+            )));
+        }
         if let Some(caller) = admission.0 {
             caller.work(1)?;
             caller.storage(8)?;

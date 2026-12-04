@@ -49,6 +49,8 @@ mod admitted_fixture;
 #[cfg(test)]
 mod composition_tests;
 #[cfg(test)]
+mod mutation_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod transfer_tests;

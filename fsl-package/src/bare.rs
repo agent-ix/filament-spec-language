@@ -990,7 +990,7 @@ fn checked_occurrence_role(
 
 /// The selected model identity rows of one package, read from its
 /// `identities.json` (FR-390, FR-531).
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReadIdentityRows {
     package: String,
     declarations: Vec<SelectedExactDeclarationRow>,
