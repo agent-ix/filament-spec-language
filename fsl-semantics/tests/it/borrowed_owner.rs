@@ -12,7 +12,6 @@ use fsl_semantics::model::domain_package::{
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::effective_id_of;
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
-use ix_trace_rs::trace;
 
 fn key(name: &str) -> DeclarationKey {
     DeclarationKey::fixture(format!("model.{name}"))
@@ -48,7 +47,6 @@ fn package() -> DomainPackage {
 
 /// Reading a type's members and checking owners allocates nothing, and finds
 /// the members the identity names and none for a foreign owner.
-#[trace("FR-081-AC-3")]
 #[test]
 fn borrowed_owner_lookups_take_no_heap_and_reject_foreign_owners() {
     let NormalizeOutcome::Completed(view) =
