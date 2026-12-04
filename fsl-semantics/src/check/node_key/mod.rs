@@ -1772,7 +1772,7 @@ fn map_member(
                     }
                 }
                 crate::value::member::FairnessTarget::ProtocolRoot { node } => {
-                    crate::value::member::FairnessTarget::ProtocolRoot { node: map(node) }
+                    crate::value::member::FairnessTarget::ProtocolRoot { node: map(&node) }
                 }
                 crate::value::member::FairnessTarget::AttemptNode { node } => {
                     crate::value::member::FairnessTarget::AttemptNode {
