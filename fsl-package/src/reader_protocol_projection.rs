@@ -4524,8 +4524,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             {
                 ValueType::JsonObject
             }
-            Err(error) => bounded_rational_literal_type(error, literal.type_id, self.index)
-                .ok_or_else(unsupported)?,
+            // A quantity literal is typed by its declared unit node, which has
+            // no exact-type projection of its own; `project_literal_type`
+            // reads the unit (FR-194-AC-13's `<= 5 ms` threshold).
+            Err(_) => project_literal_type(literal.type_id, self.index).ok_or_else(unsupported)?,
         };
         Ok(self.push(ReaderProjectedNode::leaf(
             NodeKind::Literal(CheckedLiteral(value)),
