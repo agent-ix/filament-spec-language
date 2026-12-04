@@ -722,7 +722,10 @@ pub(crate) fn execute_with_host(
                     .applicability
                     .consumer_types
                     .contains(&vector.subject.consumer_type)
-                && vector.subject.consumer_type == ConsumerType::Runtime
+                && matches!(
+                    vector.subject.consumer_type,
+                    ConsumerType::Runtime | ConsumerType::Tool
+                )
                 && vector.subject.operation == Operation::Analyze
         })
     {
@@ -1053,8 +1056,52 @@ fn is_fsl_subject(subject: &Subject) -> bool {
                 ConsumerType::Runtime,
                 Operation::Run | Operation::Replay | Operation::Analyze
             )
-            | (ConsumerType::Tool, Operation::Format)
-    )
+            | (ConsumerType::Tool, Operation::Format | Operation::Analyze)
+    ) || adapters::claims(subject.consumer_type, &subject.operation)
+}
+
+/// How the runner treats one `(consumer_type, operation)` pair of a corpus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SubjectScope {
+    /// An adapter executes the pair.
+    Handled,
+    /// The pair is listed in [`OUT_OF_SCOPE_SUBJECTS`] as not executed.
+    OutOfScope,
+    /// Neither: such a vector would be skipped without any record.
+    Unclaimed,
+}
+
+/// Pairs the runner deliberately does not execute, each with the reason. A
+/// pair absent from here and from the adapters is a defect (FR-350-AC-46).
+pub const OUT_OF_SCOPE_SUBJECTS: &[(&str, &str, &str)] = &[(
+    "tool",
+    "generate",
+    "the generate executor (lowering and backend dispatch) is owned by the driver; FSL exposes no public route that runs it",
+)];
+
+/// Classify one subject pair by the corpus spellings of its parts.
+#[implements("FR-350-AC-46")]
+pub fn subject_scope(consumer_type: &str, operation: &str) -> SubjectScope {
+    let Ok(consumer) =
+        serde_json::from_value::<ConsumerType>(Value::String(consumer_type.to_owned()))
+    else {
+        return SubjectScope::Unclaimed;
+    };
+    let subject = Subject {
+        consumer_type: consumer,
+        operation: Operation::deserialize(Value::String(operation.to_owned()))
+            .expect("an operation spelling decodes"),
+    };
+    if is_fsl_subject(&subject) {
+        SubjectScope::Handled
+    } else if OUT_OF_SCOPE_SUBJECTS
+        .iter()
+        .any(|(kind, name, _)| *kind == consumer_type && *name == operation)
+    {
+        SubjectScope::OutOfScope
+    } else {
+        SubjectScope::Unclaimed
+    }
 }
 
 #[implements("FR-350-AC-27", "FR-567-AC-12")]

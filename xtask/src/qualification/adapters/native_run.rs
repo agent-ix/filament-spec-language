@@ -137,7 +137,7 @@ pub(super) fn execute(
 
 // Supported requests never negotiate. If a product route adds a negotiation
 // path, record it and reject the execution rather than silently qualifying it.
-struct NoAnalysis(Cell<bool>);
+pub(super) struct NoAnalysis(pub(super) Cell<bool>);
 
 impl fsl_analyze::analyze::document::Negotiate for NoAnalysis {
     #[implements("FR-350-AC-26")]

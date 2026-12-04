@@ -20,9 +20,16 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod export;
+mod library_subjects;
 mod native_analyze;
 mod native_run;
 mod replay;
+
+/// Whether a library-level adapter executes the pair (QSL-4219).
+pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
+    library_subjects::claims(consumer, operation)
+}
 
 pub(super) struct Schemas {
     call: jsonschema::JSONSchema,
@@ -562,7 +569,7 @@ pub(super) fn execute(
                 run(&inputs, limits, overrides, &schemas.call)
             }
         }
-        (ConsumerType::Runtime, Operation::Analyze) => {
+        (ConsumerType::Runtime | ConsumerType::Tool, Operation::Analyze) => {
             let (file, bytes) = native_run::request(
                 &inputs,
                 fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
@@ -624,10 +631,13 @@ pub(super) fn execute(
                 Err(refusal) => diagnostic(&refusal),
             }
         }
-        _ => Err(Failure::decode(
-            "/subject",
-            "subject has no FSL public operation",
-        )),
+        (consumer, operation) => library_subjects::execute(&inputs, consumer, operation, overrides)
+            .unwrap_or_else(|| {
+                Err(Failure::decode(
+                    "/subject",
+                    "subject has no FSL public operation",
+                ))
+            }),
     }
 }
 
