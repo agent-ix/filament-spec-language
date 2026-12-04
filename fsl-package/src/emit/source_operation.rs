@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! An explicit E4 operation over authenticated, already paid source captures.
+//! An explicit E4 operation over authenticated, source captures retained from its original check.
 
 use super::*;
 use ix_trace_rs::implements;
@@ -13,7 +13,7 @@ enum Owner<'a> {
 /// One explicit source emission operation. Continuing this value, or explicitly
 /// resuming the original prepared operation, retains its cumulative ledger and
 /// first denial. An independent request supplies another caller-owned budget;
-/// it borrows immutable paid captures, never partial earlier E4 output.
+/// it borrows the immutable retained captures, never partial earlier E4 output.
 pub struct SourceEmissionOperation<'a> {
     package: &'a CheckedPackage,
     owner: Owner<'a>,
@@ -54,7 +54,7 @@ impl<'a> SourceEmissionOperation<'a> {
                 .cloned()
                 .unwrap_or_else(|| Arc::clone(retained))
         };
-        // Flatten inherited grants: every borrower retains the original paid
+        // Flatten inherited grants: every borrower retains the original
         // source owner, rather than another borrower's operation state.
         if !grant
             .lock()
@@ -63,7 +63,7 @@ impl<'a> SourceEmissionOperation<'a> {
         {
             return Err(EmitRefusal::SourceUseOwnerRequired);
         }
-        owner.borrow_paid_captures(package.graph(), grant)?;
+        owner.retain_source_captures(package.graph(), grant)?;
         Ok(Self {
             package,
             owner: Owner::Caller(owner),

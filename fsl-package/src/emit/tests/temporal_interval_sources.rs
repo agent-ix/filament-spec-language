@@ -326,7 +326,7 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
 }
 
 #[test]
-#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-662", "FSpec-FR-322-AC-666")]
+#[trace("FSpec-TC-2090", "FSpec-FR-322-AC-662", "FSpec-FR-322-AC-664", "FSpec-FR-322-AC-666")]
 fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     let fixture = fixture(
         "always eventually[0 ms, *] holds(c.versionNumber = 2)",
@@ -337,9 +337,42 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     );
     // Main captures authored intervals in lowering, so a plain link needs no owner.
     let graph_only = CheckedPackage::link(fixture.package.graph().clone());
+    let plain = crate::emit_checked(&graph_only, crate::EmitLimits::fixture())
+        .expect("a plain-linked package emits without an owner");
+    let admitted = crate::admit_checked_package(
+        plain.package().bytes(),
+        &fixture.documents,
+        crate::V2ReadLimits::fixture(),
+    )
+    .unwrap();
+    let mut budget = crate::V2ReadLimits::fixture().native_join_budget();
+    let identities = plain.identity_rows(&admitted, &mut budget).unwrap();
+    let equality = plain.equality_witness(&admitted, &mut budget).unwrap();
+    let bare = crate::BarePackage::new(&admitted)
+        .with_supply(
+            crate::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let names = admitted.temporal_clause_names().unwrap();
+    assert_eq!(names.len(), 1);
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        bare.node_key(&names[0].declaration).unwrap(),
+        filament_exact::Origin::new(
+            filament_exact::Role::new("claim"),
+            names[0].occurrence,
+        ),
+    );
+    let form = bare
+        .temporal_clause_run_form_for_use(&claim, &mut budget)
+        .unwrap();
     assert!(
-        crate::emit_checked(&graph_only, crate::EmitLimits::fixture()).is_ok(),
-        "a plain-linked package emits without an owner"
+        form.temporal_intervals.iter().any(Option::is_some),
+        "a plain-linked package carries the written [0 ms, *] interval pair: {:?}",
+        form.temporal_intervals
     );
     assert!(
         matches!(

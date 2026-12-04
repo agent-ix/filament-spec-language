@@ -10,7 +10,7 @@ use super::{
     SourceUseLocus, SourceUseRefusal,
 };
 
-/// Process-local witness of the checked graph whose source capture was paid.
+/// Process-local witness of the checked graph whose source captures were retained.
 #[derive(Clone, Debug)]
 pub struct SourceUseIdentity(super::CheckedGraphIdentity);
 

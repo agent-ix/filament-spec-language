@@ -12,7 +12,7 @@ use super::use_locations::UseProducerBudget;
 use super::{EmitLimits, EmitRefusal};
 
 /// One source preparation and its later emissions share this original owner.
-/// Repeated emissions continue its cumulative paid prefix. Their native limits
+/// Repeated emissions continue its cumulative ledger prefix. Their native limits
 /// and explicit cancellation handle must match this operation; output byte
 /// limits remain per emission. Source-only checking needs no emission owner.
 pub struct UseEmissionBudget {
@@ -116,7 +116,7 @@ impl UseEmissionBudget {
         self.retention_grant.as_ref()
     }
 
-    pub(crate) fn borrow_paid_captures(
+    pub(crate) fn retain_source_captures(
         &mut self,
         graph: &fsl_semantics::CheckedGraph,
         grant: std::sync::Arc<std::sync::Mutex<Self>>,

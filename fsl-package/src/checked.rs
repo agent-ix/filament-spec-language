@@ -362,7 +362,7 @@ pub enum LinkRefusal {
     /// The supplied preparation belongs to another original source check.
     #[error("source linking requires its original prepared source-use owner")]
     SourceUseOwnerRequired,
-    /// The original owner could not retain its paid capture grant.
+    /// The original owner could not retain its source capture grant.
     #[error("source capture grant could not be retained: {0}")]
     SourceCapture(EmitRefusal),
     /// An import names a different library than the emitted package declares.
@@ -621,7 +621,7 @@ impl CheckedPackage {
 
     /// Link a source graph with the exact owner its emissions run under.
     /// Source checking without this preparation remains valid for evaluation.
-    /// Later emissions retain this owner's paid prefix, native work/storage
+    /// Later emissions retain this owner's ledger prefix, native work/storage
     /// limits and cancellation identity. They do not reconstruct its allowance.
     ///
     /// # Errors
