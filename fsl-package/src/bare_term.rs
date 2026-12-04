@@ -1577,9 +1577,9 @@ impl<'p> BarePackage<'p> {
         }
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
-            return Err(BareSelectionFailure::Unsupported(Box::new(
+            return Err(SlotFailure::Selection(BareSelectionFailure::Unsupported(Box::new(
                 UnsupportedView::missing_type(package.name(), root.clone()),
-            )));
+            )))));
         }
         if let Some(caller) = admission.0 {
             caller.work(1)?;
