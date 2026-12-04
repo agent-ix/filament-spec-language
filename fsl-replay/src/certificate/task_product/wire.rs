@@ -213,10 +213,7 @@ pub fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -
 
 pub(crate) fn rational(value: &Value, pointer: &str) -> Result<Rational, TaskProductShapeRefusal> {
     object(value, pointer, &RationalObject::MEMBERS, &[])?;
-    RationalObject::read(value).map_err(|    TransitionIdentity::read_within(value, IDENTITY_LIMITS, true)
-        .map(TransitionIdentity::into_model)
-        .map_err(|defect| shared_defect(pointer, defect))
-| shared_defect(pointer, defect))
+    RationalObject::read(value).map_err(|defect| shared_defect(pointer, defect))
 }
 
 fn enumerated<T: Copy>(
