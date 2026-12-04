@@ -76,6 +76,17 @@ pub trait RetainedTransitionSystem: TransitionSystem {
     /// Per-state reconstruction data retained after the live payload drops.
     type Reconstruction: Clone + std::fmt::Debug;
 
+    /// The canonical order bytes of `transition` when the system already
+    /// holds them in shared form. `None` makes the caller encode the whole
+    /// identity, which is also where a refusal is reported.
+    fn order_bytes(
+        &self,
+        _transition: &Self::TransitionId,
+        _identity: IdentityLimits,
+    ) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Capture reconstruction data while the state is live.
     fn reconstruction(
         &self,
@@ -938,7 +949,10 @@ where
                     };
                 }
             };
-            let order = encode(&transition, identity_limits)?;
+            let order = match system.order_bytes(&transition, identity_limits) {
+                Some(order) => order,
+                None => encode(&transition, identity_limits)?,
+            };
             let state_key = key(&state)?;
             if fingerprint_options.is_some() {
                 fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);

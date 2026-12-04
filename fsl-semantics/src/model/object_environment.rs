@@ -21,7 +21,9 @@ use filament_exact::{
     EffectiveId, FieldValue, NodeKey, ObjectReference, PopulationId, UniverseId, Value,
 };
 use filament_semantic_value::admission::PathStep;
-use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
+use filament_semantic_value::declaration::{
+    AttributeSet, EffectiveAttribute, FieldRef, TypeEnvironment,
+};
 use filament_semantic_value::object_closure::ObjectClosure;
 use ix_trace_rs::implements;
 
@@ -461,6 +463,26 @@ pub struct PlacePresences {
     pub slots: BTreeMap<(ObjectReference, String), Vec<bool>>,
 }
 
+/// The effective attribute of `attributes` that stands for `field`.
+///
+/// Each field belongs to exactly one slot, so at most one attribute stands
+/// for it. An attribute that stands for a field almost always carries the
+/// field's own name, and `stands_for` scans every declared field of the
+/// environment, so the same-named attribute is tried before the full scan.
+#[implements("FR-120-AC-29")]
+pub fn attribute_standing_for<'a>(
+    attributes: AttributeSet<'a>,
+    field: &FieldRef,
+) -> Option<EffectiveAttribute<'a>> {
+    attributes
+        .iter()
+        .find(|attribute| attribute.field().name() == field.name && attribute.stands_for(field))
+        .or_else(|| {
+            attributes
+                .iter()
+                .find(|attribute| attribute.stands_for(field))
+        })
+}
 impl ObjectEnvironment {
     /// The environment over `objects`, with no population recorded yet.
     pub fn new(objects: ObjectClosure) -> Self {
@@ -516,12 +538,10 @@ impl ObjectEnvironment {
         field: &FieldRef,
     ) -> Option<&FieldValue> {
         let object = self.objects.object(reference)?;
-        let name = types
-            .attributes(reference.object_type().clone())?
-            .iter()
-            .find(|attribute| attribute.stands_for(field))?
-            .field()
-            .name();
+        let name =
+            attribute_standing_for(types.attributes(reference.object_type().clone())?, field)?
+                .field()
+                .name();
         self.field_override(reference, name)
             .or_else(|| object.get(name))
     }

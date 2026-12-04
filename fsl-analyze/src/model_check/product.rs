@@ -206,6 +206,29 @@ impl<T: Encode> Encode for ProductTransition<T> {
     }
 }
 
+impl<T> ProductTransition<T> {
+    /// The canonical bytes of `Model(transition)` composed from the
+    /// canonical bytes of `transition` alone: `["model",<transition>]`.
+    ///
+    /// `None` when the composed bytes would exceed `input_bytes` or cannot be
+    /// reserved, so the caller encodes the whole value and reports the typed
+    /// refusal itself.
+    #[implements("FR-101-AC-1")]
+    pub fn model_order_bytes(transition: &[u8], input_bytes: u64) -> Option<Vec<u8>> {
+        const OPEN: &[u8] = br#"["model","#;
+        let length = OPEN.len().checked_add(transition.len())?.checked_add(1)?;
+        if u64::try_from(length).ok()? > input_bytes {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(length).ok()?;
+        bytes.extend_from_slice(OPEN);
+        bytes.extend_from_slice(transition);
+        bytes.push(b']');
+        Some(bytes)
+    }
+}
+
 /// A finding retains which component produced it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductFinding<M, P> {
@@ -472,4 +495,45 @@ pub struct ProductReconstruction<Model, Property> {
 enum StoredModelState<State> {
     Packed(PackedPayload),
     Original(State),
+}
+
+#[cfg(test)]
+mod order_bytes_tests {
+    use super::ProductTransition;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn canonical(value: &impl quire_canonical::Encode, limit: u64) -> Option<Vec<u8>> {
+        quire_canonical::to_vec(value, quire_canonical::Limits::new(limit)).ok()
+    }
+
+    #[trace("FR-101-AC-1")]
+    #[test]
+    fn composed_order_bytes_equal_the_encoded_model_transition() {
+        let transition = json!({"arguments": ["1", "\"q\""], "operation": "bump", "receiver": "r"});
+        let bytes = canonical(&transition, u64::MAX).expect("the transition is canonical");
+        let whole = canonical(&ProductTransition::Model(transition), u64::MAX)
+            .expect("the product transition is canonical");
+        let composed = ProductTransition::<()>::model_order_bytes(&bytes, u64::MAX)
+            .expect("the composition fits");
+        assert_eq!(composed, whole);
+        assert_eq!(
+            &composed[..],
+            br#"["model",{"arguments":["1","\"q\""],"operation":"bump","receiver":"r"}]"#
+        );
+    }
+
+    #[trace("FR-101-AC-1")]
+    #[test]
+    fn composed_order_bytes_refuse_exactly_where_the_whole_encoding_does() {
+        let transition = json!({"operation": "bump"});
+        let bytes = canonical(&transition, u64::MAX).expect("the transition is canonical");
+        let whole = canonical(&ProductTransition::Model(transition.clone()), u64::MAX)
+            .expect("the product transition is canonical");
+        let length = u64::try_from(whole.len()).expect("the length fits u64");
+        assert!(canonical(&ProductTransition::Model(transition.clone()), length).is_some());
+        assert!(canonical(&ProductTransition::Model(transition), length - 1).is_none());
+        assert!(ProductTransition::<()>::model_order_bytes(&bytes, length).is_some());
+        assert!(ProductTransition::<()>::model_order_bytes(&bytes, length - 1).is_none());
+    }
 }

@@ -791,3 +791,83 @@ fn non_object_contextual_operation_is_an_event_field_name() {
         )
     );
 }
+
+/// The assembled declarations of `SHOP` selected through `UNIT`.
+fn shop_declarations() -> PackageDeclarations {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let packages = compile(SHOP).expect("the inheritance model unit compiles");
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
+        fsl_foundation::SourceIdentity::new("test", "inheritance-unit"),
+        "unit.native",
+        UNIT.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 reads the unit");
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = admit_unit(
+        &built.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the unit admits the model");
+    PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        crate::TEST_PACKAGE_NAME.to_owned(),
+        built,
+        models,
+        Vec::new(),
+    )
+    .expect("the declarations assemble")
+}
+
+#[trace("FR-120-AC-29")]
+#[test]
+fn the_attribute_standing_for_a_field_is_the_one_a_full_scan_finds() {
+    use filament_semantic_value::declaration::FieldRef;
+    use fsl_semantics::model::object_environment::attribute_standing_for;
+
+    let declarations = shop_declarations();
+    let types = &declarations.types;
+    let fields: Vec<FieldRef> = types
+        .object_types()
+        .flat_map(|declared| {
+            let owner = declared.key();
+            declared
+                .attributes()
+                .iter()
+                .map(move |field| FieldRef::new(owner.clone(), field.name()))
+        })
+        .collect();
+    let mut resolved = 0;
+    for declared in types.object_types() {
+        let attributes = types
+            .attributes(declared.key())
+            .expect("an admitted object type has attributes");
+        for field in &fields {
+            let scanned = attributes
+                .iter()
+                .find(|attribute| attribute.stands_for(field))
+                .map(|attribute| attribute.identity());
+            let found = attribute_standing_for(attributes, field).map(|a| a.identity());
+            assert_eq!(found, scanned, "{} reads {field:?}", declared.name());
+            resolved += usize::from(found.is_some());
+        }
+    }
+    assert!(resolved > 0, "no field resolved to an attribute");
+
+    let child = types
+        .object_types()
+        .find(|declared| declared.name().ends_with("Child"))
+        .expect("Child is declared");
+    let base = types
+        .object_types()
+        .find(|declared| declared.name().ends_with("Base"))
+        .expect("Base is declared");
+    let redefined = attribute_standing_for(
+        types.attributes(child.key()).expect("Child attributes"),
+        &FieldRef::new(base.key(), "total"),
+    )
+    .expect("the redefinition stands for Base::total");
+    assert_eq!(redefined.identity(), FieldRef::new(child.key(), "total"));
+}

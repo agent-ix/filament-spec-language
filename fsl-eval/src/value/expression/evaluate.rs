@@ -92,7 +92,9 @@ use filament_semantic_value::relationship_extent::Resolution;
 use filament_semantic_value::stop::{outcome_from_stop, outcome_into_stop, Stop};
 use fsl_foundation::diagnostic::{kernel_refusal_record, Locus, RefusalRecord};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
+use fsl_semantics::model::object_environment::{
+    attribute_standing_for, ObjectEnvironment, ObservedRead,
+};
 use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::source::Operator;
@@ -5050,11 +5052,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .world
             .types()
             .attributes(reference.object_type().clone())
-            .and_then(|attributes| {
-                attributes
-                    .iter()
-                    .find(|attribute| attribute.stands_for(field))
-            })
+            .and_then(|attributes| attribute_standing_for(attributes, field))
             .ok_or_else(|| invariant("logged-attribute-unresolved"))?;
         let observation = self
             .reads
@@ -5603,9 +5601,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .types()
             .attributes(current.object_type().clone())
             .ok_or_else(|| invariant("edge-attribute-declarations-unresolved"))?;
-        let attribute = declared
-            .iter()
-            .find(|attribute| attribute.stands_for(edge))
+        let attribute = attribute_standing_for(declared, edge)
             .ok_or_else(|| invariant("edge-attribute-unresolved"))?;
         let field = attribute.field();
         let objects = self.objects_for(node)?;
@@ -5709,9 +5705,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let declared = types
             .attributes(reference.object_type().clone())
             .ok_or_else(refuse)?;
-        let attribute = declared
-            .iter()
-            .find(|attribute| attribute.stands_for(field))
+        let attribute = attribute_standing_for(declared, field)
             .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
         let slot = objects
             .attribute(types, admitted_reference, field)

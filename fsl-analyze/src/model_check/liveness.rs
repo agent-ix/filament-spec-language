@@ -660,6 +660,16 @@ fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
 
+    /// The canonical bytes of `transition` when the subject already shares
+    /// them, so the retained graph need not encode the identity again.
+    fn shared_transition_bytes(
+        &self,
+        _transition: &Tr<Self>,
+        _identity: IdentityLimits,
+    ) -> Option<std::sync::Arc<[u8]>> {
+        None
+    }
+
     /// Heap storage owned by a successor state beyond its canonical key.
     #[implements("FR-259-AC-7")]
     fn successor_state_retained_bytes(
@@ -799,6 +809,19 @@ fn retained<'l, S: LiveSubject>(
 
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = ModelLiveReconstruction;
+
+    #[implements("FR-101-AC-1")]
+    fn shared_transition_bytes(
+        &self,
+        transition: &Tr<Self>,
+        identity: IdentityLimits,
+    ) -> Option<std::sync::Arc<[u8]>> {
+        // The shared bytes were produced under the system's own identity
+        // limits; any other allowance encodes the whole identity instead.
+        (identity == self.identity_limits())
+            .then(|| self.shared_transition_key(transition).ok())
+            .flatten()
+    }
 
     #[implements("FR-255-AC-42")]
     #[implements("FR-259-AC-7")]
@@ -2828,6 +2851,21 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
 
 impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     type Reconstruction = LStateReconstruction<S::Reconstruction>;
+
+    /// A model transition's order bytes composed from the subject's shared
+    /// canonical bytes; the terminal edges are encoded in full.
+    #[implements("FR-101-AC-1")]
+    fn order_bytes(
+        &self,
+        transition: &Self::TransitionId,
+        identity: IdentityLimits,
+    ) -> Option<Vec<u8>> {
+        let ProductTransition::Model(transition) = transition else {
+            return None;
+        };
+        let shared = self.system.shared_transition_bytes(transition, identity)?;
+        ProductTransition::<Tr<S>>::model_order_bytes(&shared, identity.input_bytes)
+    }
 
     #[implements("FR-126-AC-32")]
     fn reconstruction(
