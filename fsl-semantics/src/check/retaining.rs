@@ -1543,3 +1543,428 @@ pub(super) fn stage_function_drafts(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticC
     checkin!(cx; contract_meter,contract_meter_limits,dispatch_tables,drafts,limits,mode,model_clauses,model_function_bodies,models,owner,package_name,protocol_profile,refusals,regions,scope,self_clock_reading,self_function_modes,self_function_selections,self_function_sources,self_hybrid_claims,self_hybrids,self_protocols,self_refinement_internals,self_refinement_support,self_refinements,self_source_owners,signatures,source_owners,synthesis_nodes,claims,contract_diagnostics,contract_limits,contract_scopes,function_check_modes,function_kinds,hybrid_bodies,nodes_used,type_nodes);
     Ok(())
 }
+
+pub(super) fn stage_state_clauses_and_contracts(
+    cx: &mut Cx<'_>,
+) -> Result<(), Vec<SemanticCheckRefusal>> {
+    let cancel = &cx.cancel.get().clone();
+    checkout!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,drafts,limits,model_inputs,models,nodes_used,pending_types,refusals,scope,self_alias_names,self_operation_clauses,self_source_owners,self_state_clauses,self_terminals,self_type_invariants,signatures,site_spans,type_spans);
+    // FR-104: each state clause, checked through the `ProtocolClause`
+    // family's own contract once every function signature is known (a
+    // clause body may call a function), against the same package-wide
+    // node total and contract meter.
+    let state_clause_names: Vec<(String, fsl_foundation::Span)> = self_state_clauses
+        .iter()
+        .map(|clause| (clause.name.clone(), clause.name_span))
+        .collect();
+    let mut state_clause_forms = self_state_clauses;
+    let mut typed_clauses: Vec<(usize, state_clause::TypedStateClause)> =
+        Vec::with_capacity(state_clause_forms.len());
+    // FR-185: every read of an operation parameter by a checked
+    // precondition, so a read of a random parameter refuses.
+    let mut precondition_reads = Vec::new();
+    let clause_order: Vec<usize> = (0..state_clause_forms.len())
+        .filter(|index| {
+            state_clause_forms[*index].kind
+                == filament_semantic_value::temporal::StateClauseKind::Precondition
+        })
+        .chain((0..state_clause_forms.len()).filter(|index| {
+            state_clause_forms[*index].kind
+                != filament_semantic_value::temporal::StateClauseKind::Precondition
+        }))
+        .collect();
+    let mut clause_refusals: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+    let loop_start = refusals.len();
+    let mut stopped_at: Option<usize> = None;
+    let redefinition_family = model_inputs
+        .as_ref()
+        .map_or_else(BTreeSet::new, |(selected, _, _)| {
+            redefinition_family_keys(selected)
+        });
+    let mut operation_precondition_facts: BTreeMap<
+        (
+            filament_exact::EffectiveId,
+            filament_checked::key::DeclarationKey,
+        ),
+        Vec<facts::CheckedFacts>,
+    > = BTreeMap::new();
+    for index in clause_order {
+        if stopped_at.is_some_and(|stopped| index > stopped) {
+            continue;
+        }
+        if stopped_at.is_some() && cancel.tripped().is_some() {
+            continue;
+        }
+        let clause = &state_clause_forms[index];
+        let refusals_before = refusals.len();
+        'clause: {
+            let location = clause_location(index, &clause.name);
+            let preconditions = clause_preconditions(
+                clause.kind,
+                &clause.context,
+                clause.operation_key.as_ref(),
+                &redefinition_family,
+                &operation_precondition_facts,
+            );
+            let declarations = state_clause::ClauseDeclarations {
+                unit: self_source_owners.get(&format!("state_clause:{index}")),
+                scope: &scope,
+                signatures: &signatures,
+                dispatch_tables: &dispatch_tables,
+                models: &models,
+                checking_limits: limits,
+                location: &location,
+                nodes_used,
+                cancel: Some(cancel),
+                staged: pending_types.as_ref(),
+                preconditions,
+            };
+            let mut contract_cx = crate::family::CheckContext::new(
+                &declarations,
+                contract_limits,
+                &mut contract_meter,
+                &mut contract_diagnostics,
+                &mut contract_scopes,
+            );
+            match state_clause::ProtocolClauseFamily::check(clause, &mut contract_cx) {
+                Ok(staged) => {
+                    let checked = staged.into_value();
+                    nodes_used = checked.nodes_used;
+                    if let Some(refusal) = layer::typed_equalities(
+                        &checked.body,
+                        Some(&clause.selection),
+                        scope.types(),
+                        Some(&clause.spans.body),
+                    ) {
+                        refusals.push(refusal);
+                        break 'clause;
+                    }
+                    if let (
+                        filament_semantic_value::temporal::StateClauseKind::Precondition,
+                        Some(operation),
+                    ) = (clause.kind, &clause.operation)
+                    {
+                        precondition_reads.extend(probabilistic::precondition_reads(
+                            operation,
+                            &checked.parameters,
+                            checked.body.root(),
+                            &probabilistic::PreconditionSite::Clause(clause.name.clone()),
+                        ));
+                    }
+                    if let (
+                        filament_semantic_value::temporal::StateClauseKind::Precondition,
+                        Some(operation_key),
+                    ) = (clause.kind, &clause.operation_key)
+                    {
+                        operation_precondition_facts
+                            .entry((clause.context.clone(), operation_key.clone()))
+                            .or_default()
+                            .push(checked.facts.clone());
+                    }
+                    typed_clauses.push((index, checked));
+                }
+                Err(StageFailure::Limit(limit)) => {
+                    refusals.push(SemanticCheckRefusal {
+                        location,
+                        cause: Box::new(limit_cause(&limit)),
+                    });
+                    if cancel.tripped().is_some() {
+                        stopped_at = stopped_at_or(stopped_at, index);
+                    }
+                }
+                Err(StageFailure::LimitWithPayload(limit, _)) => {
+                    refusals.push(SemanticCheckRefusal {
+                        location,
+                        cause: Box::new(limit_cause(&limit)),
+                    });
+                    if cancel.tripped().is_some() {
+                        stopped_at = stopped_at_or(stopped_at, index);
+                    }
+                }
+                Err(StageFailure::Cancelled(_)) => {
+                    stopped_at.get_or_insert(index);
+                }
+                Err(StageFailure::Fault(fault)) => {
+                    refusals.push(SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                            fault,
+                        )))),
+                    });
+                    stopped_at = stopped_at_or(stopped_at, index);
+                }
+                Err(StageFailure::Refused(refusal)) => {
+                    let exhausted =
+                        matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                    refusals.push(refusal);
+                    if exhausted {
+                        stopped_at = stopped_at_or(stopped_at, index);
+                    }
+                }
+                Err(StageFailure::RefusedWithPayload(refusal, _)) => {
+                    let exhausted =
+                        matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                    refusals.push(*refusal);
+                    if exhausted {
+                        stopped_at = stopped_at_or(stopped_at, index);
+                    }
+                }
+            }
+        }
+        clause_refusals.push((
+            index,
+            refusals_before - loop_start..refusals.len() - loop_start,
+        ));
+    }
+    typed_clauses.sort_by_key(|(index, _)| *index);
+    let mut typed_clauses: Vec<state_clause::TypedStateClause> =
+        typed_clauses.into_iter().map(|(_, typed)| typed).collect();
+    let clause_stage = refusals.split_off(loop_start);
+    refusals.extend(refusals_in_source_order(
+        clause_stage,
+        clause_refusals,
+        stopped_at,
+    ));
+    if stopped_at.is_some() {
+        return Err(refusals);
+    }
+    // FR-103: each kept operation `requires`/`ensures`, checked as a
+    // Boolean under the clause kind its position gives. A kept clause
+    // adds no checked state clause, claim or requirement record: it
+    // yields a refusal or nothing.
+    let mut operation_clauses = Vec::with_capacity(self_operation_clauses.len());
+    for clause in &self_operation_clauses {
+        let location = clause.location();
+        let declarations = state_clause::ClauseDeclarations {
+            unit: None,
+            scope: &scope,
+            signatures: &signatures,
+            dispatch_tables: &dispatch_tables,
+            models: &models,
+            checking_limits: limits,
+            location: &location,
+            nodes_used,
+            cancel: Some(cancel),
+            staged: None,
+            preconditions: &[],
+        };
+        let mut contract_cx = crate::family::CheckContext::new(
+            &declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        );
+        match state_clause::check_operation_clause(clause, &declarations, &mut contract_cx) {
+            Ok(checked) => {
+                nodes_used = checked.nodes_used;
+                if clause.clause.kind
+                    == filament_semantic_value::location::OperationClauseKind::Requires
+                {
+                    precondition_reads.extend(probabilistic::precondition_reads(
+                        &clause.operation,
+                        &checked.parameters,
+                        checked.body.root(),
+                        &probabilistic::PreconditionSite::Requires(clause.clause.position),
+                    ));
+                }
+                operation_clauses.push(operation_clause::CheckedOperationClause::new(
+                    clause, checked,
+                ));
+            }
+            Err(refusal) => {
+                let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));
+                refusals.push(refusal);
+                if exhausted || cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+        }
+    }
+    // FR-366: each type-level invariant, checked as a Boolean invariant
+    // whose `self` is a value of its owner. A checked invariant adds no
+    // declaration, claim or requirement record; its body is kept for
+    // evaluation per value.
+    let mut type_invariants = Vec::with_capacity(self_type_invariants.len());
+    let mut type_invariant_carried = Vec::with_capacity(self_type_invariants.len());
+    let function_bodies: Vec<&ir::CheckedBody> =
+        drafts.iter().map(|(_, body, _)| &body.body).collect();
+    for invariant in &self_type_invariants {
+        type_spans.insert(
+            lowering::type_invariant_site(&invariant.invariant.clause),
+            invariant.span,
+        );
+        type_spans.insert(
+            lowering::type_invariant_expression_site(&invariant.invariant.clause),
+            invariant.span,
+        );
+        let location = lowering::type_invariant_expression_location(&invariant.invariant.clause);
+        let declarations = state_clause::ClauseDeclarations {
+            unit: None,
+            scope: &scope,
+            signatures: &signatures,
+            dispatch_tables: &dispatch_tables,
+            models: &models,
+            checking_limits: limits,
+            location: &location,
+            nodes_used,
+            cancel: Some(cancel),
+            staged: None,
+            preconditions: &[],
+        };
+        let mut contract_cx = crate::family::CheckContext::new(
+            &declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        );
+        match state_clause::check_type_invariant(
+            invariant,
+            &declarations,
+            &function_bodies,
+            &mut contract_cx,
+        ) {
+            Ok((checked, used)) => {
+                nodes_used = used;
+                type_invariants.push(checked);
+                type_invariant_carried.push(invariant.carried);
+            }
+            Err(refusal) => {
+                let exhausted = matches!(
+                    refusal.type_invariant_cause(),
+                    Some(CheckCause::ResourceExhausted(_))
+                );
+                refusals.push(refusal);
+                if exhausted || cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+        }
+    }
+    let evaluator_type_invariants = type_invariants
+        .iter()
+        .map(CheckedTypeInvariant::evaluator_view)
+        .collect();
+    // FR-124: each `terminal` declaration, a `when` predicate checked as a
+    // Boolean invariant (FR-104). A model with no declaration is checked
+    // to `TerminalDeclaration::None`.
+    let mut terminals = Vec::new();
+    for (index, terminal) in self_terminals.iter().enumerate() {
+        // FR-411: the declaration and its predicate are located at
+        // declaration sites, so the emitted node's occurrences resolve.
+        type_spans.insert(
+            lowering::terminal_site(index, lowering::TerminalSite::Claim),
+            terminal.span,
+        );
+        let location = lowering::terminal_location(index, lowering::TerminalSite::Predicate);
+        if let terminal::TerminalClauseKind::When { predicate, .. } = &terminal.kind {
+            site_spans.insert(
+                lowering::terminal_site(index, lowering::TerminalSite::Predicate),
+                predicate.spans.clone(),
+            );
+        }
+        // STD-492: `terminal any` names no object type to hang its model
+        // node on when the model declares none, so S4 would have no node
+        // to write. Refused here until FSpec settles the node.
+        if matches!(terminal.kind, terminal::TerminalClauseKind::Any)
+            && !models.iter().any(|model| {
+                model.alias() == Some(terminal.model.as_str())
+                    && model.selection().identity == terminal.package
+                    && model.terminal_object().is_some()
+            })
+        {
+            refusals.push(SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::TerminalWithoutObjectType {
+                    name: terminal.name.clone(),
+                    span: terminal.span,
+                }),
+            });
+            continue;
+        }
+        let declarations = state_clause::ClauseDeclarations {
+            unit: None,
+            scope: &scope,
+            signatures: &signatures,
+            dispatch_tables: &dispatch_tables,
+            models: &models,
+            checking_limits: limits,
+            location: &location,
+            nodes_used,
+            cancel: Some(cancel),
+            staged: None,
+            preconditions: &[],
+        };
+        let mut contract_cx = crate::family::CheckContext::new(
+            &declarations,
+            contract_limits,
+            &mut contract_meter,
+            &mut contract_diagnostics,
+            &mut contract_scopes,
+        )
+        .with_source_owner(self_source_owners.get(&terminal.name).cloned());
+        match terminal::check_terminal(index, terminal, &declarations, &mut contract_cx) {
+            Ok((declaration, used)) => {
+                nodes_used = used;
+                terminals.push(CheckedTerminal {
+                    model: terminal.model.clone(),
+                    package: terminal.package.clone(),
+                    name: Some(terminal.name.clone()),
+                    declaration,
+                    occurrence: None,
+                });
+            }
+            Err(refusal) => {
+                let exhausted =
+                    matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_));
+                refusals.push(refusal);
+                if exhausted || cancel.tripped().is_some() {
+                    return Err(refusals);
+                }
+            }
+        }
+    }
+    // FR-480-AC-22: a record per package under an alias, since two units
+    // may bind one alias to two packages.
+    for (alias, kind) in &self_alias_names {
+        if *kind != AliasKind::Model {
+            continue;
+        }
+        let mut packages: Vec<&String> = models
+            .iter()
+            .filter(|model| model.alias() == Some(alias.as_str()))
+            .map(|model| &model.selection().identity)
+            .collect();
+        packages.sort();
+        packages.dedup();
+        if packages.is_empty() && !terminals.iter().any(|terminal| terminal.model == *alias) {
+            refusals.push(SemanticCheckRefusal {
+                location: Location::root(Origin::Expression),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::MissingAdmittedModel(alias.clone()),
+                ))),
+            });
+            return Err(refusals);
+        }
+        for package in packages {
+            if terminals
+                .iter()
+                .any(|terminal| terminal.model == *alias && terminal.package == *package)
+            {
+                continue;
+            }
+            terminals.push(CheckedTerminal {
+                model: alias.clone(),
+                package: package.clone(),
+                name: None,
+                declaration: TerminalDeclaration::None,
+                occurrence: None,
+            });
+        }
+    }
+    terminals
+        .sort_by(|left, right| (&left.model, &left.package).cmp(&(&right.model, &right.package)));
+    checkin!(cx; contract_diagnostics,contract_limits,contract_meter,contract_scopes,dispatch_tables,drafts,limits,model_inputs,models,nodes_used,pending_types,refusals,scope,self_alias_names,self_operation_clauses,self_source_owners,self_terminals,self_type_invariants,signatures,site_spans,type_spans,evaluator_type_invariants,operation_clauses,precondition_reads,state_clause_forms,state_clause_names,terminals,type_invariant_carried,type_invariants,typed_clauses);
+    Ok(())
+}
