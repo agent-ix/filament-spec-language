@@ -2886,7 +2886,7 @@ fn an_attempt_binder_read_is_checked_against_the_record() {
 /// FR-255-AC-49 (TC-721): a conformance counterexample found under a caller's
 /// `max_live_instances` replays under it: a deadlock of four live instances
 /// replays at a budget of 4 and not at the published 3.
-#[trace("TC-721", "FR-255-AC-49")]
+#[trace("TC-721", "FR-255-AC-49", "FR-255-AC-4")]
 #[test]
 fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
     use fsl_analyze::protocol_analysis::conformance::{
@@ -2944,4 +2944,87 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         ConformanceReplay::Reproduced
     );
     assert!(replay(None).is_err(), "the fourth activation is over 3");
+    let refused = replay_counterexample(
+        &subject,
+        &payload,
+        Some(4),
+        ReplayLimits::default().with_input_bytes(1),
+        &Cancel::new(),
+    )
+    .expect_err("the real protocol payload exceeds one byte");
+    assert_eq!(
+        refused.code().to_string(),
+        "stage_limit_exceeded/input-bytes-exceeded"
+    );
+    assert_eq!(refused.cause(), "input-bytes-exceeded");
+}
+
+/// A valid recording's replay transport limit is distinct from an admission defect.
+#[trace("FR-255-AC-4", "FR-991-AC-4")]
+#[test]
+fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
+    use fsl_analyze::protocol_analysis::conformance::{
+        replay_counterexample, ConformanceCounterexample, ConformanceReplay,
+    };
+    let world = World::new(
+        &unit(
+            ORIGIN,
+            "",
+            "",
+            "sequence Main { event Work by w as (worked: Boolean) { worked }; }",
+        ),
+        &["c"],
+        &[0],
+    );
+    let subject = world.subject();
+    let recording = serde_json::json!({
+        "format": "filament.protocol-recording/1",
+        "protocol": "R",
+        "observations": [{"kind": "event", "node": "R::Main::Work", "role": "w", "record": false}],
+        "local_order": {"w": [0]},
+        "correlations": [],
+        "closure": {"state": "open", "premises": []}
+    });
+    let bytes = serde_json::to_vec(&recording).expect("the valid recording bytes");
+    let actual = u64::try_from(bytes.len()).expect("the fixture fits u64");
+    let payload = ConformanceCounterexample::Recording {
+        recording: bytes,
+        trace_position: 0,
+    };
+    let replay = |payload: &ConformanceCounterexample, bound| {
+        replay_counterexample(
+            &subject,
+            payload,
+            None,
+            ReplayLimits::default().with_input_bytes(bound),
+            &Cancel::new(),
+        )
+    };
+    assert_eq!(
+        replay(&payload, actual).expect("the recording fits its exact byte length"),
+        ConformanceReplay::Reproduced
+    );
+    let refused = replay(&payload, actual - 1)
+        .expect_err("the real recording exceeds the supplied positive bound");
+    assert_eq!(
+        refused.code().to_string(),
+        "stage_limit_exceeded/input-bytes-exceeded"
+    );
+    assert_eq!(refused.cause(), "input-bytes-exceeded");
+    assert_eq!(refused.position(), None);
+    assert!(refused.to_string().contains("replay.input_bytes"));
+    let mut undeclared_role = recording;
+    undeclared_role["observations"][0]["role"] = serde_json::json!("Courier");
+    undeclared_role["local_order"] = serde_json::json!({"Courier": [0]});
+    let malformed = ConformanceCounterexample::Recording {
+        recording: serde_json::to_vec(&undeclared_role).expect("recording JSON"),
+        trace_position: 0,
+    };
+    let refusal = replay(&malformed, fsl_replay::DEFAULT_REPLAY_INPUT_BYTES)
+        .expect_err("an unknown role remains an admission defect");
+    assert_eq!(
+        refusal.code().to_string(),
+        "invalid_runtime_input/missing-name"
+    );
+    assert_eq!(refusal.position(), Some(0));
 }

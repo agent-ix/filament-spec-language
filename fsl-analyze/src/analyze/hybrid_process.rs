@@ -336,7 +336,7 @@ pub(super) fn descriptor_wire(descriptor: &BackendDescriptor, tool: &BackendTool
     members.insert("backend".to_owned(), descriptor.id().as_str().into());
     members.insert(
         "tool".to_owned(),
-        json!({"name": tool.name, "version": tool.version}),
+        json!({"name": tool.name(), "version": tool.version()}),
     );
     members.insert(
         "advertises".to_owned(),

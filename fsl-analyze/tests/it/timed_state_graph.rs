@@ -53,6 +53,7 @@ fn rpc_empty_snapshot() -> Vec<u8> {
 /// within the server deadline and refutes.
 #[trace("TC-2412", "FR-852-AC-1")]
 #[trace("TC-2412", "FSpec-FR-712-AC-1")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn a_timed_possible_claim_proves_on_zones_and_refutes() {
     let run = run(
@@ -71,6 +72,54 @@ fn a_timed_possible_claim_proves_on_zones_and_refutes() {
     let path = &proved["record"]["evidence"]["paths"][0]["path"];
     assert_eq!(path["steps"].as_array().map(Vec::len), Some(2), "{proved}");
     assert_eq!(label(&run.item(1)), "refuted", "{}", run.item(1));
+    for index in 0..2 {
+        let item = run.item(index);
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        let defaults = fsl_analyze::zone_check::ZoneCheckLimits::default();
+        assert_eq!(
+            accounting["limits"]["max_symbolic_states"],
+            defaults.max_symbolic_states
+        );
+        assert_eq!(
+            accounting["limits"]["max_symbolic_transitions"],
+            defaults.max_symbolic_transitions
+        );
+        assert_eq!(
+            accounting["limits"]["max_zone_bytes"],
+            defaults.max_zone_bytes
+        );
+        assert_eq!(
+            accounting["limits"]["max_clocks"],
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS.get()
+        );
+        for absent in [
+            "method",
+            "max_depth",
+            "seed",
+            "witness_samples",
+            "load_buffering_diagnostics",
+        ] {
+            assert!(
+                accounting.get(absent).is_none(),
+                "timed zones did not use {absent}: {item}"
+            );
+        }
+        assert!(
+            accounting["limits"].get("max_states").is_none(),
+            "no untimed graph budget ran: {item}"
+        );
+    }
+    let checker = fsl_replay::CertificateCheckLimits::default();
+    assert_eq!(
+        proved["accounting"]["limits"]["max_check_work"],
+        checker.max_check_work
+    );
+    assert_eq!(
+        proved["accounting"]["limits"]["max_certificate_bytes"],
+        checker.max_certificate_bytes
+    );
 }
 
 /// FR-852-AC-2, FSpec FR-712-AC-2: `BackToIdle` proves; with `reset`
@@ -166,6 +215,7 @@ fn a_timed_unique_path_counts_step_sequences() {
 /// timed state-graph item, and a state budget settles `incomplete`.
 #[trace("TC-2412", "FR-852-AC-4")]
 #[trace("TC-2412", "FSpec-FR-712-AC-4")]
+#[trace("FR-621-AC-37")]
 #[test]
 fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     let named = run(
@@ -180,6 +230,10 @@ fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
         "{item}"
     );
     assert_eq!(named.exit, 21);
+    assert_eq!(
+        item["accounting"],
+        json!({"request_index": 0, "settled_by": "disposition"})
+    );
     let limited = run(
         "timed-sg-budget",
         true,
@@ -188,6 +242,13 @@ fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     let item = limited.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
+    assert_eq!(item["accounting"]["limits"]["max_symbolic_states"], 1);
+    assert_eq!(item["accounting"]["limits"]["max_states"], 1);
+    assert_eq!(item["accounting"]["reached"], json!(["max_states"]));
+    assert!(
+        item["accounting"]["limits"].get("max_check_work").is_none(),
+        "no proof checker ran after search stopped: {item}"
+    );
 }
 
 /// FR-852-AC-5: EN-6 advertises the three state-graph forms.

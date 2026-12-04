@@ -124,7 +124,7 @@ fn an_undecided_tie_settles_ambiguous_backend() {
             &self,
             _request: &fsl_analyze::provider::ProviderRequest<'_>,
             _cancel: &filament_exact::Cancel,
-        ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
             panic!("an ambiguous item is sent to no provider")
         }
     }
@@ -200,7 +200,7 @@ fn a_provider_registers_for_the_kinds_it_advertises() {
             &self,
             _request: &fsl_analyze::provider::ProviderRequest<'_>,
             _cancel: &filament_exact::Cancel,
-        ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
             panic!("registration calls no provider")
         }
     }
@@ -322,7 +322,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let wire = serde_json::to_value(request).expect("the request serializes");
         self.sent.lock().expect("the record lock").push(wire);
         for (item, target) in request.items().iter().zip(request.targets()) {
@@ -338,7 +338,8 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
         request
             .targets()
             .iter()
-            .map(|target| {
+            .zip(request.items())
+            .map(|(target, item)| {
                 let mut verdict = self.verdict.clone();
                 // A provider that refutes a contract claim names that claim as
                 // the one the counterexample violates.
@@ -367,7 +368,8 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                     **counterexample =
                         serde_json::from_value(document).expect("the document reads back");
                 }
-                verdict
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                    .expect("a test request index is an FR-331-safe count")
             })
             .collect()
     }

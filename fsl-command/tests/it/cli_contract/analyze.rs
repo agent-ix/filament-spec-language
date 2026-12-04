@@ -452,17 +452,22 @@ mod persisted_analyze {
     struct CountNative(Arc<AtomicUsize>);
 
     impl ExternalProvider for CountNative {
-        fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict> {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            cancel: &Cancel,
+        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
             use fsl_analyze::value_check::{check_value_target, ValueOutcome};
             self.0.fetch_add(1, Ordering::SeqCst);
             request
                 .targets()
                 .iter()
-                .map(|target| {
+                .zip(request.items())
+                .map(|(target, item)| {
                     let ProviderTarget::Value(target) = target else {
                         panic!("only native value targets")
                     };
-                    match check_value_target(
+                    let verdict = match check_value_target(
                         target,
                         std::num::NonZeroU64::new(1000).unwrap(),
                         cancel,
@@ -472,7 +477,9 @@ mod persisted_analyze {
                             counterexample: found.assignment().to_vec(),
                         },
                         _ => ProviderVerdict::Unknown,
-                    }
+                    };
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                        .expect("the actual routed item index")
                 })
                 .collect()
         }

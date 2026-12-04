@@ -44,7 +44,8 @@ pub const RUN_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorRun
 /// FR-644's published draft 2020-12 schema for `filament.monitor-event/1`.
 pub const MONITOR_EVENT_SCHEMA_1: &str =
     include_str!("../../schemas/filament-monitor-event-1.schema.json");
-/// FR-644's published draft 2020-12 schema for `filament.monitor-summary/1`.
+/// FR-644's published draft 2020-12 structural schema for `filament.monitor-summary/1`.
+/// Also apply [`validate_summary_context`] with the actual request kind.
 pub const MONITOR_SUMMARY_SCHEMA_1: &str =
     include_str!("../../schemas/filament-monitor-summary-1.schema.json");
 
@@ -73,6 +74,49 @@ impl std::fmt::Display for MonitorEvent {
         let bytes = self.to_bytes().map_err(|_| std::fmt::Error)?;
         let text = core::str::from_utf8(&bytes).map_err(|_| std::fmt::Error)?;
         formatter.write_str(text)
+    }
+}
+
+/// A request-kind mismatch after structural monitor-summary schema validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum MonitorSummaryContextError {
+    /// The caller did not supply the schema's root object.
+    #[error("monitor summary must be an object")]
+    ExpectedObject,
+    /// A progress-carrying request's summary omitted its ledger member.
+    #[error("progress-carrying monitor summary requires ledger")]
+    MissingLedger,
+    /// A request without progress supplied a ledger member, including null.
+    #[error("monitor summary kind forbids ledger")]
+    UnexpectedLedger,
+}
+
+impl MonitorSummaryContextError {
+    /// The presence constraint applies to the summary's root object.
+    #[implements("FR-644-AC-12")]
+    pub const fn pointer(self) -> &'static str {
+        ""
+    }
+}
+
+/// Validate request-dependent presence after `MONITOR_SUMMARY_SCHEMA_1` validation.
+/// The request kind is supplied by the caller; the summary does not encode it.
+/// Structural schema validation remains required for member types and unknown fields.
+///
+/// # Errors
+/// Returns the typed root mismatch for an object or ledger-presence violation.
+#[implements("FR-644-AC-12")]
+pub fn validate_summary_context(
+    summary: &Value,
+    kind: MonitorTraceKind,
+) -> std::result::Result<(), MonitorSummaryContextError> {
+    let members = summary
+        .as_object()
+        .ok_or(MonitorSummaryContextError::ExpectedObject)?;
+    match (kind.carries_progress(), members.contains_key("ledger")) {
+        (true, false) => Err(MonitorSummaryContextError::MissingLedger),
+        (false, true) => Err(MonitorSummaryContextError::UnexpectedLedger),
+        _ => Ok(()),
     }
 }
 
@@ -310,7 +354,6 @@ mod schema_tests {
             "clauses": [],
             "records": 0,
             "refused": 0,
-            "ledger": null,
         });
         let summary = MonitorSummary {
             value,
@@ -336,6 +379,36 @@ mod schema_tests {
             .expect("summary schema compiles");
         let parsed: Value = serde_json::from_slice(&bytes).expect("summary JSON");
         assert!(compiled.is_valid(&parsed));
+        assert!(!compiled.is_valid(&Value::Null));
+        assert_eq!(
+            validate_summary_context(&Value::Null, MonitorTraceKind::Finite),
+            Err(MonitorSummaryContextError::ExpectedObject)
+        );
+        for kind in [MonitorTraceKind::Finite, MonitorTraceKind::Timed] {
+            validate_summary_context(&parsed, kind).expect("no ledger for this request kind");
+        }
+        for kind in [MonitorTraceKind::Progressed, MonitorTraceKind::Timestamped] {
+            let error = validate_summary_context(&parsed, kind)
+                .expect_err("progress summary needs a ledger member");
+            assert_eq!(error, MonitorSummaryContextError::MissingLedger);
+            assert_eq!(error.pointer(), "");
+        }
+        let mut with_ledger = parsed.clone();
+        with_ledger["ledger"] = Value::Null;
+        assert!(
+            compiled.is_valid(&with_ledger),
+            "generic schema cannot infer request kind"
+        );
+        for kind in [MonitorTraceKind::Finite, MonitorTraceKind::Timed] {
+            let error = validate_summary_context(&with_ledger, kind)
+                .expect_err("even null is forbidden for this request kind");
+            assert_eq!(error, MonitorSummaryContextError::UnexpectedLedger);
+            assert_eq!(error.pointer(), "");
+        }
+        for kind in [MonitorTraceKind::Progressed, MonitorTraceKind::Timestamped] {
+            validate_summary_context(&with_ledger, kind)
+                .expect("existing nullable progress-ledger spelling");
+        }
         let mut extra = parsed;
         extra["ledger_extra"] = json!([]);
         assert!(!compiled.is_valid(&extra));
@@ -953,6 +1026,7 @@ fn drive(
 
 /// Run the records through `session` and write the summary.
 #[implements("FR-644-AC-6")]
+#[implements("FR-644-AC-7", "FR-644-AC-12")]
 fn stream(
     directory: &Path,
     mut session: MonitorSession<'_>,
@@ -1093,8 +1167,13 @@ fn stream(
         "clauses": clauses,
         "records": read,
         "refused": refused,
-        "ledger": ledger,
     });
+    if inputs.kind.carries_progress() {
+        value
+            .as_object_mut()
+            .expect("summary is an object")
+            .insert("ledger".to_owned(), ledger);
+    }
     if let (Some(cause), Some(members)) = (stopped, value.as_object_mut()) {
         members.insert("cancelled".to_owned(), json!(cancel_cause(cause)));
     }

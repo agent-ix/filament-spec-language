@@ -25,11 +25,13 @@ use ix_trace_rs::implements;
 )]
 #[implements("FR-940-AC-39")]
 #[implements("FR-920-AC-13")]
+#[implements("FR-621-AC-37")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
@@ -71,7 +73,11 @@ pub(super) fn run(
                 claim,
                 limits,
             };
-            match build_retaining_monitor_in_scope(timed_request, work.clone(), cancel) {
+            match build_retaining_monitor_in_scope(
+                accounting::timed_product(accounting, timed_request),
+                work.clone(),
+                cancel,
+            ) {
                 Ok((ProbBuild::Undefined(path), monitor)) => {
                     return undefined::run(
                         simulation.clone(),
@@ -83,6 +89,7 @@ pub(super) fn run(
                         subject,
                         tamper_witness,
                         &work,
+                        accounting,
                     );
                 }
                 Ok(built) => Some(built),
@@ -124,8 +131,15 @@ pub(super) fn run(
     };
     let built = match timed_product {
         Some(built) => Ok(built),
-        None => build_retaining_monitor_in_scope(request, work.clone(), cancel),
+        None => build_retaining_monitor_in_scope(
+            accounting::product(accounting, request),
+            work.clone(),
+            cancel,
+        ),
     };
+    if let Ok((built, _)) = &built {
+        accounting::built(accounting, built);
+    }
     let (mut product, lower_product) = match built {
         Ok((ProbBuild::Built(product), _)) => (product, None),
         Ok((
@@ -154,6 +168,7 @@ pub(super) fn run(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
         Err(error) => return build_refusal(error, subject),
@@ -188,15 +203,25 @@ pub(super) fn run(
     {
         let empty = ExactProbabilityCertificate { values: Vec::new() };
         let checked = (|| {
-            let document =
-                vacuous_measure_document(&system, claim, &item, document_limits, cancel, &work)?;
-            let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
+            let document = vacuous_measure_document(
+                &system,
+                claim,
+                &item,
+                accounting::document(accounting, document_limits),
+                cancel,
+                &work,
+            )?;
+            let bytes = write_measure_probability_certificate(
+                &document,
+                accounting::document(accounting, document_limits),
+                cancel,
+            )?;
             checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )
@@ -243,7 +268,7 @@ pub(super) fn run(
         solve_product,
         &lower_terminal,
         objective,
-        limits.max_rational_bits,
+        accounting::rational_bits(accounting, limits.max_rational_bits),
         &mut meter,
         &mut storage,
         document_limits.storage_bytes,
@@ -292,7 +317,7 @@ pub(super) fn run(
                 &threshold,
                 limits.max_rational_bits,
                 limits.precision_bits,
-                limits.max_precision_bits,
+                accounting::precision_bits(accounting, limits.max_precision_bits),
             ) {
                 Ok(FhResult::Bounds {
                     lower,
@@ -444,6 +469,7 @@ pub(super) fn run(
             binding.as_ref(),
             subject,
             &work,
+            accounting,
         );
     }
     if lower_product.is_some() {
@@ -460,7 +486,7 @@ pub(super) fn run(
                 &product,
                 &certificate,
                 kind,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )?;
@@ -472,7 +498,7 @@ pub(super) fn run(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
                 members,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
             )?;
             checker.check_document_as_with_work_scope(
@@ -480,7 +506,7 @@ pub(super) fn run(
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )
@@ -555,7 +581,7 @@ pub(super) fn run(
             &product,
             &certificate,
             kind,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         )?;
@@ -590,7 +616,7 @@ pub(super) fn run(
                 &product,
                 &terminal,
                 objective,
-                limits.max_rational_bits,
+                accounting::rational_bits(accounting, limits.max_rational_bits),
                 &mut meter,
                 &mut storage,
                 document_limits.storage_bytes,
@@ -607,7 +633,7 @@ pub(super) fn run(
                 &product,
                 &rows(&denominator)?,
                 MeasurePayoffKind::Activated,
-                document_limits,
+                accounting::document(accounting, document_limits),
                 cancel,
                 &work,
             )?;
@@ -615,13 +641,17 @@ pub(super) fn run(
         } else {
             numerator
         };
-        let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
+        let bytes = write_measure_probability_certificate(
+            &document,
+            accounting::document(accounting, document_limits),
+            cancel,
+        )?;
         checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
             fsl_replay::CertificateRole::Claim,
-            document_limits,
+            accounting::document(accounting, document_limits),
             cancel,
             &work,
         )
@@ -643,6 +673,7 @@ pub(super) fn run(
                 subject,
                 tamper_witness,
                 &work,
+                accounting,
             );
         }
         return refute(
@@ -662,6 +693,7 @@ pub(super) fn run(
                 storage,
                 work: &work,
             },
+            accounting,
         );
     }
     let extremum = match optimization {
@@ -699,6 +731,7 @@ fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-1042-AC-31")]
+#[implements("FR-621-AC-37")]
 fn finish_measure_interval(
     bound: &Bound,
     system: &ModelSystem<'_>,
@@ -718,6 +751,7 @@ fn finish_measure_interval(
     binding: Option<&fsl_replay::ClaimBinding>,
     subject: SubjectLimits<'_>,
     work: &filament_exact::WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let interval_limits = ProbabilityDocumentLimits::for_interval(exact_limits, limits.accounting);
     let certificate = |ends: Vec<Dyadic>| {
@@ -746,8 +780,8 @@ fn finish_measure_interval(
         Ok(certificate) => certificate,
         Err(error) => return document_failure_at_claim(error, subject, claim),
     };
-    let check = |certificate: &ExactProbabilityCertificate,
-                 side: fsl_replay::SubsystemBoundKind| {
+    let mut check = |certificate: &ExactProbabilityCertificate,
+                     side: fsl_replay::SubsystemBoundKind| {
         let document = measure_document(
             system,
             claim,
@@ -755,7 +789,7 @@ fn finish_measure_interval(
             product,
             certificate,
             kind,
-            interval_limits,
+            accounting::document(accounting, interval_limits),
             cancel,
             work,
         )?;
@@ -764,7 +798,7 @@ fn finish_measure_interval(
             &document,
             side,
             members,
-            interval_limits,
+            accounting::document(accounting, interval_limits),
             cancel,
         )?;
         checker.check_document_as_with_work_scope(
@@ -772,7 +806,7 @@ fn finish_measure_interval(
             item,
             &bytes,
             interval_role(side, bound),
-            interval_limits,
+            accounting::document(accounting, interval_limits),
             cancel,
             work,
         )
@@ -840,12 +874,14 @@ struct RefutationContext<'a> {
     work: &'a filament_exact::WorkScope,
 }
 
+#[implements("FR-621-AC-37")]
 fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     context: RefutationContext<'_>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let RefutationContext {
         policy,
@@ -1009,7 +1045,7 @@ fn refute(
     };
     replay_produced_witness(
         system, checker, claim, product, produced, initial, binding, None, limits, cancel, subject,
-        tamper, meter, storage, work,
+        tamper, meter, storage, work, accounting,
     )
 }
 
@@ -1044,6 +1080,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-39")]
+#[implements("FR-621-AC-37")]
 fn refute_mean(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -1058,6 +1095,7 @@ fn refute_mean(
     subject: SubjectLimits<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &filament_exact::WorkScope,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
@@ -1071,7 +1109,7 @@ fn refute_mean(
         product,
         certificate,
         MeasurePayoffKind::Fraction,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
         work,
     ) {
@@ -1080,7 +1118,7 @@ fn refute_mean(
     };
     let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_document(
         &document,
-        document_limits,
+        accounting::document(accounting, document_limits),
         cancel,
     ) {
         Ok(subsystem) => subsystem,
@@ -1152,7 +1190,13 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)) {
+    match checker.replay_witness_with_work_scope(
+        &item,
+        &witness,
+        accounting::replay(accounting, limits),
+        cancel,
+        Some(work),
+    ) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let mut spelled = Vec::new();
             for (key, action) in &token.evidence().scheduler {

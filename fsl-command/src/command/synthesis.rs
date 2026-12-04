@@ -678,6 +678,7 @@ impl Requested {
         }
         super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
             |refusal| super::RunCause::SynthesisRequest {
+                last_stage: None,
                 reason: refusal.to_string(),
                 path: refusal.pointer,
                 code: Code::InvalidRuntimeInput,
@@ -717,6 +718,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -978,7 +980,7 @@ pub(super) fn run_bytes(
             sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
         }));
     }
-    let selection = requested.value()?;
+    let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::ValueSynthesis,
         value_limits(&selection),
@@ -1107,6 +1109,7 @@ impl CandidateEvaluator for SourceEvaluator<'_> {
 }
 
 #[implements("FR-255-AC-32", "FR-255-AC-33", "FR-255-AC-51")]
+#[implements("FR-1037-AC-4")]
 fn run_package_synthesis(
     directory: &Path,
     request: &super::wire::Request,
@@ -1163,7 +1166,7 @@ fn run_package_synthesis(
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         return Err(plan_not_routed());
     }
-    let selection = requested.value()?;
+    let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::PackageSynthesis,
         value_limits(&selection),
@@ -1368,6 +1371,7 @@ fn read_limit(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-1037-AC-3")]
 fn select_claim<'p>(
     package: &'p filament_contract_model::CheckedPackageV2,
     requested: Option<&str>,
@@ -1387,6 +1391,16 @@ fn select_claim<'p>(
             .filter(|row| declarations.contains(&row.declaration)),
         requested,
     )
+    .map_err(after_package_read)
+}
+
+/// Attach the completed strict read to an immediate synthesis admission refusal.
+#[implements("FR-1037-AC-3", "FR-1037-AC-4")]
+pub(super) fn after_package_read(mut refusal: super::RunCause) -> super::RunCause {
+    if let super::RunCause::SynthesisRequest { last_stage, .. } = &mut refusal {
+        *last_stage = Some(fsl_replay::OutcomeStage::S5);
+    }
+    refusal
 }
 
 fn select_claim_rows<'p>(
@@ -1473,6 +1487,7 @@ fn request_refusal(
     reason: impl Into<String>,
 ) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         path: pointer.to_owned(),
         code,
         cause,

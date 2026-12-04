@@ -936,6 +936,8 @@ pub enum RunCause {
         cause: &'static str,
         /// Why the member is refused.
         reason: String,
+        /// The greatest stage reached before this declaration-selection refusal.
+        last_stage: Option<fsl_replay::OutcomeStage>,
     },
     /// A well-typed plan source form whose supported evaluator cannot
     /// completely construct its candidate set.
@@ -1641,6 +1643,7 @@ impl RunError {
         "FR-286-AC-42",
         "FR-255-AC-51"
     )]
+    #[implements("FR-1037-AC-3", "FR-1037-AC-4")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1823,7 +1826,11 @@ impl RunError {
             | RunCause::PlanRequest { path, cause, .. }
             | RunCause::SynthesisRequest { path, cause, .. }
             | RunCause::ModelBasedTestRequest { path, cause, .. } => {
-                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                let last_stage = match &self.cause {
+                    RunCause::SynthesisRequest { last_stage, .. } => *last_stage,
+                    _ => None,
+                };
+                OutcomeDocument::new(operation, last_stage, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(*cause),
                         self.cause.code().as_str(),
