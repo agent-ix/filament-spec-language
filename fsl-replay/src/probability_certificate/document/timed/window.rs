@@ -1582,7 +1582,8 @@ pub(super) fn rebuild(
     )?;
     if let Some(activation) = activation {
         let rekey = |key: &ProbabilityProductKey| {
-            activation_key(key, activation).map_err(ProbabilityDocumentError::Graph)
+            let phase = key_activation_phase(key).map_err(ProbabilityDocumentError::Graph)?;
+            activation_key(key, activation, phase).map_err(ProbabilityDocumentError::Graph)
         };
         let mut states = BTreeMap::new();
         for (key, mut state) in graph.states {
@@ -1617,25 +1618,48 @@ pub(super) fn rebuild(
     Ok((graph, terminals, activated))
 }
 
+/// The activation phase of an ordinary key of an `on each` window claim: an
+/// instance whose guard has not yet held has no monitor member, since the
+/// window starts at its first activating position (FR-196 "Activation of an
+/// `on each` instance"); one whose guard has held has a monitor.
+pub(super) fn key_activation_phase(
+    key: &ProbabilityProductKey,
+) -> Result<crate::ActivationPhase, ExactProbabilityGraphError> {
+    let product: serde_json::Value = serde_json::from_slice(key.as_bytes())
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let monitor = product
+        .get(5)
+        .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
+    Ok(if monitor.is_null() {
+        crate::ActivationPhase::Waiting
+    } else {
+        crate::ActivationPhase::Active
+    })
+}
+
 #[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
 pub(super) fn activation_key(
     key: &ProbabilityProductKey,
     activation: &filament_exact::ObjectReference,
+    phase: crate::ActivationPhase,
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
     let mut product: serde_json::Value = serde_json::from_slice(key.as_bytes())
         .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     let members = product
         .as_array_mut()
         .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
-    let Some(binding) = members.get_mut(1) else {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    };
     let text = fsl_eval::simulation::model::reference_canonical_text(activation)
         .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
     let each: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
-    let over = std::mem::replace(binding, serde_json::Value::Null);
-    *binding = serde_json::json!({"over": over, "each": each});
+    // FR-196: the instance and activation members of the key. The binding
+    // member keeps the claim's `over` binding; the key being read is an
+    // ordinary one, with both members null.
+    if members.len() < 4 || !members[2].is_null() || !members[3].is_null() {
+        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+    }
+    members[2] = each;
+    members[3] = serde_json::Value::from(phase.tag());
     let bytes = fsl_foundation::canonical_json::encode(&product)
         .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
