@@ -3314,7 +3314,10 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
 
 /// FR-170-AC-4: the replay checker's own confirmation (an I2 read-back of the
 /// package's emitted bytes) finds the claim at its own occurrence, and at the
-/// same node with a moved ordinal it does not return a confirmation.
+/// same node with a moved ordinal it does not return a confirmation. The
+/// refusal comes from the I2 lookup of the moved key; the equality after the
+/// lookup (`root.occurrence() == expected`) is not reached with a false value,
+/// and replacing it by `true` leaves this vector passing (mutation-checked).
 #[trace("FR-170-AC-4")]
 #[test]
 fn the_confirmation_of_a_state_graph_claim_refuses_a_moved_occurrence() {
