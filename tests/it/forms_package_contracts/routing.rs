@@ -44,10 +44,12 @@ fn ids(outcome: CandidateOutcome) -> Vec<String> {
     "FR-075-AC-2",
     "FR-075-AC-3",
     "FR-075-AC-4",
+    "FR-075-AC-7",
     "TC-193",
     "TC-194",
     "TC-195",
-    "TC-196"
+    "TC-196",
+    "TC-448"
 )]
 #[test]
 fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflicts() {
