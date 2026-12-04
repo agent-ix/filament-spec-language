@@ -665,13 +665,12 @@ mod dense_time {
         assert!(value["export"]["target_text"].is_null(), "{value}");
     }
 
-    /// ADR-030 D-1: a 1,000-deep time invariant is renamed to the quantified
-    /// key and written, and 1,001 conjuncts of the temporal clause are each
-    /// stated, on a 2 MiB thread.
-    #[trace("FSpec-FR-813-AC-18", "FSpec-TC-1972")]
+    /// FR-255-AC-51: the deep dense export's read-storage bound is exact.
+    #[trace("FR-255-AC-51")]
     #[test]
-    fn a_deep_dense_predicate_and_formula_export() {
-        crate::export_deep_nesting::on_a_small_stack(|| {
+    fn the_deep_dense_export_read_storage_bound_is_exact() {
+        use crate::export_deep_nesting::{refused_on, run_at_limits, DENSE_PREDICATE as N};
+        crate::export_deep_nesting::on_a_small_stack(N, || {
             let conjunct = " and always holds(l.on or not l.on)";
             let body = format!("always holds(l.on or not l.on){}", conjunct.repeat(1_000));
             let (dir, path) = lamp_request(&body, Target::Tla, true);
@@ -681,23 +680,58 @@ mod dense_time {
                 &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
             );
             std::fs::write(unit_path, unit).unwrap();
-            let (exit, value) = run_lamp(&path);
+            let (exit, value) = run_at_limits(&path, N);
             assert_eq!(exit, 0, "{value}");
-            let text = value["export"]["target_text"].as_str().unwrap();
-            let read = "v_Lamp[k].fld_on";
-            let predicate = format!(
-                "{}{read}{}",
-                "(".repeat(1_000),
-                format!(" /\\ {read})").repeat(1_000)
+            let (exit, value) = run_at_limits(
+                &path,
+                crate::export_deep_nesting::DeepLimits {
+                    read_storage_bytes: N.read_storage_bytes - 1,
+                    ..N
+                },
             );
-            let quiescent =
-                format!("Quiescent == ~Urgent /\\ ~(\\E k \\in DOMAIN v_Lamp : {predicate})");
             assert!(
-                text.lines().any(|line| line == quiescent),
-                "Quiescent differs"
+                refused_on(exit, &value, "i2.read_storage_bytes"),
+                "{exit} {value}"
             );
-            assert_eq!(text.matches("[](tick \\/ ").count(), 1_001);
         });
+    }
+
+    /// ADR-030 D-1: a 1,000-deep time invariant is renamed to the quantified
+    /// key and written, and 1,001 conjuncts of the temporal clause are each
+    /// stated, on a 2 MiB thread.
+    #[trace("FSpec-FR-813-AC-18", "FSpec-TC-1972")]
+    #[test]
+    fn a_deep_dense_predicate_and_formula_export() {
+        crate::export_deep_nesting::on_a_small_stack(
+            crate::export_deep_nesting::DENSE_PREDICATE,
+            || {
+                let conjunct = " and always holds(l.on or not l.on)";
+                let body = format!("always holds(l.on or not l.on){}", conjunct.repeat(1_000));
+                let (dir, path) = lamp_request(&body, Target::Tla, true);
+                let unit_path = dir.path().join("unit.native");
+                let unit = std::fs::read_to_string(&unit_path).unwrap().replace(
+                    "when { self.on }",
+                    &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
+                );
+                std::fs::write(unit_path, unit).unwrap();
+                let (exit, value) = crate::export_deep_nesting::run_deep(&path);
+                assert_eq!(exit, 0, "{value}");
+                let text = value["export"]["target_text"].as_str().unwrap();
+                let read = "v_Lamp[k].fld_on";
+                let predicate = format!(
+                    "{}{read}{}",
+                    "(".repeat(1_000),
+                    format!(" /\\ {read})").repeat(1_000)
+                );
+                let quiescent =
+                    format!("Quiescent == ~Urgent /\\ ~(\\E k \\in DOMAIN v_Lamp : {predicate})");
+                assert!(
+                    text.lines().any(|line| line == quiescent),
+                    "Quiescent differs"
+                );
+                assert_eq!(text.matches("[](tick \\/ ").count(), 1_001);
+            },
+        );
     }
 
     #[trace("FSpec-FR-813-AC-24", "FSpec-TC-1972")]
@@ -3324,21 +3358,55 @@ fn tableau_aggregate_closure_overflow_names_the_operator_allocated_last() {
 #[test]
 #[trace("FSpec-TC-1972", "FSpec-FR-813-AC-24")]
 fn a_deep_tableau_conjunction_reaches_the_closure_limit_refusal() {
-    crate::export_deep_nesting::on_a_small_stack(|| {
+    crate::export_deep_nesting::on_a_small_stack(
+        crate::export_deep_nesting::TABLEAU_CONJUNCTION,
+        || {
+            let response =
+                " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
+            let formula = format!(
+                "(eventually always holds(l.safe)) and (always eventually holds(l.seen)){}",
+                response.repeat(1_000)
+            );
+            let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
+            let (exit, value) = crate::export_deep_nesting::run_deep(&path);
+            assert_eq!(exit, 21, "{value}");
+            let refusal = &value["export"]["refusal"];
+            assert_eq!(refusal["code"], "unimplemented_capability");
+            assert_eq!(refusal["construct"], "temporal/formula");
+            let (_dir, path) = tableau_request_with_formula(Target::Lean, &["c"], &formula);
+            let (exit, value) = crate::export_deep_nesting::run_deep(&path);
+            assert_eq!(exit, 0, "{}", value["export"]["refusal"]["detail"]);
+        },
+    );
+}
+
+/// FR-255-AC-51: the deep tableau conjunction's read-storage bound
+/// is exact: N admits (the typed capability refusal, exit 21), N-1 refuses
+/// naming the setting.
+#[test]
+#[trace("FR-255-AC-51")]
+fn the_deep_tableau_conjunction_bounds_are_exact() {
+    use crate::export_deep_nesting::{refused_on, run_at_limits, TABLEAU_CONJUNCTION as N};
+    crate::export_deep_nesting::on_a_small_stack(N, || {
         let response = " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
         let formula = format!(
             "(eventually always holds(l.safe)) and (always eventually holds(l.seen)){}",
             response.repeat(1_000)
         );
         let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
-        let (exit, value) = run_tableau(&path);
+        let (exit, value) = run_at_limits(&path, N);
         assert_eq!(exit, 21, "{value}");
-        let refusal = &value["export"]["refusal"];
-        assert_eq!(refusal["code"], "unimplemented_capability");
-        assert_eq!(refusal["construct"], "temporal/formula");
-        let (_dir, path) = tableau_request_with_formula(Target::Lean, &["c"], &formula);
-        let (exit, value) = run_tableau(&path);
-        assert_eq!(exit, 0, "{}", value["export"]["refusal"]["detail"]);
+        let (exit, value) = run_at_limits(
+            &path,
+            crate::export_deep_nesting::DeepLimits {
+                read_storage_bytes: N.read_storage_bytes - 1,
+                ..N
+            },
+        );
+        assert!(
+            refused_on(exit, &value, "i2.read_storage_bytes"),
+            "{exit} {value}"
+        );
     });
 }
 

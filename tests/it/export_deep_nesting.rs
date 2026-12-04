@@ -13,20 +13,132 @@ const DEPTH: usize = 1_000;
 const TLA: &str = "filament.output.tla2/v1";
 const LEAN: &str = "filament.output.lean4/v1";
 
-/// Runs `check` on a 2 MiB thread. A walk that recurses with the input
-/// aborts the test process.
-pub(crate) fn on_a_small_stack(check: impl FnOnce() + Send + 'static) {
+// Per-case bounds. Each is the measured need of its case: the smallest value of
+// the setting at which the case's exports (all of them, maximum taken) are not
+// refused on it, found by bisection with the other setting lifted (ix-build
+// run on main dafa04a269, QSL-3777; all nine cases pass with both lifted).
+// The published defaults (16 MiB read storage, 1,000,000 work units) are
+// unchanged; ADR-030 D-4 has the 100,000-deep cases set their own limits.
+pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
+    read_storage_bytes: 46606032,
+    work_units: 16959613,
+};
+pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
+    read_storage_bytes: 24101148,
+    work_units: 3506572,
+};
+pub(crate) const SUM: DeepLimits = DeepLimits {
+    read_storage_bytes: 26447870,
+    work_units: 3499698,
+};
+pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
+    read_storage_bytes: 46691149,
+    work_units: 16578553,
+};
+pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
+    read_storage_bytes: 62493410,
+    work_units: 22029047,
+};
+pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
+    read_storage_bytes: 25175831,
+    work_units: 4735498,
+};
+pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
+    read_storage_bytes: 62657559,
+    work_units: 22407743,
+};
+pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
+    read_storage_bytes: 102493581,
+    work_units: 45772642,
+};
+pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
+    read_storage_bytes: 141485763,
+    work_units: 44492223,
+};
+
+/// The finite `i2.read_storage_bytes` and `i2.work_units` bounds one deep case
+/// sets for itself (ADR-030 D-4).
+#[derive(Clone, Copy)]
+pub(crate) struct DeepLimits {
+    pub(crate) read_storage_bytes: u64,
+    pub(crate) work_units: u64,
+}
+
+impl DeepLimits {
+    fn settings(self) -> std::collections::BTreeMap<fsl_foundation::Setting, u64> {
+        std::collections::BTreeMap::from([
+            (
+                fsl_foundation::Setting::I2ReadStorageBytes,
+                self.read_storage_bytes,
+            ),
+            (fsl_foundation::Setting::I2WorkUnits, self.work_units),
+        ])
+    }
+}
+
+thread_local! {
+    /// The bounds of the deep exports the current small-stack thread runs.
+    static LIMITS: std::cell::Cell<DeepLimits> = const {
+        std::cell::Cell::new(DeepLimits { read_storage_bytes: 0, work_units: 0 })
+    };
+}
+
+/// Runs `check` on a 2 MiB thread with `limits` as the finite
+/// `i2.read_storage_bytes` and `i2.work_units` bounds of every deep export it
+/// runs. A walk that
+/// recurses with the input aborts the test process.
+///
+/// ADR-030 D-4: the 100,000-deep cases set their own limits; the published
+/// 16 MiB default stays and a deep input succeeds once the caller raises the
+/// limit to fit.
+pub(crate) fn on_a_small_stack(limits: DeepLimits, check: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
-        .spawn(check)
+        .spawn(move || {
+            LIMITS.set(limits);
+            check()
+        })
         .expect("spawn the small-stack thread")
         .join()
         .expect("the deep export succeeds");
 }
 
+/// Runs the request at `path` under the current deep case's explicit bounds.
+pub(crate) fn run_deep(path: &std::path::Path) -> (u8, Value) {
+    let limits = LIMITS.get();
+    run_at(path, &limits.settings())
+}
+
+/// Runs the request at `path` under `limits`.
+pub(crate) fn run_at_limits(path: &std::path::Path, limits: DeepLimits) -> (u8, Value) {
+    run_at(path, &limits.settings())
+}
+
+fn run_at(
+    path: &std::path::Path,
+    limits: &std::collections::BTreeMap<fsl_foundation::Setting, u64>,
+) -> (u8, Value) {
+    let overrides = fsl_command::command::RequestOverrides {
+        limits: Some(limits),
+        ..fsl_command::command::RequestOverrides::default()
+    };
+    match fsl_command::command::run_with_overrides(path, &overrides, &crate::negotiation::Fr290) {
+        Ok(result) => (
+            result.exit_code,
+            serde_json::from_str(&result.value.to_string()).unwrap(),
+        ),
+        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    }
+}
+
 /// Exports the obligation `name` of the counter's unit with `tail` appended,
 /// and returns the exit code and the result.
 fn export(tail: &str, name: &str, profile: &str) -> (u8, Value) {
+    export_under(LIMITS.get(), tail, name, profile)
+}
+
+/// As [`export`], under the bounds `limits`.
+fn export_under(limits: DeepLimits, tail: &str, name: &str, profile: &str) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(
         directory.path(),
@@ -41,10 +153,14 @@ fn export(tail: &str, name: &str, profile: &str) -> (u8, Value) {
         format!("{unit}{tail}"),
     )
     .unwrap();
-    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-        .unwrap_or_else(|error| panic!("the export runs: {error}"));
-    let value = serde_json::from_str(&result.value.to_string()).unwrap();
-    (result.exit_code, value)
+    run_at(&path, &limits.settings())
+}
+
+pub(crate) fn refused_on(exit: u8, value: &Value, setting: &str) -> bool {
+    exit == 22
+        && value
+            .to_string()
+            .contains(&format!("\"setting\":\"{setting}\""))
 }
 
 /// The target text of a successful export.
@@ -98,7 +214,7 @@ const LEAN_VALUE: &str = "(F_get_Counter r_self s.v_Counter).fld_value";
 #[test]
 #[trace("FSpec-FR-812-AC-1")]
 fn a_deep_and_chain_exports_to_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(AND_CHAIN, || {
         let source = format!("self.value <= 5{}", " and self.value <= 5".repeat(DEPTH));
         let tla = format!("({TLA_VALUE} <= 5)");
         let lean = format!("({LEAN_VALUE} <= 5)");
@@ -113,7 +229,7 @@ fn a_deep_and_chain_exports_to_both_targets() {
 #[test]
 #[trace("FSpec-FR-812-AC-1")]
 fn a_deep_not_nest_exports_to_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(NOT_NEST, || {
         let source = format!("{}(self.value <= 5)", "not ".repeat(DEPTH));
         assert_invariant(
             &source,
@@ -126,7 +242,7 @@ fn a_deep_not_nest_exports_to_both_targets() {
 #[test]
 #[trace("FSpec-FR-812-AC-1")]
 fn a_deep_sum_exports_to_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(SUM, || {
         let source = format!("self.value{} <= 5", " + 1".repeat(DEPTH));
         assert_invariant(
             &source,
@@ -141,7 +257,7 @@ fn a_deep_sum_exports_to_both_targets() {
 #[test]
 #[trace("FSpec-FR-812-AC-1")]
 fn a_deep_operation_clause_exports_to_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(OPERATION_CLAUSE, || {
         let body = format!("self.value < 5{}", " and self.value < 5".repeat(DEPTH));
         let tail = format!(
             "pre Deeply using v on Counter::Counter::inc {{ {body} }}\n{}",
@@ -160,7 +276,7 @@ fn a_deep_operation_clause_exports_to_both_targets() {
 #[test]
 #[trace("FSpec-FR-813-AC-1")]
 fn deep_temporal_formulas_export_to_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(TEMPORAL_FORMULAS, || {
         let tla_atom = "(v_Counter[o_c].fld_value <= 5)";
         let lean_atom = "(0 <= (i + d1) /\\ at_T_0 (b.st (Int.toNat (i + d1))) o_c)";
 
@@ -230,7 +346,7 @@ fn deep_temporal_formulas_export_to_both_targets() {
 #[test]
 #[trace("FSpec-FR-813-AC-23")]
 fn deep_past_operators_export_to_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(PAST_OPERATORS, || {
         let body = format!("{}holds(c.value <= 5)", "once ".repeat(DEPTH));
         let text = exported(&temporal(&body), "T", TLA);
         let last = DEPTH - 1;
@@ -267,7 +383,7 @@ fn deep_past_operators_export_to_both_targets() {
 #[test]
 #[trace("FSpec-FR-813-AC-2", "FSpec-FR-813-AC-24")]
 fn a_deep_until_chain_reaches_an_outcome_in_both_targets() {
-    on_a_small_stack(|| {
+    on_a_small_stack(UNTIL_CHAIN, || {
         let body = format!(
             "{}holds(c.value <= 5){}",
             "holds(c.value <= 5) until (".repeat(DEPTH),
@@ -284,5 +400,94 @@ fn a_deep_until_chain_reaches_an_outcome_in_both_targets() {
             text.contains(&format!("(exists d{} : Int, ", 2 * DEPTH - 1)),
             "Lean innermost until is missing"
         );
+    });
+}
+
+const READ: &str = "i2.read_storage_bytes";
+const WORK: &str = "i2.work_units";
+
+/// The measured bound admits the export and one byte (unit) less refuses it
+/// naming the setting: the bound is the case's need, not slack.
+/// `admitted` is the exit of an export the limits admit.
+fn assert_exact_bounds(
+    limits: DeepLimits,
+    tail: &str,
+    name: &str,
+    profile: &str,
+    admitted: u8,
+    work: bool,
+) {
+    let (exit, value) = export_under(limits, tail, name, profile);
+    assert_eq!(exit, admitted, "{value}");
+    assert!(!refused_on(exit, &value, READ), "{value}");
+    let one_short = DeepLimits {
+        read_storage_bytes: limits.read_storage_bytes - 1,
+        ..limits
+    };
+    let (exit, value) = export_under(one_short, tail, name, profile);
+    assert!(
+        refused_on(exit, &value, READ),
+        "read bound N-1: {exit} {value}"
+    );
+    if work {
+        let one_short = DeepLimits {
+            work_units: limits.work_units - 1,
+            ..limits
+        };
+        let (exit, value) = export_under(one_short, tail, name, profile);
+        assert!(
+            refused_on(exit, &value, WORK),
+            "work bound N-1: {exit} {value}"
+        );
+    }
+}
+
+/// FR-255-AC-51: the deep invariant chain's measured read-storage and work
+/// bounds are exact: N admits, N-1 refuses naming the setting.
+#[test]
+#[trace("FR-255-AC-51")]
+fn the_deep_invariant_chain_bounds_are_exact() {
+    on_a_small_stack(AND_CHAIN, || {
+        let source = format!("self.value <= 5{}", " and self.value <= 5".repeat(DEPTH));
+        assert_exact_bounds(AND_CHAIN, &invariant(&source), "Deep", TLA, 0, true);
+    });
+}
+
+/// FR-255-AC-51: the deep operation clause's read-storage bound is exact.
+#[test]
+#[trace("FR-255-AC-51")]
+fn the_deep_operation_clause_read_storage_bound_is_exact() {
+    on_a_small_stack(OPERATION_CLAUSE, || {
+        let body = format!("self.value < 5{}", " and self.value < 5".repeat(DEPTH));
+        let tail = format!(
+            "pre Deeply using v on Counter::Counter::inc {{ {body} }}\n{}",
+            invariant("self.value <= 5")
+        );
+        assert_exact_bounds(OPERATION_CLAUSE, &tail, "Deep", TLA, 0, false);
+    });
+}
+
+/// FR-255-AC-51: the deep sum's read-storage bound is exact.
+#[test]
+#[trace("FR-255-AC-51")]
+fn the_deep_sum_read_storage_bound_is_exact() {
+    on_a_small_stack(SUM, || {
+        let source = format!("self.value{} <= 5", " + 1".repeat(DEPTH));
+        assert_exact_bounds(SUM, &invariant(&source), "Deep", TLA, 0, false);
+    });
+}
+
+/// FR-255-AC-51: the deep temporal chain's read-storage bound is exact. The
+/// admitted TLA+ export is the typed capability refusal, exit 21.
+#[test]
+#[trace("FR-255-AC-51")]
+fn the_deep_until_chain_read_storage_bound_is_exact() {
+    on_a_small_stack(UNTIL_CHAIN, || {
+        let body = format!(
+            "{}holds(c.value <= 5){}",
+            "holds(c.value <= 5) until (".repeat(DEPTH),
+            ")".repeat(DEPTH)
+        );
+        assert_exact_bounds(UNTIL_CHAIN, &temporal(&body), "T", TLA, 21, false);
     });
 }
