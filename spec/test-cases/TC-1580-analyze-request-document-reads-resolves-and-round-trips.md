@@ -23,7 +23,7 @@ Verify that a `native-analyze/1` document is read under FR-026's envelope, that 
 7. Analyze two `Bounded` items, the second with `temporal.limits.max_states` 1.
 8. List `Engines::fsl()` registrations.
 9. Hand the analyze document to the run reader and a `native-run/1` document to the analyze reader.
-10. Analyze a Counter request whose selected/default items can emit a derived function-target replay, supplying a nonempty four-label `invocation`; repeat with the member omitted, `null`, a non-object, one required label omitted, an unknown label and an empty label. Also analyze only the non-function `Bounded` item without `invocation`.
+10. Analyze a request over a protocol (the channel fixture) whose default items include a derived function-target replay, supplying a nonempty four-label `invocation`; repeat with the member omitted, `null`, a non-object, one required label omitted, an unknown label and an empty label. Also analyze the Counter defaults and only the non-function `Bounded` item without `invocation`: both are admitted and their replays carry no invocation member.
 
 ## Expected Results
 

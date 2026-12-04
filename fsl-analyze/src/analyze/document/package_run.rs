@@ -1562,6 +1562,20 @@ fn resolve_names<'s>(
                 return Err(pending(PendingFamily::Simulation));
             };
             let derived = item_kind.is_some_and(|kind| kind != ItemKind::Formula);
+            // FR-940-AC-64: a `composition` request over a claim that is not a
+            // composition cannot be serialized as a typed composition item, so
+            // it settles `inapplicable-kind` at name resolution, as the source
+            // route does before it builds the request echo.
+            let composition_kind =
+                selection.kind.as_deref() == Some(Capability::Composition.to_wire());
+            let inapplicable = |family| {
+                Named::Settled(super::inapplicable_kind(
+                    index,
+                    Some(name),
+                    Capability::Composition,
+                    Some(family),
+                ))
+            };
             let protocol = if matches!(
                 selection.kind.as_deref(),
                 Some("local-projection" | "realizability" | "finite-replay" | "global-conformance")
@@ -1646,6 +1660,9 @@ fn resolve_names<'s>(
                 if derived {
                     return Err(pending(PendingFamily::Derived));
                 }
+                if composition_kind {
+                    return Ok(inapplicable(DeclarationFamily::TemporalTrace));
+                }
                 let key =
                     fsl_package::checked_views::temporal_subject(view.package(), &row.declaration)
                         .ok()
@@ -1693,6 +1710,9 @@ fn resolve_names<'s>(
                     ) {
                         return Ok(Named::Settled(unknown_claim(index, name)));
                     }
+                    if composition_kind {
+                        return Ok(inapplicable(DeclarationFamily::RelationClaim));
+                    }
                     return Ok(Named::Refinement {
                         index,
                         name,
@@ -1707,6 +1727,9 @@ fn resolve_names<'s>(
                     node.node_id == found.declaration
                         && node.semantic_form.as_ref() == "probabilistic_claim"
                 }) {
+                    if composition_kind {
+                        return Ok(inapplicable(DeclarationFamily::Probabilistic));
+                    }
                     return Ok(Named::Probability {
                         index,
                         name,
@@ -1718,6 +1741,9 @@ fn resolve_names<'s>(
                 if view.package().resolved_graph().nodes.iter().any(|node| {
                     node.node_id == found.declaration && node.step_relation_body().is_some()
                 }) {
+                    if composition_kind {
+                        return Ok(inapplicable(DeclarationFamily::RelationClaim));
+                    }
                     return Ok(Named::Relation {
                         index,
                         name,
@@ -1731,6 +1757,9 @@ fn resolve_names<'s>(
                         && &*node.node_tag == "claim"
                         && node.semantic_form.as_ref() == "hyperproperty"
                 }) {
+                    if composition_kind {
+                        return Ok(inapplicable(DeclarationFamily::TemporalTrace));
+                    }
                     return Ok(Named::Hyper {
                         index,
                         name,
@@ -1740,6 +1769,14 @@ fn resolve_names<'s>(
                     });
                 }
                 if is_schedulability(view, &found.declaration) {
+                    if composition_kind {
+                        // The source route settles a schedulability claim without a family.
+                        return Ok(Named::Settled(invalid_kind(
+                            index,
+                            Some(name),
+                            "inapplicable-kind",
+                        )));
+                    }
                     return Ok(Named::Schedule {
                         index,
                         name,
@@ -1749,6 +1786,9 @@ fn resolve_names<'s>(
                     });
                 }
                 if is_state_graph(view, &found.declaration) {
+                    if composition_kind {
+                        return Ok(inapplicable(DeclarationFamily::TemporalTrace));
+                    }
                     return Ok(Named::StateGraph {
                         index,
                         name,
@@ -1762,6 +1802,9 @@ fn resolve_names<'s>(
                         view,
                         &found.declaration,
                     )));
+                }
+                if composition_kind {
+                    return Ok(inapplicable(DeclarationFamily::StateModel));
                 }
                 return Ok(Named::StateClause {
                     index,
