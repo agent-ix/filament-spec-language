@@ -284,6 +284,48 @@ fn member<'document>(
         .map(|(_, value)| value)
 }
 
+/// Hold each extension definition the request supplied and give it to the
+/// package reader, as emit does for the definitions its graph selects
+/// (FR-660-AC-9). A definition that does not hold alone is left out, so a
+/// package that names it is refused `unheld_definition` by the reader exactly
+/// as before, and an unused entry changes nothing.
+#[implements("FR-660-AC-9")]
+fn supply_extension_definitions(
+    evidence: &mut filament_contract_model::CheckedPackageEvidence,
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+) -> std::result::Result<(), AdmissionFailure> {
+    let core = fsl_replay::spine::core_vocabulary();
+    for definition in catalog
+        .iter()
+        .filter(|definition| definition.is_extension())
+    {
+        let selection = definition.exact().clone();
+        let Ok(held) = catalog.hold_extensions(std::slice::from_ref(&selection), &core) else {
+            continue;
+        };
+        let Some(held) = held.get(&selection) else {
+            continue;
+        };
+        evidence
+            .insert_extension_definition(
+                filament_contract_model::CheckedArtifactRef {
+                    authority: selection.authority().into(),
+                    identity: selection.identity().into(),
+                },
+                held.checked_definition().clone(),
+            )
+            .map_err(|error| {
+                refusal(
+                    "models",
+                    "conflicting-definition",
+                    None,
+                    format!("{}: {error:?}", selection.identity()),
+                )
+            })?;
+    }
+    Ok(())
+}
+
 #[implements("FR-110-AC-16")]
 pub(super) fn admit(
     intake: &mut Intake<'_>,
@@ -401,6 +443,7 @@ pub(super) fn admit(
     }
     let mut evidence = fsl_package::checked_package_evidence(supplied, &BTreeMap::new())
         .map_err(|error| package_failure("models", error))?;
+    supply_extension_definitions(&mut evidence, definition_catalog)?;
     let mut dependencies = Vec::new();
     let mut remaining = BTreeMap::new();
     let mut importers: BTreeMap<String, Vec<String>> = BTreeMap::new();
