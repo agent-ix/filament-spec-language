@@ -202,6 +202,9 @@ pub(super) struct FormulaInput<'a, 'c> {
     /// when this formula's intervals are retained as authored provenance
     /// (FSpec FR-322 "Authored temporal interval members").
     pub(super) interval_site: Option<&'a dyn Fn(usize) -> Location>,
+    /// Whether the source wrote an interval on the operator at an arena
+    /// index, even one normalized away; `None` reads the checked node.
+    pub(super) written_interval: Option<&'a dyn Fn(usize) -> bool>,
 }
 
 /// A lowered temporal clause's keys.
@@ -379,6 +382,12 @@ impl Lowering<'_> {
                     == crate::check::TemporalProfile::TimestampedEventFiniteWindow,
                 interval_site: Some(&|node| {
                     temporal_location(input.index, TemporalSite::Interval(node))
+                }),
+                written_interval: Some(&|node| {
+                    clause
+                        .operators()
+                        .iter()
+                        .any(|operator| operator.node.index() == node && operator.written_interval)
                 }),
             },
             boolean.clone(),
@@ -652,9 +661,9 @@ impl Lowering<'_> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let capture = self.captured_edge(Some(selected), children, parts, &location)?;
-            if let (Some(interval_site), true) = (
-                input.interval_site,
-                matches!(
+            let written = match input.written_interval {
+                Some(written) => written(index),
+                None => matches!(
                     node,
                     FormulaNode::Unary {
                         interval: Some(_),
@@ -664,7 +673,8 @@ impl Lowering<'_> {
                         ..
                     }
                 ),
-            ) {
+            };
+            if let (Some(interval_site), true) = (input.interval_site, written) {
                 self.charge(1, &location)?;
                 let site = interval_site(index);
                 let source_ordinal = u64::try_from(index)

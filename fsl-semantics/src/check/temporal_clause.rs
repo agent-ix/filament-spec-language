@@ -298,6 +298,10 @@ pub struct CheckedOperator {
     /// operator under infinite-trace or the timed profile, `None` on an
     /// unbounded operator and on a connective (ADR-014 TR-3, FR-234).
     pub interval: Option<CheckedInterval>,
+    /// Whether the source wrote an interval on this operator, including a
+    /// `[0, *]` that normalizes to `None` (FSpec FR-322 "Authored temporal
+    /// interval members", AC-664).
+    pub written_interval: bool,
 }
 
 /// A node of a [`CheckedFormula`], by its index in the formula's arena.
@@ -1532,6 +1536,7 @@ pub(crate) fn checked_operators(
             node: id,
             operator: operator.operator,
             interval,
+            written_interval: operator.interval.is_some(),
         });
     }
     Ok((operators, punctual))
@@ -3319,6 +3324,7 @@ impl CheckedFormula {
                 operators.push(CheckedOperator {
                     node: TemporalNodeId::from_index(index),
                     operator,
+                    written_interval: interval.is_some(),
                     interval,
                 });
             }

@@ -963,6 +963,7 @@ impl Lowering<'_> {
                 root_site: cx.at,
                 tick_intervals: false,
                 interval_site: Some(&|node| cx.claim.interval_location(node)),
+                written_interval: None,
             },
             cx.boolean.clone(),
             cx.scope,
