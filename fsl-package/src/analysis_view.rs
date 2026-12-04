@@ -84,6 +84,17 @@ pub trait AnalysisView: sealed::Sealed {
         crate::refinement_view::refinement_view(self.package(), node)
     }
 
+    /// Read an admitted refinement's complete form, including concrete and
+    /// abstract fairness rows, for consumers that derive the exact property
+    /// form and fairness constraints from those rows.
+    #[implements("FR-940-AC-54")]
+    fn refinement_with_fairness<'p>(
+        &'p self,
+        node: &CheckedNodeId,
+    ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
+        crate::refinement_view::refinement_view_with_fairness(self.package(), node)
+    }
+
     /// Read the admitted refinement facts required by operation-contract
     /// simulation. Fairness rows are intentionally outside this obligation's
     /// input; other unsupported refinement forms remain refused.

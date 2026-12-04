@@ -55,11 +55,13 @@ filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "2b7a
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.14.11"
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
 [dev-dependencies]
+base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"
-# FSpec State keys of a counterexample are decoded to read the state.
-base64 = "0.22"
 filament-observation = { workspace = true }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

@@ -29,6 +29,8 @@ pub(super) enum Family {
     Analyze,
     /// `prove` and its native-prove/1 request.
     Prove,
+    /// `native-generate/1` request and per-item target selection.
+    Generate,
     /// `monitor`.
     Monitor,
     /// `export_with_limits_and_overrides`, with its selection.
@@ -43,6 +45,7 @@ impl Family {
             Self::Compile => "compile",
             Self::Analyze => "analyze",
             Self::Prove => "prove",
+            Self::Generate => "generate",
             Self::Monitor => "monitor",
             Self::Export(_) => "export",
         }
@@ -60,6 +63,7 @@ impl Family {
             Self::Compile => &[WireFormat::CompileRequest],
             Self::Analyze => &[WireFormat::AnalyzeRequest],
             Self::Prove => &[WireFormat::ProveRequest],
+            Self::Generate => &[WireFormat::GenerateRequest],
             Self::Monitor => &[WireFormat::MonitorRequest],
             Self::Export(_) => &[WireFormat::RunRequest],
         }
@@ -71,6 +75,7 @@ impl Family {
             WireFormat::CompileRequest => Self::Compile,
             WireFormat::AnalyzeRequest => Self::Analyze,
             WireFormat::ProveRequest => Self::Prove,
+            WireFormat::GenerateRequest => Self::Generate,
             WireFormat::MonitorRequest => Self::Monitor,
             _ => Self::Run,
         }
@@ -78,11 +83,12 @@ impl Family {
 }
 
 /// The request formats `request_example` knows, in FR-1047's order.
-const EXAMPLE_FORMATS: [WireFormat; 6] = [
+const EXAMPLE_FORMATS: [WireFormat; 7] = [
     WireFormat::RunRequest,
     WireFormat::CompileRequest,
     WireFormat::AnalyzeRequest,
     WireFormat::ProveRequest,
+    WireFormat::GenerateRequest,
     WireFormat::MonitorRequest,
     WireFormat::ReplayRequest,
 ];
@@ -166,6 +172,8 @@ enum Shape {
     /// A value written as this JSON text; its members, if any, are read by
     /// the format's own reader.
     Leaf(&'static str),
+    /// A string-array example whose elements are values rather than objects.
+    Strings(&'static str),
     /// An object whose required members and groups are listed.
     Object(&'static [Entry]),
     /// An array of objects, each with these required members and groups.
@@ -336,6 +344,45 @@ const PROVE: &[Entry] = &[
     required("items", Shape::ObjectsExample(PROVE_ITEM)),
 ];
 
+const GENERATE_ITEM: &[Entry] = &[
+    required("claim", Shape::Leaf("\"ClaimName\"")),
+    required("kind", Shape::Leaf("\"temporal-satisfaction\"")),
+    required("target", Shape::Leaf("\"proof-harness\"")),
+    Entry::Optional(field("backend", Shape::Leaf("\"en-1\""))),
+    Entry::Optional(field("required", Shape::Leaf("true"))),
+];
+
+const EXTENSION: &[Entry] = &[
+    required("authority", Shape::Leaf("\"test\"")),
+    required("identity", Shape::Leaf("\"extension\"")),
+    required("file", Shape::Leaf("\"extension.json\"")),
+    Entry::Optional(field(
+        "depends_on",
+        Shape::Objects(&[
+            required("authority", Shape::Leaf("\"test\"")),
+            required("identity", Shape::Leaf("\"base-extension\"")),
+        ]),
+    )),
+    Entry::Optional(field("capabilities", Shape::Strings("\"capability\""))),
+];
+
+const GENERATE: &[Entry] = &[
+    PROGRAM_OR_PACKAGE,
+    Entry::Optional(field("models", Shape::Objects(MODEL))),
+    libraries(),
+    required("items", Shape::ObjectsExample(GENERATE_ITEM)),
+    Entry::Optional(field("extensions", Shape::Objects(EXTENSION))),
+    Entry::Optional(field(
+        "kani",
+        Shape::Object(&[
+            required("memory_bytes", Shape::Leaf("1048576")),
+            required("wall_clock_ms", Shape::Leaf("0")),
+            required("subject_path", Shape::Leaf("\"crate::subject\"")),
+            required("unwind", Shape::Leaf("1")),
+        ]),
+    )),
+];
+
 const CLAUSE: &[Entry] = &[required("name", Shape::Leaf("\"Clause\""))];
 
 const MONITOR: &[Entry] = &[
@@ -434,6 +481,7 @@ fn shape(
         (WireFormat::CompileRequest, _) => COMPILE,
         (WireFormat::AnalyzeRequest, _) => ANALYZE,
         (WireFormat::ProveRequest, _) => PROVE,
+        (WireFormat::GenerateRequest, _) => GENERATE,
         (WireFormat::MonitorRequest, Family::Monitor) => MONITOR,
         (WireFormat::MonitorRequest, _) => MONITOR_RUN,
         _ => REPLAY,
@@ -453,7 +501,7 @@ fn token(name: &str) -> String {
 fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
     let base = format!("{base}/{}", token(field.name));
     match field.shape {
-        Shape::Leaf(_) => {}
+        Shape::Leaf(_) | Shape::Strings(_) => {}
         Shape::Object(entries) => {
             if let Some(members) = object(raw) {
                 collect(entries, &members, &base, out);
@@ -551,7 +599,10 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
             accepted: accepted(family),
         });
     };
-    let whole_document = matches!(format, WireFormat::RunRequest | WireFormat::ReplayRequest);
+    let whole_document = matches!(
+        format,
+        WireFormat::RunRequest | WireFormat::ReplayRequest | WireFormat::GenerateRequest
+    );
     let Some(request) = document.get("request") else {
         if envelope_defect(&document, bytes, whole_document) {
             return Ok(());
@@ -777,6 +828,9 @@ fn reading_error(
         (WireFormat::ProveRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
+        (WireFormat::GenerateRequest, _) => {
+            serde_json::from_str::<Object<wire::GenerateRequestWire>>(&text).err()
+        }
         (WireFormat::MonitorRequest, _) => {
             serde_json::from_str::<Object<wire::MonitorRequest>>(&text).err()
         }
@@ -944,6 +998,13 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
                 let pretty = serde_json::to_string_pretty(&value).expect("a JSON value serializes");
                 out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
             }
+            Shape::Strings(text) => {
+                let value: serde_json::Value = serde_json::from_str(text)
+                    .expect("a request example string is valid JSON text");
+                let pretty = serde_json::to_string_pretty(&vec![value])
+                    .expect("a JSON string array serializes");
+                out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
+            }
         }
         out.push_str(if index + 1 == fields.len() {
             "\n"
@@ -988,6 +1049,7 @@ pub fn request_example(
         (WireFormat::CompileRequest, None) => COMPILE,
         (WireFormat::AnalyzeRequest, None) => ANALYZE,
         (WireFormat::ProveRequest, None) => PROVE,
+        (WireFormat::GenerateRequest, None) => GENERATE,
         (WireFormat::MonitorRequest, None) => MONITOR,
         (_, None) => REPLAY,
     };
