@@ -625,10 +625,7 @@ fn with_package_settlement<R>(
         resolve_names(package, items)?
     };
     let needs_invocation = named.iter().any(|named| {
-        matches!(
-            named,
-            Named::Deadlock { .. } | Named::ProtocolFreedom { .. }
-        )
+        matches!(named, Named::ProtocolFreedom { .. })
             || matches!(named, Named::SuppliedProtocol { selection, .. } if selection.kind.as_deref() == Some("finite-replay"))
     });
     if needs_invocation
