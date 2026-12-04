@@ -144,7 +144,13 @@ pub fn replay<S: TransitionSystem>(
     trace: &Trace<S::TransitionId, S::Finding>,
     identity: IdentityLimits,
 ) -> Result<(), ReplayError<S::TransitionId>> {
-    let mut current = sorted_initial(system, identity)?
+    // FR-101-AC-11: a key with no RFC 8785 encoding is `ReplayError::KeyEncoding`,
+    // also when it is an initial state's key.
+    let initial = sorted_initial(system, identity).map_err(|refusal| match refusal {
+        NotSimulated::KeyEncoding(encoding) => ReplayError::KeyEncoding(encoding),
+        other => ReplayError::Initial(other),
+    })?;
+    let mut current = initial
         .into_iter()
         .find(|item| item.key == trace.initial)
         .map(|item| item.state)
