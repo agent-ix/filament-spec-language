@@ -20,6 +20,7 @@ pub struct UseEmissionBudget {
     cancel: Cancel,
     first_denial: Option<SourceUseLocus>,
     prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
+    retention_grant: Option<std::sync::Arc<std::sync::Mutex<UseEmissionBudget>>>,
 }
 
 impl UseEmissionBudget {
@@ -61,6 +62,7 @@ impl UseEmissionBudget {
             cancel: cancel.clone(),
             first_denial: None,
             prepared_graph: None,
+            retention_grant: None,
         }
     }
 
@@ -81,6 +83,11 @@ impl UseEmissionBudget {
         fsl_semantics::CheckedGraph,
         fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>,
     > {
+        if self.prepared_graph.is_some() {
+            return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
+                SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
+            ));
+        }
         let cancel = self.cancel.clone();
         let graph = declarations.check_with_source_use_budget(
             mode,
@@ -98,6 +105,28 @@ impl UseEmissionBudget {
         self.prepared_graph
             .as_ref()
             .is_some_and(|identity| identity.matches(graph))
+    }
+
+    pub(crate) fn reserve_source_grant(&mut self) -> Result<(), EmitRefusal> {
+        self.charge(NativeJoinChargeKind::Work, 1, SourceUseLocus::Root(0))?;
+        self.metadata_items(1, SourceUseLocus::Root(0))
+    }
+
+    pub(crate) fn retention_grant(&self) -> Option<&std::sync::Arc<std::sync::Mutex<Self>>> {
+        self.retention_grant.as_ref()
+    }
+
+    pub(crate) fn borrow_paid_captures(
+        &mut self, graph: &fsl_semantics::CheckedGraph,
+        grant: std::sync::Arc<std::sync::Mutex<Self>>,
+    ) -> Result<(), EmitRefusal> {
+        if let Some(identity) = &self.prepared_graph {
+            if !identity.matches(graph) { return Err(EmitRefusal::SourceUseOwnerRequired); }
+        } else {
+            self.prepared_graph = Some(graph.source_use_identity());
+            self.retention_grant = Some(grant);
+        }
+        Ok(())
     }
 
     #[implements("FR-531-AC-68")]

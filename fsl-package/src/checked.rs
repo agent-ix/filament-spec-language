@@ -229,7 +229,7 @@ use crate::emit::{emit_checked, Emission, EmitRefusal};
 pub struct CheckedPackage {
     graph: Arc<CheckedGraph>,
     #[cfg(feature = "std")]
-    source_use_owner: Option<std::sync::Mutex<crate::UseEmissionBudget>>,
+    source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudget>>>,
     /// E4's checked dependency closure: each directly imported package's
     /// own checked package, compiled from its source, by library name
     /// ([`Self::link_with`]). Shared: one
@@ -362,6 +362,9 @@ pub enum LinkRefusal {
     /// The supplied preparation belongs to another original source check.
     #[error("source linking requires its original prepared source-use owner")]
     SourceUseOwnerRequired,
+    /// The original owner could not retain its paid capture grant.
+    #[error("source capture grant could not be retained: {0}")]
+    SourceCapture(EmitRefusal),
     /// An import names a different library than the emitted package declares.
     #[error("import {expected} resolves to package {actual}")]
     IdentityMismatch {
@@ -401,6 +404,7 @@ impl LinkRefusal {
     pub fn code(&self) -> Code {
         match self {
             Self::SourceUseOwnerRequired => Code::RuntimeInvariant,
+            Self::SourceCapture(refusal) => refusal.code(),
             Self::ConflictingDefinition { .. } | Self::IdentityMismatch { .. } => {
                 Code::InvalidPackage
             }
@@ -416,6 +420,7 @@ impl LinkRefusal {
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::SourceUseOwnerRequired => None,
+            Self::SourceCapture(refusal) => refusal.cause(),
             Self::ConflictingDefinition { .. } => Some("conflicting-definition"),
             Self::IdentityMismatch { .. } => None,
             Self::DependencyEmission { .. } => None,
@@ -625,20 +630,50 @@ impl CheckedPackage {
     #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
     pub fn link_prepared(
         graph: CheckedGraph,
-        owner: crate::UseEmissionBudget,
+        mut owner: crate::UseEmissionBudget,
     ) -> Result<Self, EmitRefusal> {
         if !owner.prepared_for(&graph) {
             return Err(EmitRefusal::SourceUseOwnerRequired);
         }
         let mut package = Self::link(graph);
-        package.source_use_owner = Some(std::sync::Mutex::new(owner));
+        owner.reserve_source_grant()?;
+        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
         Ok(package)
     }
 
     /// The retained original owner, borrowed without rebuilding its allowance.
     #[cfg(feature = "std")]
-    pub(crate) fn source_use_owner(&self) -> Option<&std::sync::Mutex<crate::UseEmissionBudget>> {
+    pub(crate) fn source_use_owner(&self) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudget>>> {
         self.source_use_owner.as_ref()
+    }
+
+    /// Whether this package was linked from a prepared source owner, so that
+    /// source emission must name an explicit operation.
+    #[cfg(feature = "std")]
+    #[must_use]
+    pub fn has_original_source_operation(&self) -> bool {
+        self.source_use_owner.is_some()
+    }
+
+    /// Explicitly resume the original source preparation/emission operation.
+    /// Repeated passes keep its cumulative consumption and first denial.
+    /// # Errors
+    /// Refuses absent, foreign, or poisoned original ownership.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn original_source_operation(&self) -> Result<crate::SourceEmissionOperation<'_>, EmitRefusal> {
+        crate::SourceEmissionOperation::original(self)
+    }
+
+    /// Open an independent caller-owned E4 operation by borrowing authenticated
+    /// immutable source captures. Their original retention grant stays alive;
+    /// this operation pays its own traversal, copies and retained output.
+    /// # Errors
+    /// Refuses absent/foreign capture ownership or rebinding a caller's owner.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-666")]
+    pub fn source_emission_operation<'a>(&'a self, owner: &'a mut crate::UseEmissionBudget) -> Result<crate::SourceEmissionOperation<'a>, EmitRefusal> {
+        crate::SourceEmissionOperation::caller(self, owner)
     }
 
     /// The E4 link step with a dependency closure (ADR-011 §2.1 E4, §4
@@ -725,13 +760,14 @@ impl CheckedPackage {
         graph: CheckedGraph,
         imports: Vec<Import>,
         emit: EmitLimits,
-        owner: crate::UseEmissionBudget,
+        mut owner: crate::UseEmissionBudget,
     ) -> Result<Self, LinkRefusal> {
         if !owner.prepared_for(&graph) {
             return Err(LinkRefusal::SourceUseOwnerRequired);
         }
         let mut package = Self::link_with(graph, imports, emit)?;
-        package.source_use_owner = Some(std::sync::Mutex::new(owner));
+        owner.reserve_source_grant().map_err(LinkRefusal::SourceCapture)?;
+        package.source_use_owner = Some(Arc::new(std::sync::Mutex::new(owner)));
         Ok(package)
     }
 
@@ -889,7 +925,13 @@ fn check_dependency_emission(
 ) -> Result<Arc<Emission>, LinkRefusal> {
     let emission = match import.package.remembered_emission() {
         Some(emission) => emission,
-        None => Arc::new(emit_checked(&import.package, emit).map_err(|refusal| {
+        None => Arc::new(
+            if import.package.source_use_owner().is_some() {
+                import.package.original_source_operation().and_then(|mut operation| operation.emit_checked(emit))
+            } else {
+                emit_checked(&import.package, emit)
+            }
+            .map_err(|refusal| {
             LinkRefusal::DependencyEmission {
                 identity: import.identity.clone(),
                 refusal: Some(Box::new(refusal)),

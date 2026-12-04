@@ -238,6 +238,7 @@ pub use emit::{
     SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
     TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, TimedOrderFault,
     UseEmissionBudget,
+    SourceEmissionOperation,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{

@@ -4183,7 +4183,8 @@ fn equality_producer_emission_rows_excluding(
             .or_default()
             .push(entry);
     }
-    let package_sources: BTreeSet<_> = graph.sources().into_iter().map(source_artifact).collect();
+    let package_sources: BTreeSet<_> = graph.sources().into_iter()
+        .chain(graph.mapped_original_source()).map(source_artifact).collect();
     graph
         .equality_producer_identities()
         .iter()
@@ -6566,23 +6567,9 @@ fn require_protocol_results_for_refusals(package: &CheckedPackage) -> Result<(),
     }
 }
 
-fn source_emission_cancel(
-    package: &CheckedPackage,
-    limits: EmitLimits,
-) -> Result<Cancel, EmitRefusal> {
-    match package.source_use_owner() {
-        Some(owner) => {
-            let owner = owner
-                .lock()
-                .map_err(|_| EmitRefusal::SourceUseOwnerPoisoned)?;
-            let cancel = owner.cancel();
-            if !owner.matches_context(limits, &cancel) {
-                return Err(EmitRefusal::SourceUseContextChanged);
-            }
-            Ok(cancel)
-        }
-        None => Ok(Cancel::new()),
-    }
+fn source_emission_cancel(package: &CheckedPackage, _limits: EmitLimits) -> Result<Cancel, EmitRefusal> {
+    if package.source_use_owner().is_some() { return Err(EmitRefusal::SourceUseOwnerRequired); }
+    Ok(Cancel::new())
 }
 
 /// Emit `package` as `filament.checked-package/v2` bytes (FR-322), placing each
@@ -6600,10 +6587,10 @@ fn source_emission_cancel(
 /// with [`EmitRefusal::OutputLimit`] in place of being returned.
 pub fn emit_checked(package: &CheckedPackage, limits: EmitLimits) -> Result<Emission, EmitRefusal> {
     require_protocol_results_for_refusals(package)?;
-    let cancel = source_emission_cancel(package, limits)?;
     if let Some(emission) = package.remembered_emission() {
         return remembered_within(&emission, limits, package.graph());
     }
+    let cancel = source_emission_cancel(package, limits)?;
     emit_checked_with_cancel(package, &cancel, limits)
 }
 
@@ -6682,7 +6669,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
     limits: EmitLimits,
 ) -> Result<ProtocolEmission, EmitRefusal> {
     let mut probe = NoopEmitProbe;
-    emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe)
+    emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe, None)
 }
 
 /// Test-support form of [`emit_checked_with_protocol_results_and_temporal_selections_and_cancel`]
@@ -6696,7 +6683,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel_wit
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
 ) -> Result<ProtocolEmission, EmitRefusal> {
-    emit_checked_protocol_results_impl(package, selections, cancel, limits, probe)
+    emit_checked_protocol_results_impl(package, selections, cancel, limits, probe, None)
 }
 
 #[implements("FR-869-AC-10")]
@@ -6706,6 +6693,7 @@ fn emit_checked_protocol_results_impl(
     cancel: &Cancel,
     limits: EmitLimits,
     probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<ProtocolEmission, EmitRefusal> {
     let graph = package.graph();
     let (emission, structural_nodes) = match emit_package_nodes(
@@ -6719,6 +6707,7 @@ fn emit_checked_protocol_results_impl(
         !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
         None,
         probe,
+        source_owner,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
     {
@@ -6894,6 +6883,13 @@ pub fn emit_checked_for_analysis_with_cancel(
     cancel: &Cancel,
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
+    emit_checked_for_analysis_impl(package, selections, cancel, limits, None)
+}
+
+fn emit_checked_for_analysis_impl(
+    package: &CheckedPackage, selections: &[TemporalClockSelection], cancel: &Cancel,
+    limits: EmitLimits, source_owner: Option<&mut UseEmissionBudget>,
+) -> crate::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return crate::AnalysisEmission::Refused(refusal);
     }
@@ -6910,6 +6906,7 @@ pub fn emit_checked_for_analysis_with_cancel(
         false,
         Some(&mut retained),
         &mut NoopEmitProbe,
+        source_owner,
     )
     .map(|(emission, _)| emission)
     .map_err(|refusal| locate_output_limit(refusal, graph));
@@ -8766,6 +8763,7 @@ pub fn emit_checked_with_probe(
             limits,
         },
         probe,
+        None,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
 }
@@ -9244,6 +9242,7 @@ fn emit_package_inner(
             limits,
         },
         &mut probe,
+        None,
     )
 }
 
@@ -9262,6 +9261,7 @@ fn emit_package_inner_with_probe(
     cancel: &Cancel,
     plan: EmitPackagePlan<'_>,
     probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<Emission, EmitRefusal> {
     emit_package_nodes(
         package,
@@ -9274,6 +9274,7 @@ fn emit_package_inner_with_probe(
         false,
         None,
         probe,
+        source_owner,
     )
     .map(|(emission, _)| emission)
 }
@@ -9299,6 +9300,7 @@ pub(crate) fn emitted_document_nodes(
         true,
         None,
         &mut probe,
+        None,
     )
     .map(|(_, nodes)| nodes)
 }
@@ -9336,19 +9338,17 @@ fn emit_package_nodes(
     keep_nodes: bool,
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
     let mut local_budget;
-    let mut original_budget;
-    let mut use_budget = if let Some(owner) = package.source_use_owner() {
-        original_budget = owner
-            .lock()
-            .map_err(|_| EmitRefusal::SourceUseOwnerPoisoned)?;
-        if !original_budget.matches_context(limits, cancel) {
+    let mut use_budget = if let Some(owner) = source_owner {
+        if !owner.prepared_for(package.graph()) { return Err(EmitRefusal::SourceUseOwnerRequired); }
+        if !owner.matches_context(limits, cancel) {
             return Err(EmitRefusal::SourceUseContextChanged);
         }
-        &mut *original_budget
+        owner
     } else {
-        if !package.graph().temporal_clauses().is_empty() {
+        if package.source_use_owner().is_some() || !package.graph().temporal_clauses().is_empty() {
             return Err(EmitRefusal::SourceUseOwnerRequired);
         }
         local_budget = UseEmissionBudget::new(limits, cancel);
@@ -14245,6 +14245,8 @@ mod identity_rows;
 mod location_paths;
 mod original_roots;
 mod use_budget;
+mod source_operation;
+pub use source_operation::SourceEmissionOperation;
 mod use_locations;
 use use_budget::source_use_refusal;
 pub use use_budget::UseEmissionBudget;
