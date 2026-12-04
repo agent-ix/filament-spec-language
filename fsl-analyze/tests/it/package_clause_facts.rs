@@ -776,7 +776,7 @@ fn hyper_item_extent_is_the_checked_infinite_trace_extent_on_both_routes() {
 /// infinite-trace domain, so its checked requirement extent is `Bounded`.
 /// `Resolver::hyper` admits this profile, so a regression to a hard-coded
 /// `Unbounded` on the package route fails here.
-#[trace("FR-173-AC-3", "FR-097-AC-3", "FR-850-AC-2")]
+#[trace("FR-097-AC-3", "FR-850-AC-2")]
 #[test]
 fn event_position_hyper_item_extent_is_bounded_on_both_routes() {
     use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
