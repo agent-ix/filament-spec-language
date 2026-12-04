@@ -766,6 +766,12 @@ enum Application {
     OrderingPart,
 }
 
+/// What one node-kind group's apply step produced: a value to push with its
+/// retained origins, or follow-up tasks already queued (nothing to push).
+enum Applied {
+    Value(Value, ReferenceOrigins),
+    Queued,
+}
 /// The one local or IEEE literal an ordering operand reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OperandRead {
@@ -3444,8 +3450,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// `self.pop()?`, never `NodeKind`), each locally `#[allow]`-annotated
     /// (or expressed as a refutable `let ... else`, which this lint does not
     /// reach) rather than left to this `deny` -- see each site's own note.
-    #[implements("FR-063-AC-7", "FSpec-FR-322-AC-659")]
-    #[implements("FSpec-FR-144-AC-35")]
+    #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_as(
         &mut self,
@@ -3453,8 +3458,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         application: Application,
         division_domain: Option<IntegerInterval>,
     ) -> Result<(), Halt> {
-        let mut result_origins = ReferenceOrigins::default();
-        let value = match node.kind() {
+        let applied = match node.kind() {
             NodeKind::Literal(_)
             | NodeKind::ReferenceLiteral { .. }
             | NodeKind::Local(_)
@@ -3465,6 +3469,97 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             // FR-322: `eval` queues a `case` through `Task::Select`, never
             // `Task::Apply`.
             NodeKind::Case { .. } => return Err(invariant("evaluation-apply-node-invalid")),
+            NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::ConvertText(..)
+            | NodeKind::UnionValue { .. }
+            | NodeKind::OptionSome(_)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. } => self.apply_projection_and_reach(node)?,
+            // FR-063: no arm for the probe variant under `--cfg seam_probe`
+            // alone (`E0004`, this seam's evidence). The arm below exists
+            // only in the probe's build of the crates above `fsl-eval`
+            // (`--cfg seam_probe_eval_downstream`): `fsl-replay`
+            // depends on this crate, so it must compile there for the root
+            // crate's own seams to be reached at all.
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            NodeKind::Coerce(..)
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(_)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..) => self.apply_arithmetic(node, division_domain)?,
+            NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::Not(_)
+            | NodeKind::Field { .. }
+            | NodeKind::Attribute { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Present(_)
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::Value(_) => self.apply_comparison_and_read(node, application)?,
+            NodeKind::Call { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Record { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Size(_)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Contains(..) => self.apply_construction_and_call(node)?,
+            NodeKind::Navigate { .. }
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Dispatch { .. } => self.apply_population_and_dispatch(node)?,
+        };
+        match applied {
+            Applied::Value(value, result_origins) => {
+                self.push_value_with_origins(value, false, result_origins);
+            }
+            Applied::Queued => {}
+        }
+        Ok(())
+    }
+
+    /// Tuple and indexed reads, text conversion, union and option
+    /// construction, and the `reaches` family.
+    #[implements("FSpec-FR-322-AC-659")]
+    #[implements("FSpec-FR-144-AC-35")]
+    fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
+        let mut result_origins = ReferenceOrigins::default();
+        let value = match node.kind() {
             NodeKind::TupleProject {
                 operand,
                 declaration,
@@ -3655,14 +3750,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     ProtocolReferenceUnsupported,
                 ))));
             }
-            // FR-063: no arm for the probe variant under `--cfg seam_probe`
-            // alone (`E0004`, this seam's evidence). The arm below exists
-            // only in the probe's build of the crates above `fsl-eval`
-            // (`--cfg seam_probe_eval_downstream`): `fsl-replay`
-            // depends on this crate, so it must compile there for the root
-            // crate's own seams to be reached at all.
-            #[cfg(seam_probe_eval_downstream)]
-            NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
+            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+        };
+        Ok(Applied::Value(value, result_origins))
+    }
+
+    /// Integer, rational, decimal, IEEE and quantity arithmetic, with the
+    /// ordered-collection drops.
+    fn apply_arithmetic(
+        &mut self,
+        node: N,
+        division_domain: Option<IntegerInterval>,
+    ) -> Result<Applied, Halt> {
+        let result_origins = ReferenceOrigins::default();
+        let value = match node.kind() {
             NodeKind::Coerce(_, target) => {
                 let value = self.pop_integer()?;
                 if !target.contains(&value) {
@@ -4071,6 +4172,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.note_built(node, &value);
                 value
             }
+            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+        };
+        Ok(Applied::Value(value, result_origins))
+    }
+
+    /// Ordering and equality, `not`, and field, attribute, history and
+    /// presence reads.
+    fn apply_comparison_and_read(
+        &mut self,
+        node: N,
+        application: Application,
+    ) -> Result<Applied, Halt> {
+        let mut result_origins = ReferenceOrigins::default();
+        let value = match node.kind() {
             NodeKind::Order(operator, kind, _, _) => {
                 let right = self.pop()?;
                 let left = self.pop()?;
@@ -4364,6 +4479,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     origins.select(&filament_semantic_value::admission::PathStep::OptionValue);
                 payload
             }
+            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+        };
+        Ok(Applied::Value(value, result_origins))
+    }
+
+    /// Calls, aggregate construction, conversions and collection operators.
+    fn apply_construction_and_call(&mut self, node: N) -> Result<Applied, Halt> {
+        let result_origins = ReferenceOrigins::default();
+        let value = match node.kind() {
             NodeKind::Call {
                 function,
                 arguments,
@@ -4407,7 +4531,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let site = self.observation_site(node);
                 self.observe_body(site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
-                return Ok(());
+                return Ok(Applied::Queued);
             }
             // ADR-015 D-5: the callee is a function of an imported library,
             // at the index check time resolved from its node id; its body
@@ -4469,7 +4593,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 self.tasks.push(Task::Return);
                 self.observe_body(observed_site, callable.body, None);
                 self.tasks.push(Task::Eval(callable.body));
-                return Ok(());
+                return Ok(Applied::Queued);
             }
             NodeKind::Tuple {
                 declaration,
@@ -4683,9 +4807,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 Value::Rational(exact.value().clone())
             }
             NodeKind::Query { .. } | NodeKind::Fold { .. } => {
-                return self.start_iteration(node);
+                return self.start_iteration(node).map(|()| Applied::Queued);
             }
-            NodeKind::Seq { .. } => return self.start_seq(node),
+            NodeKind::Seq { .. } => return self.start_seq(node).map(|()| Applied::Queued),
             NodeKind::PopulationObjects { population } => {
                 self.population_objects(node, population)?
             }
@@ -4758,6 +4882,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     | Value::Reference(_) => return Err(invariant("collection-value-expected")),
                 }
             }
+            _ => return Err(invariant("evaluation-apply-node-misrouted")),
+        };
+        Ok(Applied::Value(value, result_origins))
+    }
+
+    /// Population navigation and queries, and dispatch.
+    fn apply_population_and_dispatch(&mut self, node: N) -> Result<Applied, Halt> {
+        let result_origins = ReferenceOrigins::default();
+        let value = match node.kind() {
             NodeKind::Navigate {
                 relationship,
                 near,
@@ -4932,7 +5065,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         let site = self.observation_site(node);
                         self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
-                        return Ok(());
+                        return Ok(Applied::Queued);
                     }
                     None => {
                         let callable = node
@@ -4957,13 +5090,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         let site = self.observation_site(node);
                         self.observe_body(site, callable.body, None);
                         self.tasks.push(Task::Eval(callable.body));
-                        return Ok(());
+                        return Ok(Applied::Queued);
                     }
                 }
             }
+            _ => return Err(invariant("evaluation-apply-node-misrouted")),
         };
-        self.push_value_with_origins(value, false, result_origins);
-        Ok(())
+        Ok(Applied::Value(value, result_origins))
     }
 
     /// FR-107: the `ObjectEnvironment` a model read at `node` observes --
