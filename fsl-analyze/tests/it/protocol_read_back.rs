@@ -107,6 +107,19 @@ fn loop_proof_items_settle_over_the_program_read_back() {
             "loop-invariant",
             "refuted",
         ),
+        // `fold` is source-admitted, but the package reader has no
+        // `filament.op.collection.fold` projection. The invariant is true,
+        // so preserving the source settlement proves fallback for a refused
+        // RepeatProof expression.
+        (
+            "unreadable-fold-invariant",
+            bounded_repeat(
+                "fold<Boolean>(acc, x in sequence[true]: acc and x, identity: true)",
+            ),
+            "P::Main::Retry",
+            "loop-invariant",
+            "proved",
+        ),
         (
             "termination",
             unbounded_repeat(),
