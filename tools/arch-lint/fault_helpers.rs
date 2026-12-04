@@ -229,7 +229,7 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
         let modules = current_designated_modules(root, &crate_name)?;
         if !has_one_designated_module(&modules) {
             findings.push((
-                crate_name.clone(),
+                crate_name.to_owned(),
                 Helper {
                     module: modules.into_iter().collect(),
                     name: "fault module".to_owned(),
