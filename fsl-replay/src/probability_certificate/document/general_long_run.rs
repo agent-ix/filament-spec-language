@@ -1455,7 +1455,14 @@ mod tests {
     fn general_reset_non_reset_choices_retain_post_state_and_ordinary_support() {
         use super::super::{LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow};
         let cancel = Cancel::new();
-        let original = key(&GeneralLongRunControl::Ready { held: true });
+        let original = key(&GeneralLongRunControl::Ready { held: false })
+            .with_activation(
+                &reference(),
+                ActivationPhase::Waiting,
+                crate::ProbabilityDocumentIoLimits::default(),
+                &cancel,
+            )
+            .unwrap();
         for action in [
             ProductAction::PostState(original.clone()),
             ProductAction::UnitDelay,
@@ -1468,6 +1475,7 @@ mod tests {
             );
             document.certificate.components.clear();
             document.certificate.predicate_states.clear();
+            document.certificate.values[0].state = original.clone();
             document.ranking = vec![(original.clone(), 1)];
             document.policy = vec![LongRunPolicyRow {
                 state: original.clone(),
