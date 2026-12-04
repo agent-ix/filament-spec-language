@@ -268,7 +268,8 @@ pub(super) fn lower_package(
                 })
         }))
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let activation_rows = package.protocol_activation_relation();
     let emission = super::temporal_clause::emit_selected(
         &package,

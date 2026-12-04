@@ -216,9 +216,14 @@ pub fn check_with_profiles(
     profiles: &str,
     declarations: &str,
 ) -> Result<Checked, Vec<Refused>> {
-    check_with_checker(archive, profiles, declarations, |declarations, evaluator| {
-        declarations.check(CheckMode::Linked, CheckingLimits::default(), evaluator)
-    })
+    check_with_checker(
+        archive,
+        profiles,
+        declarations,
+        |declarations, evaluator| {
+            declarations.check(CheckMode::Linked, CheckingLimits::default(), evaluator)
+        },
+    )
 }
 
 /// [`check_with_profiles`] where the caller runs the semantic check, with this

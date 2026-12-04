@@ -370,9 +370,23 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         false,
         "interval-independent",
     );
-    let original_prefix = fixture.package.source_use_owner().unwrap().lock().unwrap().consumed();
-    let expected = operation(&fixture).emit_checked(crate::EmitLimits::fixture()).unwrap();
-    let after_original = fixture.package.source_use_owner().unwrap().lock().unwrap().consumed();
+    let original_prefix = fixture
+        .package
+        .source_use_owner()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .consumed();
+    let expected = operation(&fixture)
+        .emit_checked(crate::EmitLimits::fixture())
+        .unwrap();
+    let after_original = fixture
+        .package
+        .source_use_owner()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .consumed();
     let grant = fixture.package.source_use_owner().unwrap();
     let grants_before = Arc::strong_count(grant);
 
@@ -402,7 +416,13 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
     let (first_spent, second_spent) = (first.consumed(), second.consumed());
     assert!(first_spent.0 > 0 && first_spent.1 > 0 && second_spent.0 > 0);
     assert_eq!(
-        fixture.package.source_use_owner().unwrap().lock().unwrap().consumed(),
+        fixture
+            .package
+            .source_use_owner()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .consumed(),
         after_original,
         "an independent request never spends the original owner"
     );
@@ -422,7 +442,10 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         .emit_checked(crate::EmitLimits::fixture())
         .unwrap();
     assert_eq!(again.package().bytes(), expected.package().bytes());
-    assert!(first.consumed().0 > first_spent.0, "the same owner keeps its ledger");
+    assert!(
+        first.consumed().0 > first_spent.0,
+        "the same owner keeps its ledger"
+    );
     let other = self::fixture(
         "eventually[2 ms, 2 ms] holds(c.versionNumber = 2)",
         1,
@@ -436,11 +459,17 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
     ));
     let mut prepared = other.package.source_use_owner().unwrap().lock().unwrap();
     assert!(matches!(
-        fixture.package.source_emission_operation(&mut prepared).err(),
+        fixture
+            .package
+            .source_emission_operation(&mut prepared)
+            .err(),
         Some(crate::EmitRefusal::SourceUseOwnerRequired)
     ));
     drop(prepared);
-    assert!(Arc::ptr_eq(first.retention_grant().unwrap(), grant), "identity stays immutable");
+    assert!(
+        Arc::ptr_eq(first.retention_grant().unwrap(), grant),
+        "identity stays immutable"
+    );
     drop((first, second));
     assert_eq!(Arc::strong_count(grant), grants_before);
 }
@@ -471,6 +500,10 @@ fn a_denied_explicit_owner_keeps_its_first_denial_and_reuses_no_partial_output()
         .emit_checked(tiny)
         .expect_err("the same denied owner stays denied");
     assert_eq!(first.to_string(), second.to_string());
-    assert_eq!(owner.consumed(), spent, "a fused denial spends nothing further");
+    assert_eq!(
+        owner.consumed(),
+        spent,
+        "a fused denial spends nothing further"
+    );
     assert!(fixture.package.remembered_emission().is_none());
 }

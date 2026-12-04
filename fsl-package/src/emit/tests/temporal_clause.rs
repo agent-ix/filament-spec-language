@@ -263,7 +263,9 @@ pub(super) fn emit_selected(
     limits: EmitLimits,
 ) -> Result<crate::emit::Emission, EmitRefusal> {
     if package.has_original_source_operation() {
-        package.original_source_operation()?.emit_with_temporal_selections(selections, limits)
+        package
+            .original_source_operation()?
+            .emit_with_temporal_selections(selections, limits)
     } else {
         crate::emit::emit_checked_with_temporal_selections(package, selections, limits)
     }
@@ -2837,20 +2839,24 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
         };
         let graph = package.graph();
         let result = {
-        let mut original = package.source_use_owner().expect("original owner").lock().expect("owner");
+            let mut original = package
+                .source_use_owner()
+                .expect("original owner")
+                .lock()
+                .expect("owner");
             emit_package_nodes(
-            &package,
-            |location| graph.region(location),
-            |_| None,
-            cancel,
-            &ir_decodes,
-            &[],
-            limits,
-            false,
-            Some(&mut retained),
-            spend,
-            Some(&mut *original),
-        )
+                &package,
+                |location| graph.region(location),
+                |_| None,
+                cancel,
+                &ir_decodes,
+                &[],
+                limits,
+                false,
+                Some(&mut retained),
+                spend,
+                Some(&mut *original),
+            )
         };
         (result, retained, Some(package))
     };

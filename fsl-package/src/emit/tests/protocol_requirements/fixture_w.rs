@@ -1287,7 +1287,8 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
         compensation_count, 2,
         "the fixture writes two refund windows"
     );
-    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1445,7 +1446,8 @@ fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
 fn tc134_strict_reader_admits_compensation_rows() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1507,7 +1509,8 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
     use crate::emit::EmitRefusal as R;
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emit = |s: &[crate::emit::TemporalClockSelection]| {
         super::super::temporal_clause::emit_selected(
             &package,
@@ -1687,7 +1690,8 @@ fn tc134_template_without_a_written_node_writes_no_row() {
 fn tc134_v1_contract_version_is_refused_with_clock_selections_present() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1882,7 +1886,8 @@ fn w_wire_bytes_do_not_follow_unrelated_protocols() {
 fn a_missing_template_clock_names_the_compensate_template() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let first = package
         .graph()
         .protocols()

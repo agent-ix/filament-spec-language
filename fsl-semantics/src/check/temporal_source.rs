@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authored temporal members captured before normalization under their caller.
 
-
 use filament_contract_model::NativeJoinChargeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::implements;

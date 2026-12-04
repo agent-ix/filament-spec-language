@@ -10,8 +10,8 @@ use filament_contract_model::{
 };
 
 use super::temporal_clause::{
-    compile, compile_with, declared, declared_on, emit_selected, evidence, fixture_clock, prepared_graph, unit,
-    EVENT,
+    compile, compile_with, declared, declared_on, emit_selected, evidence, fixture_clock,
+    prepared_graph, unit, EVENT,
 };
 use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
@@ -965,7 +965,11 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
             .collect::<Vec<_>>();
         let package = CheckedPackage::link_prepared(graph, owner)?;
         let graph = package.graph();
-        let mut owner = package.source_use_owner().expect("original owner").lock().expect("owner");
+        let mut owner = package
+            .source_use_owner()
+            .expect("original owner")
+            .lock()
+            .expect("owner");
         emit_package_nodes(
             &package,
             |location| graph.region(location),

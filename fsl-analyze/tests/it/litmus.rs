@@ -385,7 +385,11 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
         .profile_selections
         .retain(|selection| selection.selection.alias != "pp");
     declarations.protocol_profile = None;
-    linked(declarations.with_unwritten_refinements(), CheckMode::Linked, body)
+    linked(
+        declarations.with_unwritten_refinements(),
+        CheckMode::Linked,
+        body,
+    )
 }
 
 /// The checked package of `body` that also selects the protocol profile,

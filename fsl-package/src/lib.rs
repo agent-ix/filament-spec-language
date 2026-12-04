@@ -235,10 +235,9 @@ pub use emit::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission, EmitRefusal,
     MonitorPlanWire, OmissionCause, OmittedNode, ProtocolEmission, ProtocolEmissionAggregate,
     ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
-    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, TimedOrderFault,
-    UseEmissionBudget,
-    SourceEmissionOperation,
+    SelectedSourceRecordRow, SourceEmissionOperation, SourceObjectMemberFacts,
+    SourceObjectOperationFacts, TemporalBindingRows, TemporalClauseRef, TemporalClockSelection,
+    TemporalRows, TimedOrderFault, UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{

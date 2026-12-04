@@ -169,10 +169,15 @@ const GROW_C: &str = "pre C using v on M::Widget::grow { \
 fn counter_unit(archive: bool, declarations: &str) -> (Emission, Read) {
     let mut owner = None;
     let checked = counter::check_with_checker(archive, "", declarations, |unit, evaluator| {
-        let mut budget =
-            crate::UseEmissionBudget::new(ceiling(), &filament_exact::Cancel::new());
+        let mut budget = crate::UseEmissionBudget::new(ceiling(), &filament_exact::Cancel::new());
         let graph = budget
-            .check_source(unit, CheckMode::Linked, CheckingLimits::default(), evaluator, false)
+            .check_source(
+                unit,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                evaluator,
+                false,
+            )
             .map_err(|refusal| match refusal {
                 fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
                 fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {

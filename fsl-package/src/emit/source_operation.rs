@@ -79,7 +79,7 @@ impl<'a> SourceEmissionOperation<'a> {
 
     /// This operation's cancellation handle, for callers that must pass the
     /// owner's own context back unchanged.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn cancel(&mut self) -> Cancel {
         self.budget().cancel()
     }

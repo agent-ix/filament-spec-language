@@ -117,11 +117,14 @@ impl UseEmissionBudget {
     }
 
     pub(crate) fn borrow_paid_captures(
-        &mut self, graph: &fsl_semantics::CheckedGraph,
+        &mut self,
+        graph: &fsl_semantics::CheckedGraph,
         grant: std::sync::Arc<std::sync::Mutex<Self>>,
     ) -> Result<(), EmitRefusal> {
         if let Some(identity) = &self.prepared_graph {
-            if !identity.matches(graph) { return Err(EmitRefusal::SourceUseOwnerRequired); }
+            if !identity.matches(graph) {
+                return Err(EmitRefusal::SourceUseOwnerRequired);
+            }
         } else {
             self.prepared_graph = Some(graph.source_use_identity());
             self.retention_grant = Some(grant);

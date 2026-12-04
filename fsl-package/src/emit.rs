@@ -4171,8 +4171,12 @@ fn equality_producer_emission_rows_excluding(
             .or_default()
             .push(entry);
     }
-    let package_sources: BTreeSet<_> = graph.sources().into_iter()
-        .chain(graph.mapped_original_source()).map(source_artifact).collect();
+    let package_sources: BTreeSet<_> = graph
+        .sources()
+        .into_iter()
+        .chain(graph.mapped_original_source())
+        .map(source_artifact)
+        .collect();
     graph
         .equality_producer_identities()
         .iter()
@@ -6524,8 +6528,13 @@ fn require_protocol_results_for_refusals(package: &CheckedPackage) -> Result<(),
     }
 }
 
-fn source_emission_cancel(package: &CheckedPackage, _limits: EmitLimits) -> Result<Cancel, EmitRefusal> {
-    if package.source_use_owner().is_some() { return Err(EmitRefusal::SourceUseOwnerRequired); }
+fn source_emission_cancel(
+    package: &CheckedPackage,
+    _limits: EmitLimits,
+) -> Result<Cancel, EmitRefusal> {
+    if package.source_use_owner().is_some() {
+        return Err(EmitRefusal::SourceUseOwnerRequired);
+    }
     Ok(Cancel::new())
 }
 
@@ -6844,8 +6853,11 @@ pub fn emit_checked_for_analysis_with_cancel(
 }
 
 fn emit_checked_for_analysis_impl(
-    package: &CheckedPackage, selections: &[TemporalClockSelection], cancel: &Cancel,
-    limits: EmitLimits, source_owner: Option<&mut UseEmissionBudget>,
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    cancel: &Cancel,
+    limits: EmitLimits,
+    source_owner: Option<&mut UseEmissionBudget>,
 ) -> crate::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return crate::AnalysisEmission::Refused(refusal);
@@ -8327,7 +8339,11 @@ fn move_model_roots_to_end(
 /// The owner spelling a row names for a source-declared node: the original
 /// document when the primary body is embedded in one, else the owner itself
 /// (FR-096-AC-1; the node `owner` and the rows must agree).
-fn owner_spelling<'a>(graph: &'a CheckedGraph, authority: &'a str, identity: &'a str) -> (&'a str, &'a str) {
+fn owner_spelling<'a>(
+    graph: &'a CheckedGraph,
+    authority: &'a str,
+    identity: &'a str,
+) -> (&'a str, &'a str) {
     match graph.mapped_original_source() {
         Some(original)
             if authority == graph.source().authority() && identity == graph.source().identity() =>
@@ -8376,7 +8392,11 @@ fn map_embedded_body_to_original(
         }
     }
     for node in nodes {
-        if let Some(CheckedNodeOwner::Source { authority, identity }) = node.owner.as_mut() {
+        if let Some(CheckedNodeOwner::Source {
+            authority,
+            identity,
+        }) = node.owner.as_mut()
+        {
             if *authority == body.authority && *identity == body.identity {
                 authority.clone_from(&original.authority);
                 identity.clone_from(&original.identity);
@@ -9368,7 +9388,9 @@ fn emit_package_nodes(
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
     let mut local_budget;
     let mut use_budget = if let Some(owner) = source_owner {
-        if !owner.prepared_for(package.graph()) { return Err(EmitRefusal::SourceUseOwnerRequired); }
+        if !owner.prepared_for(package.graph()) {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
         if !owner.matches_context(limits, cancel) {
             return Err(EmitRefusal::SourceUseContextChanged);
         }
@@ -14308,8 +14330,8 @@ mod id_map;
 mod identity_rows;
 mod location_paths;
 mod original_roots;
-mod use_budget;
 mod source_operation;
+mod use_budget;
 pub use source_operation::SourceEmissionOperation;
 mod use_locations;
 use use_budget::source_use_refusal;

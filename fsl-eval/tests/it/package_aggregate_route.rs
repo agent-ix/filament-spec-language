@@ -9,8 +9,8 @@ use fsl_eval::temporal::evidence::{
 use fsl_eval::temporal::{AggregateSample, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{
-    read_evaluation_emission, CheckedPackage,
-    ClockConfiguration, TemporalClockSelection, V2ReadLimits,
+    read_evaluation_emission, CheckedPackage, ClockConfiguration, TemporalClockSelection,
+    V2ReadLimits,
 };
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::library::LibraryName;

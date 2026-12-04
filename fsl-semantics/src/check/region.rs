@@ -570,7 +570,8 @@ impl FslCheckedGraph {
     /// any caller-supplied emitted region.
     #[implements("FR-107-AC-23", "FSpec-FR-322-AC-665")]
     pub fn mapped_original_source(&self) -> Option<&RawSourceRef> {
-        self.embedding.as_deref()
+        self.embedding
+            .as_deref()
             .filter(|mapping| mapping.body().reference() == &self.source)
             .map(|mapping| mapping.original().reference())
     }
