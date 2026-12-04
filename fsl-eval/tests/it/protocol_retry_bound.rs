@@ -13,7 +13,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, StepKind,
 };
-use fsl_package::CheckedPackage;
+use fsl_package::{AnalysisView, CheckedPackage};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
@@ -590,7 +590,6 @@ fn package_route_refuses_authored_protocol_targets_with_a_typed_error() {
         );
     }
 }
-
 
 fn named_member<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
     match value {
