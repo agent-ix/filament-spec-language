@@ -373,8 +373,14 @@ impl CauseWire<ElementSlot> {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 enum HybridDisagreementWire {
-    NotReproduced { counterexample: serde_json::Value },
-    NotExact { counterexample: serde_json::Value },
+    NotReproduced {
+        #[serde(deserialize_with = "crate::shared_wire::unique_value")]
+        counterexample: serde_json::Value,
+    },
+    NotExact {
+        #[serde(deserialize_with = "crate::shared_wire::unique_value")]
+        counterexample: serde_json::Value,
+    },
 }
 
 impl HybridDisagreementWire {
@@ -1757,5 +1763,33 @@ mod tc235_path_tests {
         malformed["steps"][1]["object"]["universe"] = serde_json::json!("not hex");
         let wire: PathWire = serde_json::from_value(malformed).unwrap();
         assert!(wire.validate_shape().is_err());
+    }
+}
+
+#[cfg(test)]
+mod hybrid_duplicate_member_tests {
+    use super::HybridDisagreementWire;
+    use ix_trace_rs::trace;
+
+    /// FR-450-AC-21: the cause codec refuses a member written twice on the
+    /// counterexample wire, at any depth, as the declared structs did.
+    #[trace("FR-450-AC-21")]
+    #[test]
+    fn a_duplicate_member_of_the_counterexample_wire_is_refused() {
+        let once = r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","trace":{"jumps":[],"start":{}}}}"#;
+        assert!(serde_json::from_str::<HybridDisagreementWire>(once).is_ok());
+        for twice in [
+            r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","kind":"formula","trace":{"jumps":[],"start":{}}}}"#,
+            r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","trace":{"jumps":[],"start":{},"start":{}}}}"#,
+            r#"{"type":"not-reproduced","counterexample":{"type":"hybrid-counterexample","kind":"formula","trace":{"jumps":[{"a":1,"a":1}],"start":{}}}}"#,
+        ] {
+            let refusal = serde_json::from_str::<HybridDisagreementWire>(twice)
+                .err()
+                .expect(twice);
+            assert!(
+                refusal.to_string().contains("duplicate member"),
+                "{refusal}"
+            );
+        }
     }
 }

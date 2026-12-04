@@ -234,12 +234,12 @@ impl HybridCounterexample {
         })
     }
 
-    /// Read FSpec FR-331's `hybrid-counterexample` wire form over `model`,
-    /// the inverse of [`Self::to_wire`] for kind `formula`; the trace reads
-    /// through [`HybridTrace::from_wire`], with pointers prefixed `/trace`.
-    /// An `undefined-evaluation` kind names a term of the checked package
-    /// and is refused at `/kind` here; the plugin reader decodes it with its
-    /// `WireGraph`.
+    /// Read FSpec FR-331's `hybrid-counterexample` wire form of kind
+    /// `formula` over `model`, the inverse of [`Self::to_wire`]; the trace
+    /// reads through [`HybridTrace::from_wire`], with pointers prefixed
+    /// `/trace`. An `undefined-evaluation` kind names a term of the checked
+    /// package: it is refused at `/kind` here and read by
+    /// [`Self::from_wire_with`].
     ///
     /// # Errors
     /// [`HybridWireRefusal`] at the first member that is not a formula
@@ -248,6 +248,23 @@ impl HybridCounterexample {
     pub fn from_wire(
         wire: &serde_json::Value,
         model: &CheckedHybridModel,
+    ) -> Result<Self, HybridWireRefusal> {
+        Self::from_wire_with(wire, model, None)
+    }
+
+    /// [`Self::from_wire`], reading kind `undefined-evaluation` as well when
+    /// `package` resolves its `where.locus` and `cause` against the checked
+    /// package: the one reader of that kind, which the provider answer
+    /// reader of FR-750-AC-9 and AC-14 also calls.
+    ///
+    /// # Errors
+    /// [`HybridWireRefusal`] at the first member that is not a counterexample
+    /// of `model`.
+    #[ix_trace_rs::implements("FR-450-AC-21")]
+    pub fn from_wire_with(
+        wire: &serde_json::Value,
+        model: &CheckedHybridModel,
+        package: Option<&UndefinedPackage<'_>>,
     ) -> Result<Self, HybridWireRefusal> {
         use crate::shared_wire::WireDefectKind as Kind;
         let root = JsonPointer::root();
@@ -278,17 +295,10 @@ impl HybridCounterexample {
             Some(_) => return Err(refuse("type", Kind::Invalid)),
             None => return Err(refuse("type", Kind::WrongKind)),
         }
-        match map["kind"].as_str() {
-            Some("formula") => {}
-            Some(_) => return Err(refuse("kind", Kind::UnknownVariant)),
-            None if map["kind"].is_object() => return Err(refuse("kind", Kind::UnknownVariant)),
-            None => return Err(refuse("kind", Kind::WrongKind)),
-        }
+        let kind =
+            HybridCounterexampleKind::from_wire(&map["kind"], &root.clone().key("kind"), package)?;
         let trace = HybridTrace::from_wire_at(&map["trace"], &root.key("trace"), model)?;
-        Ok(Self {
-            kind: HybridCounterexampleKind::Formula,
-            trace,
-        })
+        Ok(Self { kind, trace })
     }
 
     pub(crate) fn measured_bytes(&self) -> usize {
@@ -576,5 +586,151 @@ pub fn exact_replay(
         // point trace or that dwells in a mode without a polynomial flow.
         Err(HybridReplayRefusal::Exact(ExactGap::RecursiveCall)) => Ok(ExactReplay::NotExact),
         other => other,
+    }
+}
+
+/// The checked package an `undefined-evaluation` counterexample is read
+/// against: its `where.locus` is a node id of `wire`'s emitted package, and
+/// `claim` is the hybrid claim's position in `graph`.
+#[derive(Clone, Copy)]
+pub struct UndefinedPackage<'a> {
+    /// The checked graph.
+    pub graph: &'a CheckedGraph,
+    /// The hybrid claim's position.
+    pub claim: usize,
+    /// The emitted package's node ids.
+    pub wire: &'a fsl_semantics::check::wire_id::WireGraph,
+}
+
+/// FSpec FR-193's largest wire count, 2^53 - 1.
+const MAX_WIRE_COUNT: u64 = (1 << 53) - 1;
+
+impl HybridCounterexampleKind {
+    /// Read a counterexample `kind` held at `at`: `"formula"`, or an
+    /// `undefined-evaluation` envelope when `package` is given.
+    pub(crate) fn from_wire(
+        value: &serde_json::Value,
+        at: &JsonPointer,
+        package: Option<&UndefinedPackage<'_>>,
+    ) -> Result<Self, HybridWireRefusal> {
+        use crate::shared_wire::WireDefectKind as Kind;
+        match value.as_str() {
+            Some("formula") => Ok(Self::Formula),
+            Some(_) => trace::shape(at, Kind::Invalid),
+            None if value.get("type").and_then(serde_json::Value::as_str)
+                == Some("undefined-evaluation") =>
+            {
+                match package {
+                    Some(package) => Self::read_undefined(value, at, package),
+                    None => trace::shape(at, Kind::Invalid),
+                }
+            }
+            None if value.is_object() => trace::shape(at, Kind::Invalid),
+            None => trace::shape(at, Kind::WrongKind),
+        }
+    }
+
+    fn read_undefined(
+        value: &serde_json::Value,
+        at: &JsonPointer,
+        package: &UndefinedPackage<'_>,
+    ) -> Result<Self, HybridWireRefusal> {
+        use crate::hybrid::{hybrid_counterexample_locus, hybrid_term_at_locus};
+        use crate::shared_wire::WireDefectKind as Kind;
+        let fields = trace::object(value, at, &["cause", "type", "where"], &[])?;
+        let cause_at = at.clone().key("cause");
+        let cause_name = match fields["cause"].as_str() {
+            Some(name) if !name.is_empty() => name,
+            Some(_) => return trace::shape(&cause_at, Kind::Invalid),
+            None => return trace::shape(&cause_at, Kind::WrongKind),
+        };
+        let where_at = at.clone().key("where");
+        let location = trace::object(
+            &fields["where"],
+            &where_at,
+            &["locus", "position", "time"],
+            &[],
+        )?;
+        let position_at = where_at.clone().key("position");
+        let position = match location["position"].as_u64() {
+            Some(count) if count <= MAX_WIRE_COUNT => count,
+            _ if location["position"].is_number() => {
+                return trace::shape(&position_at, Kind::Invalid)
+            }
+            _ => return trace::shape(&position_at, Kind::WrongKind),
+        };
+        let state =
+            usize::try_from(position).or_else(|_| trace::shape(&position_at, Kind::Invalid))?;
+        let time_at = where_at.clone().key("time");
+        let time = trace::read_interval(&location["time"], &time_at)?;
+        if time.lower > time.upper {
+            return trace::shape(&time_at, Kind::Invalid);
+        }
+        let locus_at = where_at.key("locus");
+        let invalid_locus = || trace::shape::<ExpressionLocus>(&locus_at, Kind::Invalid);
+        let locus = hybrid_counterexample_locus(
+            package.graph,
+            package.wire,
+            package.claim,
+            &location["locus"],
+        )
+        .map_or_else(invalid_locus, Ok)?;
+        let call = || -> Option<(CheckedFunctionRef, Option<usize>)> {
+            let path = &locus.term.term;
+            let term = hybrid_term_at_locus(package.graph, package.claim, &locus)?;
+            if let fsl_semantics::check::HybridTerm::Call(function, arguments) = term {
+                // A call-node locus names the application, not a child
+                // position: the argument index is recoverable only for a
+                // unary call.
+                return Some((*function, (arguments.len() == 1).then_some(0)));
+            }
+            // A locus inside a call's argument: the path segment just below
+            // the nearest call node is the parameter.
+            for prefix_len in (0..path.len()).rev() {
+                let mut parent = locus.clone();
+                parent.term.term.truncate(prefix_len);
+                if let Some(fsl_semantics::check::HybridTerm::Call(function, arguments)) =
+                    hybrid_term_at_locus(package.graph, package.claim, &parent)
+                {
+                    let parameter = *path.get(prefix_len)?;
+                    return (parameter < arguments.len()).then_some((*function, Some(parameter)));
+                }
+            }
+            None
+        };
+        let cause = match cause_name {
+            "division-by-zero" => UndefinedCause::DivisionByZero,
+            "outside-capture-range" => match locus.site {
+                ExpressionSite::Capture { capture } => {
+                    UndefinedCause::OutsideCaptureRange { capture }
+                }
+                _ => return trace::shape(&cause_at, Kind::Invalid),
+            },
+            "outside-parameter-range" => {
+                let Some((function, Some(parameter))) = call() else {
+                    return trace::shape(&locus_at, Kind::Invalid);
+                };
+                UndefinedCause::OutsideParameterRange {
+                    function,
+                    parameter,
+                }
+            }
+            "outside-result-range" => {
+                let Some((function, _)) = call() else {
+                    return trace::shape(&locus_at, Kind::Invalid);
+                };
+                UndefinedCause::OutsideResultRange { function }
+            }
+            _ => return trace::shape(&cause_at, Kind::Invalid),
+        };
+        Ok(Self::UndefinedEvaluation {
+            at: Box::new(UndefinedInstant {
+                state,
+                time: ExactReal::Rational(time.lower.clone()),
+                time_interval: Some(time),
+                locus,
+            }),
+            cause,
+        })
     }
 }

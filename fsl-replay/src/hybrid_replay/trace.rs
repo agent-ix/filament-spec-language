@@ -370,16 +370,16 @@ pub enum HybridWireRefusal {
     Trace(#[from] TraceRefusal),
 }
 
-type Read<T> = Result<T, HybridWireRefusal>;
+pub(super) type Read<T> = Result<T, HybridWireRefusal>;
 
-fn shape<T>(pointer: &JsonPointer, kind: crate::shared_wire::WireDefectKind) -> Read<T> {
+pub(super) fn shape<T>(pointer: &JsonPointer, kind: crate::shared_wire::WireDefectKind) -> Read<T> {
     Err(HybridWireRefusal::Shape {
         pointer: pointer.clone(),
         kind,
     })
 }
 
-fn object<'v>(
+pub(super) fn object<'v>(
     value: &'v serde_json::Value,
     at: &JsonPointer,
     required: &[&str],
@@ -436,7 +436,7 @@ fn read_rational(value: &serde_json::Value, at: &JsonPointer) -> Read<Rational> 
     }
 }
 
-fn read_interval(value: &serde_json::Value, at: &JsonPointer) -> Read<ExactInterval> {
+pub(super) fn read_interval(value: &serde_json::Value, at: &JsonPointer) -> Read<ExactInterval> {
     let map = object(value, at, &["lower", "upper"], &[])?;
     Ok(ExactInterval::new(
         read_rational(&map["lower"], &at.clone().key("lower"))?,
@@ -455,7 +455,7 @@ fn read_enclosure(
     };
     let known = |name: &str| model.variables.iter().any(|v| v.name.as_str() == name);
     if let Some(name) = map.keys().find(|name| !known(name)) {
-        return shape(&at.clone().key(name), Kind::UnknownMember);
+        return shape(&at.clone().key(name), Kind::Invalid);
     }
     model
         .variables
@@ -464,7 +464,7 @@ fn read_enclosure(
             let name = variable.name.as_str();
             let pointer = at.clone().key(name);
             match map.get(name) {
-                None => shape(&pointer, Kind::Missing),
+                None => shape(at, Kind::Invalid),
                 Some(interval) => read_interval(interval, &pointer),
             }
         })
@@ -546,7 +546,7 @@ impl HybridTrace {
     }
 
     /// [`Self::from_wire`] for a trace held at `base` of a larger document.
-    pub(super) fn from_wire_at(
+    pub(crate) fn from_wire_at(
         wire: &serde_json::Value,
         base: &JsonPointer,
         model: &CheckedHybridModel,

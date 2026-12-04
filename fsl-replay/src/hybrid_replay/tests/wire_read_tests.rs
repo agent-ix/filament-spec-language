@@ -92,7 +92,7 @@ fn each_trace_member_mutation_is_refused_at_its_pointer() {
         ),
         (
             remove("/start/enclosure/v"),
-            shape("/start/enclosure/v", Kind::Missing),
+            shape("/start/enclosure", Kind::Invalid),
         ),
         (
             remove("/jumps/0/before/time"),
@@ -104,7 +104,7 @@ fn each_trace_member_mutation_is_refused_at_its_pointer() {
         ),
         (
             set("/start/enclosure/zz", json!(1)),
-            shape("/start/enclosure/zz", Kind::UnknownMember),
+            shape("/start/enclosure/zz", Kind::Invalid),
         ),
         (
             set("/jumps/0/extra", json!(1)),
@@ -195,7 +195,7 @@ fn a_counterexample_refusal_is_prefixed_with_the_trace_pointer() {
     undefined["kind"] = json!({"type": "undefined-evaluation"});
     assert_eq!(
         HybridCounterexample::from_wire(&undefined, model),
-        Err(shape("/kind", Kind::UnknownVariant))
+        Err(shape("/kind", Kind::Invalid))
     );
     let mut tagged = base.clone();
     tagged["type"] = json!("model-counterexample");
@@ -209,4 +209,119 @@ fn a_counterexample_refusal_is_prefixed_with_the_trace_pointer() {
         HybridCounterexample::from_wire(&extra, model),
         Err(shape("/extra", Kind::UnknownMember))
     );
+}
+
+/// FR-450-AC-21: kind `undefined-evaluation` reads back through the one
+/// decoder the provider answer reader also uses, and each mutation of its
+/// members is refused at its pointer.
+#[trace("FR-450-AC-21")]
+#[test]
+fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation() {
+    use crate::hybrid::hybrid_locus_wire;
+    let unit = braking_unit(FLOW, "v = 0");
+    let text = format!("{HEADER}{FUNCTIONS}{}{CLAIMS}", braking(FLOW, "v = 0"));
+    let compiled = crate::compile_package(
+        crate::CompileUnit {
+            source: SourceIdentity::new("test", "hybrid-readback"),
+            package_name: "fixture".into(),
+            path: "unit.native",
+            bytes: text.as_bytes(),
+        },
+        std::iter::empty::<&[u8]>(),
+        &crate::spine::DependencyInput::default(),
+        crate::StageLimits::default(),
+        crate::ReplayLimits::default(),
+    )
+    .expect("the unit compiles");
+    let wire = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(compiled.bytes())
+        .expect("the emitted graph");
+    let index = unit
+        .claims
+        .iter()
+        .position(|name| name == "Defined")
+        .expect("the claim");
+    let model = &unit.graph.hybrid_models()[0];
+    let Ok(ExactReplay::Reproduced(mut found)) =
+        exact_replay(&unit, claim(&unit, "Defined"), &braking_trace(10, 0))
+    else {
+        panic!("the trace reproduces the undefined evaluation");
+    };
+    let HybridCounterexampleKind::UndefinedEvaluation { at, .. } = &mut found.kind else {
+        panic!("the kind is undefined-evaluation");
+    };
+    let locus = hybrid_locus_wire(&unit, &wire, index, &at.locus).expect("a term node");
+    // The wire carries the instant as an interval: a read value holds it.
+    at.time_interval = Some(ExactInterval::point(
+        Rational::new(15_i64.into(), 2_i64.into()).unwrap(),
+    ));
+    let package = UndefinedPackage {
+        graph: &unit.graph,
+        claim: index,
+        wire: &wire,
+    };
+    let base = found.to_wire(model, &|_| locus.clone());
+    assert_eq!(
+        HybridCounterexample::from_wire_with(&base, model, Some(&package)),
+        Ok((*found).clone())
+    );
+    assert_eq!(
+        HybridCounterexample::from_wire(&base, model),
+        Err(shape("/kind", Kind::Invalid))
+    );
+    let mutate = |at: &str, value: Value| {
+        let mut wire = base.clone();
+        let (parent, key) = at.rsplit_once('/').unwrap();
+        wire.pointer_mut(parent).unwrap()[key] = value;
+        wire
+    };
+    let mut no_locus = base.clone();
+    no_locus["kind"]["where"]
+        .as_object_mut()
+        .unwrap()
+        .remove("locus");
+    let cases = vec![
+        (no_locus, shape("/kind/where/locus", Kind::Missing)),
+        (
+            mutate("/kind/cause", json!("outside-capture-range")),
+            shape("/kind/cause", Kind::Invalid),
+        ),
+        (
+            mutate("/kind/cause", json!(1)),
+            shape("/kind/cause", Kind::WrongKind),
+        ),
+        (
+            mutate("/kind/cause", json!("")),
+            shape("/kind/cause", Kind::Invalid),
+        ),
+        (
+            mutate("/kind/where/position", json!(-1)),
+            shape("/kind/where/position", Kind::Invalid),
+        ),
+        (
+            mutate("/kind/where/position", json!("0")),
+            shape("/kind/where/position", Kind::WrongKind),
+        ),
+        (
+            mutate("/kind/where/locus", json!({"node": 999_999})),
+            shape("/kind/where/locus", Kind::Invalid),
+        ),
+        (
+            mutate(
+                "/kind/where/time/lower",
+                json!({"numerator": "9", "denominator": "1"}),
+            ),
+            shape("/kind/where/time", Kind::Invalid),
+        ),
+        (
+            mutate("/kind/where/extra", json!(1)),
+            shape("/kind/where/extra", Kind::UnknownMember),
+        ),
+    ];
+    for (wire, expected) in cases {
+        assert_eq!(
+            HybridCounterexample::from_wire_with(&wire, model, Some(&package)),
+            Err(expected),
+            "{wire}"
+        );
+    }
 }

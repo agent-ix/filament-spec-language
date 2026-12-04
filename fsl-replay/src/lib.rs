@@ -339,7 +339,7 @@ pub use hybrid_replay::{
     ProofCoverage as HybridProofCoverage, ReadStop as HybridReadStop,
     Rejection as HybridCertificateRejection, ReplayRecord, Root, StaticCheck, StaticReplay,
     TermLocus, TraceBefore, TraceFault, TraceJump, TraceRefusal, TraceState, Tri as HybridTri,
-    UndefinedCause, UndefinedInstant,
+    UndefinedCause, UndefinedInstant, UndefinedPackage,
 };
 pub use identity::{
     DeclaredDomain, DefinitionSourceRef, EmptyQualifiedName, ProfileSelection, QualifiedName,
