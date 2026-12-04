@@ -277,6 +277,60 @@ fn an_unconstrained_rational_value_type_field_admits_and_refuses_where_used() {
     );
 }
 
+/// A `string` value type `name` bound to `Text[min, max; profile]`.
+fn text_value_type(name: &str, min: u64, max: u64, profile: &str) -> Value {
+    let constraint = |keyword: &str, operands: Value| {
+        json!({
+            "identity": identity(&format!("{name}/{keyword}")), "keyword": keyword,
+            "operands": operands, "appliesTo": identity(name),
+        })
+    };
+    crate::model_operations::wire_type(
+        &identity(name),
+        "value_type",
+        json!({"scalar": "string", "constraints": [
+            constraint("minLength", json!({"value": min})),
+            constraint("maxLength", json!({"value": max})),
+            constraint("format", json!({"name": format!("text-profile:{profile}")})),
+        ]}),
+    )
+}
+
+/// FSpec FR-322-AC-44, TC-280 MA-14 and MA-15 (FSL FR-056-AC-11): a package
+/// declaring a Text value type bound with `min > max` (`Inverted`) or with a
+/// profile outside the six (`Folded`) is admitted, and a field typed by it has
+/// no type: its use refuses `ill_typed`/`operator-ineligible`. A valid Text
+/// value type types its field.
+#[trace("FSpec-TC-280", "FSpec-FR-322-AC-44", "FR-056-AC-11")]
+#[test]
+fn a_field_typed_by_an_ill_bound_text_value_type_refuses_where_used() {
+    let types = vec![
+        text_value_type("Inverted", 5, 2, "nfc"),
+        text_value_type("Folded", 0, 64, "casefold"),
+        text_value_type("Slug", 0, 64, "nfc"),
+    ];
+    let document = note_document_with(
+        types,
+        &[
+            ("alias", &identity("Inverted")),
+            ("slug", &identity("Folded")),
+            ("ok", &identity("Slug")),
+        ],
+    );
+    assert!(assembled(&document, "").is_ok());
+    for member in ["alias", "slug"] {
+        assert_eq!(
+            untyped(
+                &document,
+                &invariant(&format!("self.{member} = self.{member}"))
+            ),
+            expect("ConfigVersion", member, "Field.typeRef"),
+            "{member}"
+        );
+    }
+    assert!(assembled(&document, &invariant("self.ok = self.ok")).is_ok());
+}
+
 /// FR-505-AC-6 (TC-1300): adding a bounded `Ratio` to the package, typing a
 /// field by it, leaves every other declaration's node identity unchanged:
 /// the object types' keys and every other scalar's resolved type.
