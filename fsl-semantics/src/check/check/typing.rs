@@ -3661,7 +3661,7 @@ impl<'a> Typer<'a> {
         let index = frame.typed.len();
         match frame.operands.get(index).copied() {
             Some(operand) => {
-                let expected = if index % 2 == 0 {
+                let expected = if index.is_multiple_of(2) {
                     frame.map_type.key().clone()
                 } else {
                     frame.map_type.values().clone()
@@ -3682,8 +3682,10 @@ impl<'a> Typer<'a> {
                     ..
                 } = *frame;
                 let entries = typed
-                    .chunks_exact(2)
-                    .map(|pair| (pair[0], pair[1]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[key, value]| (*key, *value))
                     .collect();
                 let value_type = ValueType::Map(Arc::new(map_type.clone()));
                 Step::Typed(node(

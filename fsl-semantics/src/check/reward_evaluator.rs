@@ -42,5 +42,5 @@ pub trait RewardEvaluator {
         reward: &Reward,
         arguments: Vec<Value>,
         meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure>;
+    ) -> Result<Value, Box<RewardEvaluationFailure>>;
 }

@@ -70,6 +70,25 @@ pub struct CompositionTerm {
 
 fsl_foundation::debug_with_struct!(CompositionTerm, "CompositionTerm" { rule: plain, composition_profile: plain, components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
 
+/// The ordered body arrays of a component composition term.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct CompositionEntries {
+    /// The named component declarations.
+    pub components: Vec<ComponentEntry>,
+    /// The guaranteed temporal clauses.
+    pub guarantees: Vec<ClauseEntry>,
+    /// The assumptions made about peer components.
+    pub relies: Vec<PremiseEntry>,
+    /// The liveness dependencies on peer components.
+    pub liveness_dependencies: Vec<PremiseEntry>,
+    /// The operation supply constraints.
+    pub supplies: Vec<SupplyEntry>,
+    /// The environment values.
+    pub environment: Vec<EnvironmentEntry>,
+}
+
+fsl_foundation::debug_with_struct!(CompositionEntries, "CompositionEntries" { components: with, guarantees: with, relies: with, liveness_dependencies: with, supplies: with, environment: with });
+
 /// One component: `{name, package, subject}`.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub struct ComponentEntry {
@@ -236,29 +255,27 @@ impl CompositionTerm {
     pub fn new(
         rule: CompositionRule,
         composition_profile: Option<DefinitionRef>,
-        mut components: Vec<ComponentEntry>,
-        mut guarantees: Vec<ClauseEntry>,
-        mut relies: Vec<PremiseEntry>,
-        mut liveness_dependencies: Vec<PremiseEntry>,
-        mut supplies: Vec<SupplyEntry>,
-        mut environment: Vec<EnvironmentEntry>,
+        mut entries: CompositionEntries,
     ) -> Self {
-        components.sort_by(|left, right| left.name.cmp(&right.name));
-        guarantees.sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
-        relies.sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
-        liveness_dependencies.sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
-        supplies.sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
-        environment.sort_by(|left, right| left.name().cmp(right.name()));
-        Self::from_wire(
-            rule,
-            composition_profile,
-            components,
-            guarantees,
-            relies,
-            liveness_dependencies,
-            supplies,
-            environment,
-        )
+        entries
+            .components
+            .sort_by(|left, right| left.name.cmp(&right.name));
+        entries
+            .guarantees
+            .sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
+        entries
+            .relies
+            .sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
+        entries
+            .liveness_dependencies
+            .sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
+        entries
+            .supplies
+            .sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
+        entries
+            .environment
+            .sort_by(|left, right| left.name().cmp(right.name()));
+        Self::from_wire(rule, composition_profile, entries)
     }
 
     /// The body holding these entries in exactly the order given, as a
@@ -268,22 +285,17 @@ impl CompositionTerm {
     pub fn from_wire(
         rule: CompositionRule,
         composition_profile: Option<DefinitionRef>,
-        components: Vec<ComponentEntry>,
-        guarantees: Vec<ClauseEntry>,
-        relies: Vec<PremiseEntry>,
-        liveness_dependencies: Vec<PremiseEntry>,
-        supplies: Vec<SupplyEntry>,
-        environment: Vec<EnvironmentEntry>,
+        entries: CompositionEntries,
     ) -> Self {
         Self {
             rule,
             composition_profile,
-            components,
-            guarantees,
-            relies,
-            liveness_dependencies,
-            supplies,
-            environment,
+            components: entries.components,
+            guarantees: entries.guarantees,
+            relies: entries.relies,
+            liveness_dependencies: entries.liveness_dependencies,
+            supplies: entries.supplies,
+            environment: entries.environment,
         }
     }
 

@@ -192,7 +192,7 @@ pub mod test_support {
             _reward: &Reward,
             _arguments: Vec<Value>,
             _meter: &mut Meter,
-        ) -> Result<Value, RewardEvaluationFailure> {
+        ) -> Result<Value, Box<RewardEvaluationFailure>> {
             Ok(Value::Integer(Integer::from(0_i64)))
         }
     }
@@ -5982,13 +5982,15 @@ impl PackageDeclarations {
         }
         let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
             &self.synthesis_forms,
-            &self.hybrids,
-            &checked_hybrid.models,
-            &checked_hybrid.index,
-            &scope,
-            &self.source_owners,
+            &hybrid_synthesis::SynthesisInputs {
+                declarations: &self.hybrids,
+                models: &checked_hybrid.models,
+                index: &checked_hybrid.index,
+                scope: &scope,
+                source_owners: &self.source_owners,
+                node_limit: limits.nodes(),
+            },
             &mut nodes_used,
-            limits.nodes(),
         )?;
         let checked_hybrid_models = checked_hybrid.models;
         let checked_hybrid_claim_list = checked_hybrid_claims.claims;

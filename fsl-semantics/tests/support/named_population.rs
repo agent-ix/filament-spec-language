@@ -33,7 +33,7 @@ impl RewardEvaluator for PopulationFixtureRewardEvaluator {
         _reward: &Reward,
         _arguments: Vec<Value>,
         _meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure> {
+    ) -> Result<Value, Box<RewardEvaluationFailure>> {
         Ok(Value::Integer(Integer::zero()))
     }
 }

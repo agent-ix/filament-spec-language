@@ -6889,11 +6889,13 @@ impl<'a> Lowering<'a> {
             Keyed::MapValue(semantic_type) => {
                 let children = terms.iter().filter_map(|term| term.edge).collect();
                 let entries = terms
-                    .chunks_exact(2)
-                    .map(|pair| {
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[key, value]| {
                         MemberTerm::Group(GroupTerm::new(vec![
-                            GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
-                            GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
+                            GroupMember::Binding(Binding::new("key", key.term.clone())),
+                            GroupMember::Binding(Binding::new("value", value.term.clone())),
                         ]))
                     })
                     .collect();
