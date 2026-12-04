@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::fault::observation_admission as fault;
 use filament_exact::{
     CollectionKind, EffectiveId, Identifier, ObjectId, ObjectReference, UniverseId, Value,
 };
@@ -483,10 +484,6 @@ fn refuse(record: AdmissionRecord) -> AdmissionFailure {
 
 fn incomplete(record: AdmissionRecord) -> AdmissionFailure {
     AdmissionFailure::Incomplete(Box::new(record))
-}
-
-pub(crate) fn fault(invariant: &'static str) -> AdmissionFailure {
-    AdmissionFailure::Fault(InternalFault::new("observation-admission", invariant))
 }
 
 // ---------------------------------------------------------------------------

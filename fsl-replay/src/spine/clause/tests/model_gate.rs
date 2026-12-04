@@ -659,13 +659,10 @@ fn an_abstraction_declaration_needs_the_model_profile() {
 fn abstraction_refusals(declarations: &str) -> (Vec<AbstractionRefusal>, String) {
     let (unit, compiled) = compile(&[("v", MODEL)], declarations);
     let refusal = compiled.expect_err("the unit refuses");
-    let (refusals, region) = match *refusal {
-        CompileRefusal::Check { refusals, region } => (refusals, region),
-        CompileRefusal::CheckDiagnostics { refusals, regions } => {
-            (refusals, regions.into_iter().next().flatten())
-        }
-        other => panic!("a check refusal: {other:?}"),
+    let CompileRefusal::Check { refusals } = *refusal else {
+        panic!("a check refusal: {refusal:?}")
     };
+    let region = refusals.first_region().cloned();
     let causes = refusals
         .iter()
         .map(|refusal| match &*refusal.cause {
@@ -729,10 +726,10 @@ fn two_abstraction_declarations_make_one_relation() {
 fn an_abstraction_binding_naming_nothing_refuses_at_the_name() {
     let declaration = "abstraction A using v { type Config::Absent to \"store::Version\"; }";
     let (unit, compiled) = compile(&[("v", MODEL)], declaration);
-    let CompileRefusal::Check { refusals, region } = *compiled.expect_err("the name is absent")
-    else {
+    let CompileRefusal::Check { refusals } = *compiled.expect_err("the name is absent") else {
         panic!("a check refusal");
     };
+    let region = refusals.first_region();
     assert_eq!(
         refusals[0]
             .cause

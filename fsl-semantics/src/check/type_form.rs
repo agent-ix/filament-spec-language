@@ -23,6 +23,7 @@ use std::ops::ControlFlow;
 
 use super::check::SourceScope;
 use super::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::fault::{malformed_type_form as malformed, type_form as fault};
 use filament_exact::{
     BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
     DecimalType, EffectiveId, FloatType, IeeeWidth, IllTypedCause, Integer, IntegerInterval,
@@ -288,17 +289,6 @@ impl TypeFormError {
             cause: Box::new(cause),
         }
     }
-}
-
-fn fault(form: &TypeForm, fault: TypeFormFault) -> TypeFormError {
-    TypeFormError {
-        fault,
-        span: form.span,
-    }
-}
-
-fn malformed(form: &TypeForm) -> TypeFormError {
-    fault(form, TypeFormFault::Malformed)
 }
 
 /// The native value type a spelling names (FR-091): `String`, `UUID`,

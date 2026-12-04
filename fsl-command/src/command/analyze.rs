@@ -659,6 +659,7 @@ fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
 
 /// Retain the original admission, limit or invariant class of an input that
 /// could not rebuild from the admitted package.
+#[implements("FR-1044-AC-16")]
 fn package_input_refusal(
     refusal: fsl_eval::simulation::model::PendingPackageForm,
     package: &str,
@@ -670,6 +671,12 @@ fn package_input_refusal(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
         PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
+            let failure = match failure {
+                fsl_package::BareSelectionFailure::NativeJoin(failure) => {
+                    return native_join_cause(failure);
+                }
+                failure => failure,
+            };
             let (code, cause) = match failure.into_view(package) {
                 Ok(view) => {
                     let (code, cause) = view.catalog();
@@ -791,6 +798,34 @@ mod package_intake_tests {
     };
     use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
     use ix_trace_rs::trace;
+
+    /// A denied world construction stays a package work-budget refusal through
+    /// the command boundary.
+    #[trace("TC-3220", "FR-1044-AC-16")]
+    #[test]
+    fn a_denied_world_charge_keeps_its_native_join_setting() {
+        let failure =
+            fsl_package::NativeJoinFailure::Limit(Box::new(fsl_package::NativeJoinLimitError {
+                native: fsl_package::NativeJoinFailure::UnitDefinitions {
+                    setting: Setting::I2WorkUnits,
+                },
+                limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
+            }));
+        let original = format!("{failure:?}");
+        let cause = package_input_refusal(
+            PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure)),
+            "test",
+        );
+
+        assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
+        assert_eq!(cause.category().exit_code(), 22);
+        let RunCause::AnalyzePackage { message, cause, .. } = cause else {
+            panic!("native world work denial remains a package limit refusal");
+        };
+        assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
+        assert!(message.contains("i2.work_units"), "{message}");
+        assert!(message.contains(&original), "{message}");
+    }
 
     /// Input admission retains its own class rather than becoming an unnamed fault.
     #[trace("FR-850-AC-3", "FR-940-AC-6")]

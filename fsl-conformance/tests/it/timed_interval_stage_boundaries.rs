@@ -191,7 +191,7 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
             operator.interval,
             Some(OperatorInterval::Timed(_))
         ));
-        let CompileRefusal::Check { refusals, .. } = s3_refusal(&text) else {
+        let CompileRefusal::Check { refusals } = s3_refusal(&text) else {
             panic!("the interval is refused by S3: {formula}");
         };
         assert!(
@@ -226,7 +226,7 @@ fn decimal_timed_magnitude_builds_and_invalid_meanings_refuse_only_at_s3() {
     assert!(time_sources
         .iter()
         .all(|source| source.source == TimeSourceSyntax::Dense));
-    let CompileRefusal::Check { refusals, .. } = s3_refusal(&duplicate) else {
+    let CompileRefusal::Check { refusals } = s3_refusal(&duplicate) else {
         panic!("the duplicate time source is refused by S3");
     };
     assert!(

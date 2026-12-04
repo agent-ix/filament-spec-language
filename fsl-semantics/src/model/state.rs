@@ -952,6 +952,22 @@ impl StateModel {
         Ok(&self.types)
     }
 
+    /// How many state-machine and process object types the selected domain
+    /// packages declare, the work [`Self::read_state_object_types`] performs.
+    pub fn state_object_declaration_count(&self) -> usize {
+        self.views
+            .iter()
+            .filter(|view| !view.is_source())
+            .flat_map(|view| view.view.domain_package().records.iter())
+            .filter(|record| {
+                matches!(
+                    record,
+                    DomainPackageRecord::StateMachine(_) | DomainPackageRecord::Process(_)
+                )
+            })
+            .count()
+    }
+
     /// Declare the state-machine and process object types of this model's
     /// retained normalization owners beside the types it holds, as S3's
     /// assembly declares them. A package world projected from Contract IR
@@ -976,7 +992,7 @@ impl StateModel {
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
         use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
         let owners = self.normalized_models.clone().ok_or_else(|| {
-            StateObjectTypesFailure::Admission(crate::model::observation::fault(
+            StateObjectTypesFailure::Admission(crate::fault::observation_admission(
                 "state-object-types-need-retained-owners",
             ))
         })?;
@@ -1056,7 +1072,6 @@ impl StateModel {
         self.observation_facts.take();
         Ok(&self.types)
     }
-
 
     /// Reconstruct a dense timed model from the selected domain package whose
     /// actual object node is `node`. Returns no model for an ambiguous

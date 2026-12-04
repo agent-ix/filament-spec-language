@@ -348,6 +348,7 @@ fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
                 &documents.packages,
                 ModelNormalizationLimits::default().with_work_units(work),
                 cancel,
+                None,
             )
             .map(|_| ())
         };

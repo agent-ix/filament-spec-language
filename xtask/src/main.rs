@@ -4,6 +4,7 @@
 //! <lane> [<cargo test args>]` and `cargo xtask refinement versioning
 //! <corpus>` / `cargo xtask refinement layering <corpus>`: refinement gates.
 //! `cargo xtask limit-literals` reports literal limits.
+//! `cargo xtask trace-ids` fails on a cited AC id no spec row defines.
 //! `cargo xtask
 //! canonical-types [<workspace>]` runs on demand, over this workspace or the
 //! one named. `cargo xtask pin-check` checks Agent-IX git dependency pins;
@@ -21,11 +22,12 @@ use xtask::{
     backend_agreement, canonical_types, checked_input, clean_clone, conformance, consumer_facades,
     error::{Error, Result},
     examples_check, facade_tests, limit_literals, merge_gate_recipe, parity, pin_check, proofs,
-    qualification, refinement, release, route_lint, seam_probe, string_edge, test_suites, Outcome,
+    qualification, refinement, release, route_lint, seam_probe, string_edge, test_suites,
+    trace_ids, Outcome,
 };
 
 const USAGE: &str = "usage: cargo xtask seam-probe\n       cargo xtask string-edge\n       \
-                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask checked-input\n       \
+                     cargo xtask route-lint\n       cargo xtask limit-literals\n       cargo xtask trace-ids\n       cargo xtask checked-input\n       \
                      cargo xtask test-suites <lane> [<cargo test args>]\n       \
                      cargo xtask conformance\n       cargo xtask backend-agreement --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]\n       \
                      cargo xtask ci\n       cargo xtask examples-check\n       cargo xtask refinement versioning <corpus>\n       \
@@ -110,6 +112,7 @@ fn run(arguments: &[OsString]) -> Result<Outcome> {
         "string-edge" => string_edge::run(&workspace_root),
         "route-lint" => route_lint::run(&workspace_root),
         "limit-literals" => limit_literals::run(&workspace_root),
+        "trace-ids" => trace_ids::run(&workspace_root),
         "checked-input" => checked_input::run(&workspace_root),
         "canonical-types" => {
             canonical_types::run(workspace_operand.as_deref().unwrap_or(&workspace_root))

@@ -755,7 +755,7 @@ fn spine_refuses_every_invisible_guard_atom_even_in_a_skipped_operand() {
             };
             let failure = checked.expect_err("an invisible guard read refuses through the spine");
             let refusal = refusal_or_fault(failure).expect("a typed S3 refusal");
-            let CompileRefusal::Check { refusals, .. } = *refusal else {
+            let CompileRefusal::Check { refusals } = *refusal else {
                 panic!("the spine reaches protocol checking: {refusal:?}");
             };
             assert!(
@@ -880,7 +880,7 @@ fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
         let failure = protocol_check_stage(source.as_bytes(), CheckingLimits::default())
             .expect_err("the spine refuses the guard");
         let refusal = refusal_or_fault(failure).expect("a typed S3 refusal");
-        let CompileRefusal::Check { refusals, .. } = *refusal else {
+        let CompileRefusal::Check { refusals } = *refusal else {
             panic!("the spine reaches protocol checking: {refusal:?}");
         };
         refusals
@@ -982,7 +982,7 @@ fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
 /// A guard reading the repeat body's binder checks as a post-test repeat.
 #[trace("FR-880-AC-8", "FR-218-AC-33", "TC-1308")]
 #[test]
-fn spine_refuses_post_test_repeat_guard_with_typed_construct_evidence() {
+fn spine_checks_post_test_repeat_guard_reading_the_body_binder() {
     let source = format!(
         "{HEADER}model M = \"acme/orders\";\n\
          record Plain {{ ready: Boolean; }}\n\
@@ -1039,7 +1039,7 @@ fn spine_refuses_repeat_guard_reads_outside_entry_visibility() {
         let failure = protocol_check_stage(source.as_bytes(), CheckingLimits::default())
             .expect_err("repeat guard with invisible sibling-branch binder refuses");
         let refusal = refusal_or_fault(failure).expect("typed S3 refusal");
-        let CompileRefusal::Check { refusals, .. } = *refusal else {
+        let CompileRefusal::Check { refusals } = *refusal else {
             panic!("the spine reaches protocol checking: {refusal:?}");
         };
         assert!(
@@ -1125,7 +1125,7 @@ fn profile_aware_spine_check_retains_closure_and_distinct_wrong_kind() {
     assert!(
         matches!(
             refusal.as_ref(),
-            CompileRefusal::Check { refusals, .. }
+            CompileRefusal::Check { refusals }
                 if refusals.iter().any(|refusal| matches!(
                     refusal.cause.as_ref(),
                     fsl_semantics::check::CheckCause::ProtocolAnchor(cause)
@@ -3668,9 +3668,10 @@ fn an_unimported_library_internal_list_defect_refuses_the_compile_at_its_owner()
     };
     assert_eq!(path[0].as_str(), "test/geometry");
     let nested = refusal.into_boxed();
-    let CompileRefusal::Check { region, refusals } = &*nested else {
+    let CompileRefusal::Check { refusals } = &*nested else {
         panic!("the library's S3 list defect is located: {nested:?}");
     };
+    let region = refusals.first_region();
     assert!(region.is_none(), "a value pointer is not a source span");
     let [refusal] = refusals.as_slice() else {
         panic!("one typed library-value refusal: {refusals:?}");
@@ -4556,15 +4557,18 @@ fn a_reached_limit_is_a_limit_not_a_fault() {
 fn an_internal_invariant_failure_is_a_fault() {
     use fsl_semantics::check::{CheckCause, KeyFault, SemanticCheckRefusal};
     let refusal = Box::new(CompileRefusal::Check {
-        refusals: vec![SemanticCheckRefusal {
-            location: filament_semantic_value::location::ExpressionLocation::root(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-            ),
-            cause: Box::new(CheckCause::InternalFault(Box::new(
-                KeyFault::UnresolvedDraft,
-            ))),
-        }],
-        region: None,
+        refusals: crate::spine::CheckRefusals::at_first(
+            vec![SemanticCheckRefusal {
+                location: filament_semantic_value::location::ExpressionLocation::root(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                ),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnresolvedDraft,
+                ))),
+            }],
+            None,
+        )
+        .expect("a check refusal names a cause"),
     });
     let failure = failure_of(refusal.into(), &|_| None);
     assert!(matches!(failure, StageFailure::Fault(_)), "{failure:?}");
@@ -4594,19 +4598,24 @@ fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_pack
         DeclarationKey::fixture("ix://test/orders/Order"),
     );
     let refusal = Box::new(CompileRefusal::Check {
-        refusals: vec![SemanticCheckRefusal {
-            location: filament_semantic_value::location::ExpressionLocation::root(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-            ),
-            cause: Box::new(CheckCause::InternalFault(Box::new(
-                KeyFault::CorrespondenceConflict(Box::new(CorrespondenceConflict::NodeRebound {
-                    node: node.clone(),
-                    recorded: d1.clone(),
-                    offered: d2.clone(),
-                })),
-            ))),
-        }],
-        region: None,
+        refusals: crate::spine::CheckRefusals::at_first(
+            vec![SemanticCheckRefusal {
+                location: filament_semantic_value::location::ExpressionLocation::root(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                ),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::CorrespondenceConflict(Box::new(
+                        CorrespondenceConflict::NodeRebound {
+                            node: node.clone(),
+                            recorded: d1.clone(),
+                            offered: d2.clone(),
+                        },
+                    )),
+                ))),
+            }],
+            None,
+        )
+        .expect("a check refusal names a cause"),
     });
     let failure = failure_of(refusal.into(), &|_| None);
     let fault = refusal_or_fault(failure)
@@ -4829,20 +4838,23 @@ fn select_parses_kept_operation_clauses_and_refuses_text_that_does_not_parse() {
 fn type_invariant_check_refusal(cause: fsl_semantics::check::CheckCause) -> CompileRefusal {
     use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TypeInvariantRefusal};
     CompileRefusal::Check {
-        refusals: vec![SemanticCheckRefusal {
-            location: filament_semantic_value::location::ExpressionLocation::root(
-                filament_semantic_value::location::ExpressionOwner::Expression,
-            ),
-            cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
-                clause: filament_checked::key::DeclarationKey {
-                    package: "acme/orders".to_owned(),
-                    node: "ix://acme/orders/Widget/Stable".to_owned(),
-                },
-                position: 1,
-                cause,
-            }))),
-        }],
-        region: None,
+        refusals: crate::spine::CheckRefusals::at_first(
+            vec![SemanticCheckRefusal {
+                location: filament_semantic_value::location::ExpressionLocation::root(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                ),
+                cause: Box::new(CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {
+                    clause: filament_checked::key::DeclarationKey {
+                        package: "acme/orders".to_owned(),
+                        node: "ix://acme/orders/Widget/Stable".to_owned(),
+                    },
+                    position: 1,
+                    cause,
+                }))),
+            }],
+            None,
+        )
+        .expect("a check refusal names a cause"),
     }
 }
 

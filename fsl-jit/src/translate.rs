@@ -36,6 +36,7 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
+use crate::fault::translate as fault;
 use fsl_eval::execution::coverage::{first_outside_body, OutsideCoverage as Outside};
 use fsl_eval::value::collections::Shape as IterationShape;
 
@@ -285,12 +286,6 @@ impl From<PrepareFailure> for Failure {
     fn from(failure: PrepareFailure) -> Self {
         Self::Prepare(failure)
     }
-}
-
-fn fault(invariant: &'static str) -> Failure {
-    Failure::Prepare(PrepareFailure::Fault(
-        filament_semantic_value::catalog::InternalFault::new("FR-560", invariant),
-    ))
 }
 
 fn untranslated(node: CheckedNode<'_>) -> Outside {

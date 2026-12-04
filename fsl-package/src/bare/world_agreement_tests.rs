@@ -52,8 +52,14 @@ fn equivalent(name: &str, ratio: u32) -> Owner {
 
 /// The package `name` of `declarations`, emitted and admitted with its witnesses.
 fn admitted(name: &str, declarations: &str) -> Owner {
+    admitted_in("filament.value.complete/v1", name, declarations)
+}
+
+/// The package `name` of `declarations` under `profile`, emitted and admitted
+/// with its witnesses.
+fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
     let source = format!(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{profile}\";\n{declarations}"
     );
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -193,4 +199,64 @@ fn unequal_ratios_for_one_equivalence_key_are_a_world_fault() {
         bare.dependency_views.push(joined(view));
         assert_disagreement(&bare, "an equivalence");
     }
+}
+
+/// The owning world charges actual semantic-value work before each native
+/// operation, including when earlier package work has already used the ledger.
+#[trace("TC-3220", "FR-1044-AC-16")]
+#[test]
+fn owning_world_uses_the_cumulative_native_work_budget() {
+    let owner = admitted_in(
+        "filament.model.complete/v1",
+        "world",
+        "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\nfunction t using v(): Boolean pure { true }\n",
+    );
+    let bare = joined(&owner);
+
+    let mut measured = NativeJoinBudget::new(1_000_000, 1_000_000);
+    bare.world_with_native_budget(&mut measured)
+        .expect("the owning world fits the generous ledger");
+    let required = measured.consumed().work;
+    assert!(required > 0, "the fixture must exercise native work");
+
+    let mut exact = NativeJoinBudget::new(required, 1_000_000);
+    bare.world_with_native_budget(&mut exact)
+        .expect("the exact work allowance admits the world");
+    assert_eq!(exact.consumed().work, required);
+
+    let mut first_denial = NativeJoinBudget::new(0, 1_000_000);
+    assert!(matches!(
+        bare.world_with_native_budget(&mut first_denial),
+        Err(BareSelectionFailure::NativeJoin(
+            crate::NativeJoinFailure::Limit(_)
+        ))
+    ));
+    assert_eq!(first_denial.consumed().work, 0);
+    assert_eq!(
+        first_denial.first_unpaid().map(|charge| charge.kind),
+        Some(filament_contract_model::NativeJoinChargeKind::Work)
+    );
+    assert!(
+        first_denial
+            .first_unpaid()
+            .is_some_and(|charge| charge.amount > 0),
+        "the denial names the attempted amount"
+    );
+
+    // Model a prior admitted composition-fact charge in the same invocation.
+    let mut later_denial = NativeJoinBudget::new(required, 1_000_000);
+    let locus = crate::native_row::start(&mut later_denial, "composition-facts")
+        .expect("the prior phase starts");
+    crate::native_row::work(&mut later_denial, locus, 1).expect("the prior phase is admitted");
+    assert!(matches!(
+        bare.world_with_native_budget(&mut later_denial),
+        Err(BareSelectionFailure::NativeJoin(
+            crate::NativeJoinFailure::Limit(_)
+        ))
+    ));
+    assert!(later_denial.consumed().work >= 1);
+    assert_eq!(
+        later_denial.first_unpaid().map(|charge| charge.kind),
+        Some(filament_contract_model::NativeJoinChargeKind::Work)
+    );
 }

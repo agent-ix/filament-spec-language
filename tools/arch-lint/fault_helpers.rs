@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-059: keep shared fault and malformed helpers in the designated module.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use arch_lint::error::{Code, Error, Result};
+use syn::{punctuated::Punctuated, Attribute, Item, ItemFn, ItemMod, Meta, Token};
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Helper {
+    module: Vec<String>,
+    name: String,
+    signature: String,
+    line: usize,
+}
+
+fn designated_module(module: &[String]) -> bool {
+    module.last().is_some_and(|part| part == "fault")
+}
+
+fn cfg_implies_test(predicate: &Meta) -> bool {
+    match predicate {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|predicates| predicates.iter().any(cfg_implies_test)),
+        Meta::List(list) if list.path.is_ident("any") => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|predicates| {
+                !predicates.is_empty() && predicates.iter().all(cfg_implies_test)
+            }),
+        _ => false,
+    }
+}
+
+fn is_test_only(attributes: &[Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("test")
+            || (attribute.path().is_ident("cfg")
+                && attribute
+                    .parse_args::<Meta>()
+                    .is_ok_and(|predicate| cfg_implies_test(&predicate)))
+    })
+}
+
+use quote::ToTokens;
+
+fn collect_items(items: &[Item], module: &mut Vec<String>, out: &mut Vec<Helper>) {
+    for item in items {
+        match item {
+            Item::Fn(function) if !is_test_only(&function.attrs) => {
+                collect_function(function, module, out);
+            }
+            Item::Mod(child) if !is_test_only(&child.attrs) => {
+                collect_module(child, module, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_module(item: &ItemMod, module: &mut Vec<String>, out: &mut Vec<Helper>) {
+    module.push(item.ident.to_string());
+    if let Some((_, items)) = &item.content {
+        collect_items(items, module, out);
+    }
+    module.pop();
+}
+
+fn collect_function(function: &ItemFn, module: &[String], out: &mut Vec<Helper>) {
+    let name = function.sig.ident.to_string();
+    if matches!(name.as_str(), "fault" | "malformed") {
+        let start = function.sig.fn_token.span.start().line;
+        out.push(Helper {
+            module: module.to_vec(),
+            name,
+            signature: function.sig.to_token_stream().to_string(),
+            line: start,
+        });
+    }
+}
+
+fn source_module(path: &Path) -> Vec<String> {
+    let Some(source_index) = path
+        .components()
+        .position(|component| component.as_os_str() == "src")
+    else {
+        return Vec::new();
+    };
+    let components: Vec<_> = path.components().skip(source_index + 1).collect();
+    let mut modules: Vec<String> = components
+        .iter()
+        .filter_map(|component| component.as_os_str().to_str())
+        .map(str::to_owned)
+        .collect();
+    if let Some(last) = modules.last().cloned() {
+        if last == "lib.rs" || last == "main.rs" || last == "mod.rs" {
+            modules.pop();
+        } else if let Some(stem) = last.strip_suffix(".rs") {
+            *modules.last_mut().expect("last module exists") = stem.to_owned();
+        }
+    }
+    modules
+}
+
+fn parse_helpers(source: &str, path: &Path) -> Result<Vec<Helper>> {
+    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let mut result = Vec::new();
+    collect_items(&parsed.items, &mut source_module(path), &mut result);
+    Ok(result)
+}
+
+fn collect_fault_modules(items: &[Item], module: &mut Vec<String>, out: &mut BTreeSet<String>) {
+    for item in items {
+        if let Item::Mod(child) = item {
+            if is_test_only(&child.attrs) {
+                continue;
+            }
+            module.push(child.ident.to_string());
+            if designated_module(module) {
+                out.insert(module.join("::"));
+            }
+            if let Some((_, items)) = &child.content {
+                collect_fault_modules(items, module, out);
+            }
+            module.pop();
+        }
+    }
+}
+
+fn parse_fault_modules(source: &str, path: &Path) -> Result<BTreeSet<String>> {
+    let parsed = syn::parse_file(source).map_err(|error| Error::source_parse(path, error))?;
+    let mut modules = BTreeSet::new();
+    let mut module = source_module(path);
+    if designated_module(&module) {
+        modules.insert(module.join("::"));
+    }
+    collect_fault_modules(&parsed.items, &mut module, &mut modules);
+    Ok(modules)
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .map_err(|error| Error::io(root, error))?;
+    if !output.status.success() {
+        return Err(Error::new(
+            Code::Io,
+            format!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|error| Error::new(Code::Io, format!("git output was not UTF-8: {error}")))
+}
+
+fn base_source(root: &Path, base: &str, path: &str) -> Result<Option<String>> {
+    let spec = format!("{base}:{path}");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", &spec])
+        .output()
+        .map_err(|error| Error::io(root, error))?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    String::from_utf8(output.stdout)
+        .map(Some)
+        .map_err(|error| Error::new(Code::Io, format!("git output was not UTF-8: {error}")))
+}
+
+fn current_designated_modules(root: &Path, crate_name: &str) -> Result<BTreeSet<String>> {
+    let source = format!("{crate_name}/src");
+    let files = git(root, &["ls-files", "--", &source])?;
+    let mut modules = BTreeSet::new();
+    for relative in files.lines().filter(|path| is_rust_source(path)) {
+        let path = PathBuf::from(relative);
+        let current_path = root.join(&path);
+        if !current_path.is_file() {
+            continue;
+        }
+        let current =
+            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        modules.extend(parse_fault_modules(&current, &path)?);
+    }
+    Ok(modules)
+}
+
+fn is_rust_source(path: &str) -> bool {
+    path.ends_with(".rs")
+}
+
+fn is_new(helper: &Helper, baseline: &[Helper]) -> bool {
+    !baseline.iter().any(|old| {
+        old.module == helper.module && old.name == helper.name && old.signature == helper.signature
+    })
+}
+
+fn helper_module(crate_name: &str, helper: &Helper) -> Option<(String, String)> {
+    if !designated_module(&helper.module) {
+        return None;
+    }
+    Some((crate_name.to_owned(), helper.module.join("::")))
+}
+
+fn has_one_designated_module(modules: &BTreeSet<String>) -> bool {
+    modules.len() <= 1
+}
+
+/// Checks only Rust files changed from `base`, comparing new helper definitions
+/// with their prior module/name/signature identities.
+pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
+    let changed = git(root, &["diff", "--name-only", base, "--"])?;
+    let mut findings = Vec::new();
+    let mut crates_with_new_helpers = BTreeSet::new();
+    for relative in changed.lines().filter(|path| is_rust_source(path)) {
+        let path = PathBuf::from(relative);
+        let current_path = root.join(&path);
+        if !current_path.is_file() {
+            continue;
+        }
+        let current =
+            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        let baseline = base_source(root, base, relative)?;
+        let old = baseline
+            .as_deref()
+            .map(|source| parse_helpers(source, &path))
+            .transpose()?
+            .unwrap_or_default();
+        for helper in parse_helpers(&current, &path)? {
+            if is_new(&helper, &old) {
+                let crate_name = relative.split('/').next().unwrap_or(relative);
+                if helper_module(crate_name, &helper).is_some() {
+                    crates_with_new_helpers.insert(crate_name);
+                } else {
+                    findings.push((relative.to_owned(), helper));
+                }
+            }
+        }
+    }
+    for crate_name in crates_with_new_helpers {
+        let modules = current_designated_modules(root, &crate_name)?;
+        if !has_one_designated_module(&modules) {
+            findings.push((
+                crate_name.to_owned(),
+                Helper {
+                    module: modules.into_iter().collect(),
+                    name: "fault module".to_owned(),
+                    signature: String::new(),
+                    line: 0,
+                },
+            ));
+        }
+    }
+
+    let mut report = String::from("FR-059 fault-helper centralization check\n");
+    if findings.is_empty() {
+        report.push_str("  PASS (no new local free fault/malformed helpers)\n");
+        return Ok((report, true));
+    }
+    report.push_str("  FAIL (new free helpers must live in the designated fault module)\n");
+    for (path, helper) in findings {
+        report.push_str(&format!(
+            "    {path}:{}: {} in module {}\n",
+            helper.line,
+            helper.name,
+            if helper.module.is_empty() {
+                "<root>".to_owned()
+            } else {
+                helper.module.join("::")
+            }
+        ));
+    }
+    Ok((report, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        designated_module, has_one_designated_module, helper_module, is_new, parse_fault_modules,
+        parse_helpers,
+    };
+    use ix_trace_rs::trace;
+    use std::path::Path;
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn designated_fault_module_and_test_only_helpers_are_excluded() {
+        let source = r#"
+            mod fault { fn fault() {} }
+            #[cfg(test)] mod tests { fn malformed() {} }
+            struct X;
+            impl X { fn fault(&self) {} }
+        "#;
+        let helpers = parse_helpers(source, Path::new("fixture.rs")).unwrap();
+        assert_eq!(helpers.len(), 1);
+        assert!(designated_module(&helpers[0].module));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn the_crate_fault_file_is_the_designated_module() {
+        let helpers = parse_helpers(
+            "fn fault() {}\nfn malformed() {}",
+            Path::new("fsl-replay/src/fault.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 2);
+        assert!(helpers
+            .iter()
+            .all(|helper| designated_module(&helper.module)));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn one_nested_fault_module_is_designated() {
+        let helpers = parse_helpers(
+            "mod fault { fn malformed() {} }",
+            Path::new("fsl-package/src/bare.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 1);
+        let module = helper_module("fsl-package", &helpers[0]).unwrap();
+        assert_eq!(module, ("fsl-package".to_owned(), "bare::fault".to_owned()));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn one_fault_module_is_accepted_without_named_helpers() {
+        let modules = parse_fault_modules(
+            "fn identity() {}",
+            Path::new("fsl-package/src/bare/fault.rs"),
+        )
+        .unwrap();
+        assert_eq!(modules, ["bare::fault".to_owned()].into_iter().collect());
+        assert!(has_one_designated_module(&modules));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn arbitrary_helpers_do_not_hide_a_second_fault_module() {
+        let fault_file =
+            parse_fault_modules("fn identity() {}", Path::new("fsl-eval/src/fault.rs")).unwrap();
+        let declared_nested = parse_fault_modules(
+            "mod replay { mod fault { fn identity() {} } }",
+            Path::new("fsl-eval/src/lib.rs"),
+        )
+        .unwrap();
+        let modules: std::collections::BTreeSet<String> =
+            fault_file.union(&declared_nested).cloned().collect();
+        assert!(modules.contains("fault"));
+        assert!(modules.contains("replay::fault"));
+        assert!(!has_one_designated_module(&modules));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn second_fault_module_path_is_rejected() {
+        let helpers = parse_helpers(
+            "mod fault { fn fault() {} }",
+            Path::new("fsl-package/src/lib.rs"),
+        )
+        .unwrap();
+        let nested = parse_helpers(
+            "mod fault { fn malformed() {} }",
+            Path::new("fsl-package/src/bare.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 1);
+        assert_eq!(nested.len(), 1);
+        assert!(designated_module(&helpers[0].module));
+        assert!(designated_module(&nested[0].module));
+        let modules = [helpers[0].module.join("::"), nested[0].module.join("::")]
+            .into_iter()
+            .collect();
+        assert!(!has_one_designated_module(&modules));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn multiple_nested_fault_modules_are_distinct_crate_helpers() {
+        let first = parse_helpers(
+            "mod fault { fn fault() {} }",
+            Path::new("fsl-package/src/bare.rs"),
+        )
+        .unwrap();
+        let second = parse_helpers(
+            "mod fault { fn malformed() {} }",
+            Path::new("fsl-package/src/protocol_view.rs"),
+        )
+        .unwrap();
+        let modules = [first[0].module.join("::"), second[0].module.join("::")]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+
+        assert!(!has_one_designated_module(&modules));
+        assert!(modules.contains("bare::fault"));
+        assert!(modules.contains("protocol_view::fault"));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn cfg_predicates_exclude_only_items_that_require_test() {
+        let helpers = parse_helpers(
+            r#"
+                #[cfg(not(test))] fn fault() {}
+                #[cfg(any(test, feature = "diagnostics"))] fn malformed() {}
+                #[cfg(all(test, feature = "diagnostics"))] fn fault() {}
+            "#,
+            Path::new("fixture.rs"),
+        )
+        .unwrap();
+
+        assert_eq!(helpers.len(), 2);
+        assert_eq!(helpers[0].name, "fault");
+        assert_eq!(helpers[1].name, "malformed");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn newly_added_local_free_helpers_are_reported() {
+        let helpers = parse_helpers(
+            "fn fault() {}\nmod nested { fn malformed() {} }",
+            Path::new("fixture.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 2);
+        assert_eq!(helpers[0].name, "fault");
+        assert_eq!(helpers[1].name, "malformed");
+        assert!(!designated_module(&helpers[0].module));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn unchanged_baseline_helper_does_not_count_as_new() {
+        let baseline = parse_helpers("fn fault() {}", Path::new("fixture.rs")).unwrap();
+        let current = parse_helpers("fn fault() { let _ = 1; }", Path::new("fixture.rs")).unwrap();
+        assert!(!is_new(&current[0], &baseline));
+    }
+}

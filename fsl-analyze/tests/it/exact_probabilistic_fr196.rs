@@ -574,7 +574,7 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
 /// FR-196-AC-16: the two-state waiting SCC has a reset candidate at both
 /// states; a policy may reset from the non-root member to the root and then
 /// make progress to activation.
-#[trace("FR-196-AC-16", "FR-412-AC-41")]
+#[trace("FR-196-AC-16", "FSpec-FR-412-AC-41")]
 #[test]
 fn reset_action_covers_every_state_in_a_waiting_scc() {
     let world = reset_conditioned_scc_model(false, [false, false], false, false);
@@ -709,12 +709,12 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
 /// each complete product key, including states reached from both roots.
 #[trace(
     "FR-196-AC-18",
-    "FR-412-AC-35",
-    "FR-412-AC-36",
-    "FR-412-AC-37",
-    "FR-412-AC-38",
-    "FR-412-AC-39",
-    "FR-412-AC-40"
+    "FSpec-FR-412-AC-35",
+    "FSpec-FR-412-AC-36",
+    "FSpec-FR-412-AC-37",
+    "FSpec-FR-412-AC-38",
+    "FSpec-FR-412-AC-39",
+    "FSpec-FR-412-AC-40"
 )]
 #[test]
 fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
@@ -957,7 +957,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
 
 /// If every initial root is already active, the optimum has no reset process
 /// and keeps the legacy eight-member product-key bytes.
-#[trace("FR-196-AC-18", "FR-412-AC-41")]
+#[trace("FR-196-AC-18", "FSpec-FR-412-AC-41")]
 #[test]
 fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
     let world = reset_conditioned_scc_model(true, [true, true], false, false);
@@ -1051,7 +1051,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
 
 /// Duplicate declaration roots coalesce to one canonical FR-101 root, so a
 /// reset certificate keeps the legacy eight-member keys.
-#[trace("FR-196-AC-18", "FR-412-AC-41")]
+#[trace("FR-196-AC-18", "FSpec-FR-412-AC-41")]
 #[test]
 fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
     let world = reset_conditioned_scc_model(true, [false, false], false, true);
@@ -1097,11 +1097,11 @@ fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
 /// root's reset policy is interpreted against that root's own initial state.
 #[trace(
     "FR-196-AC-18",
-    "FR-412-AC-35",
-    "FR-412-AC-36",
-    "FR-412-AC-37",
-    "FR-412-AC-38",
-    "FR-412-AC-39"
+    "FSpec-FR-412-AC-35",
+    "FSpec-FR-412-AC-36",
+    "FSpec-FR-412-AC-37",
+    "FSpec-FR-412-AC-38",
+    "FSpec-FR-412-AC-39"
 )]
 #[test]
 fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
@@ -1192,7 +1192,7 @@ fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
 
 /// A multi-root process with no reachable activation is vacuous and has no
 /// reset process or root-indexed product rows.
-#[trace("FR-196-AC-18", "FR-412-AC-41")]
+#[trace("FR-196-AC-18", "FSpec-FR-412-AC-41")]
 #[test]
 fn vacuous_multi_root_claim_emits_no_reset_keys() {
     let world = reset_conditioned_scc_model(true, [false, false], true, false);

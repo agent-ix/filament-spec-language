@@ -106,15 +106,19 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
         assert!(matches!(fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&native).unwrap()).unwrap(),
             fsl_replay::spine::NativeRunResult::CommandError(_)));
         let RunCause::Spine(failure) = &failure.cause else { panic!("model conformance refuses compilation") };
-        let (refusals, counterpart) = match &failure.refusal {
-            CompileRefusal::CheckDiagnostics { refusals, regions } => (refusals,
-                CompileRefusal::Check { refusals:refusals.clone(),region:regions.first().cloned().flatten() }),
-            CompileRefusal::Check { refusals, region } => (refusals,
-                CompileRefusal::CheckDiagnostics { refusals:refusals.clone(),
-                    regions:refusals.iter().enumerate().map(|(index,_)| (index == 0).then_some(region.clone()).flatten()).collect() }),
-            _ => panic!("the real checker retains each conformance cause"),
+        let CompileRefusal::Check { refusals } = &failure.refusal else {
+            panic!("the real checker retains each conformance cause")
         };
-        for refusal in refusals {
+        let counterpart = CompileRefusal::Check {
+            // Only the first refusal keeps its region: imported origins, not
+            // regions, decide the projected diagnostics.
+            refusals: fsl_replay::spine::CheckRefusals::at_first(
+                refusals.iter().map(|located| located.refusal.clone()).collect(),
+                refusals.first_region().cloned(),
+            )
+            .expect("a check refusal is never empty"),
+        };
+        for refusal in refusals.iter() {
             let CheckCause::ModelConformance(failure) = &*refusal.cause else {
                 panic!("each retained cause is model conformance")
             };
@@ -122,7 +126,7 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
             assert!(failure.parent.node.contains("items"),"{failure:?}");
         }
         assert_eq!(counterpart.outcome_diagnostics(),failure.refusal.outcome_diagnostics(),
-            "both retained check carriers project the same imported origins");
+            "a rebuilt check carrier projects the same imported origins");
         (native,canonical)
     }).collect()
 }

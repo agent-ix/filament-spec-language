@@ -120,9 +120,11 @@ fn causes(refused: crate::spine::FrontEndFailure) -> Vec<CheckCause> {
         panic!("a refusal, not {refused:?}");
     };
     match *refusal {
-        CompileRefusal::Check { refusals, .. } => {
-            refusals.into_iter().map(|refusal| *refusal.cause).collect()
-        }
+        CompileRefusal::Check { refusals } => refusals
+            .into_refusals()
+            .into_iter()
+            .map(|refusal| *refusal.cause)
+            .collect(),
         other => panic!("a check refusal, not {other:?}"),
     }
 }

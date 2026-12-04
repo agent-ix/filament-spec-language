@@ -131,9 +131,10 @@ fn refuses(layer: &str, operand: &str, required: HeaderLayer) {
         let message = refusal.to_string();
         assert!(message.contains(layer), "{message}");
         assert!(message.contains(required.identity()), "{message}");
-        let CompileRefusal::Check { refusals, region } = &refusal else {
+        let CompileRefusal::Check { refusals } = &refusal else {
             panic!("typed equality must refuse at check, got {refusal:?}");
         };
+        let region = refusals.first_region();
         let [found] = refusals.as_slice() else {
             panic!("one refusal: {refusals:?}")
         };
@@ -242,7 +243,7 @@ fn admitted_families_compile_under_each_layer() {
 fn ill_typed_equality_keeps_its_type_refusal() {
     let (_, compiled) = equality_compile(CORE, "self.pair = 1");
     let refusal = compiled.expect_err("record and integer are different types");
-    let CompileRefusal::Check { refusals, .. } = *refusal else {
+    let CompileRefusal::Check { refusals } = *refusal else {
         panic!("{refusal:?}")
     };
     assert_eq!(refusals.len(), 1);
@@ -303,7 +304,7 @@ fn tuple_union_and_collection_kinds_are_whole_values() {
                 let Err(refusal) = compiled else {
                     panic!("{layer} admitted whole {ty} equality")
                 };
-                let CompileRefusal::Check { refusals, .. } = *refusal else {
+                let CompileRefusal::Check { refusals } = *refusal else {
                     panic!("typed layer refusal")
                 };
                 assert_eq!(refusals.len(), 1);
@@ -340,7 +341,7 @@ fn function_equalities_use_their_selected_layer() {
         if admitted {
             compiled.expect("model closure admits reference equality");
         } else {
-            let CompileRefusal::Check { refusals, .. } =
+            let CompileRefusal::Check { refusals } =
                 *compiled.expect_err("value layer refuses reference equality")
             else {
                 panic!("check-stage refusal")
@@ -363,8 +364,7 @@ fn an_ineligible_equality_keeps_its_operator_refusal() {
         &[("v", QUERIES)],
         "predicate f using v(a: Population<M::Node>[1], b: Population<M::Node>[1]): Boolean { a = b }",
     );
-    let CompileRefusal::Check { refusals, .. } = *compiled.expect_err("unequal types refuse")
-    else {
+    let CompileRefusal::Check { refusals } = *compiled.expect_err("unequal types refuse") else {
         panic!("check-stage refusal")
     };
     assert_eq!(refusals.len(), 1);
@@ -408,11 +408,10 @@ fn state_graph_predicates_keep_their_selected_equality_layer() {
         let message = refusal.to_string();
         assert!(message.contains(layer), "{message}");
         assert!(message.contains(VALUE), "{message}");
-        let CompileRefusal::Check {
-            region: Some(region),
-            ..
-        } = *refusal
-        else {
+        let CompileRefusal::Check { refusals } = *refusal else {
+            panic!("a check refusal")
+        };
+        let Some(region) = refusals.first_region() else {
             panic!("a located check refusal")
         };
         assert_eq!(

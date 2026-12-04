@@ -263,7 +263,7 @@ pub use terminal::{
     TerminalClauseKind, TerminalDeclaration, TerminalKeys, TerminalMismatch, TerminalMode,
     TerminalNode, TerminalRefusal,
 };
-mod type_form;
+pub(crate) mod type_form;
 mod type_invariant;
 pub use type_invariant::{
     CheckedTypeInvariant, TypeInvariantDeclaration, TypeInvariantRefusal, TypeSlot,

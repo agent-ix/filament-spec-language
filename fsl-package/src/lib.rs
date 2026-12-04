@@ -198,7 +198,7 @@ pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredi
 #[cfg(feature = "std")]
 pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
 #[cfg(feature = "std")]
-pub use bare_world::BareWorld;
+pub use bare_world::{BareStateObjectFailure, BareWorld};
 pub use checked::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};

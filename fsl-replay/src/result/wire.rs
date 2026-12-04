@@ -114,10 +114,6 @@ pub enum CauseCodecError {
 }
 
 /// A [`CauseCodecError::Shape`] refusal.
-fn malformed(detail: &'static str) -> CauseCodecError {
-    CauseCodecError::Shape(detail)
-}
-
 impl DisagreementCause {
     /// FR-269: this cause's JSON document.
     pub fn to_json(
@@ -221,7 +217,7 @@ fn take(elements: &mut Elements, slot: ElementSlot) -> Result<DecidingElement, C
     elements
         .get_mut(slot.0)
         .and_then(Option::take)
-        .ok_or_else(|| malformed("a deciding element is read twice"))
+        .ok_or_else(|| crate::fault::malformed_cause("a deciding element is read twice"))
 }
 
 /// A deciding element read from its document node: a JSON string is a

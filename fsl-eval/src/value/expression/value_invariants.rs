@@ -107,10 +107,6 @@ struct Walk {
     value: Value,
 }
 
-fn fault(reason: &'static str) -> CallFailure {
-    CallFailure::Fault(InternalFault::new("S6a", reason))
-}
-
 /// The values `observations` reach, as `(path, value, type)` triples:
 /// objects with their members, the invocation's parameters and result, and
 /// a state machine's context in each side of the invocation.
@@ -286,12 +282,14 @@ fn push_object<'a>(
     });
     let attributes = types
         .attributes(reference.object_type().clone())
-        .ok_or_else(|| fault("admitted-object-type-not-declared"))?;
+        .ok_or_else(|| crate::fault::call_failure("S6a", "admitted-object-type-not-declared"))?;
     let mut walks = Vec::new();
     for attribute in attributes {
         let slot = environment
             .attribute(types, reference, &attribute.identity())
-            .ok_or_else(|| fault("admitted-object-member-not-stored"))?;
+            .ok_or_else(|| {
+                crate::fault::call_failure("S6a", "admitted-object-member-not-stored")
+            })?;
         let FieldValue::Present(value) = slot else {
             continue;
         };
@@ -366,8 +364,9 @@ fn walk(
             Value::Collection(collection) => {
                 for (index, element) in collection.elements().iter().enumerate() {
                     let mut path = path.clone();
-                    let index =
-                        u64::try_from(index).map_err(|_| fault("collection-index-exceeds-u64"))?;
+                    let index = u64::try_from(index).map_err(|_| {
+                        crate::fault::call_failure("S6a", "collection-index-exceeds-u64")
+                    })?;
                     path.steps.push(ValuePathStep::Index(index));
                     stack.push(Walk {
                         path,
@@ -591,7 +590,12 @@ fn evaluate_values<I: ValueInvariant>(
                     outcome: ValueInvariantOutcome::Incomplete(incomplete.clone()),
                 });
             }
-            _ => return Err(fault("linked-type-invariant-completed-no-boolean")),
+            _ => {
+                return Err(crate::fault::call_failure(
+                    "S6a",
+                    "linked-type-invariant-completed-no-boolean",
+                ))
+            }
         }
         results.push(ValueInvariantResult {
             clause: invariant.clause().clone(),

@@ -38,7 +38,7 @@ mod correction;
 mod disposition_walk;
 mod late_data;
 mod ledger_wire;
-mod model_trace;
+pub(crate) mod model_trace;
 mod package_authentication;
 mod progress;
 mod temporal;
@@ -2947,8 +2947,14 @@ pub fn run_bare_value_invariants(
     budget: &mut filament_contract_model::NativeJoinBudget,
     cancel: &Cancel,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
-    let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(bare, packages, model_limits, cancel)
-        .map_err(|refusal| ValueInvariantsBatchFailure::ModelInput(Box::new(refusal)))?;
+    let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(
+        bare,
+        packages,
+        model_limits,
+        cancel,
+        Some(&mut *budget),
+    )
+    .map_err(|refusal| ValueInvariantsBatchFailure::ModelInput(Box::new(refusal)))?;
     let input = model.input();
     run_value_invariants(
         input.model_inputs(),

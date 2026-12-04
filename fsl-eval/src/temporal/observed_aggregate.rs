@@ -7,17 +7,12 @@
 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
-use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
 use fsl_semantics::source::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
 use ix_trace_rs::implements;
 
 use super::window::{WindowRead, WindowSource};
 use super::{LetterStop, TemporalPosition, UndefinedCause};
-
-fn fault(code: &'static str) -> LetterStop {
-    LetterStop::Fault(InternalFault::new("temporal.observed-aggregate", code))
-}
 
 /// One checked expression as a state predicate of the clause evaluator.
 pub(super) struct Expression<'n> {
@@ -117,7 +112,9 @@ fn evaluate_expression(
         bindings,
         meter,
     )
-    .map_err(|_| fault("aggregate-expression-call"))
+    .map_err(|_| {
+        crate::fault::letter_stop("temporal.observed-aggregate", "aggregate-expression-call")
+    })
 }
 
 /// The magnitude of a numeric value: an integer, a rational or a quantity
@@ -127,7 +124,10 @@ pub(super) fn magnitude(value: Value) -> Result<Rational, LetterStop> {
         Value::Integer(value) => Ok(Rational::from_integer(value)),
         Value::Rational(value) => Ok(value),
         Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
-        _ => Err(fault("aggregate-value-is-number")),
+        _ => Err(crate::fault::letter_stop(
+            "temporal.observed-aggregate",
+            "aggregate-value-is-number",
+        )),
     }
 }
 
@@ -178,7 +178,12 @@ impl SampleWindowSource<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<WindowRead<Value>, LetterStop> {
-        let expression = expression.ok_or_else(|| fault("aggregate-expression-present"))?;
+        let expression = expression.ok_or_else(|| {
+            crate::fault::letter_stop(
+                "temporal.observed-aggregate",
+                "aggregate-expression-present",
+            )
+        })?;
         if self.absent.contains(&(position.index(), self.atom)) {
             return Ok(WindowRead::Missing);
         }
@@ -209,7 +214,10 @@ impl SampleWindowSource<'_> {
     ) -> Result<WindowRead<bool>, LetterStop> {
         match self.read(expression, position, meter)? {
             WindowRead::Defined(Value::Boolean(held)) => Ok(WindowRead::Defined(held)),
-            WindowRead::Defined(_) => Err(fault("aggregate-condition-is-boolean")),
+            WindowRead::Defined(_) => Err(crate::fault::letter_stop(
+                "temporal.observed-aggregate",
+                "aggregate-condition-is-boolean",
+            )),
             WindowRead::Undefined(cause) => Ok(WindowRead::Undefined(cause)),
             WindowRead::Missing => Ok(WindowRead::Missing),
         }

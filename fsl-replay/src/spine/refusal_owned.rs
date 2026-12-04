@@ -105,32 +105,16 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
             CompileRefusal::Extension(value) => {
                 DebugNode::tuple("Extension", [DebugField::Value(value)])
             }
-            CompileRefusal::Assembly {
-                refusal,
-                region,
-                regions,
-            } => DebugNode::record(
+            CompileRefusal::Assembly { refusal, regions } => DebugNode::record(
                 "Assembly",
                 [
                     ("refusal", DebugField::Value(refusal)),
-                    ("region", DebugField::Value(region)),
                     ("regions", DebugField::Value(regions)),
                 ],
             ),
-            CompileRefusal::Check { refusals, region } => DebugNode::record(
-                "Check",
-                [
-                    ("refusals", DebugField::Value(refusals)),
-                    ("region", DebugField::Value(region)),
-                ],
-            ),
-            CompileRefusal::CheckDiagnostics { refusals, regions } => DebugNode::record(
-                "CheckDiagnostics",
-                [
-                    ("refusals", DebugField::Value(refusals)),
-                    ("regions", DebugField::Value(regions)),
-                ],
-            ),
+            CompileRefusal::Check { refusals } => {
+                DebugNode::record("Check", [("refusals", DebugField::Value(refusals))])
+            }
             CompileRefusal::DependencyInput(value) => {
                 DebugNode::tuple("DependencyInput", [DebugField::Value(value)])
             }

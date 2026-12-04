@@ -671,15 +671,22 @@ impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-940-AC-61", "FR-1044-AC-16")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
+        mut native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
-        let mut world = if source_objects {
+        let mut world = if let Some(budget) = native_budget.as_deref_mut() {
+            if source_objects {
+                package.world_with_source_objects_and_native_budget(budget)
+            } else {
+                package.world_with_native_budget(budget)
+            }
+        } else if source_objects {
             package.world_with_source_objects()
         } else {
             package.world()
@@ -733,14 +740,17 @@ impl ProbabilisticParts {
             })
             .collect();
         world
-            .read_state_object_types(&mut model, &unit_names, cancel)
+            .read_state_object_types(&mut model, &unit_names, cancel, native_budget)
             .map_err(|failure| match failure {
-                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
-                    PendingPackageForm::Model(failure)
-                }
-                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
-                    PendingPackageForm::Operations(refusal)
-                }
+                fsl_package::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(failure),
+                ),
+                fsl_package::BareStateObjectFailure::Types(
+                    fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure),
+                ) => PendingPackageForm::Model(failure),
+                fsl_package::BareStateObjectFailure::Types(
+                    fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal),
+                ) => PendingPackageForm::Operations(refusal),
             })?;
         let operations = model
             .operation_table(&unit_names)
@@ -897,12 +907,14 @@ impl<'p> PackageModelInput<'p> {
             &filament_exact::Cancel::new(),
             false,
             false,
+            None,
         )
     }
 
     /// [`Self::of`] under the request's own `cancel`: the state-machine and
     /// process object types are declared against the model's retained
-    /// allowance and stop when `cancel` trips.
+    /// allowance, stop when `cancel` trips, and are charged to `native_budget`
+    /// when the caller holds an invocation ledger.
     ///
     /// # Errors
     ///
@@ -913,8 +925,37 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
+        native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, cancel, false, false)
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            cancel,
+            false,
+            false,
+            native_budget,
+        )
+    }
+
+    /// [`Self::of`] using the invocation's cumulative native ledger for the
+    /// package world's actual type-environment work.
+    #[implements("FR-1044-AC-16")]
+    pub fn of_with_native_budget(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            false,
+            Some(budget),
+        )
     }
 
     /// Build a probabilistic model-check input over source-object rows and
@@ -936,6 +977,27 @@ impl<'p> PackageModelInput<'p> {
             &filament_exact::Cancel::new(),
             false,
             true,
+            None,
+        )
+    }
+
+    /// [`Self::of_source_objects`] using the invocation's cumulative native
+    /// ledger for the package world's actual type-environment work.
+    #[implements("FR-1044-AC-16")]
+    pub fn of_source_objects_with_native_budget(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input(
+            package,
+            packages,
+            normalization,
+            &filament_exact::Cancel::new(),
+            false,
+            true,
+            Some(budget),
         )
     }
 
@@ -957,10 +1019,12 @@ impl<'p> PackageModelInput<'p> {
             &filament_exact::Cancel::new(),
             true,
             false,
+            None,
         )
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-1044-AC-16")]
     fn of_trace_input(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::PackageInput,
@@ -968,6 +1032,7 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         timed_trace: bool,
         source_objects: bool,
+        native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
@@ -989,7 +1054,14 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: mut source_probabilistic,
             unit_names,
-        } = ProbabilisticParts::read(package, packages, normalization, cancel, source_objects)?;
+        } = ProbabilisticParts::read(
+            package,
+            packages,
+            normalization,
+            cancel,
+            source_objects,
+            native_budget,
+        )?;
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration
@@ -1114,6 +1186,7 @@ impl<'p> PackageModelInput<'p> {
             normalization,
             &filament_exact::Cancel::new(),
             true,
+            None,
         )?
         .probabilistic)
     }

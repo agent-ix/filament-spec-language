@@ -24,8 +24,8 @@ fn undeclared_variant_case_message_names_its_owner_and_case() {
     assert_eq!(refusal.cause.code(), Code::IllTyped);
     assert_eq!(refusal.cause.cause(), Some("type-mismatch"));
     let compile_refusal = CompileRefusal::Check {
-        refusals: vec![refusal],
-        region: None,
+        refusals: fsl_replay::spine::CheckRefusals::at_first(vec![refusal], None)
+            .expect("a check refusal names a cause"),
     };
     let message = compile_refusal.to_string();
     assert!(message.contains("`OrderStatus`"), "{message}");

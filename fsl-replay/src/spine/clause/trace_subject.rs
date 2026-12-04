@@ -1037,9 +1037,7 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
     }
 }
 
-fn fault(code: &'static str) -> LetterStop {
-    LetterStop::Fault(InternalFault::new("FR-330.trace-subject", code))
-}
+use crate::fault::trace_subject as fault;
 
 struct Predicate<'a> {
     body: CheckedNode<'a>,
