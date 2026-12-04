@@ -127,8 +127,11 @@ impl Body<'_> {
         let choices = if depth == 0 { 2 } else { 7 };
         match self.rng.below(choices) {
             0 => literal(self.rng.between(-1000, 1000)),
+            // A parameter read is written `(p + 0)` so that no operand is a bare
+            // `Int[-1000, 1000]` local: the checker coerces an operand to the
+            // range of a peer operand, and refuses what it cannot prove inside it.
             1 if !own.is_empty() => {
-                format!("p{}", own[self.rng.below(own.len() as u64) as usize])
+                format!("(p{} + 0)", own[self.rng.below(own.len() as u64) as usize])
             }
             1 => literal(self.rng.between(-1000, 1000)),
             2 | 3 => {
@@ -141,7 +144,7 @@ impl Body<'_> {
                 let operator = ["div", "rem"][self.rng.below(2) as usize];
                 let dividend = self.integer(depth - 1);
                 let divisor = self.rng.between(1, 9);
-                format!("({dividend} {operator} {divisor})")
+                format!("(({dividend} {operator} {divisor}) + 0)")
             }
             5 => {
                 let condition = self.boolean(depth - 1);
