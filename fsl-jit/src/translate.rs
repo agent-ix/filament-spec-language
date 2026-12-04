@@ -255,18 +255,6 @@ fn fits_i64((low, high): (i128, i128)) -> bool {
     low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX)
 }
 
-/// Whether the type a body emitted fits the declared result type: the same
-/// representation, with an emitted integer range inside the declared one.
-#[implements("FR-560-AC-2")]
-fn result_within_declared(emitted: Ty, declared: Ty) -> bool {
-    match (emitted, declared) {
-        (Ty::Int(low, high), Ty::Int(declared_low, declared_high)) => {
-            declared_low <= low && high <= declared_high
-        }
-        _ => emitted == declared,
-    }
-}
-
 #[implements("FR-560-AC-2")]
 fn same_register_type(left: Ty, right: Ty) -> bool {
     matches!(
@@ -739,15 +727,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     // A function outside a recursive group is built after its
                     // callees and called only once built, so the type its body
                     // emitted is the one callers see. A recursive-group member
-                    // is called while still declared, so its body must fit the
-                    // declared type.
-                    Ok(result_ty) if !recursive => {
+                    // is called while still declared, so its body must emit
+                    // exactly the declared type.
+                    Ok(result_ty) if !recursive || result_ty == frame.result_ty => {
                         self.state
                             .insert(frame.index, State::Done(frame.id, result_ty));
-                    }
-                    Ok(result_ty) if result_within_declared(result_ty, frame.result_ty) => {
-                        self.state
-                            .insert(frame.index, State::Done(frame.id, frame.result_ty));
                     }
                     Ok(_) => return Err(fault("jit-function-result-type-matches")),
                     Err(Failure::Unsupported(outside)) => {
@@ -1247,7 +1231,8 @@ impl Emitter<'_, '_, '_> {
             if !frame.prepared.contains(&child) {
                 frame.prepared.push(child);
             }
-        }    }
+        }
+    }
 
     #[implements("FR-1056-AC-2")]
     fn is_recursive_call(&self, function: usize) -> bool {
@@ -4774,14 +4759,9 @@ impl Emitter<'_, '_, '_> {
                 let result = self.builder.inst_results(call)[0];
                 self.leave_on_failure();
                 let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
-                Ok((
-                    result,
-                    if matches!(result_ty, Ty::Int(..)) {
-                        Ty::Opaque
-                    } else {
-                        result_ty
-                    },
-                ))
+                // The callee returns its body register in the representation of
+                // its recorded result type, so the call keeps that type.
+                Ok((result, result_ty))
             }
             _ => Err(self.unsupported(node)),
         }
