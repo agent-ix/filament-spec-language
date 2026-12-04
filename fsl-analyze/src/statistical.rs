@@ -776,10 +776,6 @@ fn merge_sample(
     Ok(immediate)
 }
 
-fn fault(fault: InternalFault) -> StatisticalRefusal {
-    StatisticalRefusal::Internal(fault)
-}
-
 /// The fault of a fixed-sample test that completed with no counted sample:
 /// `N >= 1` always.
 const EMPTY_FIXED_SAMPLE: InternalFault =
@@ -837,21 +833,24 @@ impl Plan<'_> {
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
         let mut sequential = match self.request.method {
-            StatisticalMethod::Sprt => {
-                Some(Sprt::new(claim.bound(), iota, &self.alpha, &self.beta).map_err(fault)?)
-            }
+            StatisticalMethod::Sprt => Some(
+                Sprt::new(claim.bound(), iota, &self.alpha, &self.beta)
+                    .map_err(crate::fault::statistical_identity)?,
+            ),
             StatisticalMethod::Okamoto
             | StatisticalMethod::ClopperPearson
             | StatisticalMethod::Regenerative { .. } => None,
         };
         // The fixed sample count `N`, computed once; SPRT has none.
         let count = match self.request.method {
-            StatisticalMethod::ClopperPearson => {
-                Some(clopper_pearson_sample_count(&self.alpha, &self.beta, iota).map_err(fault)?)
-            }
-            StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
-                Some(okamoto_sample_count(&self.alpha, &self.beta, iota).map_err(fault)?)
-            }
+            StatisticalMethod::ClopperPearson => Some(
+                clopper_pearson_sample_count(&self.alpha, &self.beta, iota)
+                    .map_err(crate::fault::statistical_identity)?,
+            ),
+            StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => Some(
+                okamoto_sample_count(&self.alpha, &self.beta, iota)
+                    .map_err(crate::fault::statistical_identity)?,
+            ),
             StatisticalMethod::Sprt => None,
         };
         // `None` when `N` exceeds every count a test can reach, so only a
@@ -876,7 +875,9 @@ impl Plan<'_> {
         let stride = u64::from(self.tests);
         loop {
             if fixed == Some(tally.counted) {
-                let estimate = tally.estimate().ok_or(fault(EMPTY_FIXED_SAMPLE))?;
+                let estimate = tally
+                    .estimate()
+                    .ok_or(crate::fault::statistical_identity(EMPTY_FIXED_SAMPLE))?;
                 let (decision, interval) = match self.request.method {
                     StatisticalMethod::ClopperPearson => (
                         clopper_pearson_decision(
@@ -887,7 +888,7 @@ impl Plan<'_> {
                             &self.beta,
                             &mut self.clause_meter,
                         )
-                        .map_err(fault)?,
+                        .map_err(crate::fault::statistical_identity)?,
                         Some(
                             clopper_pearson_interval(
                                 tally.held,
@@ -896,7 +897,7 @@ impl Plan<'_> {
                                 &self.beta,
                                 &mut self.clause_meter,
                             )
-                            .map_err(fault)?,
+                            .map_err(crate::fault::statistical_identity)?,
                         ),
                     ),
                     StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
@@ -905,7 +906,7 @@ impl Plan<'_> {
                         (decision, Some(interval))
                     }
                     StatisticalMethod::Sprt => {
-                        return Err(fault(InternalFault::new(
+                        return Err(crate::fault::statistical_identity(InternalFault::new(
                             "statistical",
                             "sprt-has-no-fixed-sample-count",
                         )));
@@ -935,7 +936,7 @@ impl Plan<'_> {
                     .min(sampler.sample_batch_width())
                     .min(usize::try_from(remaining).unwrap_or(usize::MAX));
                 if batch_len == 0 {
-                    return Err(fault(InternalFault::new(
+                    return Err(crate::fault::statistical_identity(InternalFault::new(
                         "statistical",
                         "sampler-declared-zero-sample-batch-width",
                     )));
@@ -963,7 +964,7 @@ impl Plan<'_> {
                     self.cancel,
                     &mut |sample_trace, drawn| {
                         if traces.get(expected_index) != Some(&sample_trace) {
-                            failure = Some(fault(InternalFault::new(
+                            failure = Some(crate::fault::statistical_identity(InternalFault::new(
                                 "statistical",
                                 "worker-batch-omitted-or-reordered-a-trace",
                             )));
@@ -1004,7 +1005,7 @@ impl Plan<'_> {
                     && tally.draws < limits.max_draws
                     && cancelled(self.cancel).is_none()
                 {
-                    return Err(fault(InternalFault::new(
+                    return Err(crate::fault::statistical_identity(InternalFault::new(
                         "statistical",
                         "worker-batch-omitted-a-trace",
                     )));
@@ -1107,7 +1108,7 @@ impl Plan<'_> {
             }
             let Some(interval) = run
                 .interval_within(claim.timed, &regeneration.z_upper, iota)
-                .map_err(fault)?
+                .map_err(crate::fault::statistical_identity)?
             else {
                 continue;
             };
@@ -1141,7 +1142,8 @@ impl Plan<'_> {
         let claim = self.request.claim;
         let iota = claim.confidence().indifference();
         let limits = self.request.limits;
-        let count = okamoto_sample_count(&self.alpha, &self.beta, iota).map_err(fault)?;
+        let count = okamoto_sample_count(&self.alpha, &self.beta, iota)
+            .map_err(crate::fault::statistical_identity)?;
         for limit in [StatisticalLimit::MaxSamples, StatisticalLimit::MaxDraws] {
             let value = limits.value(limit);
             if count > Integer::from(value) {
@@ -1152,7 +1154,9 @@ impl Plan<'_> {
                 }));
             }
         }
-        let required = count.to_u64().ok_or(fault(EMPTY_FIXED_SAMPLE))?;
+        let required = count
+            .to_u64()
+            .ok_or(crate::fault::statistical_identity(EMPTY_FIXED_SAMPLE))?;
         let stride = u64::from(self.tests);
         // The probe behaviour at trace index `test` is not counted: the test
         // entered this mode because it terminated, so it is not an
@@ -1208,7 +1212,9 @@ impl Plan<'_> {
                         }
                         run.close(true);
                         if run.counted(true).count() >= regeneration.min_cycles {
-                            break run.estimate(true).ok_or(fault(EMPTY_FIXED_SAMPLE))?;
+                            break run
+                                .estimate(true)
+                                .ok_or(crate::fault::statistical_identity(EMPTY_FIXED_SAMPLE))?;
                         }
                     }
                 }
@@ -1219,8 +1225,8 @@ impl Plan<'_> {
             tally.behaviours = behaviours + 1;
             tally.counted = behaviours;
         }
-        let estimate =
-            quotient(&sum, &Rational::from_integer(Integer::from(required))).map_err(fault)?;
+        let estimate = quotient(&sum, &Rational::from_integer(Integer::from(required)))
+            .map_err(crate::fault::statistical_identity)?;
         let (decision, interval) = interval_decision(claim.bound(), &estimate, iota);
         Ok(TestEnd::Decided(Decided {
             decision,
@@ -1429,8 +1435,8 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
         request,
         cancel,
         tests,
-        alpha: quotient(confidence.alpha(), &m).map_err(fault)?,
-        beta: quotient(confidence.beta(), &m).map_err(fault)?,
+        alpha: quotient(confidence.alpha(), &m).map_err(crate::fault::statistical_identity)?,
+        beta: quotient(confidence.beta(), &m).map_err(crate::fault::statistical_identity)?,
         clause_meter,
     };
     let regenerative = match request.method {
@@ -1440,7 +1446,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
                     QuantileFailure::BeyondPrecision => {
                         StatisticalRefusal::ConfidenceBeyondPrecision
                     }
-                    QuantileFailure::Fault(inner) => fault(inner),
+                    QuantileFailure::Fault(inner) => crate::fault::statistical_identity(inner),
                 }
             })?;
             Some(Regeneration {

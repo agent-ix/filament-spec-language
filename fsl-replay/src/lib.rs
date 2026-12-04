@@ -65,6 +65,7 @@ mod refinement_cas;
 mod timed_hand_models;
 
 mod admitted;
+mod fault;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;

@@ -222,22 +222,20 @@ fn is_inventory_format(format: &str) -> bool {
     format == INVENTORY_FORMAT
 }
 
-fn malformed(what: impl std::fmt::Display) -> InventoryReadError {
-    InventoryReadError::Malformed(what.to_string())
-}
-
 impl Inventory {
     /// Parse an inventory file. No partial value is returned.
     pub fn read(bytes: &[u8]) -> Result<Self, InventoryReadError> {
         // The format decides first: a file of another format is `Format`
         // whatever else it holds.
-        let head: Head = serde_json::from_slice(bytes).map_err(malformed)?;
+        let head: Head =
+            serde_json::from_slice(bytes).map_err(super::fault::inventory_malformed)?;
         if !is_inventory_format(&head.format) {
             return Err(InventoryReadError::Format(head.format));
         }
-        let file: FileJson = serde_json::from_slice(bytes).map_err(malformed)?;
+        let file: FileJson =
+            serde_json::from_slice(bytes).map_err(super::fault::inventory_malformed)?;
         if usize::try_from(file.observed_count).ok() != Some(file.rows.len()) {
-            return Err(malformed(format!(
+            return Err(super::fault::inventory_malformed(format!(
                 "observed_count {} is not the {} rows",
                 file.observed_count,
                 file.rows.len()
@@ -249,7 +247,9 @@ impl Inventory {
             .enumerate()
             .map(|(at, row)| {
                 row.row().ok_or_else(|| {
-                    malformed(format!("row {at} does not have the members of its kind"))
+                    super::fault::inventory_malformed(format!(
+                        "row {at} does not have the members of its kind"
+                    ))
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;

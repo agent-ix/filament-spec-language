@@ -10,6 +10,7 @@
 //! same scan over negated operands with a negated result. Every walk here
 //! runs over the arena in index order, forward or reverse, so none recurses.
 
+pub(super) use crate::fault::temporal_plan as fault;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
@@ -18,17 +19,13 @@ use filament_semantic_value::catalog::InternalFault;
 
 pub(super) const STAGE: &str = "eval.temporal";
 
-pub(super) fn fault(invariant: &'static str) -> InternalFault {
-    InternalFault::new(STAGE, invariant)
-}
-
 /// The slot `index` of `slice`, or the fault that the plan indexes outside
 /// its own arena.
 pub(super) fn slot<T: Copy>(slice: &[T], index: usize) -> Result<T, InternalFault> {
     slice
         .get(index)
         .copied()
-        .ok_or_else(|| fault("plan-index-in-arena"))
+        .ok_or_else(|| crate::fault::identity(STAGE, "plan-index-in-arena"))
 }
 
 /// Whether a scan looks forward or back from its position.
@@ -90,7 +87,9 @@ impl Window {
             },
             // A finite-window clause holds only tick intervals, as step
             // intervals (FR-326): a timed interval has no offsets.
-            Some(CheckedInterval::Timed(_)) => return Err(fault("step-interval-has-offsets")),
+            Some(CheckedInterval::Timed(_)) => {
+                return Err(crate::fault::identity(STAGE, "step-interval-has-offsets"))
+            }
         })
     }
 }
@@ -250,14 +249,14 @@ impl Plan {
             let mut deepest = 0_u128;
             for operand in Self::operands(node).into_iter().flatten() {
                 if operand <= index {
-                    return Err(fault("operands-follow-operator"));
+                    return Err(crate::fault::identity(STAGE, "operands-follow-operator"));
                 }
                 deepest = deepest.max(slot(&values, operand)?);
             }
             let value = combine(node, deepest);
             *values
                 .get_mut(index)
-                .ok_or_else(|| fault("plan-index-in-arena"))? = value;
+                .ok_or_else(|| crate::fault::identity(STAGE, "plan-index-in-arena"))? = value;
         }
         Ok(values)
     }

@@ -2,9 +2,9 @@
 //! FR-564's `execute` tool-failure cell: a backend outside FSL's evaluator
 //! that faults.
 
+use crate::fault::backend as fault;
 use filament_eval::{CallFailure, Evaluation, UnsupportedEntry};
 use filament_exact::{Cancel, ScalarLimits, Value};
-use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries,
 };
@@ -24,13 +24,6 @@ pub struct FaultInjectingBackend;
 /// entry.
 #[derive(Clone, Copy, Debug)]
 pub struct FaultInjectingPrepared;
-
-fn fault() -> CallFailure {
-    CallFailure::Fault(InternalFault::new(
-        "fsl-conformance",
-        "the fault-injecting backend faults on every call",
-    ))
-}
 
 impl ExecutionBackend for FaultInjectingBackend {
     type Prepared<'p> = FaultInjectingPrepared;

@@ -36,9 +36,9 @@ pub(super) fn convert(
         ValueType::Integer => parse_integer(text)
             .map(Value::Integer)
             .map(|value| (value, None))
-            .ok_or(malformed()),
+            .ok_or(crate::fault::malformed_number()),
         ValueType::Int(domain) => {
-            let value = parse_integer(text).ok_or_else(malformed)?;
+            let value = parse_integer(text).ok_or_else(crate::fault::malformed_number)?;
             if domain.contains(&value) {
                 Ok((Value::Integer(value), None))
             } else {
@@ -49,7 +49,7 @@ pub(super) fn convert(
         }
         ValueType::Decimal(domain) => convert_decimal(text, domain, meter),
         ValueType::Rational(domain) => {
-            let value = parse_rational(text).ok_or_else(malformed)?;
+            let value = parse_rational(text).ok_or_else(crate::fault::malformed_number)?;
             if domain.contains(&value) {
                 Ok((Value::Rational(value), None))
             } else {
@@ -60,10 +60,12 @@ pub(super) fn convert(
         }
         ValueType::Float(target) => convert_float(text, target, meter),
         ValueType::Quantity(unit) => {
-            let unit_name = declared_unit_name(types.units(), unit).ok_or_else(malformed)?;
-            let (magnitude, written_unit) = parse_quantity(text).ok_or_else(malformed)?;
+            let unit_name = declared_unit_name(types.units(), unit)
+                .ok_or_else(crate::fault::malformed_number)?;
+            let (magnitude, written_unit) =
+                parse_quantity(text).ok_or_else(crate::fault::malformed_number)?;
             if written_unit.is_some_and(|written| written != unit_name) {
-                return Err(malformed());
+                return Err(crate::fault::malformed_number());
             }
             if units.get(unit.clone()).is_none() {
                 return Err(Stop::Undefined(Undefined::MalformedNumber));
@@ -73,7 +75,7 @@ pub(super) fn convert(
                 None,
             ))
         }
-        _ => Err(malformed()),
+        _ => Err(crate::fault::malformed_number()),
     }
 }
 
@@ -109,7 +111,7 @@ fn convert_decimal(
     target: &DecimalType,
     meter: &mut Meter,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
-    let decimal = parse_decimal(text).ok_or_else(malformed)?;
+    let decimal = parse_decimal(text).ok_or_else(crate::fault::malformed_number)?;
     let representation = decimal.representation();
     let coefficient = representation.coefficient();
     let scale = representation.scale();
@@ -152,7 +154,7 @@ fn convert_float(
     target: &FloatType,
     meter: &mut Meter,
 ) -> Result<(Value, Option<ValueLoss>), Stop> {
-    match parse_float(text).ok_or_else(malformed)? {
+    match parse_float(text).ok_or_else(crate::fault::malformed_number)? {
         ParsedFloat::Infinity(negative) => {
             Ok((Value::Float(infinity(target.width(), negative)), None))
         }
@@ -429,10 +431,6 @@ fn positive(text: &str) -> bool {
 
 fn ascii_digit(byte: u8) -> bool {
     byte.is_ascii_digit()
-}
-
-fn malformed() -> Stop {
-    Stop::Undefined(Undefined::MalformedNumber)
 }
 
 fn infinity(width: IeeeWidth, negative: bool) -> IeeeValue {

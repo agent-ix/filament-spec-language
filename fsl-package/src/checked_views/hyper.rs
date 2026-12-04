@@ -21,8 +21,7 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::{FormulaOperation, FORMULA_VISITS};
-use crate::bare_slot::BareSelectionFailure;
-use crate::protocol_selection::SlotSelectionFailure;
+use crate::bare::fault::malformed_hyper as malformed;
 use crate::protocol_view::{group_member, reference, text};
 use crate::{BareClauseRefusal, BarePackage};
 
@@ -70,10 +69,6 @@ fn package_body_is_safety(
         }
     }
     Ok(true)
-}
-
-fn malformed(claim: &OccurrenceKey) -> BareClauseRefusal {
-    BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone())).into()
 }
 
 fn pending(node: &CheckedNodeId, fact: &'static str) -> BareClauseRefusal {

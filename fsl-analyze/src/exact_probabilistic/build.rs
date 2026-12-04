@@ -14,7 +14,6 @@ use filament_checked::model::task::Workload;
 use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType, WorkScope,
 };
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{AutomatonError, Monitor, PropertyAutomaton};
 use fsl_eval::model_subject::ModelInstance;
@@ -90,9 +89,9 @@ pub fn build_product_with_region_route(
     match build_configured(request, work, cancel, None, Some(true)) {
         Ok((build, _)) => Ok(build),
         Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => {
-            Err(fault("legacy-builder-does-not-use-key-admission"))
-        }
+        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
+            crate::fault::exact_probability("legacy-builder-does-not-use-key-admission"),
+        ),
     }
 }
 
@@ -117,9 +116,9 @@ pub(crate) fn build_retaining_monitor_in_scope(
     match build_configured(request, work, cancel, None, None) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => {
-            Err(fault("legacy-builder-does-not-use-key-admission"))
-        }
+        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
+            crate::fault::exact_probability("legacy-builder-does-not-use-key-admission"),
+        ),
     }
 }
 
@@ -135,9 +134,9 @@ pub(crate) fn build_retaining_monitor_routed(
     match build_configured(request, work, cancel, None, Some(region)) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
-        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => {
-            Err(fault("legacy-builder-does-not-use-key-admission"))
-        }
+        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
+            crate::fault::exact_probability("legacy-builder-does-not-use-key-admission"),
+        ),
     }
 }
 
@@ -261,20 +260,28 @@ fn build_configured(
             return Err(ProductRefusal::NotSimulated(refusal).into());
         }
         Err(TimedSubjectRefusal::ParameterizedGuard { .. }) => {
-            return Err(fault("timed-guard-reads-no-operation-parameter").into());
+            return Err(crate::fault::exact_probability(
+                "timed-guard-reads-no-operation-parameter",
+            )
+            .into());
         }
         Err(TimedSubjectRefusal::NestedUnboundedCollection { .. }) => {
-            return Err(fault("timed-clocks-nest-no-unbounded-collections").into());
+            return Err(crate::fault::exact_probability(
+                "timed-clocks-nest-no-unbounded-collections",
+            )
+            .into());
         }
         Err(TimedSubjectRefusal::Unbounded { .. }) => {
-            return Err(fault("timed-clock-owners-have-universes").into());
+            return Err(
+                crate::fault::exact_probability("timed-clock-owners-have-universes").into(),
+            );
         }
     }
     let (kind, workload) = match &claim.scheduler {
         fsl_semantics::check::ProbScheduler::Workload(name) => {
             let workload = probabilistic
                 .workload(name)
-                .ok_or_else(|| fault("claim-workload-is-declared"))?;
+                .ok_or_else(|| crate::fault::exact_probability("claim-workload-is-declared"))?;
             (ProductKind::Dtmc, Some(workload))
         }
         fsl_semantics::check::ProbScheduler::Every => (ProductKind::Mdp, None),
@@ -285,7 +292,7 @@ fn build_configured(
         None => vec![(None, None)],
         Some(over) => {
             let ValueType::Reference(object) = &over.value_type else {
-                return Err(fault("over-is-an-object-type").into());
+                return Err(crate::fault::exact_probability("over-is-an-object-type").into());
             };
             // FR-125-AC-13: the empty claim (no initial state, no instance)
             // is settled by the caller before this build reads a product,
@@ -371,10 +378,6 @@ fn build_configured(
     builder.run()
 }
 
-fn fault(invariant: &'static str) -> ProductRefusal {
-    ProductRefusal::Internal(InternalFault::new("exact-probabilistic", invariant))
-}
-
 fn plan_refusal(
     fault_: PlanFault,
     claim: Option<&OccurrenceKey>,
@@ -399,7 +402,7 @@ fn plan_refusal(
         }
         PlanFault::Broken(invariant)
         | PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Broken(invariant)) => {
-            fault(invariant)
+            crate::fault::exact_probability(invariant)
         }
     }
 }
@@ -851,7 +854,8 @@ impl Builder<'_, '_, '_, '_> {
             .into_iter()
             .enumerate()
         {
-            let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
+            let at = u32::try_from(position)
+                .map_err(|_| crate::fault::exact_probability("initial-states-count"))?;
             for binding in 0..self.bindings.len() {
                 let truths = match self.truths(&state, binding)? {
                     Ok(truths) => truths,
@@ -972,7 +976,7 @@ impl Builder<'_, '_, '_, '_> {
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map(|(bytes, _)| bytes)
-                .map_err(|_| fault("state-key-encodes").into()),
+                .map_err(|_| crate::fault::exact_probability("state-key-encodes").into()),
         }
     }
 
@@ -1006,7 +1010,7 @@ impl Builder<'_, '_, '_, '_> {
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
-                .map_err(|_| fault("state-key-encodes"))?;
+                .map_err(|_| crate::fault::exact_probability("state-key-encodes"))?;
             (model, Some(key))
         };
         if let Some(known) = self
@@ -1036,8 +1040,9 @@ impl Builder<'_, '_, '_, '_> {
                     if self.key_policy.is_some() {
                         return Err(Halt::UndefinedReading(cause));
                     }
-                    let state_key =
-                        state_key.ok_or_else(|| fault("legacy-reading-retains-state-key"))?;
+                    let state_key = state_key.ok_or_else(|| {
+                        crate::fault::exact_probability("legacy-reading-retains-state-key")
+                    })?;
                     return Ok(Err(Hit {
                         read: read.clone(),
                         cause,
@@ -1291,7 +1296,7 @@ impl Builder<'_, '_, '_, '_> {
         self.bindings
             .iter()
             .position(|(instance, _)| *instance == self.nodes[at].key.binding)
-            .ok_or_else(|| fault("node-binding-is-a-binding").into())
+            .ok_or_else(|| crate::fault::exact_probability("node-binding-is-a-binding").into())
     }
 
     /// The state reached from node `at` by a model step to `post` with
@@ -1424,10 +1429,9 @@ impl Builder<'_, '_, '_, '_> {
     fn sweep(&mut self) -> Step<()> {
         let horizon = match &self.plan {
             Plan::Labels if self.key_policy.is_some() => None,
-            Plan::Formula(_) => Some(
-                self.event_horizon
-                    .ok_or_else(|| Halt::from(fault("an-event-has-a-horizon")))?,
-            ),
+            Plan::Formula(_) => Some(self.event_horizon.ok_or_else(|| {
+                Halt::from(crate::fault::exact_probability("an-event-has-a-horizon"))
+            })?),
             _ => return Ok(()),
         };
         let roots: Vec<usize> = (0..self.nodes.len())
@@ -1530,7 +1534,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Halt {
         let node = &self.nodes[root];
         let Some(last_key) = swept[last].key.clone() else {
-            return fault("a-swept-path-has-keys").into();
+            return crate::fault::exact_probability("a-swept-path-has-keys").into();
         };
         let hit = Hit {
             cause: contract.cause.clone(),
@@ -1541,17 +1545,20 @@ impl Builder<'_, '_, '_, '_> {
         let Halt::Undefined(mut path) =
             self.undefined(Some(root), None, None, node.initial, node.key.clone(), hit)
         else {
-            return fault("an-undefined-path-is-undefined").into();
+            return crate::fault::exact_probability("an-undefined-path-is-undefined").into();
         };
         let mut trail = Vec::new();
         let mut cursor = last;
         while let (Some(parent), Some(taken)) = (swept[cursor].parent, swept[cursor].step.clone()) {
             let Some(target) = swept[cursor].key.clone() else {
-                return fault("a-swept-path-has-keys").into();
+                return crate::fault::exact_probability("a-swept-path-has-keys").into();
             };
             let choice_source = if self.workload.is_none() {
                 let Some(source) = swept[parent].key.clone() else {
-                    return fault("a-swept-choice-has-its-original-source-key").into();
+                    return crate::fault::exact_probability(
+                        "a-swept-choice-has-its-original-source-key",
+                    )
+                    .into();
                 };
                 Some(Box::new(source))
             } else {
@@ -1614,9 +1621,9 @@ impl Builder<'_, '_, '_, '_> {
         let mut steps = Vec::new();
         match self.kind {
             ProductKind::Dtmc => {
-                let workload = self
-                    .workload
-                    .ok_or_else(|| SweptStop::Halt(fault("a-dtmc-has-a-workload").into()))?;
+                let workload = self.workload.ok_or_else(|| {
+                    SweptStop::Halt(crate::fault::exact_probability("a-dtmc-has-a-workload").into())
+                })?;
                 let result = match self.key_policy {
                     Some(policy) => self
                         .system
@@ -1782,7 +1789,7 @@ impl Builder<'_, '_, '_, '_> {
         super::observe_relation_construction();
         let workload = self
             .workload
-            .ok_or_else(|| fault("a-dtmc-has-a-workload"))?;
+            .ok_or_else(|| crate::fault::exact_probability("a-dtmc-has-a-workload"))?;
         let result = match self.key_policy {
             Some(policy) => self
                 .system
@@ -1946,7 +1953,7 @@ impl Builder<'_, '_, '_, '_> {
                     let identity_bytes = self
                         .system
                         .transition_key(&successors[0].0)
-                        .map_err(|_| fault("transition-key-encodes"))?;
+                        .map_err(|_| crate::fault::exact_probability("transition-key-encodes"))?;
                     let (monitor, accumulator) = {
                         let source = &self.nodes[at].key;
                         (source.monitor, source.accumulator.clone())
@@ -2015,7 +2022,9 @@ impl Builder<'_, '_, '_, '_> {
             let Some(MonitorState::Formula(FormulaState::Running(running))) =
                 self.nodes[at].key.monitor
             else {
-                return Err(fault("a-terminal-event-state-is-undecided").into());
+                return Err(
+                    crate::fault::exact_probability("a-terminal-event-state-is-undecided").into(),
+                );
             };
             let verdict = self.plan.close(running)?;
             let binding = self.binding_of(at)?;
@@ -2073,6 +2082,6 @@ pub fn probe_deep_window_keys(
     let work = WorkScope::new(subject.simulation.meter);
     let system = admit_in_scope(subject.simulation, work, cancel)?;
     let timed = TimedSystem::for_subject(&system, &claim.subject)
-        .map_err(|_| fault("a-key-probe-subject-is-timed"))?;
+        .map_err(|_| crate::fault::exact_probability("a-key-probe-subject-is-timed"))?;
     super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
 }

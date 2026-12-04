@@ -20,7 +20,8 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use super::ir::{NodeId, Slot};
-use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::fault::semantic_stage as fault;
 
 /// Which of FSpec FR-146's exhaustiveness obligations a `case` failed, in
 /// FR-146's order.
@@ -368,14 +369,5 @@ impl<'a> CaseBuilder<'a> {
 }
 
 /// A broken invariant of the builder, never a refusal of the input.
-fn fault(location: &Location, invariant: &'static str) -> SemanticCheckRefusal {
-    SemanticCheckRefusal {
-        location: location.clone(),
-        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-            filament_semantic_value::catalog::InternalFault::new("S3", invariant),
-        )))),
-    }
-}
-
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
