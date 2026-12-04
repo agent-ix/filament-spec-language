@@ -363,7 +363,7 @@ impl MonitorOutcome {
 #[derive(Debug)]
 pub enum MonitorRefusal {
     /// Original native failure data, including any checked expression point.
-    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    NativeConstruction(fsl_replay::spine::NativeConstructionFailure),
     /// The trace document is defective.
     TraceDocument {
         /// The catalog record of the first defect.
@@ -451,7 +451,7 @@ impl MonitorRefusal {
             ])
         };
         match self {
-            Self::NativeConstruction(fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            Self::NativeConstruction(fsl_replay::spine::NativeConstructionFailure::Allocation {
                 requested,
                 location,
             }) => OutcomeDocument::native_allocation(

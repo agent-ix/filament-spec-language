@@ -26,8 +26,8 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::temporal::{decisive_over, observed_disposition, refused, OverObject, TraceInput};
-use crate::model_check::trace_engine::evaluate_model_trace;
 use super::trace_refusal::{ClauseSite, TraceSite};
+use super::NativeConstructionFailure;
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{
@@ -35,6 +35,7 @@ use crate::model_check::counterexample::{
 };
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{ModelTraceEnd, ModelTraceRefusal, ModelTraceRun};
+use crate::model_check::trace_engine::evaluate_model_trace;
 use crate::spine::{TemporalUndefinedCause, TemporalVerdict};
 
 /// The `UndefinedEvaluation` of a replayed behaviour whose `outcome` is
@@ -353,7 +354,9 @@ pub(super) fn run_model(
             }
             Some(Err(DecisiveStop::NativeConstruction(outcome))) => {
                 disposition = ClauseDisposition::TemporalRefusal(
-                    super::TemporalTraceRefusal::NativeConstruction(outcome),
+                    super::TemporalTraceRefusal::NativeConstruction(
+                        NativeConstructionFailure::from_outcome(outcome),
+                    ),
                 );
             }
             Some(Err(DecisiveStop::Incomplete(incomplete))) => {

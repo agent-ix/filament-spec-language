@@ -65,6 +65,7 @@ use super::trace_subject::{
     decisive_reach, push_subject_sample, read_subject_letter, reread_subject_stop, subject_report,
     SubjectSamples,
 };
+use super::NativeConstructionFailure;
 use super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, OverObject,
     ProgressRefusal, TemporalVerdict,
@@ -242,7 +243,7 @@ fn cache_incomplete(report: &mut ClauseRunReport, incomplete: filament_exact::In
 #[derive(Debug)]
 pub enum ClauseRefusal {
     /// The original physical allocation failure; no partially advanced state is retained.
-    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    NativeConstruction(NativeConstructionFailure),
     /// The caller cancelled the call.
     Cancelled(CancelCause),
     /// The progress the call asserts contradicts the retained progress
@@ -528,7 +529,7 @@ fn index_reference(index: u64) -> DocumentRef {
 #[implements("FR-643-AC-12", "FR-820-AC-3")]
 fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
     match report.disposition.take_native_construction() {
-        Some(outcome) => Err(ClauseRefusal::NativeConstruction(outcome)),
+        Some(failure) => Err(ClauseRefusal::NativeConstruction(failure)),
         None => Ok(report),
     }
 }
@@ -651,7 +652,9 @@ impl<'a> ClauseState<'a> {
                 match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
-                        return Err(ClauseRefusal::NativeConstruction(outcome))
+                        return Err(ClauseRefusal::NativeConstruction(
+                            NativeConstructionFailure::from_outcome(outcome),
+                        ))
                     }
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
                         exhausted = Some(incomplete);
@@ -671,7 +674,9 @@ impl<'a> ClauseState<'a> {
                 match ClauseStream::open(&clause.clause().evaluator_view(), &mut meter) {
                     Ok(Ok(stream)) => Some(stream),
                     Ok(Err(StreamStop::NativeConstruction(outcome))) => {
-                        return Err(ClauseRefusal::NativeConstruction(outcome))
+                        return Err(ClauseRefusal::NativeConstruction(
+                            NativeConstructionFailure::from_outcome(outcome),
+                        ))
                     }
                     Ok(Err(StreamStop::Incomplete(incomplete))) => {
                         exhausted = Some(incomplete);
@@ -1062,7 +1067,9 @@ impl<'a> ClauseState<'a> {
                     }
                 }
                 Err(StreamStop::NativeConstruction(outcome)) => {
-                    return Err(ClauseRefusal::NativeConstruction(outcome))
+                    return Err(ClauseRefusal::NativeConstruction(
+                        NativeConstructionFailure::from_outcome(outcome),
+                    ))
                 }
                 Err(StreamStop::Incomplete(incomplete)) => {
                     cancelled(cancel)?;
@@ -1331,7 +1338,9 @@ impl<'a> ClauseState<'a> {
                 }
             }
             Err(StreamStop::NativeConstruction(outcome)) => {
-                return Err(ClauseRefusal::NativeConstruction(outcome))
+                return Err(ClauseRefusal::NativeConstruction(
+                    NativeConstructionFailure::from_outcome(outcome),
+                ))
             }
             Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
         }
@@ -1774,7 +1783,9 @@ impl<'a> ClauseState<'a> {
             Ok(replacements) => Ok(replacements),
             Err(StreamStop::Incomplete(incomplete)) => Err(incomplete),
             Err(StreamStop::NativeConstruction(outcome)) => {
-                return Err(ClauseRefusal::NativeConstruction(outcome));
+                return Err(ClauseRefusal::NativeConstruction(
+                    NativeConstructionFailure::from_outcome(outcome),
+                ));
             }
         };
         cancelled(cancel)?;

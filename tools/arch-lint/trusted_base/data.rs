@@ -189,6 +189,7 @@ const CLASSES: Classes = Classes {
         "spine/clause/late_data.rs",
         "spine/clause/ledger_wire.rs",
         "spine/clause/model_trace.rs",
+        "spine/clause/native_failure.rs",
         "spine/clause/package_authentication.rs",
         "spine/clause/progress.rs",
         "spine/clause.rs",
