@@ -240,6 +240,16 @@ pub(super) fn expected_observation(
         if !matches!(&assessment.0, Ok(Ok(document)) if document.operation() == operation) {
             observation.0 = None;
         }
+        if operation == fsl_replay::Operation::Analyze && observation.0.is_some() {
+            let host = host.ok_or(QualificationCause::MissingOwnerClassifier)?;
+            observation.0 = match (
+                observation.0,
+                host.classify_expected(&vector.subject, &vector.expected),
+            ) {
+                (Some(native), Some(owner)) => Some(native && owner),
+                _ => None,
+            };
+        }
         Ok(observation)
     } else {
         match &vector.expected {
