@@ -3247,7 +3247,10 @@ fn graph_evidence_states_match_the_provider_schema() {
 /// FR-170-AC-4: the replay resolves the claim from its envelope identity. The
 /// initial trap of `ReachesThree` replays when the envelope names the claim's
 /// own occurrence, and an envelope that names the same claim node at another
-/// occurrence resolves no claim: the replay refuses at `claim_identity`.
+/// occurrence resolves no claim: the replay refuses at `claim_identity`. That
+/// refusal comes from claim resolution, before `confirms_state_graph` runs: no
+/// envelope built against a checked package reaches the confirmation with a
+/// mismatching occurrence, so this vector does not exercise the confirmation.
 #[trace("FR-170-AC-4")]
 #[test]
 fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
