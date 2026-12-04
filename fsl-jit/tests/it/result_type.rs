@@ -46,7 +46,7 @@ fn integer_callee_result_feeds_caller_arithmetic_like_the_interpreter() {
 #[test]
 fn contained_body_range_callee_result_feeds_caller_arithmetic() {
     let package = package_of(
-        "function s using v(a: Int[0, 9]): Int[0, 18] pure { a + a }\n\
+        "function s using v(a: Int[0, 9]): Int[0, 100] pure { a + a }\n\
          function t using v(a: Int[0, 9]): Integer pure { s(a) + 1 }\n",
     );
     let prepared = prepare(&package, &["s", "t"]);
@@ -59,3 +59,4 @@ fn contained_body_range_callee_result_feeds_caller_arithmetic() {
         assert_eq!(actual.charges, expected.charges, "t({a}) charges");
     }
 }
+

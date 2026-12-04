@@ -664,6 +664,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     /// Translate the function at `index` (once) after the functions it calls.
     #[implements("FR-1056-AC-2")]
+    #[implements("FR-560-AC-2")]
     fn function(&mut self, index: usize) -> Result<(FuncId, Ty), Failure> {
         match self.state.get(&index) {
             Some(State::Declared(id, ty)) | Some(State::Done(id, ty)) => {
