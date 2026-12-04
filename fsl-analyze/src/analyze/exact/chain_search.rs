@@ -254,7 +254,9 @@ impl Query<'_, '_, '_> {
                     delays.push(ratio(whole.checked_mul(offset)?.checked_sub(1)?, offset)?);
                     delays.push(ratio(whole.checked_mul(offset)?.checked_add(1)?, offset)?);
                 }
-                delays.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+                delays.sort_by(|left, right| {
+                    left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+                });
                 delays.dedup();
             }
         }
@@ -694,7 +696,11 @@ pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
     let sets = REFINEMENTS
         .iter()
         .map(|refinement| Delays::Grid(*refinement))
-        .chain(BOUNDARY_OFFSETS.iter().map(|offset| Delays::Boundary(*offset)));
+        .chain(
+            BOUNDARY_OFFSETS
+                .iter()
+                .map(|offset| Delays::Boundary(*offset)),
+        );
     for set in sets {
         let Some(delays) = query.delays(set) else {
             continue;

@@ -12,6 +12,11 @@
 //! representation (`fsl-replay`, `document/timed/region.rs`); the two share
 //! nothing but the wire type [`fsl_replay::ClockPlace`] (FR-921).
 
+#![cfg_attr(
+    not(test),
+    allow(dead_code, reason = "the region route is wired in QSL-3495 step 6.3")
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_replay::ClockPlace;
