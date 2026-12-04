@@ -676,17 +676,38 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
 }
 
 /// The supremum of the retry loop is 4 ms, not attained, so some scheduler's
-/// run is above 3.999 ms and `<= 3.999 ms` does not hold.
+/// run is above 3.999 ms and `<= 3.999 ms` does not hold. Hand: with every
+/// delay `t = 19999/10000` the expected time is `2t = 19999/5000 = 3.9998`.
+/// The threshold is no clock constant, so the region unit stays 1 ms and the
+/// product is as small as the one of `<= 4 ms`.
 #[trace("FR-922-AC-5", "FR-922-AC-6")]
 #[test]
-// Ignored under QSL-3495: the region mean value route does not terminate on
-// this claim (measured 2026-12-03); QSL-3495 PR 3 replaces it (BRG minimum /
-// 6.5c maximum) and un-ignores this row.
-#[ignore = "QSL-3495: region mean value route does not terminate; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
-fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
+fn row_h4_retry_loop_at_most_3_999_is_refuted_by_a_chain() {
     let world = models::retry_loop(&claim("<= 3.999 ms"));
     let answer = routes::exact(&world, "Late");
-    assert!(!proved(&answer.verdict), "{answer:?}");
+    assert!(refuted(&answer.verdict), "{answer:?}");
+}
+
+/// The infimum 2 ms is not attained either: `t = 2501/2500` gives
+/// `2t = 2501/1250 = 2.0008 < 2.001`, so `>= 2.001 ms` does not hold.
+#[trace("FR-922-AC-5", "FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_least_2_001_is_refuted_by_a_chain() {
+    let world = models::retry_loop(&claim(">= 2.001 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(refuted(&answer.verdict), "{answer:?}");
+}
+
+/// The expected-time threshold decides the verdict and never the region unit:
+/// `<= 4 ms` is proved (every run is below 4) and `<= 3.999 ms` refuted, over
+/// the same subject, each within the default limits.
+#[trace("FR-922-AC-5")]
+#[test]
+fn row_h4_retry_loop_four_and_three_nine_nine_nine_differ_by_value_only() {
+    let at_four = routes::exact(&models::retry_loop(&claim("<= 4 ms")), "Late");
+    let below = routes::exact(&models::retry_loop(&claim("<= 3.999 ms")), "Late");
+    assert!(proved(&at_four.verdict), "{at_four:?}");
+    assert!(refuted(&below.verdict), "{below:?}");
 }
 
 /// A refuting-chain search stopped by `exact_prob.max_iterations` leaves

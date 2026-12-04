@@ -6,8 +6,10 @@
 //! `1/N` through [`TimedSystem`] alone, solves the induced Markov decision
 //! process by policy iteration in exact rationals and, when the solved
 //! policy's value crosses the claim's threshold, states the policy as a finite
-//! chain. `N` is raised until the value crosses or the limits stop the
-//! search. Nothing here reads the checker: replay trusts none of it.
+//! chain. `N` is raised until the value crosses; then the offsets `1/M` from
+//! each integer are tried, which reach a supremum or infimum no run attains.
+//! The limits stop the search. Nothing here reads the checker: replay trusts
+//! none of it.
 
 use std::collections::HashMap;
 
@@ -21,6 +23,24 @@ use num_traits::ToPrimitive;
 
 /// The refinements `N` the search tries, in order.
 const REFINEMENTS: [i64; 7] = [1, 2, 4, 8, 16, 32, 64];
+
+/// The offsets `1/M` from an integer the boundary phase tries, in order. An
+/// expected time whose supremum or infimum no run attains is crossed only by
+/// delays that stay within a small offset of a region boundary (an offset of
+/// `1/M` from the corner moves a one-clock chain's value by at most
+/// `2/M` per unit of weight), so the phase offers those delays and no others
+/// beside the half grid. The checker replays the chain concretely, so a delay
+/// offered here is sound whenever the chain it builds is accepted.
+const BOUNDARY_OFFSETS: [i64; 8] = [128, 512, 2048, 8192, 32768, 131072, 524288, 2097152];
+
+/// Which delays one exploration offers.
+#[derive(Clone, Copy)]
+enum Delays {
+    /// Every multiple of `1/N` up to the horizon.
+    Grid(i64),
+    /// Halves and the offsets `1/M` either side of each integer.
+    Boundary(i64),
+}
 
 /// What the search found.
 pub(super) enum Search {
@@ -216,10 +236,35 @@ impl Query<'_, '_, '_> {
         Ok(Some(merged))
     }
 
+    /// The delays one exploration offers each state, ascending.
+    fn delays(&self, set: Delays) -> Option<Vec<Rational>> {
+        let horizon = self.horizon();
+        let mut delays = Vec::new();
+        match set {
+            Delays::Grid(refinement) => {
+                for tick in 0..=horizon.checked_mul(refinement)? {
+                    delays.push(ratio(tick, refinement)?);
+                }
+            }
+            Delays::Boundary(offset) => {
+                for half in 0..=horizon.checked_mul(2)? {
+                    delays.push(ratio(half, 2)?);
+                }
+                for whole in 1..=horizon {
+                    delays.push(ratio(whole.checked_mul(offset)?.checked_sub(1)?, offset)?);
+                    delays.push(ratio(whole.checked_mul(offset)?.checked_add(1)?, offset)?);
+                }
+                delays.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+                delays.dedup();
+            }
+        }
+        Some(delays)
+    }
+
     /// Explore the concrete timed states from the initial one with every
-    /// delay of the grid `1/refinement`, charging `work`.
+    /// delay in `delays`, charging `work`.
     #[implements("FR-922-AC-6")]
-    fn explore(&self, refinement: i64, work: &mut SearchWork<'_>) -> Result<Grid, Stop> {
+    fn explore(&self, delays: &[Rational], work: &mut SearchWork<'_>) -> Result<Grid, Stop> {
         let mut starts = self.timed.initial().map_err(Stop::NativeConstruction)?;
         let (Some(start), None) = (starts.pop(), starts.pop()) else {
             return Err(Stop::Declined);
@@ -227,10 +272,6 @@ impl Query<'_, '_, '_> {
         let max_states = self.limits.model.limits.max_states;
         let max_transitions =
             u64::try_from(self.limits.model.limits.max_transitions).unwrap_or(u64::MAX);
-        let ticks = self
-            .horizon()
-            .checked_mul(refinement)
-            .ok_or(Stop::Declined)?;
         let mut grid = Grid {
             states: vec![start.clone()],
             keys: vec![self.key(&start)?],
@@ -248,9 +289,9 @@ impl Query<'_, '_, '_> {
             grid.goal.push(goal);
             let mut moves = Vec::new();
             if !goal {
-                for tick in 0..=ticks {
+                for delay in delays {
                     work.charge(1)?;
-                    let delay = ratio(tick, refinement).ok_or(Stop::Declined)?;
+                    let delay = delay.clone();
                     let Some(delayed) = self
                         .timed
                         .delay(&state, &delay)
@@ -650,8 +691,15 @@ pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
         limit: query.limits.max_iterations,
         cancel: query.cancel,
     };
-    for refinement in REFINEMENTS {
-        let grid = match query.explore(refinement, &mut work) {
+    let sets = REFINEMENTS
+        .iter()
+        .map(|refinement| Delays::Grid(*refinement))
+        .chain(BOUNDARY_OFFSETS.iter().map(|offset| Delays::Boundary(*offset)));
+    for set in sets {
+        let Some(delays) = query.delays(set) else {
+            continue;
+        };
+        let grid = match query.explore(&delays, &mut work) {
             Ok(grid) => grid,
             Err(stop) => return stopped(stop),
         };
