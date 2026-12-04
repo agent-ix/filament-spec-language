@@ -538,8 +538,26 @@ mod tests {
                 | R::PostDiffers
                 | R::NonZenoMismatch
                 | R::UnreachedNode
-                | R::ExtraEdge
-                | R::Hybrid(_) => {}
+                | R::ExtraEdge => {}
+                R::Hybrid(rule) => match rule {
+                    Hybrid::BoxShape
+                    | Hybrid::A
+                    | Hybrid::B
+                    | Hybrid::C
+                    | Hybrid::D
+                    | Hybrid::Initial
+                    | Hybrid::Picard
+                    | Hybrid::Successor
+                    | Hybrid::Jump
+                    | Hybrid::Coverage
+                    | Hybrid::Claim
+                    | Hybrid::WitnessStart
+                    | Hybrid::WitnessPicard
+                    | Hybrid::WitnessUnique
+                    | Hybrid::WitnessGuard
+                    | Hybrid::WitnessViolation
+                    | Hybrid::WorkLimit => {}
+                },
             }
         }
         rules
@@ -643,6 +661,31 @@ mod tests {
                 "rank-broken",
                 "threshold-missed",
             ],
+        );
+        for part in [
+            crate::ProbabilityCertificatePart::Numerator,
+            crate::ProbabilityCertificatePart::Denominator,
+            crate::ProbabilityCertificatePart::Post,
+            crate::ProbabilityCertificatePart::Reset,
+        ] {
+            assert_listed(
+                &CertificateLocus::ProbabilityProductPart {
+                    key: crate::ProbabilityProductKey::from_canonical_bytes(b"p".to_vec()),
+                    part,
+                },
+                &[
+                    "inequality-fails",
+                    "rank-missing",
+                    "rank-broken",
+                    "threshold-missed",
+                ],
+            );
+        }
+        assert_listed(
+            &CertificateLocus::HyperTransitionTuple(product::HyperTransitionTuple {
+                transitions: Vec::new(),
+            }),
+            &["undefined-member", "violating-member"],
         );
         assert_listed(
             &CertificateLocus::CertificateMember(CertificateMember::Refinement),

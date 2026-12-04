@@ -79,20 +79,25 @@ impl Rule {
     /// `work-limit` settles `incomplete`, and a `validated-witness` rule is
     /// recorded on the certificate record, never as a result cause.
     pub const fn is_proof_rule(self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::BoxShape
-                | Self::A
-                | Self::B
-                | Self::C
-                | Self::D
-                | Self::Initial
-                | Self::Picard
-                | Self::Successor
-                | Self::Jump
-                | Self::Coverage
-                | Self::Claim
-        )
+            | Self::A
+            | Self::B
+            | Self::C
+            | Self::D
+            | Self::Initial
+            | Self::Picard
+            | Self::Successor
+            | Self::Jump
+            | Self::Coverage
+            | Self::Claim => true,
+            Self::WitnessStart
+            | Self::WitnessPicard
+            | Self::WitnessUnique
+            | Self::WitnessGuard
+            | Self::WitnessViolation
+            | Self::WorkLimit => false,
+        }
     }
 
     /// The rule's spelling.

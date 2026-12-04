@@ -1871,6 +1871,18 @@ impl TerminalValue {
         }
     }
 
+    /// Whether this value is a `certificate-rejected` settlement whose rule
+    /// FSpec FR-331's Certification table does not list at its locus. Such a
+    /// settlement is FSL's own fault and is never written.
+    #[implements("FR-338-AC-13")]
+    pub fn is_unlisted_certificate_rejection(&self) -> bool {
+        matches!(
+            self,
+            Self::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+                if !rule.listed_at(at)
+        )
+    }
+
     /// The typed cause of this value's `inconclusive` category: a vacuous
     /// proof's `KaniVacuousProof`, or an `Inconclusive` value's own cause;
     /// `None` for every other value.

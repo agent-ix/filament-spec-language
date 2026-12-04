@@ -5862,6 +5862,14 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    // A rejection pair FSpec FR-331 does not list is FSL's own fault: the run
+    // faults, so no record, item, aggregate or exit code carries the cause.
+    if records
+        .iter()
+        .any(|record| record.value().is_unlisted_certificate_rejection())
+    {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     let entered_stage = records
         .iter()
         .map(|record| {
@@ -6824,5 +6832,69 @@ mod item_notes_tests {
             "{item}"
         );
         assert!(item["record"].get("notes").is_none(), "{item}");
+    }
+}
+
+#[cfg(test)]
+mod rejection_pair_tests {
+    use super::*;
+    use fsl_replay::{CertificateLocus, CertificateRule, InconclusiveCause, QueryPart};
+    use ix_trace_rs::trace;
+
+    fn rejected_run(
+        rule: CertificateRule,
+        at: CertificateLocus,
+    ) -> Result<SettledRun, AnalyzeDocumentError> {
+        let record = TerminalRecord::inconclusive(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("backend"),
+            InconclusiveCause::CertificateRejected { rule, at },
+        );
+        write_run(
+            SettledParts {
+                records: vec![record],
+                counterexamples: Vec::new(),
+                details: Vec::new(),
+                item_diagnostics: BTreeMap::new(),
+                protocol_conformance: BTreeMap::new(),
+                graphs: super::super::DocumentGraphs::default(),
+            },
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[],
+            &Engines::default(),
+            fsl_replay::Operation::Analyze,
+        )
+    }
+
+    /// FR-338-AC-13 on the FR-621 route: a rule FSpec FR-331 does not list at
+    /// its locus faults the run, so no document, record or exit code carries
+    /// the `certificate-rejected` cause; a listed pair is written.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn the_run_route_faults_on_an_unlisted_rejection_pair() {
+        let unlisted = rejected_run(
+            CertificateRule::BadState,
+            CertificateLocus::Query {
+                part: QueryPart::Base,
+            },
+        );
+        assert!(
+            matches!(unlisted, Err(AnalyzeDocumentError::Fault)),
+            "an unlisted pair must fault the run"
+        );
+        let listed = rejected_run(
+            CertificateRule::NotRefutation,
+            CertificateLocus::Query {
+                part: QueryPart::Base,
+            },
+        )
+        .expect("a listed pair is written");
+        assert_eq!(
+            listed.items[0]["record"]["cause"]["kind"],
+            "certificate-rejected"
+        );
     }
 }

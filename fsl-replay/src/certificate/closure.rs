@@ -880,20 +880,27 @@ fn check_system<S: SubjectSystem>(
 }
 
 /// FR-339's partition rule over a product with no reached state: only no
-/// component partitions it. The locus is the first component's first listed
-/// state, or the `components` member when that component lists none.
+/// component partitions it. A component that lists a state is not a
+/// partition (`NotPartition` at that state); one that lists none is a
+/// malformed `components` member, the only pair FSpec FR-331 lists at a
+/// certificate member.
 fn partition_of_no_state(components: &[Component]) -> TemporalCertificateCheck {
     let Some(first) = components.first() else {
         return TemporalCertificateCheck::Accepted;
     };
-    let at = first.states.first().map_or(
-        CertificateLocus::CertificateMember(CertificateMember::Components),
-        |state| CertificateLocus::ProductState(state.clone()),
+    let (rule, at) = first.states.first().map_or(
+        (
+            CertificateRule::Malformed,
+            CertificateLocus::CertificateMember(CertificateMember::Components),
+        ),
+        |state| {
+            (
+                CertificateRule::NotPartition,
+                CertificateLocus::ProductState(state.clone()),
+            )
+        },
     );
-    TemporalCertificateCheck::Rejected(CertificateRejection {
-        rule: CertificateRule::NotPartition,
-        at,
-    })
+    TemporalCertificateCheck::Rejected(CertificateRejection { rule, at })
 }
 
 fn rejected(rule: CertificateRule, at: ProductStateRef) -> TemporalCertificateCheck {
