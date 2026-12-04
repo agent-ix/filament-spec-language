@@ -354,7 +354,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
 
     // Edges: (source file, owner prefix of the target) with the source and
     // target crate; module edges among top-level modules for the component.
-    let mut pairs: BTreeMap<(String, String), (usize, usize, usize)> = BTreeMap::new();
+    let mut pairs: BTreeMap<(String, String), (usize, usize, usize, String)> = BTreeMap::new();
     let mut module_edges: BTreeSet<(String, String)> = BTreeSet::new();
     for source in sources.iter().filter(|source| !source.module.is_empty()) {
         if is_test_file(&source.relative) {
@@ -399,17 +399,17 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
             if from_crate != to_crate {
                 pairs
                     .entry((source.relative.display().to_string(), prefix))
-                    .or_insert((from_crate, to_crate, reference.line));
+                    .or_insert((from_crate, to_crate, reference.line, path.join("::")));
             }
         }
     }
 
     let mut upward = Vec::new();
     let mut sideways = Vec::new();
-    for ((file, prefix), (from, to, line)) in &pairs {
+    for ((file, _), (from, to, line, item)) in &pairs {
         let (from_crate, to_crate) = (&map.crates[*from], &map.crates[*to]);
         let text = format!(
-            "{file}:{line} ({}) -> {prefix} ({})",
+            "{file}:{line} ({}) -> {item} ({})",
             from_crate.name, to_crate.name
         );
         if to_crate.rank > from_crate.rank {
