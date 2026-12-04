@@ -736,6 +736,11 @@ pub(super) fn execute_with_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    use fsl_analyze::analyze::document::{
+        OverSelection, ProtocolSelection, ReferenceSelection, RoleSelection, TemporalSelection,
+    };
     use ix_trace_rs::trace;
 
     const REFUTED: &[u8] =
@@ -806,6 +811,24 @@ mod tests {
         include_bytes!("../../../fsl-conformance/cases/counter-step-package.json");
     const COUNTER_START: &[u8] =
         include_bytes!("../../../fsl-conformance/cases/counter-step-v0.json");
+
+    const PROTOCOL_COUNTER_SOURCE: &[u8] = br#"
+language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.infinite-trace/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/counter-step";
+protocol Flow using pp over (c: M::Counter) on origin {
+    role R on M::Counter;
+    role S on M::Counter;
+    channel Msg from R to S carries Boolean ordering unordered delivery exactly-once-premise capacity symbolic(Bound) overflow block;
+    run sequence Main { }
+    finish End as (done: Boolean) { true };
+}
+temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
+    always holds(c.value < 0)
+}
+"#;
 
     /// The counter model whose clause `P` is broken at value 2, compiled by the
     /// gate's own spine and resolved over its default subject, with the one
@@ -917,6 +940,236 @@ mod tests {
         test(&driver, &item, wire);
     }
 
+    fn with_protocol_item(test: impl FnOnce(&Driver, &Item<'_>, Value)) {
+        let cancel = Cancel::new();
+        let identity = SourceIdentity::new("agent-ix", "protocol-counter.native");
+        let parsed = spine::parse(
+            &ParseRequest {
+                source: &identity,
+                path: "protocol-counter.native",
+                bytes: PROTOCOL_COUNTER_SOURCE,
+            },
+            fsl_replay::CallerLimits::default().spine.source,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let limits = fsl_replay::CallerLimits::default();
+        let packages = package_input([COUNTER_PACKAGE]).unwrap();
+        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
+            .unwrap()
+            .into_value();
+        let checked = spine::check(
+            &parsed,
+            "protocol-counter.native".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let mut documents = DocumentProvision::default();
+        documents.insert(
+            fsl_semantics::model::observation::document_reference(COUNTER_START).unwrap(),
+            COUNTER_START.to_vec(),
+        );
+        let mut subject = SubjectSelection::default_over(&documents);
+        subject.protocol = Some(ProtocolSelection {
+            protocol: "Flow".to_owned(),
+            over: Some(OverSelection {
+                reference: ReferenceSelection {
+                    population: "ix://test/counter-step/counters".to_owned(),
+                    key: "c1".to_owned(),
+                },
+            }),
+            roles: BTreeMap::from([
+                (
+                    "R".to_owned(),
+                    RoleSelection {
+                        kind: "model-binding".to_owned(),
+                        selection: "test/counter-step".to_owned(),
+                        expected_role_spec: None,
+                        selected_scope: None,
+                        quire_assignment: None,
+                    },
+                ),
+                (
+                    "S".to_owned(),
+                    RoleSelection {
+                        kind: "model-binding".to_owned(),
+                        selection: "test/counter-step".to_owned(),
+                        expected_role_spec: None,
+                        selected_scope: None,
+                        quire_assignment: None,
+                    },
+                ),
+            ]),
+            capacities: BTreeMap::from([("Bound".to_owned(), "1".to_owned())]),
+        });
+        let driver = Driver::new(Path::new("/unused/fsl")).unwrap();
+        let binding = subject.binding(&packages, &documents);
+        let selection = [ItemSelection {
+            claim: Some("P".to_owned()),
+            kind: Some("temporal-satisfaction".to_owned()),
+            temporal: Some(TemporalSelection {
+                subject: Some(subject.clone()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        let mut resolved = resolve_items(
+            checked.package(),
+            &subject,
+            Some(&selection),
+            driver.registry(),
+            &[checked.source().reference().clone()],
+            &binding,
+            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        );
+        assert_eq!(resolved.len(), 1, "the protocol request names one claim");
+        let Some(ResolvedItem::Claim(claim)) = resolved.pop() else {
+            panic!("the protocol formula resolves")
+        };
+        let Some(ItemForm::Temporal(form)) = &claim.item.form else {
+            panic!("the protocol formula has a temporal form")
+        };
+        assert!(
+            form.protocol.is_some(),
+            "the selected protocol is bound: {:?}",
+            form.protocol
+        );
+        let protocol_binding = form
+            .protocol
+            .as_ref()
+            .expect("the temporal item selected a protocol");
+        let over_binding = protocol_binding
+            .over
+            .as_ref()
+            .expect("the protocol fixture binds its over reference");
+        let over_population = binding
+            .universes
+            .iter()
+            .find(|universe| universe.population.node == over_binding.0)
+            .expect("the protocol over population is in the subject universe")
+            .population
+            .clone();
+        let over = fsl_eval::model_subject::ModelInstance {
+            population: over_population,
+            key: over_binding.1.clone(),
+        };
+        let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
+            input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
+            packages: &packages,
+            normalization: limits.spine.model,
+            snapshots: &documents,
+            initial: binding.initial.clone(),
+            universes: binding.universes.clone(),
+            observation: limits.observation,
+            expansion: fsl_eval::simulation::model::ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.accounting.0,
+            emit: limits.spine.package.emit(),
+        };
+        let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
+        let clause = checked
+            .package()
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|clause| {
+                clause.identity() == *claim.item.claim.node()
+                    && clause.claim() == claim.item.claim.origin()
+            })
+            .expect("the selected temporal clause is in the checked package");
+        let letters = system
+            .clause_letters_with_identity(clause, system.identity_limits())
+            .expect("the protocol formula has usable letters");
+        let protocol = checked
+            .package()
+            .graph()
+            .protocol(&protocol_binding.protocol)
+            .expect("the selected protocol is in the checked package");
+        let memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve(
+            protocol,
+            &protocol_binding.memory,
+        )
+        .expect("the protocol memory selection resolves");
+        let protocol_subject = fsl_eval::model_subject::ProtocolSubject {
+            model: fsl_eval::model_subject::ModelSubject {
+                simulation: simulation.clone(),
+                proof_bounds: form.proof_bounds.clone(),
+            },
+            protocol: protocol_binding.protocol.clone(),
+            over: over.clone(),
+            roles: protocol_binding.roles.clone(),
+            capacities: protocol_binding.capacities.clone(),
+            memory: memory.clone(),
+        };
+        let outcome = fsl_analyze::model_check::check_protocol(
+            fsl_analyze::model_check::ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                workers: 1,
+                temporal_clock_selections: &[],
+                subject: protocol_subject,
+                item: fsl_replay::ModelCheckItem::Clause {
+                    clause: clause.clause(),
+                    letters: &letters,
+                },
+                constraint: None,
+                max_depth: form.max_depth,
+                max_store_buffer: form.max_store_buffer,
+                max_messages: form.max_messages,
+                max_live_instances: form.max_live_instances,
+                limits: form.limits,
+                ignore_memory_constraints: false,
+            },
+            &cancel,
+        )
+        .expect("the protocol subject checks");
+        let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the false protocol formula is refuted: {outcome:?}")
+        };
+        let over_reference = fsl_eval::simulation::protocol::over_reference(
+            simulation.clone(),
+            &protocol_binding.protocol,
+            &over,
+        )
+        .expect("the protocol over reference resolves");
+        let wire = fsl_replay::protocol_temporal_wire(
+            &counterexample,
+            &fsl_replay::ProtocolWire {
+                protocol: protocol_binding.protocol.clone(),
+                over: over_reference,
+                roles: protocol_binding
+                    .roles
+                    .iter()
+                    .map(|role| (role.role.clone(), role.model.clone()))
+                    .collect(),
+                capacities: protocol_binding
+                    .capacities
+                    .iter()
+                    .map(|capacity| (capacity.name.clone(), capacity.value))
+                    .collect(),
+                max_live_instances: form.max_live_instances,
+            },
+            Some(&claim.item.claim),
+        )
+        .expect("the protocol counterexample is spelled");
+        let item = Item {
+            checked: &checked,
+            claim: &claim,
+            request: &Value::Null,
+            limits: &limits,
+            overrides: &[],
+            packages: &packages,
+            documents: &documents,
+        };
+        test(&driver, &item, wire);
+    }
+
     fn refuted(backend: &str, counterexample: Value) -> CandidateRecord {
         CandidateRecord {
             backend: backend.to_owned(),
@@ -950,6 +1203,43 @@ mod tests {
                 );
             }
             assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+        });
+    }
+
+    #[test]
+    #[trace("TC-1193", "FR-448-AC-1", "FR-448-AC-4")]
+    #[implements("FR-448-AC-1", "FR-448-AC-4")]
+    fn a_protocol_item_reproduces_and_rejects_a_tampered_capacity() {
+        with_protocol_item(|driver, item, wire| {
+            assert_eq!(
+                wire.pointer("/subject/capacities/Bound"),
+                Some(&json!("1")),
+                "the native counterexample carries the bound capacity: {wire}"
+            );
+            let mut honest = ["en-1", "other"].map(|name| {
+                let mut candidate = refuted(name, wire.clone());
+                candidate.replay = Some(driver.replay(item, &candidate));
+                candidate
+            });
+            for candidate in &honest {
+                assert_eq!(
+                    candidate.replay,
+                    Some(Recheck::ReproducedWithEvaluatedWitness),
+                    "{wire}"
+                );
+            }
+            assert_eq!(super::super::compare(&mut honest), Settlement::Agree);
+
+            let mut tampered = wire.clone();
+            tampered["subject"]["capacities"]["Bound"] = json!("2");
+            let mut honest = refuted("en-1", wire);
+            honest.replay = Some(driver.replay(item, &honest));
+            let mut forged = refuted("other", tampered);
+            forged.replay = Some(driver.replay(item, &forged));
+            assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
+            assert_eq!(forged.replay, Some(Recheck::Inconclusive));
+            let mut pair = [honest, forged];
+            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
         });
     }
 
