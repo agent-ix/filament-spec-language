@@ -3,6 +3,7 @@
 //! model subject's transition relation and of a temporal item's proof
 //! queries, over the `Counter` and `Slot` subjects.
 
+use crate::support::World;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -165,16 +166,20 @@ fn document(object: &str, fields: Vec<Json>, operations: Vec<Json>) -> Vec<u8> {
     .into_bytes()
 }
 
-/// A checked package over a domain, its clauses and the snapshot of its
-/// initial state.
-struct World {
-    /// The keys of the start objects: the universe of the default query.
+/// A [`World`] with its clauses and the keys of the start objects, the
+/// universe of the default query.
+struct SmtQuery {
+    world: World,
     keys: Vec<String>,
-    package: CheckedPackage,
     clauses: Vec<CheckedTemporalClause>,
-    packages: fsl_semantics::model::intake::PackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: DocumentRef,
+}
+
+impl std::ops::Deref for SmtQuery {
+    type Target = World;
+
+    fn deref(&self) -> &World {
+        &self.world
+    }
 }
 
 /// The unit selecting `document` as `M` with `contracts` and, under the
@@ -187,7 +192,7 @@ fn world(
     profile: &str,
     formulas: &[&str],
     start: &[(&str, Json)],
-) -> World {
+) -> SmtQuery {
     world_with_activation(
         (object, variable),
         document,
@@ -207,7 +212,7 @@ fn world_with_activation(
     activation: &str,
     formulas: &[&str],
     start: &[(&str, Json)],
-) -> World {
+) -> SmtQuery {
     world_with_edited_graph(
         (object, variable),
         document,
@@ -229,7 +234,7 @@ fn world_with_edited_graph(
     (activation, edit): (&str, fn(&mut CheckedGraph)),
     formulas: &[&str],
     start: &[(&str, Json)],
-) -> World {
+) -> SmtQuery {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
     let clauses: String = formulas
@@ -308,19 +313,21 @@ fn world_with_edited_graph(
             "objects": objects}],
     });
     let bytes = snapshot.to_string().into_bytes();
-    World {
+    SmtQuery {
         keys: start.iter().map(|(key, _)| (*key).to_owned()).collect(),
-        package: CheckedPackage::link(graph),
         clauses,
-        packages,
-        snapshots: BTreeMap::from([(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        )]),
-        initial: DocumentRef {
-            authority: "test".to_owned(),
-            identity: "s0".to_owned(),
+        world: World {
+            package: CheckedPackage::link(graph),
+            packages,
+            snapshots: BTreeMap::from([(
+                fsl_semantics::model::observation::document_reference(&bytes)
+                    .expect("a document names itself"),
+                bytes,
+            )]),
+            initial: DocumentRef {
+                authority: "test".to_owned(),
+                identity: "s0".to_owned(),
+            },
         },
     }
 }
@@ -338,7 +345,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     result_units: 1 << 30,
 };
 
-impl World {
+impl SmtQuery {
     fn subject(&self, keys: &[&str]) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
@@ -623,7 +630,7 @@ fn monitor_alphabet_width_overflow_is_a_typed_size_refusal() {
 const COUNTER_CONTRACT: &str = "pre CanInc using v on M::Counter::inc { self.value < 3 }\n\
      post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n";
 
-fn counter(profile: &str, formulas: &[&str]) -> World {
+fn counter(profile: &str, formulas: &[&str]) -> SmtQuery {
     counter_with(COUNTER_CONTRACT, profile, formulas)
 }
 
@@ -1051,7 +1058,7 @@ fn monitor_queries_encode_one_monitor_per_over_binding() {
     ));
 }
 
-fn counter_with(contracts: &str, profile: &str, formulas: &[&str]) -> World {
+fn counter_with(contracts: &str, profile: &str, formulas: &[&str]) -> SmtQuery {
     let document = document(
         "Counter",
         vec![field("Counter", "value", &ident("Level"), "required")],
@@ -1232,7 +1239,7 @@ fn satisfiable(script: &str) -> bool {
     search(0, &kinds, &names, &by_last, &mut Vec::new())
 }
 
-fn sat(world: &World, clause: usize, kind: SmtQueryKind) -> bool {
+fn sat(world: &SmtQuery, clause: usize, kind: SmtQueryKind) -> bool {
     satisfiable(&world.query(clause, kind).expect("encodes"))
 }
 
@@ -1321,7 +1328,7 @@ fn a_finite_trace_cannot_end_where_an_operation_is_certainly_enabled() {
     assert!(!sat(&world, 0, SmtQueryKind::Unrolling { depth: 2 }));
 }
 
-fn slot(formulas: &[&str], held: Json) -> World {
+fn slot(formulas: &[&str], held: Json) -> SmtQuery {
     let document = document(
         "Slot",
         vec![field("Slot", "held", &ident("Level"), "optional")],
@@ -1702,7 +1709,7 @@ fn a_query_too_large_to_write_is_refused_with_its_measure() {
 #[test]
 fn a_deadlock_is_a_terminal_state_no_declaration_intends() {
     let undeclared = counter_with(COUNTER_CONTRACT, INFINITE, &[]);
-    let sat_at = |world: &World, depth| {
+    let sat_at = |world: &SmtQuery, depth| {
         satisfiable(
             &world
                 .deadlock(SmtQueryKind::Unrolling { depth })
@@ -1771,7 +1778,7 @@ const TALLY_CONTRACT: &str =
      post B using v on M::Tally::bump { self.tally - pre(self.tally) = 1 }\n\
      post C using v on M::Tally::bump { self.tally < 3 and self.next = self.tally + 1 }\n";
 
-fn tally(contracts: &str, profile: &str, formulas: &[&str]) -> World {
+fn tally(contracts: &str, profile: &str, formulas: &[&str]) -> SmtQuery {
     let document = document(
         "Tally",
         vec![

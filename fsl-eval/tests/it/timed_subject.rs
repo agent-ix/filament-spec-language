@@ -253,12 +253,7 @@ fn rpc_unit_guarded(t: u32, guard: &str, extra: &str) -> String {
     )
 }
 
-struct World {
-    package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: DocumentRef,
-}
+use crate::support::World;
 
 fn world(unit_body: &str) -> World {
     world_with("", unit_body)
