@@ -28,6 +28,7 @@ use fsl_route::request::ExtentClassification;
 use fsl_route::routing::Disposition;
 use fsl_route::{Candidate, Mode, ProviderOrigin};
 use fsl_semantics::check::Capability;
+use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::trace;
 
 pub(crate) const EXTERNAL: &str = "fsl.canonical-test-provider";
@@ -707,8 +708,17 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
         frame,
         total,
         ToolFailure::UnknownProtocol,
+        ToolFailure::UnknownFrameKind,
+        ToolFailure::EnvelopeMember,
+        ToolFailure::UnknownRequestId,
+        ToolFailure::MalformedBody,
+        ToolFailure::UnroutedItem,
+        ToolFailure::UnadvertisedKind,
         ToolFailure::MissingTerminalRecord,
     ];
+    let limit_mismatch = InternalFault::new("external-provider", "limit-cause-mismatch").catalog_code();
+    let process_mismatch =
+        InternalFault::new("external-provider", "process-cause-mismatch").catalog_code();
     let accepts = |limit: ProviderLimit, cause: ToolFailure| match limit {
         ProviderLimit::MaxMemoryBytes => {
             matches!(cause, ToolFailure::Crash | ToolFailure::NonzeroExit)
@@ -733,6 +743,11 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
                 &TerminalValue::Failed,
                 "{limit:?} {cause:?}"
             );
+            assert_eq!(
+                analyzed.records[0].diagnostic(),
+                Some(limit_mismatch),
+                "{limit:?} {cause:?}"
+            );
             assert_eq!(analyzed.records, served.records);
         }
     }
@@ -744,6 +759,11 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
         assert_eq!(
             analyzed.records[0].value(),
             &TerminalValue::Failed,
+            "{cause:?}"
+        );
+        assert_eq!(
+            analyzed.records[0].diagnostic(),
+            Some(process_mismatch),
             "{cause:?}"
         );
     }

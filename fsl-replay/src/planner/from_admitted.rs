@@ -918,17 +918,18 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 .map_err(key_error)?,
             );
             derived.peer_clause = Some(result.clauses[premise.on].node.clone());
-            derived.peer_occurrence = result.slots.iter().find_map(|slot| {
+            for slot in &result.slots {
+                work.visit()?;
                 if slot.derived.role != SlotRole::ComponentGuarantee
                     || slot.guarantee != Some(premise.on)
                 {
-                    return None;
+                    continue;
                 }
-                match &slot.derived.key {
-                    SlotKey::Item(key) => Some(key.claim.clone()),
-                    SlotKey::Local(_) => None,
+                if let SlotKey::Item(key) = &slot.derived.key {
+                    derived.peer_occurrence = Some(key.claim.clone());
+                    break;
                 }
-            });
+            }
             work.room(&mut result.slots)?;
             result.slots.push(PackageCompositionSlot {
                 derived,

@@ -18,7 +18,9 @@ use super::composition_tests::{
 use super::tests::{declaration as guarantee, request_for as guarantee_request, settled};
 use super::*;
 
-/// Values of the closed enumerations a request names by string.
+/// Values of the closed enumerations a request names by string. Result values
+/// and certifications are result payloads, outside the source-bound key, so
+/// they are not listed; the test asserts every row here produces a mutant.
 const ENUMS: &[&[&str]] = &[
     &["guarantee", "composition"],
     &[
@@ -57,14 +59,6 @@ const ENUMS: &[&[&str]] = &[
     ],
     &["weak", "strong"],
     &["whole", "each"],
-    &[
-        "proved",
-        "refuted",
-        "unsupported",
-        "incomplete",
-        "inconclusive",
-    ],
-    &["certified", "uncertified", "trusted"],
     &["bounded", "unbounded"],
 ];
 
@@ -91,54 +85,60 @@ fn mutants(document: &Value) -> Vec<Mutant> {
 fn source_bound(pointer: &str) -> bool {
     let segments: Vec<_> = pointer.split('/').collect();
     let pool_request = segments.iter().position(|segment| *segment == "guarantees");
-    let request = segments.iter().position(|segment| *segment == "request");
+    // The environment record at `/slots/N/record` (name, supplier, supplies)
+    // must equal the environment member it accompanies, so every member of it
+    // is source-bound. Any other `record` segment belongs to a result payload.
+    if segments.len() > 3 && segments[1] == "slots" && segments[3] == "record" {
+        return true;
+    }
     if segments.iter().any(|segment| *segment == "record")
         || segments.windows(2).any(|pair| pair == ["result", "result"])
     {
         return false;
     }
-    if pool_request.is_some() && request.is_none() {
-        return false;
-    }
-    let relevant = [
-        "claim",
-        "subject",
-        "kind",
-        "abstraction",
-        "relation",
-        "item_kind",
-        "fairness",
-        "stutter_closure",
-        "correspondence",
-        "premises",
-        "assumptions",
-        "extent",
-        "request_index",
-        "environment",
-        "supplier",
-        "supplies",
-        "identity",
-        "role",
-        "record",
-    ];
+    let Some(request) = segments.iter().position(|segment| *segment == "request") else {
+        if pool_request.is_some() {
+            return false;
+        }
+        return segments.iter().any(|segment| RELEVANT.contains(segment));
+    };
     segments.iter().enumerate().any(|(index, segment)| {
-        if !relevant.contains(segment) {
+        if !RELEVANT.contains(segment) {
             return false;
         }
         // Pool entries have caller-chosen request indices and result payloads;
         // only their premise identity can match a source-derived slot.
         if let Some(pool_index) = pool_request {
-            let request_index = request.expect("a pool request was found");
-            if index >= pool_index && (request_index == usize::MAX || index < request_index) {
+            if index >= pool_index && index < request {
                 return false;
             }
-            if index > request_index && *segment == "request_index" {
+            if index > request && *segment == "request_index" {
                 return false;
             }
         }
         true
     })
 }
+
+/// Member names that bind a supplied premise to the checked declaration.
+const RELEVANT: &[&str] = &[
+    "claim",
+    "subject",
+    "kind",
+    "abstraction",
+    "relation",
+    "item_kind",
+    "fairness",
+    "stutter_closure",
+    "correspondence",
+    "premises",
+    "assumptions",
+    "extent",
+    "request_index",
+    "environment",
+    "identity",
+    "role",
+];
 
 struct AllowedGeneralization {
     fixture: &'static str,
@@ -356,6 +356,9 @@ fn fixtures() -> Vec<(
 fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
     let mut used = vec![false; ALLOWED_GENERALIZATIONS.len()];
     let mut failures = Vec::new();
+    let mut occurrence_checked = 0_usize;
+    let mut record_mutants = 0_usize;
+    let mut enum_rows = vec![false; ENUMS.len()];
     for (name, declaration, request, _fixture) in fixtures() {
         let baseline = settled(&declaration, &request);
         assert_eq!(baseline.value, PlannerValue::Proved, "{name} baseline");
@@ -370,6 +373,14 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
             "{name}: only {relevant} source-bound mutations"
         );
         for mutant in all.iter().filter(|mutant| source_bound(&mutant.pointer)) {
+            if mutant.pointer.contains("/record/") && mutant.pointer.starts_with("/slots/") {
+                record_mutants += 1;
+            }
+            if let Some(value) = mutant.change.strip_prefix("enum:") {
+                for (row, set) in ENUMS.iter().enumerate() {
+                    enum_rows[row] |= set.contains(&value);
+                }
+            }
             match read_declared(
                 &declaration,
                 &serde_json::to_vec(&mutant.request).expect("bytes"),
@@ -389,6 +400,7 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
                         && mutant.pointer.starts_with("/guarantees/")
                         && mutant.pointer.contains("/request/claim/occurrence/")
                     {
+                        occurrence_checked += 1;
                         assert_eq!(
                             result.value,
                             PlannerValue::Inconclusive,
@@ -423,6 +435,19 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
             }
         }
     }
+    assert!(
+        occurrence_checked > 0,
+        "no admitted mutant exercised the FR-530-AC-2 premise-occurrence check"
+    );
+    assert!(
+        record_mutants > 0,
+        "the environment record at /slots/N/record was never swept"
+    );
+    for (row, produced) in enum_rows.iter().enumerate() {
+        if !produced {
+            failures.push(format!("ENUMS row never produced a mutant: {:?}", ENUMS[row]));
+        }
+    }
     for (index, allowed) in ALLOWED_GENERALIZATIONS.iter().enumerate() {
         if !used[index] {
             failures.push(format!(
@@ -434,7 +459,7 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-#[trace("FR-529-AC-6", "FR-529-AC-7", "FR-529-AC-13")]
+#[trace("FR-529-AC-7", "FR-529-AC-13")]
 #[test]
 fn request_bytes_cannot_supply_certificate_or_cross_check_references() {
     let declaration = guarantee();

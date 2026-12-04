@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::document::{
     settle_run_with_temporal_smt_outcomes, AnalyzeRun, ResolvedClaim, ResolvedItem,
@@ -12,24 +12,26 @@ use fsl_analyze::analyze::{
     SubjectBinding, TemporalItem,
 };
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::{CertificateCheckLimits, ModelCheckItem, TerminalValue};
+use fsl_replay::{CertificateCheckLimits, ModelCheckItem, SolverStatus, TerminalValue};
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 
-#[trace("FR-290-AC-16")]
-#[test]
-fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
+fn settle_under_statuses(
+    limit: i64,
+    pre_cancelled: bool,
+    statuses: &[SolverStatus],
+) -> (TerminalValue, Vec<(SolverStatus, Result<TerminalValue, SolverStatus>)>) {
     let world = world(CONTRACT, &[("c", 0)]);
     let package = crate::counter::bounded_package_with_clauses(
         &world.documents.document,
-        &[("Bounded", "", "always[0,3] holds(c.value <= 3)")],
+        &[("Bounded", "", &format!("always[0,3] holds(c.value <= {limit})"))],
     );
     let clause_node = &package.graph().temporal_clauses()[0];
     let claim = OccurrenceKey::new(clause_node.identity(), clause_node.claim().clone());
     let clause = clause_node.clause();
     let letters = crate::counter::Letters {
-        atom: |value| Some(value <= 3),
+        atom: if limit == 3 { |value| Some(value <= 3) } else { |value| Some(value <= 2) },
     };
     let temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
         .expect("the temporal declaration has valid clock selections");
@@ -62,7 +64,7 @@ fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
     };
     let subject = SubjectSelection::default_over(&world.documents.snapshots);
     let source = crate::counter::unit_text("")
-        + &crate::counter::clause_text("Bounded", "", "always[0,3] holds(c.value <= 3)");
+        + &crate::counter::clause_text("Bounded", "", &format!("always[0,3] holds(c.value <= {limit})"));
     let source = source.replace(
         "filament.temporal.infinite-trace/v1",
         "filament.temporal.event-position.false-extension/v1",
@@ -116,6 +118,9 @@ fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
     };
 
     let cancel = Cancel::new();
+    if pre_cancelled {
+        cancel.cancel(CancelCause::Deadline);
+    }
     let base = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
@@ -123,29 +128,10 @@ fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
         &[],
     )
     .expect("the base temporal run settles");
-    assert!(
-        matches!(base.records[0].value(), TerminalValue::Proved { .. }),
-        "the control must begin with a decisive proved record"
-    );
+    let base_value = base.records[0].value().clone();
 
-    use fsl_replay::SolverStatus as S;
-    // Every status through the non-proof mapping: only `Unknown` and
-    // `StoppedAtMemoryLimit` replace the record with an inconclusive one; every
-    // other status keeps the AnalyzeRun record, so a `proved` record is refused.
-    let table = [
-        (S::Sat, false),
-        (S::Unsat, false),
-        (S::Unknown, true),
-        (S::MissingTool, false),
-        (S::StoppedAtInputLimit, false),
-        (S::StoppedAtMemoryLimit, true),
-        (S::StoppedAtWallClockLimit, false),
-        (S::StoppedAtOutputLimit, false),
-        (S::MalformedResponse, false),
-        (S::ProcessFailed, false),
-        (S::Cancelled, false),
-    ];
-    for (status, replaces_record) in table {
+    let mut outcomes = Vec::new();
+    for &status in statuses {
         let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
             &bound_request,
             Err(status),
@@ -160,22 +146,95 @@ fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
             &cancel,
             &[evidence],
         );
-        if replaces_record {
-            let settled = result.unwrap_or_else(|_| panic!("{status:?} settles inconclusive"));
-            assert!(
-                matches!(settled.records[0].value(), TerminalValue::Inconclusive { .. }),
-                "{status:?} replaces the proved record with an inconclusive one"
-            );
-        } else {
-            assert!(
-                matches!(
-                    result,
-                    Err(fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
-                        TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch { status: got, .. }
-                    )) if got == status
-                ),
+        outcomes.push((
+            status,
+            match result {
+                Ok(settled) => Ok(settled.records[0].value().clone()),
+                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                    TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch { status: got, .. },
+                )) => Err(got),
+                Err(_) => panic!("{status:?} is refused for a reason other than the mismatch"),
+            },
+        ));
+    }
+    (base_value, outcomes)
+}
+
+/// The stop statuses FR-290-AC-16 leaves on the AnalyzeRun record.
+const KEEP_STATUSES: [SolverStatus; 7] = [
+    SolverStatus::MissingTool,
+    SolverStatus::StoppedAtInputLimit,
+    SolverStatus::StoppedAtWallClockLimit,
+    SolverStatus::StoppedAtOutputLimit,
+    SolverStatus::MalformedResponse,
+    SolverStatus::ProcessFailed,
+    SolverStatus::Cancelled,
+];
+
+#[trace("FR-290-AC-16")]
+#[test]
+fn non_proof_stop_status_cannot_preserve_a_proved_primary() {
+    let all = [
+        SolverStatus::Sat,
+        SolverStatus::Unsat,
+        SolverStatus::Unknown,
+        SolverStatus::MissingTool,
+        SolverStatus::StoppedAtInputLimit,
+        SolverStatus::StoppedAtMemoryLimit,
+        SolverStatus::StoppedAtWallClockLimit,
+        SolverStatus::StoppedAtOutputLimit,
+        SolverStatus::MalformedResponse,
+        SolverStatus::ProcessFailed,
+        SolverStatus::Cancelled,
+    ];
+    let (base, outcomes) = settle_under_statuses(3, false, &all);
+    assert!(
+        matches!(base, TerminalValue::Proved { .. }),
+        "the control must begin with a decisive proved record"
+    );
+    for (status, outcome) in outcomes {
+        match status {
+            // Only these two replace the record with an inconclusive one.
+            SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit => assert!(
+                matches!(outcome, Ok(TerminalValue::Inconclusive { .. })),
+                "{status:?} settles inconclusive"
+            ),
+            _ => assert_eq!(
+                outcome,
+                Err(status),
                 "{status:?} cannot preserve a decisive proved record"
-            );
+            ),
         }
+    }
+}
+
+#[trace("FR-290-AC-16")]
+#[test]
+fn non_proof_stop_status_cannot_preserve_a_refuted_primary() {
+    let (base, outcomes) = settle_under_statuses(2, false, &KEEP_STATUSES);
+    assert_eq!(base, TerminalValue::Refuted, "the control begins refuted");
+    for (status, outcome) in outcomes {
+        assert_eq!(
+            outcome,
+            Err(status),
+            "{status:?} cannot preserve a decisive refuted record"
+        );
+    }
+}
+
+#[trace("FR-290-AC-16")]
+#[test]
+fn non_proof_stop_status_keeps_a_non_decisive_primary_as_it_is() {
+    let (base, outcomes) = settle_under_statuses(3, true, &KEEP_STATUSES);
+    assert!(
+        !matches!(base, TerminalValue::Proved { .. } | TerminalValue::Refuted),
+        "the control begins non-decisive, got {base:?}"
+    );
+    for (status, outcome) in outcomes {
+        assert_eq!(
+            outcome,
+            Ok(base.clone()),
+            "{status:?} keeps the AnalyzeRun record"
+        );
     }
 }
