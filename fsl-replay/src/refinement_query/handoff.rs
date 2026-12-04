@@ -3,6 +3,7 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::diagnostic::FaultEnvelope;
+use ix_trace_rs::implements;
 
 use crate::model_check::limits::ModelCheckLimit;
 use crate::{
@@ -78,6 +79,7 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
+    #[implements("FR-090-AC-28")]
     fn take(&mut self, length: usize) -> Result<&'a [u8], RefinementHandoffRefusal> {
         let (value, remaining) = self.remaining.split_at_checked(length).ok_or_else(|| {
             RefinementHandoffRefusal::Malformed(crate::fault::malformed_refinement_handoff(
@@ -94,6 +96,7 @@ impl<'a> Cursor<'a> {
         Ok(value)
     }
 
+    #[implements("FR-090-AC-28")]
     fn number(&mut self) -> Result<u64, RefinementHandoffRefusal> {
         let octets = self.take(8)?.try_into().map_err(|source| {
             RefinementHandoffRefusal::Malformed(crate::fault::malformed_refinement_handoff(source))
@@ -101,6 +104,7 @@ impl<'a> Cursor<'a> {
         Ok(u64::from_le_bytes(octets))
     }
 
+    #[implements("FR-090-AC-28")]
     fn field(&mut self) -> Result<&'a [u8], RefinementHandoffRefusal> {
         let length = usize::try_from(self.number()?).map_err(|source| {
             RefinementHandoffRefusal::Malformed(crate::fault::malformed_refinement_handoff(source))
@@ -155,6 +159,7 @@ fn owned(part: Part<'_>) -> Result<RefutedQuery, RefinementHandoffRefusal> {
     })
 }
 
+#[implements("FR-090-AC-28")]
 pub(super) fn assemble(
     request: &RefinementQueryRequest<'_>,
     bytes: &[u8],
