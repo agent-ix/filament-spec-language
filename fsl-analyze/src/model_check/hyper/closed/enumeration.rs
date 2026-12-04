@@ -195,9 +195,14 @@ impl Run<'_, '_> {
                             .iter()
                             .any(|finding| finding.undefined_contract().is_some())
                         {
-                            return Err(Stop::Refused(Box::new(
-                                super::HyperRefusal::ClosedUndefined.into(),
-                            )));
+                            let contract = expanded
+                                .findings
+                                .iter()
+                                .find_map(
+                                    fsl_eval::simulation::model::ModelFinding::undefined_contract,
+                                )
+                                .ok_or_else(|| fault("an-undefined-finding-is-present"))?;
+                            return Err(Stop::Undefined(component, path.clone(), contract));
                         }
                         if expanded
                             .findings

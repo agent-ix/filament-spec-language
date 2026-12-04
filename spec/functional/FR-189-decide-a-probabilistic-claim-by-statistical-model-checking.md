@@ -324,6 +324,8 @@ unsupported condition.
 | FR-189-AC-19 | Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, a claim over `Animal` is refused `conflicting-identity` naming `c` and both types before any sample is drawn, with no terminal result; with the universe of a third overlapping population removed it is refused `RequiresBound`. | Test (TC-624) |
 | FR-189-AC-20 | A claim under every scheduler over an empty `initial` list is refused `EveryScheduler`, not `NoInitialState`. | Test (TC-624) |
 
+| FR-189-AC-21 | For a probabilistic model whose enabled operation has an undefined precondition at a reachable state, a sampled bounded claim that is undecided before taking the step records `Sample::Undefined` at that state, and the statistical test is `Rejected` with zero completed samples and an undefined witness naming the contract clause and cause. Replaying the witness recomputes the same reachable guard. A refused conjunction with no undefined value remains an undecided successor. | Test |
+
 ## Dependencies
 
 - ADR-024 ST-1 to ST-6, ST-9, ST-10, RX-1, RP-1; ADR-011 §1 and §6.1 (S6c,

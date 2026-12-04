@@ -18,7 +18,8 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::model::{
     Action, ModelSimState, ModelSimulationRequest, ModelSystem, NotMarkov, PredicateReading,
-    ScheduledIdentity, Unsteppable, same_rewards,
+    ScheduledIdentity, UndefinedContract, WeightedStepsStop, ActionExpansionStop,
+    same_rewards,
 };
 use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use fsl_eval::temporal::UndefinedCause;
@@ -1004,9 +1005,6 @@ impl Builder<'_, '_, '_, '_> {
         let initial = parent
             .map(|parent| self.nodes[parent].initial)
             .unwrap_or(initial);
-        let decided = key.monitor.is_some_and(MonitorState::is_decided)
-            || (self.target_mode != CandidateTargetMode::Continue
-                && target.truths.first() == Some(&true));
         self.reserve_key(
             key.model
                 .len()
@@ -1024,9 +1022,10 @@ impl Builder<'_, '_, '_, '_> {
             initial,
             resolution: target.resolution,
         });
-        if !decided {
-            self.queue.push_back(id);
-        }
+        // Control may settle before the model does. Continue discovering the
+        // model's reachable states so an undefined guard cannot be hidden by
+        // an earlier claim decision; settled control is frozen by `advance`.
+        self.queue.push_back(id);
         Ok(id)
     }
 
@@ -1118,6 +1117,23 @@ impl Builder<'_, '_, '_, '_> {
         step: Option<&TraceStep>,
     ) -> Step<Arrival> {
         let binding = self.binding_of(at)?;
+        let source = &self.nodes[at];
+        let decided = source.key.monitor.is_some_and(MonitorState::is_decided)
+            || (self.target_mode != CandidateTargetMode::Continue
+                && source.truths.first() == Some(&true));
+        if decided {
+            let key = self.key_of(
+                post,
+                binding,
+                source.key.monitor,
+                source.key.accumulator.clone(),
+                None,
+            )?;
+            return Ok(Arrival {
+                key,
+                truths: source.truths.clone(),
+            });
+        }
         let truths = match if self.plan.reads_post(self.nodes[at].key.monitor) {
             self.truths(post, binding)?
         } else {
@@ -1265,7 +1281,7 @@ impl Builder<'_, '_, '_, '_> {
         let result = match self.key_policy {
             Some(policy) => self
                 .system
-                .weighted_steps_with_budget(
+                .weighted_steps_with_undefined_and_budget(
                     model,
                     workload,
                     policy.identity,
@@ -1275,17 +1291,20 @@ impl Builder<'_, '_, '_, '_> {
                 .map_err(Self::expansion_error),
             None => self
                 .system
-                .weighted_steps_with_cancel(model, workload, self.cancel)
+                .weighted_steps_with_undefined_and_cancel(model, workload, self.cancel)
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
         };
         self.poll()?;
         let steps = match result? {
             Ok(steps) => steps,
-            Err(Unsteppable::NotMarkov(not_markov)) => {
+            Err(WeightedStepsStop::NotMarkov(not_markov)) => {
                 return Err(ProductRefusal::NotMarkov(not_markov).into());
             }
-            Err(Unsteppable::UndecidedSuccessor(undecided)) => {
+            Err(WeightedStepsStop::Undecided(undecided)) => {
                 return Err(ProductRefusal::UndecidedSuccessor(undecided).into());
+            }
+            Err(WeightedStepsStop::Undefined(undefined)) => {
+                return Err(self.undefined_contract(at, undefined.contract));
             }
         };
         let mut planned = Vec::new();
@@ -1323,7 +1342,7 @@ impl Builder<'_, '_, '_, '_> {
         let result = match self.key_policy {
             Some(policy) => self
                 .system
-                .actions_with_budget(
+                .actions_with_undefined_and_budget(
                     model,
                     policy.identity,
                     &mut **policy.budget.borrow_mut(),
@@ -1332,14 +1351,17 @@ impl Builder<'_, '_, '_, '_> {
                 .map_err(Self::expansion_error),
             None => self
                 .system
-                .actions_with_cancel(model, self.cancel)
+                .actions_with_undefined_and_cancel(model, self.cancel)
                 .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
         };
         self.poll()?;
         let actions = match result? {
             Ok(actions) => actions,
-            Err(undecided) => {
+            Err(ActionExpansionStop::Undecided(undecided)) => {
                 return Err(ProductRefusal::UndecidedSuccessor(undecided).into());
+            }
+            Err(ActionExpansionStop::Undefined(undefined)) => {
+                return Err(self.undefined_contract(at, undefined.contract));
             }
         };
         if actions.is_empty() {
@@ -1351,6 +1373,26 @@ impl Builder<'_, '_, '_, '_> {
             self.action(at, model, action, &mut planned)?;
         }
         Ok(planned)
+    }
+
+    fn undefined_contract(&self, at: usize, contract: UndefinedContract) -> Halt {
+        let node = &self.nodes[at];
+        let state_key = StateKey::from_canonical_bytes(node.key.model.clone());
+        let cause = contract.cause.clone();
+        let hit = Hit {
+            read: UndefinedRead::Contract(contract),
+            cause,
+            state_key,
+            model: node.key.model.clone(),
+        };
+        self.undefined(
+            Some(at),
+            None,
+            None,
+            node.initial,
+            node.key.clone(),
+            hit,
+        )
     }
 
     /// The edges of one action of an MDP state.
@@ -1481,12 +1523,9 @@ impl Builder<'_, '_, '_, '_> {
             draw: None,
             probability: probability.clone(),
         };
-        let target = if self.plan.closes_at_terminal() {
-            let Some(MonitorState::Formula(FormulaState::Running(running))) =
-                self.nodes[at].key.monitor
-            else {
-                return Err(fault("a-terminal-event-state-is-undecided").into());
-            };
+        let target = if let Some(MonitorState::Formula(FormulaState::Running(running))) =
+            self.nodes[at].key.monitor.filter(|_| self.plan.closes_at_terminal())
+        {
             let verdict = self.plan.close(running)?;
             let binding = self.binding_of(at)?;
             let key = self.key_of(

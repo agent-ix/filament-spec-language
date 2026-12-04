@@ -163,8 +163,9 @@ mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal};
 pub use probabilistic::{
-    Action, Draw, NotMarkov, ScheduledIdentity, TransitionId, UndecidedSuccessor, Unsteppable,
-    WeightedStep, draw_weights, same_rewards, same_values,
+    Action, ActionExpansionStop, Draw, NotMarkov, ScheduledIdentity, TransitionId,
+    UndecidedSuccessor, UndefinedSuccessor, Unsteppable, WeightedStepsStop, WeightedStep,
+    draw_weights, same_rewards, same_values,
 };
 pub use refine::{RowReading, StateObservation};
 pub use state_predicate::PredicateReading;

@@ -73,11 +73,17 @@ mod reference_model;
 mod related_by_support;
 mod relation_claims;
 mod relation_claims_support;
+#[path = "../../../tests/support/refinement_cas.rs"]
+mod refinement_fixture;
 mod shared_wire_conformance;
 mod statistical_witness_replay;
 mod statistical_witness_support;
 mod timed_oracle;
 mod timed_world;
 mod units;
+mod ue6_closed;
+mod ue6_exact;
+mod ue6_ref;
+mod ue6_statistical;
 mod value_validity;
 mod value_validity_support;

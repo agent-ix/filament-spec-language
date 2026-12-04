@@ -2052,11 +2052,44 @@ impl Run<'_, '_> {
     }
 
     /// Check every edge out of node `at`, in canonical order.
+    #[implements("FR-142-AC-9")]
     fn expand(&mut self, at: usize) -> Result<(), End> {
         let expansion = self
             .concrete
             .successors(&self.nodes[at].state)
             .map_err(|stop| self.expansion_stop(stop))?;
+        if let Some(contract) = expansion
+            .findings
+            .iter()
+            .find_map(ModelFinding::undefined_contract)
+        {
+            let (_, state_key) = Self::encoding(
+                self.concrete
+                    .state_key(&self.nodes[at].state, fsl_foundation::IdentityLimits::default()),
+            )?;
+            let position = u64::try_from(self.nodes[at].depth)
+                .map_err(|_| fault("a-refinement-position-fits-u64"))?;
+            let failure = RefinementFailure::Undefined {
+                position,
+                row: contract.clause.clone(),
+            };
+            return Err(End::Violated(Box::new(Failure {
+                from: Some(at),
+                edge: None,
+                initial_index: self.nodes[at].initial_index,
+                failure,
+                kind: CounterexampleKind::UndefinedEvaluation(fsl_replay::UndefinedEvaluation {
+                    site: fsl_replay::UndefinedSite {
+                        position,
+                        state_key,
+                        locus: fsl_replay::UndefinedLocus::Contract(contract.clause),
+                        transition: contract.guard_of,
+                        time: None,
+                    },
+                    cause: contract.cause,
+                }),
+            })));
+        }
         if let Some((transition, clause)) = expansion.findings.iter().find_map(|finding| {
             let ModelFinding::ContractUndetermined {
                 transition, clause, ..

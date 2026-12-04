@@ -1268,17 +1268,43 @@ fn undefined(
             let Ok(expansion) = expand(*system, &executed[component][joint].state)? else {
                 return Ok(no_value());
             };
-            if let Some(undefined) = expansion
-                .findings
-                .iter()
-                .find_map(fsl_eval::simulation::model::ModelFinding::undefined_contract)
-            {
+            let undefined = expansion.findings.iter().find_map(|finding| {
+                let fsl_eval::simulation::model::ModelFinding::ContractUndetermined {
+                    transition,
+                    candidate,
+                    clause,
+                    evaluation,
+                } = finding
+                else {
+                    return None;
+                };
+                let cause = match evaluation {
+                    fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(cause) => {
+                        crate::UndefinedCause::Kernel(cause.clone())
+                    }
+                    fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(reason) => {
+                        crate::UndefinedCause::Family(
+                            filament_semantic_value::catalog::UndefinedRecord {
+                                reason: *reason,
+                                fields: std::collections::BTreeMap::new(),
+                            },
+                        )
+                    }
+                    _ => return None,
+                };
+                Some((
+                    clause.clone(),
+                    candidate.is_none().then(|| transition.clone()),
+                    cause,
+                ))
+            });
+            if let Some((clause, guard_of, cause)) = undefined {
                 found = Some(Found {
                     position: joint,
-                    locus: HyperLocus::Contract(undefined.clause),
+                    locus: HyperLocus::Contract(clause),
                     components: vec![component],
-                    transition: undefined.guard_of,
-                    cause: undefined.cause,
+                    transition: guard_of,
+                    cause,
                 });
                 break 'positions;
             }

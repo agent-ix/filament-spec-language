@@ -39,7 +39,7 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::ConstraintValue;
 use fsl_replay::{
     AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    HyperTrace, IncompleteCause, ModelCheckLimit, ModelStep, ReachedLimit, StepMark,
+    HyperTrace, HyperUndefined, IncompleteCause, ModelCheckLimit, ModelStep, ReachedLimit, StepMark,
     UndecidedCause,
 };
 
@@ -93,7 +93,12 @@ impl Run<'_, '_> {
                     totals.states = totals.states.saturating_add(widen(list.len()));
                     lists.push(list);
                 }
-                Err(stop) => return self.closed_stop(stop, index, &totals),
+                Err(stop) => {
+                    let instance = instances.first().map_or_else(Vec::new, |instance| {
+                        Self::instance_of(instance)
+                    });
+                    return self.closed_stop(stop, index, &totals, instance);
+                }
             }
         }
         totals.depth = depth;
@@ -222,7 +227,7 @@ impl Run<'_, '_> {
             ) {
                 Ok(scope) => scope,
                 Err(stop) => {
-                    let outcome = self.closed_graph_stop(stop, &totals)?;
+                    let outcome = self.closed_graph_stop(stop, &totals, instance)?;
                     if ends_search(&outcome) {
                         return Ok(outcome);
                     }
@@ -287,6 +292,7 @@ impl Run<'_, '_> {
         &self,
         stop: reduction::Stop,
         totals: &Totals,
+        instance: &[ParameterBinding],
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match stop {
             reduction::Stop::Cancelled => self.cancelled(totals),
@@ -294,6 +300,15 @@ impl Run<'_, '_> {
             reduction::Stop::Limit(limit, value) => Ok(exhausted(limit, value, totals)),
             reduction::Stop::Refused(refusal) => Err(*refusal),
             reduction::Stop::Outcome(outcome) => Ok(*outcome),
+            reduction::Stop::Undefined(component, prefix, contract) => {
+                self.closed_undefined(
+                    component,
+                    &prefix,
+                    contract,
+                    Self::instance_of(instance),
+                    totals,
+                )
+            }
             reduction::Stop::Expansion(component, stop) => {
                 match self.expansion_ending(Some(component), stop)? {
                     Ending::Complete => Err(fault("a-stopped-joint-expansion-stops")),
@@ -454,6 +469,7 @@ impl Run<'_, '_> {
         stop: ClosedStop,
         index: usize,
         totals: &Totals,
+        instance: Vec<(String, String)>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match stop {
             ClosedStop::Cancelled => self.cancelled(totals),
@@ -461,7 +477,13 @@ impl Run<'_, '_> {
             ClosedStop::Executions { limit } => {
                 Ok(exhausted(ModelCheckLimit::MaxStates, widen(limit), totals))
             }
-            ClosedStop::Undefined { .. } => Err(HyperRefusal::ClosedUndefined.into()),
+            ClosedStop::Undefined { prefix, contract } => self.closed_undefined(
+                index,
+                &prefix,
+                contract,
+                instance,
+                totals,
+            ),
             ClosedStop::Refused => Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::UndecidedSuccessor,
                 stats: totals.stats(),
@@ -518,5 +540,52 @@ impl Run<'_, '_> {
             });
         }
         Ok(traces)
+    }
+
+    fn closed_undefined(
+        &self,
+        component: usize,
+        prefix: &ClosedExecution,
+        contract: fsl_eval::simulation::model::UndefinedContract,
+        instance: Vec<(String, String)>,
+        totals: &Totals,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        let paths = vec![prefix; self.request.clause.quantifiers().len()];
+        let traces = self.closed_traces(&paths)?;
+        let state = prefix
+            .states
+            .last()
+            .ok_or_else(|| fault("an-undefined-prefix-has-a-terminal-state"))?;
+        let system_index = self
+            .slots
+            .get(component)
+            .copied()
+            .ok_or_else(|| fault("an-undefined-component-has-a-subject"))?;
+        let state_key = self
+            .systems
+            .get(system_index)
+            .ok_or_else(|| fault("an-undefined-component-has-a-system"))?
+            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .map_err(ModelCheckRefusal::Encoding)?
+            .1;
+        let position = u64::try_from(prefix.steps.len())
+            .map_err(|_| fault("a-closed-prefix-position-fits-u64"))?;
+        let variables = self.variables();
+        Ok(HyperOutcome::Violated {
+            counterexample: Box::new(HyperCounterexample {
+                kind: HyperCounterexampleKind::Undefined(HyperUndefined {
+                    position,
+                    state_keys: vec![state_key; variables.len()],
+                    variables,
+                    locus: fsl_replay::HyperLocus::Contract(contract.clause),
+                    transition: contract.guard_of,
+                    cause: contract.cause,
+                }),
+                instance,
+                traces,
+                trace_position: position,
+            }),
+            stats: totals.stats(),
+        })
     }
 }

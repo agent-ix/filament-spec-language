@@ -29,7 +29,7 @@ use crate::simulation::model::probabilistic::{
     order_key, same_rewards, same_values, sorted_by_key,
 };
 use crate::simulation::model::{
-    Action, ModelSimState, ModelSystem, NotMarkov, TransitionId, BROKEN,
+    Action, ModelSimState, ModelSystem, NotMarkov, TransitionId, UndefinedSuccessor, BROKEN,
 };
 use crate::simulation::sample::is_pinned_sampler;
 
@@ -109,6 +109,10 @@ pub enum SampleStop {
     /// FR-189 settles it as an undecided successor.
     #[error("a contract conjunction was undecided during a sampled step")]
     UndecidedSuccessor,
+    /// A contract conjunction evaluated undefined at the current state
+    /// (ADR-018 UE-6).
+    #[error("a contract conjunction evaluated undefined during a sampled step")]
+    UndefinedContract(UndefinedSuccessor),
     /// A choice's scaled total exceeds `2^256`.
     #[error(transparent)]
     TotalAboveDrawRange(TotalAboveDrawRange),
@@ -339,7 +343,13 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
         let actions = match self.actions.get(&from.key) {
             Some(known) => known.clone(),
             None => {
-                let actions = self.system.enabled_actions(&from.state)?.ok().map(Rc::from);
+                let actions = match self.system.enabled_actions_with_undefined(&from.state)? {
+                    Ok(actions) => Some(Rc::from(actions)),
+                    Err(crate::simulation::model::ActionExpansionStop::Undefined(undefined)) => {
+                        return Err(SampleStop::UndefinedContract(undefined));
+                    }
+                    Err(crate::simulation::model::ActionExpansionStop::Undecided(_)) => None,
+                };
                 self.actions.insert(from.key.clone(), actions.clone());
                 actions
             }

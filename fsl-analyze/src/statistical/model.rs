@@ -29,7 +29,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading,
     TimedAdvance, TimedRaceStep, TimedRaceStop, TimedSampleStop, TimedState, TimedStop,
-    TimedSystem, TransitionId,
+    TimedSystem, TransitionId, UndefinedSuccessor,
 };
 use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop, SampledPosition,
@@ -762,12 +762,17 @@ type Truths = Result<Vec<bool>, Box<UndefinedEvaluation>>;
 enum Ended {
     Halt(SampleHalt),
     Undecided,
+    Undefined(Box<UndefinedEvaluation>),
+    UndefinedContract(UndefinedSuccessor),
 }
 
 impl From<SampleStop> for Ended {
     fn from(stop: SampleStop) -> Self {
         Self::Halt(match stop {
             SampleStop::UndecidedSuccessor => return Self::Undecided,
+            SampleStop::UndefinedContract(undefined) => {
+                return Self::UndefinedContract(undefined);
+            }
             SampleStop::GeneratorMismatch { supplied } => {
                 SampleHalt::GeneratorMismatch { supplied }
             }
@@ -854,7 +859,16 @@ impl Shared<'_, '_, '_> {
             trace: cursor.trace,
             step,
         };
-        let (position, taken) = self.generator.step(&cursor.position, at)?;
+        let (position, taken) = match self.generator.step(&cursor.position, at) {
+            Ok(step) => step,
+            Err(SampleStop::UndefinedContract(undefined)) => {
+                return Err(Ended::Undefined(undefined_contract_evaluation(
+                    undefined,
+                    step,
+                )));
+            }
+            Err(stop) => return Err(stop.into()),
+        };
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())
@@ -914,6 +928,22 @@ impl Shared<'_, '_, '_> {
         }
         Ok(Ok(truths))
     }
+}
+
+fn undefined_contract_evaluation(
+    undefined: UndefinedSuccessor,
+    position: u64,
+) -> Box<UndefinedEvaluation> {
+    Box::new(UndefinedEvaluation {
+        site: UndefinedSite {
+            position,
+            state_key: undefined.state,
+            locus: UndefinedLocus::Contract(undefined.contract.clause),
+            transition: undefined.contract.guard_of,
+            time: None,
+        },
+        cause: undefined.contract.cause,
+    })
 }
 
 /// What a sample read before its claim was decided.
@@ -1006,6 +1036,8 @@ impl<'c> Shared<'_, '_, 'c> {
             Ok(Read::Sample(sample)) => sample,
             Ok(Read::Undefined(evaluation)) => Sample::Undefined(*evaluation),
             Err(Ended::Undecided) => Sample::UndecidedSuccessor,
+            Err(Ended::Undefined(evaluation)) => Sample::Undefined(*evaluation),
+            Err(Ended::UndefinedContract(_)) => return Err(broken()),
             Err(Ended::Halt(halt)) => return Err(halt),
         };
         Ok(Drawn {
@@ -1461,7 +1493,21 @@ impl ModelWalk<'_, '_, '_> {
             trace: self.trace,
             step: walk.taken,
         };
-        let (position, step) = shared.generator.step(&walk.position, at)?;
+        let (position, step) = match shared.generator.step(&walk.position, at) {
+            Ok(step) => step,
+            Err(SampleStop::UndefinedContract(undefined)) => {
+                let evaluation = undefined_contract_evaluation(undefined, walk.taken);
+                let mut cursor = shared.cursor(walk.start.clone(), self.seed, self.trace)?;
+                for _ in 0..walk.taken {
+                    shared.advance(&mut cursor)?;
+                }
+                return Ok(WalkStep::Undefined {
+                    evaluation: *evaluation,
+                    steps: cursor.steps,
+                });
+            }
+            Err(stop) => return Err(stop.into()),
+        };
         let weight = match weight {
             None => Rational::from_integer(Integer::one()),
             Some(Weighting::Reward(name)) => magnitude(&step, name)?,
@@ -1486,6 +1532,7 @@ impl RegenerationWalk for ModelWalk<'_, '_, '_> {
         match self.step_or_end() {
             Ok(step) => Ok(step),
             Err(Ended::Undecided) => Ok(WalkStep::UndecidedSuccessor),
+            Err(Ended::Undefined(_)) | Err(Ended::UndefinedContract(_)) => Err(broken()),
             Err(Ended::Halt(halt)) => Err(halt),
         }
     }
@@ -1624,6 +1671,9 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
                     Ok(WalkStep::Position { .. }) => {}
                     Ok(WalkStep::UndecidedSuccessor | WalkStep::Terminal { .. })
                     | Err(Ended::Undecided) => break,
+                    Err(Ended::Undefined(_) | Ended::UndefinedContract(_)) => {
+                        return Err(broken().into());
+                    }
                     Err(Ended::Halt(halt)) => return Err(halt.into()),
                 }
             }

@@ -9,7 +9,7 @@
 //! `step(0)` never does.
 
 use filament_exact::{Cancel, Undefined};
-use fsl_analyze::model_check::{HyperRefusal, ModelCheckRefusal};
+use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
     ExistentialOutcome, HyperCounterexampleKind, HyperLocus, HyperOutcome, ModelCheckLimits,
@@ -266,16 +266,6 @@ fn assert_refuted(
     assert_eq!(label, "Refuted");
 }
 
-fn assert_closed_undefined_refused(run: Result<(HyperOutcome, String), ModelCheckRefusal>) {
-    assert!(
-        matches!(
-            run,
-            Err(ModelCheckRefusal::Hyper(HyperRefusal::ClosedUndefined))
-        ),
-        "expected the ClosedUndefined refusal, got {run:?}"
-    );
-}
-
 /// Universal, infinite: the body is decided true at position 0 on every
 /// start, yet `(0, 1)` is a component state at position 1. Canonical order
 /// tries `a` on `step(0)` first, so the first tuple to reach it has `b` on `step(1)`.
@@ -341,22 +331,29 @@ fn an_existential_member_at_the_guard_refutes_the_universal_side() {
     );
 }
 
-/// Item level: `HyperRefusal::ClosedUndefined` settles `unsupported`, the
-/// `NOT_YET` cause, by the pinned mapping in `analyze/items.rs`. Closed finite executions of length 4 reach `(0, 1)` by `step(1)` from `(0, 0)`
-/// and start there from `(0, 1)`: no execution ends at a state whose guard has no
-/// value, so the clause is not proved.
+/// A closed run must find the undefined guard before accepting a tuple whose
+/// event-position body decided earlier or whose path reaches the state at its
+/// final horizon position.
 #[trace("TC-2243", "FR-173-AC-7")]
 #[test]
-fn closed_universal_and_forall_exists_do_not_prove_past_the_guard() {
-    for start in [(0, 0), (0, 1)] {
-        assert_closed_undefined_refused(hyper(
-            &universal("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ a)"),
-            &[start],
-        ));
-        assert_closed_undefined_refused(hyper(
-            &forall_exists("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ b)"),
-            &[start],
-        ));
+fn closed_universal_and_forall_exists_refute_at_the_guard() {
+    for (start, position) in [((0, 0), 1), ((0, 1), 0)] {
+        assert_refuted(
+            hyper(
+                &universal("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ a)"),
+                &[start],
+            ),
+            position,
+            &["a"],
+        );
+        assert_refuted(
+            hyper(
+                &forall_exists("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ b)"),
+                &[start],
+            ),
+            position,
+            &["a"],
+        );
     }
 }
 

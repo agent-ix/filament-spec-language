@@ -177,7 +177,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::StateKey;
-use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
+use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity, UndefinedContract};
 use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
@@ -602,6 +602,9 @@ pub enum UndefinedRead {
     Atom(FormulaNodeId),
     /// A state predicate of the claim's measure or unbounded form.
     Predicate(PredicateRole),
+    /// A model-side contract conjunction that is undefined before successor
+    /// actions can be decided (ADR-018 UE-6).
+    Contract(UndefinedContract),
 }
 
 /// Which predicate of a claim a state predicate is.

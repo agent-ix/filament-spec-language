@@ -171,6 +171,58 @@ pub struct UndecidedSuccessor {
     pub state: StateKey,
 }
 
+/// An undefined contract conjunction at a model state (ADR-018 UE-6).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UndefinedSuccessor {
+    /// The state's canonical key.
+    pub state: StateKey,
+    /// The undefined contract conjunction.
+    pub contract: super::UndefinedContract,
+}
+
+/// Why the scheduled actions of a model state could not be decided.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ActionExpansionStop {
+    /// The conjunction evaluated undefined at a reachable state.
+    Undefined(UndefinedSuccessor),
+    /// The conjunction was refused or incomplete, so enabledness is unknown.
+    Undecided(UndecidedSuccessor),
+}
+
+/// Why weighted probabilistic steps could not be produced.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WeightedStepsStop {
+    /// A scheduled identity and drawn vector has no post-state or several.
+    NotMarkov(Box<NotMarkov>),
+    /// A contract conjunction evaluated undefined at a reachable state.
+    Undefined(UndefinedSuccessor),
+    /// A contract conjunction was refused or incomplete.
+    Undecided(UndecidedSuccessor),
+}
+
+fn legacy_action_stop(stop: ActionExpansionStop) -> UndecidedSuccessor {
+    match stop {
+        ActionExpansionStop::Undefined(undefined) => UndecidedSuccessor {
+            state: undefined.state,
+        },
+        ActionExpansionStop::Undecided(undecided) => undecided,
+    }
+}
+
+fn legacy_weighted_steps_stop(stop: WeightedStepsStop) -> Unsteppable {
+    match stop {
+        WeightedStepsStop::NotMarkov(cause) => Unsteppable::NotMarkov(cause),
+        WeightedStepsStop::Undefined(undefined) => Unsteppable::UndecidedSuccessor(
+            UndecidedSuccessor {
+                state: undefined.state,
+            },
+        ),
+        WeightedStepsStop::Undecided(undecided) => {
+            Unsteppable::UndecidedSuccessor(undecided)
+        }
+    }
+}
+
 /// Why [`ModelSystem::weighted_steps`] gives a state no step probabilities
 /// (FR-187).
 #[derive(Clone, Debug, PartialEq)]
@@ -770,7 +822,17 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.actions_impl(state, None, None)
+        self.actions_with_undefined(state)
+            .map(|result| result.map_err(legacy_action_stop))
+    }
+
+    /// [`Self::actions`] while preserving an undefined contract as distinct
+    /// from a refused or incomplete conjunction (ADR-018 UE-6).
+    pub fn actions_with_undefined(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Result<Vec<Action>, ActionExpansionStop>, ExpansionStop> {
+        self.actions_with_undefined_impl(state, None, None)
     }
 
     /// [`Self::actions`] with the caller's cancellation shared by each
@@ -784,7 +846,17 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.actions_impl(state, Some(cancel), None)
+        self.actions_with_undefined_and_cancel(state, cancel)
+            .map(|result| result.map_err(legacy_action_stop))
+    }
+
+    /// [`Self::actions_with_cancel`] while preserving an undefined contract.
+    pub fn actions_with_undefined_and_cancel(
+        &self,
+        state: &ModelSimState,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<Action>, ActionExpansionStop>, ExpansionStop> {
+        self.actions_with_undefined_impl(state, Some(cancel), None)
     }
 
     /// Actions with cumulative admission for internal raw model-state keys.
@@ -798,21 +870,33 @@ impl ModelSystem<'_> {
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, super::ModelKeyExpansionError> {
+        self.actions_with_undefined_and_budget(state, identity, budget, cancel)
+            .map(|result| result.map_err(legacy_action_stop))
+    }
+
+    /// [`Self::actions_with_budget`] while preserving an undefined contract.
+    pub fn actions_with_undefined_and_budget(
+        &self,
+        state: &ModelSimState,
+        identity: fsl_foundation::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<Action>, ActionExpansionStop>, super::ModelKeyExpansionError> {
         let scope = super::key_budget::KeyScope {
             identity,
             budget: std::cell::RefCell::new(budget),
             cancel,
             refused: std::cell::RefCell::new(None),
         };
-        scope.finish(self.actions_impl(state, Some(cancel), Some(&scope)))
+        scope.finish(self.actions_with_undefined_impl(state, Some(cancel), Some(&scope)))
     }
 
-    fn actions_impl(
+    fn actions_with_undefined_impl(
         &self,
         state: &ModelSimState,
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, ActionExpansionStop>, ExpansionStop> {
         Ok(self
             .enabled_actions_impl(state, cancel, key_policy)?
             .map(|mut actions| {
@@ -829,6 +913,16 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+        self.enabled_actions_with_undefined(state)
+            .map(|result| result.map_err(legacy_action_stop))
+    }
+
+    /// [`Self::enabled_actions`] while preserving an undefined contract as a
+    /// distinct, typed stop for non-timed consumers.
+    pub fn enabled_actions_with_undefined(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Result<Vec<Action>, ActionExpansionStop>, ExpansionStop> {
         self.enabled_actions_impl(state, None, None)
     }
 
@@ -837,7 +931,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, ActionExpansionStop>, ExpansionStop> {
         // No post-state presences: a postcondition's `present(self.v)`
         // read fails closed with `place-presence-unrecorded`. Dense timed
         // models route only to EN-6, so nothing reaches it here today.
@@ -853,6 +947,20 @@ impl ModelSystem<'_> {
                 filament_exact::LimitKind::WorkUnits,
             )));
         }
+        if let Some(contract) = expansion
+            .findings
+            .iter()
+            .find_map(ModelFinding::undefined_contract)
+        {
+            let key = match key_policy {
+                Some(policy) => policy.key(self, state.state())?,
+                None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
+            };
+            return Ok(Err(ActionExpansionStop::Undefined(UndefinedSuccessor {
+                state: key,
+                contract,
+            })));
+        }
         if expansion
             .findings
             .iter()
@@ -862,7 +970,9 @@ impl ModelSystem<'_> {
                 Some(policy) => policy.key(self, state.state())?,
                 None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
             };
-            return Ok(Err(UndecidedSuccessor { state: key }));
+            return Ok(Err(ActionExpansionStop::Undecided(UndecidedSuccessor {
+                state: key,
+            })));
         }
         let mut successors: Vec<Option<(ModelTransition, ModelSimState)>> =
             expansion.successors.into_iter().map(Some).collect();
@@ -988,6 +1098,17 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         workload: &Workload,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
+        self.weighted_steps_with_undefined(state, workload)
+            .map(|result| result.map_err(legacy_weighted_steps_stop))
+    }
+
+    /// [`Self::weighted_steps`] while preserving an undefined contract as a
+    /// distinct stop (ADR-018 UE-6).
+    pub fn weighted_steps_with_undefined(
+        &self,
+        state: &ModelSimState,
+        workload: &Workload,
+    ) -> Result<Result<Vec<WeightedStep>, WeightedStepsStop>, ExpansionStop> {
         self.weighted_steps_impl(state, workload, None, None)
     }
 
@@ -1002,6 +1123,18 @@ impl ModelSystem<'_> {
         workload: &Workload,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
+        self.weighted_steps_with_undefined_and_cancel(state, workload, cancel)
+            .map(|result| result.map_err(legacy_weighted_steps_stop))
+    }
+
+    /// [`Self::weighted_steps_with_cancel`] while preserving an undefined
+    /// contract as a distinct stop.
+    pub fn weighted_steps_with_undefined_and_cancel(
+        &self,
+        state: &ModelSimState,
+        workload: &Workload,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<WeightedStep>, WeightedStepsStop>, ExpansionStop> {
         self.weighted_steps_impl(state, workload, Some(cancel), None)
     }
 
@@ -1017,6 +1150,20 @@ impl ModelSystem<'_> {
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, super::ModelKeyExpansionError> {
+        self.weighted_steps_with_undefined_and_budget(state, workload, identity, budget, cancel)
+            .map(|result| result.map_err(legacy_weighted_steps_stop))
+    }
+
+    /// [`Self::weighted_steps_with_budget`] while preserving an undefined
+    /// contract as a distinct stop.
+    pub fn weighted_steps_with_undefined_and_budget(
+        &self,
+        state: &ModelSimState,
+        workload: &Workload,
+        identity: fsl_foundation::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Vec<WeightedStep>, WeightedStepsStop>, super::ModelKeyExpansionError> {
         let scope = super::key_budget::KeyScope {
             identity,
             budget: std::cell::RefCell::new(budget),
@@ -1032,10 +1179,15 @@ impl ModelSystem<'_> {
         workload: &Workload,
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
-    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
+    ) -> Result<Result<Vec<WeightedStep>, WeightedStepsStop>, ExpansionStop> {
         let actions = match self.enabled_actions_impl(state, cancel, key_policy)? {
             Ok(actions) => actions,
-            Err(undecided) => return Ok(Err(Unsteppable::UndecidedSuccessor(undecided))),
+            Err(ActionExpansionStop::Undefined(undefined)) => {
+                return Ok(Err(WeightedStepsStop::Undefined(undefined)));
+            }
+            Err(ActionExpansionStop::Undecided(undecided)) => {
+                return Ok(Err(WeightedStepsStop::Undecided(undecided)));
+            }
         };
         if actions.is_empty() {
             return Ok(Ok(vec![WeightedStep {
@@ -1068,7 +1220,7 @@ impl ModelSystem<'_> {
                         policy.work(1)?;
                         policy.admit(size_of::<NotMarkov>())?;
                     }
-                    return Ok(Err(Unsteppable::NotMarkov(Box::new(cause))));
+                    return Ok(Err(WeightedStepsStop::NotMarkov(Box::new(cause))));
                 }
             }
         }

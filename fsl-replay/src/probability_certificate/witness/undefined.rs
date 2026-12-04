@@ -143,12 +143,6 @@ pub fn replay_probabilistic_undefined_with_work_scope(
     let mut used = BTreeSet::new();
     for position in 0..=path.steps.len() {
         bounded::visit(&mut meter, cancel)?;
-        if let (Some(monitor), Some(control)) = (monitor.as_ref(), control) {
-            if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, BoundedState::Open { remaining } if remaining > 0)
-            {
-                return Ok(ProbabilityWitnessReplay::Parity);
-            }
-        }
         let (raw, state_key) = system
             .state_key(&state, fsl_foundation::IdentityLimits::default())
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
@@ -170,6 +164,73 @@ pub fn replay_probabilistic_undefined_with_work_scope(
             }
             None => key_of(system, reference, &state, limits, cancel)?,
         };
+        let expected_contract = matches!(
+            &witness.evaluation.site.locus,
+            crate::UndefinedLocus::Contract(_)
+        );
+        let contract = system.successors(&state).ok().and_then(|expansion| {
+            expansion.findings.iter().find_map(|finding| {
+                let fsl_eval::simulation::model::ModelFinding::ContractUndetermined {
+                    transition,
+                    candidate,
+                    clause,
+                    evaluation,
+                } = finding
+                else {
+                    return None;
+                };
+                let cause = match evaluation {
+                    fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(cause) => {
+                        crate::UndefinedCause::Kernel(cause.clone())
+                    }
+                    fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(reason) => {
+                        crate::UndefinedCause::Family(
+                            filament_semantic_value::catalog::UndefinedRecord {
+                                reason: *reason,
+                                fields: std::collections::BTreeMap::new(),
+                            },
+                        )
+                    }
+                    _ => return None,
+                };
+                Some((
+                    clause.clone(),
+                    candidate.is_none().then(|| transition.clone()),
+                    cause,
+                ))
+            })
+        });
+        if let Some((clause, guard_of, cause)) = contract {
+            let contract_locus = crate::UndefinedLocus::Contract(clause);
+                if !expected_contract
+                    || position != path.steps.len()
+                    || pre_key != witness.product_state
+                    || state_key != witness.evaluation.site.state_key
+                    || contract_locus != witness.evaluation.site.locus
+                    || guard_of != witness.evaluation.site.transition
+                    || cause != witness.evaluation.cause
+                    || scheduler.keys().any(|key| !used.contains(*key))
+                {
+                    return Ok(ProbabilityWitnessReplay::Parity);
+                }
+                bounded::retain(pre_key.as_bytes().len(), &mut storage, limits)?;
+                check_bits(&mass, limits.max_rational_bits)?;
+                let token = ReproducedProbabilityWitness {
+                    evidence: evidence.clone(),
+                    mass,
+                    undefined: Some(Box::new(witness.clone())),
+                };
+                poll_cancel(cancel)?;
+                return Ok(ProbabilityWitnessReplay::Reproduced(Box::new(token)));
+        } else if expected_contract {
+            return Ok(ProbabilityWitnessReplay::Parity);
+        }
+        if let (Some(monitor), Some(control)) = (monitor.as_ref(), control) {
+            if !matches!(monitor.state(control).map_err(bounded::monitor_error)?, BoundedState::Open { remaining } if remaining > 0)
+            {
+                return Ok(ProbabilityWitnessReplay::Parity);
+            }
+        }
         let predicates: Vec<(
             &fsl_semantics::check::CheckedPredicate,
             crate::UndefinedLocus,

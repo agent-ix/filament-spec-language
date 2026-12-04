@@ -8,6 +8,7 @@ use std::ops::Range;
 use filament_exact::{Cancel, Charge, ChargePoint, LimitKind, Meter};
 use fsl_eval::hyper::{ClosedExecution, ParameterBinding};
 use fsl_eval::simulation::{ExpansionStop, Permutation};
+use fsl_eval::simulation::model::UndefinedContract;
 use fsl_replay::{HyperOutcome, ModelCheckLimit};
 
 use super::super::{fault, reduce, widen, Run, Totals};
@@ -24,6 +25,7 @@ pub(super) enum Stop {
     Meter(LimitKind),
     Limit(ModelCheckLimit, u64),
     Expansion(usize, ExpansionStop),
+    Undefined(usize, ClosedExecution, UndefinedContract),
     Refused(Box<ModelCheckRefusal>),
     Outcome(Box<HyperOutcome>),
 }

@@ -1149,6 +1149,60 @@ fn settle_positions(
     let mut taken_by = Vec::new();
     let mut found = Found::Nothing;
     for (index, position) in positions.iter().enumerate() {
+        if let Ok(expansion) = systems.concrete.successors(position.state.state()) {
+            let contract = expansion.findings.iter().find_map(|finding| {
+                let ModelFinding::ContractUndetermined {
+                    transition,
+                    candidate,
+                    clause,
+                    evaluation,
+                } = finding
+                else {
+                    return None;
+                };
+                let cause = match evaluation {
+                    fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(cause) => {
+                        crate::UndefinedCause::Kernel(cause.clone())
+                    }
+                    fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(reason) => {
+                        crate::UndefinedCause::Family(
+                            filament_semantic_value::catalog::UndefinedRecord {
+                                reason: *reason,
+                                fields: std::collections::BTreeMap::new(),
+                            },
+                        )
+                    }
+                    _ => return None,
+                };
+                Some((
+                    clause.clone(),
+                    candidate.is_none().then(|| transition.clone()),
+                    cause,
+                ))
+            });
+            if let Some((clause, guard_of, cause)) = contract {
+                let state_key = systems
+                    .concrete
+                    .state_key(
+                        position.state.state(),
+                        fsl_foundation::IdentityLimits::default(),
+                    )
+                    .map_err(|_| fault("an-undefined-concrete-state-has-a-key"))?
+                    .1;
+                found = Found::Undefined(Box::new(UndefinedEvaluation {
+                    site: crate::UndefinedSite {
+                        position: u64::try_from(index)
+                            .map_err(|_| fault("a-refinement-position-fits-u64"))?,
+                        state_key,
+                        locus: UndefinedLocus::Contract(clause),
+                        transition: guard_of,
+                        time: None,
+                    },
+                    cause,
+                }));
+                break;
+            }
+        }
         let verdict = match (&previous, index.checked_sub(1)) {
             (Some(pre), Some(step)) => {
                 let Some(taken) = payload.prefix.get(step) else {
@@ -1362,6 +1416,19 @@ fn settle_positions(
                         == (RefinementFailure::Undefined {
                             position: evaluation.site.position,
                             row: site.row.clone(),
+                        }) =>
+            {
+                RefinementTraceSettlement::Reproduced {
+                    failure: recorded.clone(),
+                    mapped,
+                }
+            }
+            (CounterexampleKind::UndefinedEvaluation(claimed), UndefinedLocus::Contract(clause))
+                if claimed == evaluation.as_ref()
+                    && *recorded
+                        == (RefinementFailure::Undefined {
+                            position: evaluation.site.position,
+                            row: clause.clone(),
                         }) =>
             {
                 RefinementTraceSettlement::Reproduced {

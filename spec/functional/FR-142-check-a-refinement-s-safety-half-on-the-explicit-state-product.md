@@ -161,6 +161,8 @@ pub fn check_refinement(
 | FR-142-AC-7 | `CasRefinesCounter` with `max_states` 5 returns `Stopped{ResourceExhausted, {MaxStates, 5}}`; with `max_depth` 2, `BoundReached{depth: 2}`; with a `true` poll, `Stopped{Cancelled, None}`. Running AC-2's two requests twice gives equal outcomes and byte-equal counterexamples. | Test (TC-547) |
 | FR-142-AC-8 | `RegisterHistory` with FR-138's `inv` update returns `Violated` with prefix `write(r, 0)`, `RefinementFailure::Undefined{position: 1, row: inv}` and `kind: UndefinedEvaluation{where: (position 1, the inv update, r), cause: division-by-zero}`; FR-142-AC-4's `writes` variant still returns `Undecided(MappingUndetermined)`. | Test (TC-554) |
 
+| FR-142-AC-9 | When an admitted concrete state on a refinement path has a reachable precondition or postcondition conjunction that evaluates undefined, the safety result is `Violated` with `CounterexampleKind::UndefinedEvaluation`, the contract clause, guarded transition when present, state key, position and cause. The state is not treated as an undecided successor; refused or incomplete conjunctions without an undefined value remain undecided. | Test |
+
 ## Dependencies
 
 - ADR-020 §2 RS-2 to RS-6, §3 CO-1, §4 AX-2 to AX-4, §5 RE-1 and RE-4, §6
