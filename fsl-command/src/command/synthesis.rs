@@ -898,6 +898,15 @@ pub(super) fn run_bytes(
         &mut budget,
     )
     .map_err(|failure| {
+        if let Some(limit) = failure.limit {
+            // A reader limit is the stage-limit name the request may raise
+            // (`i2.work_units`, FSpec FR-805-AC-13), not a malformed request.
+            return super::RunCause::PackageReadLimit {
+                message: format!("stage_limit_exceeded at /request/synthesis: {limit}"),
+                limit,
+                pointer: None,
+            };
+        }
         refused(
             "/request/synthesis",
             format!("checked package admission failed: {}", failure.label()),
