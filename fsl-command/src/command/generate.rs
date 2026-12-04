@@ -612,6 +612,13 @@ pub enum GeneratePackageItemError {
     /// A physical reservation refused by the original fairness owner.
     #[error(transparent)]
     FairnessAllocation(Box<fsl_package::BareFairnessRefusal>),
+    /// A function claim selects no form: declined as FSpec FR-484 "Claim"
+    /// states, never a refusal.
+    #[error("function `{function}` is not a form")]
+    FunctionNotAForm {
+        /// The function the claim names.
+        function: String,
+    },
     /// A function claim's clause could not be read to classify its extent.
     #[error("the clause of function `{function}` could not be read: {reason}")]
     FunctionClauseUnread {
@@ -774,6 +781,12 @@ impl GeneratePackageItemError {
                     ("field".to_owned(), json!(field)),
                 ]),
             ),
+            Self::FunctionNotAForm { function } => (
+                "unsupported_projection",
+                "unsupported-requested-capability",
+                "the requested function is not a form",
+                serde_json::Map::from_iter([("function".to_owned(), json!(function))]),
+            ),
             Self::FunctionClauseUnread { function, reason } => (
                 "unsupported_projection",
                 "unsupported-requested-capability",
@@ -825,6 +838,8 @@ impl GeneratePackageItemError {
             Self::ClaimNameUnresolved { .. } | Self::ClaimKindUnresolved { .. }
         ) {
             GenerateTerminal::InvalidRequest
+        } else if matches!(self, Self::FunctionNotAForm { .. }) {
+            GenerateTerminal::Unsupported
         } else {
             GenerateTerminal::Refusal
         };
@@ -1303,12 +1318,20 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 native_join_budget,
             )
             .map_err(|failure| unread(format!("{failure:?}")))?;
-        let target = fsl_replay::value_check::ValueTarget::select_package(&bare, function, claim)
-            .map_err(|refusal| unread(format!("{refusal:?}")))?;
-        Ok(target
-            .clause_extent()
-            .cloned()
-            .unwrap_or(fsl_semantics::family::ClaimExtent::Bounded))
+        match fsl_analyze::analyze::document::clause_target(&bare, function, claim) {
+            fsl_analyze::analyze::document::ClauseTarget::Target(target) => Ok(target
+                .clause_extent()
+                .cloned()
+                .unwrap_or(fsl_semantics::family::ClaimExtent::Bounded)),
+            fsl_analyze::analyze::document::ClauseTarget::NotAForm => {
+                Err(GeneratePackageItemError::FunctionNotAForm {
+                    function: function.name.clone(),
+                })
+            }
+            fsl_analyze::analyze::document::ClauseTarget::Unread(refusal) => {
+                Err(unread(format!("{refusal:?}")))
+            }
+        }
     }
 
     /// The route context and item parts of a function claim, from the same
@@ -2192,7 +2215,6 @@ impl GenerateRequest {
     #[implements("FSpec-FR-834-AC-3")]
     #[implements("FSpec-FR-834-AC-4")]
     #[implements("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22")]
-    #[implements("FSpec-FR-520-AC-16", "FSpec-FR-520-AC-17")]
     #[implements("FSpec-FR-834-AC-20")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
         let document = crate::unique_json::Deep::new(document);

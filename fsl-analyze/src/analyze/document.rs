@@ -2258,7 +2258,7 @@ mod package_run;
 #[cfg(feature = "test-support")]
 pub use package_run::simulation_extents;
 pub(crate) mod package_value;
-pub use package_value::{not_a_form, package_value_claim, ValueClaim};
+pub use package_value::{clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim};
 
 pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;

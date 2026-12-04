@@ -53,7 +53,9 @@ use super::super::{
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
-use super::package_value::{not_a_form, package_value_claim, ValueClaim};
+use super::package_value::{
+    clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
+};
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 #[cfg(feature = "test-support")]
@@ -2592,14 +2594,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 }) => (function, claim, semantic_type),
             };
         let claim = &claim;
-        let target = match ValueTarget::select_package(self.package, &function, claim) {
-            Ok(target) => target,
-            Err(fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::NoForm,
-            )) if selected_claim.is_none() => {
+        let target = match clause_target(self.package, &function, claim) {
+            ClauseTarget::Target(target) => target,
+            ClauseTarget::NotAForm if selected_claim.is_none() => {
                 return inapplicable(function);
             }
-            Err(refusal) => {
+            ClauseTarget::NotAForm => {
+                return Err(PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(index),
+                    note: Some("Selection(NoForm)".to_owned()),
+                    family: PendingFamily::ValueShape,
+                    node: None,
+                }));
+            }
+            ClauseTarget::Unread(refusal) => {
                 return Err(PackageRunError::Pending(PendingPackageFamily {
                     request_index: Some(index),
                     note: Some(format!("{refusal:?}")),

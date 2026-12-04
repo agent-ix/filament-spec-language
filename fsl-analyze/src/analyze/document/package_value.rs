@@ -258,3 +258,30 @@ pub fn not_a_form(view: &BarePackage<'_>, function: ValueFunction) -> ValueClaim
         None => ValueClaim::Pending { function },
     }
 }
+
+/// What reading a function claim's clause as an evaluable target yields: the
+/// one place the "not a form" rule of FSpec FR-484 "Claim" is applied to a
+/// selection, shared by analyze and generate.
+pub enum ClauseTarget<'p> {
+    /// The clause's target.
+    Target(fsl_replay::value_check::ValueTarget<'p>),
+    /// The claim selects no form: declined, never a refusal.
+    NotAForm,
+    /// The package's function does not project to an evaluator form, or its
+    /// requirement holders are unresolved.
+    Unread(fsl_replay::value_check::PackageSelection),
+}
+
+/// The target of the clause `claim` of `function`, or why it has none.
+pub fn clause_target<'p>(
+    view: &'p BarePackage<'p>,
+    function: &ValueFunction,
+    claim: &OccurrenceKey,
+) -> ClauseTarget<'p> {
+    use fsl_replay::value_check::{PackageSelection, Selection, ValueTarget};
+    match ValueTarget::select_package(view, function, claim) {
+        Ok(target) => ClauseTarget::Target(target),
+        Err(PackageSelection::Selection(Selection::NoForm)) => ClauseTarget::NotAForm,
+        Err(refusal) => ClauseTarget::Unread(refusal),
+    }
+}

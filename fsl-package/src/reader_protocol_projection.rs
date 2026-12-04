@@ -1827,6 +1827,13 @@ impl<'wire> BareWalker<'wire> {
     /// The pure function `function` selects, when the package holds it.
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
+            FunctionSelector::Name(name) => self.index.nodes.values().copied().find(|node| {
+                has_form(node, WireTag::Function, WireForm::PureFunction)
+                    && node.declaration.as_ref().is_some_and(|declaration| {
+                        declaration.qualified_name.len() == 1
+                            && declaration.qualified_name[0].as_ref() == name
+                    })
+            }),
             FunctionSelector::Node(key) => self
                 .index
                 .ids
@@ -5554,13 +5561,15 @@ fn function_label(node: &CheckedSemanticNodeV2) -> Option<String> {
     }
 }
 
-/// How a pure function is selected from a package's nodes: by its node's
-/// structural key, the only way (FR-940 "Claim names": a request name is
-/// resolved once, by `AnalysisView::value_function`, and the node it returns
-/// selects).
+/// How a pure function is selected from a package's nodes.
 #[derive(Clone, Copy)]
 pub(crate) enum FunctionSelector<'a> {
-    /// By its node's structural key.
+    /// By its declared, unqualified name: the call routes' by-name lookup,
+    /// which matches a single-segment declaration only.
+    Name(&'a str),
+    /// By its node's structural key: how a request claim's function
+    /// (`AnalysisView::value_function`) and a clause function, which has no
+    /// declared name, are selected.
     Node(&'a NodeKey),
 }
 

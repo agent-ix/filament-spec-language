@@ -394,6 +394,7 @@ impl<'p> ValueTarget<'p> {
     /// [`PackageSelection::Selection`] as [`Self::select`];
     /// [`PackageSelection::Unread`] when the package's function does not
     /// project (its types or body have no evaluator form).
+    #[implements("FR-940-AC-71")]
     pub fn select_package(
         package: &'p BarePackage<'p>,
         function: &fsl_package::ValueFunction,

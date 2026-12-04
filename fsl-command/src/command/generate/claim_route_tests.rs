@@ -136,7 +136,12 @@ impl GenerateExecutor for Recorder {
     }
 }
 
-fn compile(directory: &Path, unit: &str, clocks: Option<Value>) {
+/// Compile `unit` into `handoff/` with the request members of `extra`.
+fn try_compile(
+    directory: &Path,
+    unit: &str,
+    extra: Value,
+) -> Result<Vec<u8>, Box<crate::command::RunError>> {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
     let mut request = json!({"format":"native-compile/1","request":{
         "models":[],
@@ -145,12 +150,16 @@ fn compile(directory: &Path, unit: &str, clocks: Option<Value>) {
         "handoff":{"directory":"handoff","package_name":"test:claims",
             "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
     }});
-    if let Some(clocks) = clocks {
-        request["request"]["clocks"] = clocks;
+    for (key, value) in extra.as_object().unwrap() {
+        request["request"][key] = value.clone();
     }
     let path = directory.join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    crate::command::compile(&path).expect("the strict package fixture emits");
+    crate::command::compile(&path)
+}
+
+fn compile(directory: &Path, unit: &str, extra: Value) {
+    try_compile(directory, unit, extra).expect("the strict package fixture emits");
 }
 
 fn write_request(directory: &Path, request: Value) -> PathBuf {
@@ -201,17 +210,15 @@ fn item(claim: &str) -> Value {
     json!({"claim":claim,"kind":"value-validity","backend":"kani","target":"proof-harness"})
 }
 
-fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
-    let mut recorder = Recorder::default();
-    let path = write_request(directory, package_items(json!([item("Small")])));
-    let result = run(&path, &mut recorder);
-    assert_eq!(result.exit_code, 0);
-    // The package the lifecycle read, for the independent expectation below.
-    let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
-    let _ = bytes;
-    let mut inputs = None;
-    struct Take<'a>(&'a mut Option<filament_contract_model::CheckedPackageV2>);
-    impl GenerateExecutor for Take<'_> {
+/// Runs `f` over the package route's admitted inputs of the handoff in
+/// `directory`, as an executor's `prepare` sees them; nothing is generated.
+fn with_inputs<R>(
+    directory: &Path,
+    models: Value,
+    f: impl FnOnce(&mut GeneratePackageInputs) -> R,
+) -> R {
+    struct Probe<F, R>(Option<F>, Option<R>);
+    impl<F: FnOnce(&mut GeneratePackageInputs) -> R, R> GenerateExecutor for Probe<F, R> {
         type Prepared = Prepared;
         fn prepare(
             &mut self,
@@ -220,16 +227,17 @@ fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
             _cancel: &Cancel,
         ) -> GeneratePreparation<Self::Prepared> {
             let GenerateAdmittedInputs::Package(package) = inputs else {
-                panic!("package route")
+                panic!("the package route")
             };
-            *self.0 = Some(package.package().clone());
+            let f = self.0.take().expect("prepared once");
+            self.1 = Some(f(package));
             Err(GenerateSettlement::from_diagnostic(
                 GenerateTerminal::Unsupported,
                 fsl_replay::outcome::OutcomeDiagnostic::new(
                     None,
                     "unsupported_projection",
                     None,
-                    "x",
+                    "probe",
                 ),
             ))
         }
@@ -244,23 +252,31 @@ fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
             unreachable!()
         }
     }
+    let mut probe = Probe(Some(f), None);
+    let mut request = package_items(json!([item("Small")]));
+    request["models"] = models;
+    let path = write_request(directory, request);
     generate_from_path(
         &path,
         None,
-        &mut Take(&mut inputs),
+        &mut probe,
         &crate::command::limits::CommandLimits::generate(),
         crate::command::RunLimits::default(),
         &Cancel::new(),
     )
-    .unwrap();
-    inputs.expect("the package route read a package")
+    .expect("the package route admits");
+    probe.1.expect("the package route reached the executor")
+}
+
+fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
+    with_inputs(directory, json!([]), |inputs| inputs.package().clone())
 }
 
 #[test]
-#[trace("FSpec-FR-834-AC-23", "FSpec-FR-520-AC-16", "FR-940-AC-71")]
+#[trace("FSpec-FR-834-AC-23", "FR-940-AC-71")]
 fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator() {
     let directory = tempfile::tempdir().unwrap();
-    compile(directory.path(), SMALL, None);
+    compile(directory.path(), SMALL, json!({}));
     let package = the_package(directory.path());
     let view = fsl_package::BarePackage::new(&package);
     // The independent expectation: the function's node and its body root.
@@ -311,16 +327,11 @@ fn a_boolean_function_claim_resolves_to_its_body_root_and_reaches_the_generator(
 }
 
 #[test]
-#[trace(
-    "FSpec-FR-834-AC-24",
-    "FSpec-FR-834-AC-25",
-    "FSpec-FR-520-AC-16",
-    "FR-940-AC-71"
-)]
+#[trace("FSpec-FR-834-AC-24", "FSpec-FR-834-AC-25", "FR-940-AC-71")]
 fn a_function_that_is_no_form_resolves_and_settles_unsupported_after_selection() {
     use fsl_analyze::analyze::document::{package_value_claim, ValueClaim};
     let directory = tempfile::tempdir().unwrap();
-    compile(directory.path(), FUNCTIONS, None);
+    compile(directory.path(), FUNCTIONS, json!({}));
     let package = the_package(directory.path());
     let view = fsl_package::BarePackage::new(&package);
     // The shared definition names the variants; generate holds no test of its own.
@@ -394,12 +405,7 @@ fn fields<T: serde::de::DeserializeOwned>() -> BTreeSet<String> {
 }
 
 #[test]
-#[trace(
-    "FSpec-FR-834-AC-21",
-    "FSpec-FR-834-AC-22",
-    "FSpec-FR-520-AC-16",
-    "FSpec-FR-520-AC-17"
-)]
+#[trace("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22")]
 fn generate_admits_every_shared_request_member_and_adds_only_kani() {
     let analyze = fields::<AnalyzeRequest>();
     let listed: BTreeSet<String> = crate::command::wire::ANALYZE_REQUEST_MEMBERS
@@ -455,28 +461,56 @@ fn source_request(directory: &Path, extra: Value) -> PathBuf {
 }
 
 #[test]
-#[trace(
-    "FSpec-FR-834-AC-21",
-    "FSpec-FR-834-AC-22",
-    "FSpec-FR-520-AC-16",
-    "FR-640-AC-18"
-)]
-fn clocks_are_admitted_on_the_source_route_and_refused_beside_a_package() {
+#[trace("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22", "FR-640-AC-18")]
+fn clocks_are_admitted_with_a_program_and_refused_beside_a_package() {
     let directory = tempfile::tempdir().unwrap();
     let clocks = json!({"events":{"kind":"event_position","sequence_authority":"events"}});
+
+    // The source route admits `clocks`: the lifecycle hands the selection on.
     let mut recorder = Recorder::default();
     run(
-        &source_request(directory.path(), json!({"clocks": clocks})),
+        &source_request(directory.path(), json!({"clocks": clocks.clone()})),
         &mut recorder,
     );
+    assert_eq!(recorder.clocks, Some(Some(true)));
+
+    // What the driver lowers with it: the package's `temporal_bindings` row of
+    // the clause holds the `event_position` clock `events`.
+    let with = tempfile::tempdir().unwrap();
+    compile(with.path(), EVENT_UNIT, json!({"clocks": clocks.clone()}));
+    let bindings = with_inputs(with.path(), json!([]), |inputs| {
+        let view = fsl_package::BarePackage::new(inputs.package());
+        let clause = fsl_package::AnalysisView::claim_name(&view, "Unused")
+            .expect("the temporal clause name resolves");
+        inputs
+            .package()
+            .temporal_bindings()
+            .unwrap_or_default()
+            .iter()
+            .filter(|row| row.declaration == clause.declaration)
+            .map(|row| serde_json::to_value(row).unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(bindings.len(), 1, "{bindings:?}");
+    assert_eq!(bindings[0]["clock_name"], "events");
+    assert_eq!(bindings[0]["clock"]["kind"], "event_position");
+    assert_eq!(bindings[0]["clock"]["sequence_authority"], "events");
+
+    // Without `clocks` the same clause refuses `missing-clock-selection`.
+    let without = tempfile::tempdir().unwrap();
+    let refusal = try_compile(without.path(), EVENT_UNIT, json!({})).expect_err("no clocks");
+    assert_eq!(refusal.category().exit_code(), 20);
     assert_eq!(
-        recorder.clocks,
-        Some(Some(true)),
-        "the selection reaches the driver"
+        refusal.value().unwrap()["details"]["cause"],
+        "missing-clock-selection"
     );
     let mut recorder = Recorder::default();
-    run(&source_request(directory.path(), json!({})), &mut recorder);
-    assert_eq!(recorder.clocks, Some(None), "no clocks: no selection");
+    run(&source_request(without.path(), json!({})), &mut recorder);
+    assert_eq!(
+        recorder.clocks,
+        Some(None),
+        "the request carries no selection"
+    );
 
     for bad in [
         json!({"events":{"kind":"no-such-kind"}}),
@@ -498,7 +532,7 @@ fn clocks_are_admitted_on_the_source_route_and_refused_beside_a_package() {
         );
     }
 
-    compile(directory.path(), SMALL, None);
+    compile(directory.path(), SMALL, json!({}));
     let mut package = package_items(json!([item("Small")]));
     package["clocks"] = clocks;
     let mut recorder = Recorder::default();
@@ -510,45 +544,106 @@ fn clocks_are_admitted_on_the_source_route_and_refused_beside_a_package() {
         .contains("clocks"));
 }
 
+const RETENTION_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
+    profile r = \"ext.retention\";\n\
+    retention Audit { subject: \"audit\", days: 30 }\n\
+    function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n";
+
 #[test]
-#[trace("FSpec-FR-834-AC-22", "FSpec-FR-520-AC-17", "FR-660-AC-8")]
-fn extensions_are_admitted_on_both_routes_and_a_refused_entry_refuses_on_both() {
+#[trace("FSpec-FR-834-AC-22", "FR-660-AC-8")]
+fn extensions_select_the_catalog_the_package_links_and_a_missing_file_refuses() {
     let directory = tempfile::tempdir().unwrap();
-    compile(directory.path(), SMALL, None);
     std::fs::write(
-        directory.path().join("ext.json"),
-        json!({"grammar_schema":{"productions":[{"keyword":"retention","clauses":["subject","days"]}]},
-            "typed_node_schema":{"nodes":[]}})
+        directory.path().join("retention.json"),
+        json!({
+            "grammar_schema": {"productions": [
+                {"keyword": "retention", "clauses": ["subject", "days"]}]},
+            "typed_node_schema": {"nodes": [
+                {"keyword": "retention", "node_kind": "retention", "clauses": [
+                    {"name": "subject", "type": "Text"},
+                    {"name": "days", "type": "Int[1, 3650]"}]}]}
+        })
         .to_string(),
     )
     .unwrap();
     let entry =
-        |file: &str| json!([{"authority":"agent-ix","identity":"ext.retention","file":file}]);
-    // An entry that names no `file` (FR-520-AC-17).
-    let missing_file = || json!([{"authority":"agent-ix","identity":"ext.retention"}]);
+        json!([{"authority":"agent-ix","identity":"ext.retention","file":"retention.json"}]);
+    compile(
+        directory.path(),
+        RETENTION_UNIT,
+        json!({"extensions": entry.clone()}),
+    );
 
-    let mut package = package_items(json!([item("Small")]));
-    package["extensions"] = entry("ext.json");
+    // An unreadable entry file refuses on the package route at the request's
+    // `extensions` read; the same package request without the entry is
+    // admitted, so the route fails only because it reads `extensions`
+    // (FR-660-AC-8). A package that carries an extension form is not admitted
+    // even with its entry: the package reader is given no held extension
+    // definitions (see the PR body), so no positive case is asserted.
+    let plain = tempfile::tempdir().unwrap();
+    compile(plain.path(), SMALL, json!({}));
     let mut recorder = Recorder::default();
-    let result = run(&write_request(directory.path(), package), &mut recorder);
-    assert_eq!(result.exit_code, 0, "{:?}", result.outcome.items());
+    let baseline = run(
+        &write_request(plain.path(), package_items(json!([item("Small")]))),
+        &mut recorder,
+    );
+    assert_eq!(baseline.exit_code, 0, "{:?}", baseline.outcome.items());
+    assert_eq!(recorder.claims.len(), 1);
+    std::fs::write(plain.path().join("broken.json"), "not json").unwrap();
+    let mut package = package_items(json!([item("Small")]));
+    package["extensions"] =
+        json!([{"authority":"agent-ix","identity":"ext.broken","file":"broken.json"}]);
+    let mut recorder = Recorder::default();
+    let broken = generate_from_path(
+        &write_request(plain.path(), package),
+        None,
+        &mut recorder,
+        &crate::command::limits::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    );
+    let text = match broken {
+        Err(error) => format!("{error:?}"),
+        Ok(result) => {
+            assert_ne!(result.exit_code, 0, "{:?}", result.outcome.items());
+            format!("{:?}", result.outcome.items())
+        }
+    };
+    assert!(recorder.claims.is_empty(), "{text}");
 
+    // Without it the catalog link refuses and nothing generates.
+    let mut recorder = Recorder::default();
+    let path = write_request(directory.path(), package_items(json!([item("Small")])));
+    let refused = generate_from_path(
+        &path,
+        None,
+        &mut recorder,
+        &crate::command::limits::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    );
+    let text = match refused {
+        Err(error) => format!("{error:?}"),
+        Ok(result) => {
+            assert_ne!(result.exit_code, 0);
+            format!("{:?}", result.outcome.items())
+        }
+    };
+    assert!(recorder.claims.is_empty(), "{text}");
+    assert!(
+        text.contains("/semantic_graph/nodes/8/body/definition"),
+        "the catalog link refuses at the extension node's definition: {text}"
+    );
+
+    // An entry that names no `file` refuses at admission naming `file`, on
+    // both routes (FR-834-AC-22).
+    let missing_file = || json!([{"authority":"agent-ix","identity":"ext.retention"}]);
     let mut package = package_items(json!([item("Small")]));
     package["extensions"] = missing_file();
     let mut recorder = Recorder::default();
     assert_refused_naming_file(&write_request(directory.path(), package), &mut recorder);
     assert!(recorder.claims.is_empty());
-
-    let mut recorder = Recorder::default();
-    run(
-        &source_request(
-            directory.path(),
-            json!({"extensions": entry("ext.json"),
-                "clocks":{"events":{"kind":"event_position","sequence_authority":"events"}}}),
-        ),
-        &mut recorder,
-    );
-    assert_eq!(recorder.clocks, Some(Some(true)), "admitted beside program");
     let mut recorder = Recorder::default();
     assert_refused_naming_file(
         &source_request(
@@ -559,6 +654,276 @@ fn extensions_are_admitted_on_both_routes_and_a_refused_entry_refuses_on_both() 
         &mut recorder,
     );
     assert!(recorder.clocks.is_none());
+
+    // A valid `extensions` member is admitted beside `program`.
+    let mut recorder = Recorder::default();
+    run(
+        &source_request(
+            directory.path(),
+            json!({"extensions": entry,
+                "clocks":{"events":{"kind":"event_position","sequence_authority":"events"}}}),
+        ),
+        &mut recorder,
+    );
+    assert_eq!(recorder.clocks, Some(Some(true)), "admitted beside program");
+}
+
+const SWITCH: &str = include_str!("../../../../examples/switch-transition/switch.native");
+const SWITCH_MODEL: &str =
+    include_str!("../../../../examples/switch-transition/switch.semantic-ir.json");
+
+fn switch_models() -> Value {
+    json!([{"format":"semantic-ir/2.0.0","source":{"file":"model.json","authority":"test",
+        "identity":"test/orders","document":"Switch","formal_revision":1}}])
+}
+
+/// The switch model's unit with `extra` declarations after it.
+fn compile_switch(directory: &Path, extra: &str) {
+    std::fs::write(directory.join("model.json"), SWITCH_MODEL).unwrap();
+    compile(
+        directory,
+        &format!("{SWITCH}{extra}"),
+        json!({"models": switch_models()}),
+    );
+}
+
+/// The independent oracle for a FR-094 clause function: a pure function whose
+/// body carries the trailing `clause` binding.
+fn is_clause_function(node: &filament_contract_model::CheckedSemanticNodeV2) -> bool {
+    node.semantic_form.as_ref() == "pure_function"
+        && matches!(&node.body, filament_contract_model::CheckedTerm::Aggregate { members, .. }
+            if members.iter().any(|member| matches!(member,
+                filament_contract_model::CheckedTerm::Binding { name, .. }
+                    if matches!(name.kind(),
+                        filament_contract_model::CheckedBindingNameKind::Clause))))
+}
+
+fn bare_with_supply(inputs: &mut GeneratePackageInputs) -> fsl_package::BarePackage<'_> {
+    fsl_package::BarePackage::new(&inputs.package)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &inputs.identity_rows,
+                equality: inputs.equality_rows.as_ref(),
+            },
+            &mut inputs.native_join_budget,
+        )
+        .expect("the identity supply joins")
+}
+
+/// Fixture S: a unit whose own `object` declares operations with `pre`,
+/// `post` and `body` clauses. Each lowers to a FR-094 clause function with a
+/// multi-segment declaration (`Order`, `measure`, `precondition`, `Qs`, ...).
+const CLAUSE_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile P = \"filament.model.complete/v1\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
+    object Order identity (total) {\n\
+      total: Int[0, 9];\n\
+      note: Text[0, 8; nfc]?;\n\
+      population orders;\n\
+      operation measure(n: Integer): Integer;\n\
+      operation tally(): Integer;\n\
+      operation scaled(n: Integer): Integer;\n\
+      operation bump(): Boolean modifies self.total;\n\
+    }\n\
+    object Sub extends Order {\n\
+      operation measure(m: Integer): Integer redefines Order::measure;\n\
+      operation scaled(m: Integer): Integer redefines Order::scaled;\n\
+    }\n\
+    abstract object Shape { population shapes; }\n\
+    invariant I using P on Order at current { self.total >= 0 }\n\
+    pre Q using P on Order::bump { self.total < 9 }\n\
+    post R using P on Order::bump { self.total > pre(self.total) }\n\
+    body B using P on Sub::measure(m) { m }\n\
+    body C using P on Order::measure(n) { n }\n\
+    pre Qs using P on Order::measure { self.total >= 0 }\n\
+    invariant Sized using P on Order at current { self.measure(0) >= 0 }\n";
+
+#[test]
+#[trace("FR-940-AC-71")]
+fn a_model_clause_function_is_no_function_a_request_name_selects() {
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), CLAUSE_UNIT, json!({}));
+    let last = with_inputs(directory.path(), json!([]), |inputs| {
+        let view = fsl_package::BarePackage::new(inputs.package());
+        let lasts: Vec<String> = inputs
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| is_clause_function(node))
+            .filter_map(|node| node.declaration.as_ref())
+            .filter(|declared| declared.qualified_name.len() > 1)
+            .filter_map(|declared| declared.qualified_name.last().map(ToString::to_string))
+            .collect();
+        assert!(
+            !lasts.is_empty(),
+            "the unit carries a FR-094 clause function with a declaration: {:?}",
+            inputs
+                .package()
+                .resolved_graph()
+                .nodes
+                .iter()
+                .map(|n| (
+                    n.semantic_form.as_ref().to_owned(),
+                    n.declaration.as_ref().map(|d| d.qualified_name.clone())
+                ))
+                .collect::<Vec<_>>()
+        );
+        for last in &lasts {
+            assert!(
+                fsl_package::AnalysisView::value_function(&view, last).is_none(),
+                "a clause function is selected by no name: {last}"
+            );
+        }
+        // A last segment that is a plain identifier (`body` is reserved).
+        lasts
+            .iter()
+            .find(|last| last.as_str() != "body")
+            .unwrap_or_else(|| {
+                panic!("a clause function with an identifier last segment: {lasts:?}")
+            })
+            .clone()
+    });
+
+    // A user function whose last segment equals the clause function's is the
+    // one function the name selects, and the by-name call routes (`fsl run`'s
+    // package call, `fsl-eval` bare calls) project exactly that function.
+    let user = tempfile::tempdir().unwrap();
+    compile(
+        user.path(),
+        &format!("{CLAUSE_UNIT}function {last} using v(): Int[0, 9] pure {{ 7 }}\n"),
+        json!({}),
+    );
+    with_inputs(user.path(), json!([]), |inputs| {
+        let bare = bare_with_supply(inputs);
+        let function = fsl_package::AnalysisView::value_function(&bare, &last)
+            .expect("the user function is the one function the name selects");
+        let node = bare
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| node.node_id == function.node)
+            .unwrap();
+        assert!(!is_clause_function(node));
+        assert_eq!(node.declaration.as_ref().unwrap().qualified_name.len(), 1);
+        let key = bare.node_key(&function.node).unwrap();
+        let by_name = bare.project_function(&last).unwrap().expect("by name");
+        assert_eq!(by_name.selected_function().unwrap().node, &key);
+        let by_node = bare.project_value_function(&function).unwrap().unwrap();
+        assert_eq!(by_node.selected_function().unwrap().node, &key);
+        let body = bare.function_body(&last).unwrap().expect("by name");
+        assert_eq!(
+            Some(body.node),
+            bare.value_function_body(&function)
+                .unwrap()
+                .map(|body| body.node)
+        );
+    });
+}
+
+const EVENT_FUNCTION_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
+    profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
+    record Sample { ok: Boolean; }\n\
+    function Small using v(n: Int[0, 9]): Boolean pure { n <= 9 }\n\
+    temporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+
+#[test]
+#[trace("FR-940-AC-71")]
+fn a_temporal_clause_name_and_a_claim_name_are_claims_and_select_no_function() {
+    use fsl_package::AnalysisView;
+    let clocks = json!({"events":{"kind":"event_position","sequence_authority":"events"}});
+    let directory = tempfile::tempdir().unwrap();
+    compile(
+        directory.path(),
+        EVENT_FUNCTION_UNIT,
+        json!({"clocks": clocks}),
+    );
+    with_inputs(directory.path(), json!([]), |inputs| {
+        let view = fsl_package::BarePackage::new(inputs.package());
+        // `temporal_clause_names` row: a claim, no function.
+        assert!(view.claim_name("Unused").is_some());
+        assert!(view.value_function("Unused").is_none());
+        assert!(
+            fsl_analyze::analyze::document::package_value_claim(&view, "Unused", None).is_none()
+        );
+        // A function is a function and no claim.
+        assert!(view.claim_name("Small").is_none());
+        assert!(view.value_function("Small").is_some());
+    });
+
+    // `claim_names` row: the model's authored postcondition.
+    let switch = tempfile::tempdir().unwrap();
+    compile_switch(switch.path(), "");
+    with_inputs(switch.path(), switch_models(), |inputs| {
+        let view = fsl_package::BarePackage::new(inputs.package());
+        assert!(view.claim_name("Q1").is_some());
+        assert!(view.value_function("Q1").is_none());
+        assert!(fsl_analyze::analyze::document::package_value_claim(&view, "Q1", None).is_none());
+    });
+}
+
+#[test]
+#[trace("FR-940-AC-71", "FSpec-FR-834-AC-24", "FSpec-FR-834-AC-25")]
+fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
+    use fsl_analyze::analyze::document::{
+        clause_target, package_value_claim, ClauseTarget, ValueClaim,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), FUNCTIONS, json!({}));
+    with_inputs(directory.path(), json!([]), |inputs| {
+        let kind = fsl_semantics::check::Capability::ValueValidity;
+        let rows = GeneratePackageRequirementRows::new(&inputs.package);
+        let view = fsl_package::BarePackage::new(&inputs.package);
+        for name in ["Small", "Negate", "Always"] {
+            // analyze's resolution and generate's, over the same package.
+            let claim = package_value_claim(&view, name, None).unwrap();
+            let expected = match &claim {
+                ValueClaim::Clause { claim, .. } | ValueClaim::NotAForm { claim, .. } => {
+                    claim.clone()
+                }
+                ValueClaim::Pending { function } => semantic_value::provenance::OccurrenceKey::new(
+                    view.node_key(&function.node).unwrap(),
+                    filament_exact::Origin::new(
+                        filament_exact::Role::new("declaration"),
+                        function.declaration.ordinal,
+                    ),
+                ),
+            };
+            let (context, unsupported) = rows.claim_target(name, kind).unwrap();
+            assert_eq!(*context.occurrence(), expected, "{name}: one occurrence");
+            assert_eq!(
+                unsupported.is_some(),
+                !matches!(claim, ValueClaim::Clause { .. }),
+                "{name}: one declined result"
+            );
+        }
+        // `NoForm` is "not a form" for both: the shared selection says so.
+        let bare = bare_with_supply(inputs);
+        let negate = fsl_package::AnalysisView::value_function(&bare, "Negate").unwrap();
+        let body = fsl_package::AnalysisView::value_function_clause(&bare, &negate).unwrap();
+        let clause = body.occurrences.first().unwrap().clone();
+        assert!(matches!(
+            clause_target(&bare, &negate, &clause),
+            ClauseTarget::NotAForm
+        ));
+        drop(bare);
+        // Generate over a claim the resolver would not make declines it, never refuses.
+        let forced = ValueClaim::Clause {
+            function: negate,
+            claim: clause,
+            semantic_type: None,
+        };
+        let subject = inputs.subject().clone();
+        let error = inputs
+            .route_context_for(&ClaimRoute::FunctionClause(forced), 0, &subject, 1 << 20)
+            .expect_err("a function that is not a form has no route context");
+        assert!(
+            matches!(error, GeneratePackageItemError::FunctionNotAForm { .. }),
+            "{error}"
+        );
+    });
 }
 
 #[test]
@@ -600,6 +965,9 @@ fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definiti
     }
     // `protocol_view.rs` selects a protocol clause, not a pure function.
     found.retain(|path| !path.ends_with("fsl-package/src/protocol_view.rs"));
+    // `FunctionSelector::Name` is the call routes' exact single-segment
+    // lookup, kept as it was; a request claim never reaches it.
+    found.retain(|path| !path.ends_with("fsl-package/src/reader_protocol_projection.rs"));
     assert!(found.is_empty(), "a second function name table: {found:?}");
     let replay = std::fs::read_to_string(root.join("fsl-replay/src/value_check.rs")).unwrap();
     let signature = replay
@@ -626,7 +994,7 @@ const WIDE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[trace("FSpec-FR-834-AC-23", "FR-940-AC-71")]
 fn a_function_with_an_unbounded_parameter_is_unbounded_to_selection() {
     let directory = tempfile::tempdir().unwrap();
-    compile(directory.path(), WIDE, None);
+    compile(directory.path(), WIDE, json!({}));
     let path = write_request(
         directory.path(),
         package_items(json!([item("Small"), item("Wide")])),

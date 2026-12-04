@@ -1136,10 +1136,7 @@ impl<'p> BarePackage<'p> {
         &self,
         name: &str,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        match crate::AnalysisView::value_function(self, name) {
-            Some(function) => self.project_value_function(&function),
-            None => Ok(None),
-        }
+        self.project_selected_function(FunctionSelector::Name(name))
     }
 
     /// [`Self::project_function`] for the function `AnalysisView::value_function`
@@ -1148,6 +1145,7 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     ///
     /// As [`Self::project_function`].
+    #[implements("FR-940-AC-71")]
     pub fn project_value_function(
         &self,
         function: &crate::ValueFunction,
@@ -1172,10 +1170,7 @@ impl<'p> BarePackage<'p> {
         &self,
         name: &str,
     ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
-        match crate::AnalysisView::value_function(self, name) {
-            Some(function) => self.value_function_body(&function),
-            None => Ok(None),
-        }
+        self.selected_function_body(FunctionSelector::Name(name))
     }
 
     /// [`Self::function_body`] for the function `AnalysisView::value_function`
@@ -1184,6 +1179,7 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     ///
     /// As [`Self::function_body`].
+    #[implements("FR-940-AC-71")]
     pub fn value_function_body(
         &self,
         function: &crate::ValueFunction,
@@ -1191,6 +1187,13 @@ impl<'p> BarePackage<'p> {
         let Some(key) = self.node_key(&function.node) else {
             return Ok(None);
         };
+        self.selected_function_body(FunctionSelector::Node(&key))
+    }
+
+    fn selected_function_body(
+        &self,
+        function: FunctionSelector<'_>,
+    ) -> Result<Option<crate::ReaderFunctionBody>, BareSelectionFailure> {
         let (_, identities) = self.witness()?;
         let walker = BareWalker::new(
             self.package(),
@@ -1201,7 +1204,7 @@ impl<'p> BarePackage<'p> {
         )
         .map_err(SlotSelectionFailure::Fault)?;
         walker
-            .function_body(FunctionSelector::Node(&key))
+            .function_body(function)
             .map_err(|failure| SlotSelectionFailure::Fault(failure).into())
     }
 

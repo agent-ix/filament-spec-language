@@ -344,8 +344,9 @@ pub trait AnalysisView: sealed::Sealed {
     /// its `declaration` occurrence. The name is matched by the rule
     /// `claim_name` applies ([`qualified_name_matches`]): whole, or by a bare
     /// last segment. `None` for a name no pure function carries, one that
-    /// names two, or a function without exactly one `declaration`
-    /// occurrence. A name a clause or claim table carries names no function
+    /// names two, a FR-094 clause function (a source model's `pre` or `post`
+    /// body, which carries a `clause` binding and is no request's function),
+    /// or a function without exactly one `declaration` occurrence. A name a clause or claim table carries names no function
     /// node, so it returns `None` here; `claim_name` is asked first.
     #[implements("FR-940-AC-71")]
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
@@ -353,6 +354,7 @@ pub trait AnalysisView: sealed::Sealed {
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
             node.node_tag.as_ref() == "function"
                 && node.semantic_form.as_ref() == "pure_function"
+                && !is_clause_function(node)
                 && node.declaration.as_ref().is_some_and(|declared| {
                     let qualified: Vec<&str> =
                         declared.qualified_name.iter().map(AsRef::as_ref).collect();
@@ -512,6 +514,23 @@ fn declaration_key(row: &ClaimNameRow) -> (&str, &str, u64, u64) {
         region.start,
         region.end,
     )
+}
+
+/// Whether `node` is a FR-094 clause function: a pure function synthesized
+/// from a model clause, whose body carries the trailing `clause` binding.
+/// Its declaration, when it has one, is the model's path and no function a
+/// request names.
+fn is_clause_function(node: &filament_contract_model::CheckedSemanticNodeV2) -> bool {
+    let filament_contract_model::CheckedTerm::Aggregate { members, .. } = &node.body else {
+        return false;
+    };
+    members.iter().any(|member| {
+        matches!(
+            member,
+            filament_contract_model::CheckedTerm::Binding { name, .. }
+                if matches!(name.kind(), filament_contract_model::CheckedBindingNameKind::Clause)
+        )
+    })
 }
 
 /// The one name-matching rule of FR-940 "Claim names", shared by every
