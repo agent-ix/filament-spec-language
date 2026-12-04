@@ -5062,7 +5062,10 @@ mod tests {
 
         let constraint = CheckedNodeId {
             package: "dep".into(),
-            path: vec![CheckedNodePathSegment::Name("claim".into())],
+            path: vec![
+                CheckedNodePathSegment::Name("claim".into()),
+                CheckedNodePathSegment::Index(0),
+            ],
             ordinal: 0,
         };
         let mut accounting = accounting::ItemAccounting::new(
@@ -5089,7 +5092,12 @@ mod tests {
             document
         };
         let own = WireGraph::new(std::iter::empty()).expect("an empty own graph");
-        let dependency = WireGraph::new([&constraint]).expect("a dependency graph");
+        let held = CheckedNodeId {
+            package: "dep".into(),
+            path: vec![CheckedNodePathSegment::Name("held".into())],
+            ordinal: 0,
+        };
+        let dependency = WireGraph::new([&held]).expect("a dependency graph");
         let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
 
         document(json!({"request_index": 0, "package": "dep"}))
@@ -5097,7 +5105,7 @@ mod tests {
             .expect("the reference resolves in the named dependency graph");
         let own_scope = document(json!({"request_index": 0}))
             .validate_accounting_references(&own, &dependencies)
-            .expect_err("the own graph does not hold the dependency node");
+            .expect_err("the own graph has no node at the held index");
         assert!(matches!(
             own_scope,
             OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/accounting"
