@@ -2318,7 +2318,7 @@ fn refute_window_subsystem(
             &candidate,
             accounting::replay(accounting, limits),
             cancel,
-            Some(&work),
+            Some(work),
         );
         witness = Some(candidate);
         // A refused replay is the document naming the other objective.
@@ -3352,13 +3352,9 @@ fn run(
     "FR-203-AC-32",
     "FR-203-AC-33",
     "FR-203-AC-23",
-    "FR-203-AC-24",
-    "FR-875-AC-11"
+    "FR-203-AC-24"
 )]
-#[implements("FR-204-AC-41", "FR-204-AC-45")]
-#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
-#[implements("FR-201-AC-62")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 #[implements("FR-621-AC-37")]
 fn run_product(
@@ -3400,7 +3396,6 @@ fn run_product(
         Ok(built) => built,
         Err(report) => return *report,
     };
-    accounting::built(accounting, &built.0);
     let built = match resolve_build(&cx, &shape, admitted.stopped, built, accounting) {
         Ok(built) => built,
         Err(report) => return *report,
@@ -3842,6 +3837,7 @@ struct Built {
 
 /// Take the build's product, or settle the build that has none: an activation
 /// frontier, an undefined read, or a partial product no refutation covers.
+#[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn resolve_build(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4047,6 +4043,7 @@ fn solve(
 }
 
 /// The fair-minimum solve of an unbounded eventual claim (FR-200, FR-1041).
+#[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn solve_fair(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4518,6 +4515,7 @@ fn solve_cyclic_interval(
 /// The root the verdict is read at and whether the claim's bound holds there.
 /// Past the rational budget (FR-1041) the exact fair values decide the verdict
 /// and the rounded bounds only certify it.
+#[implements("FR-203-AC-23", "FR-203-AC-24")]
 fn verdict(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4782,6 +4780,7 @@ struct Settling<'s, 'a> {
 /// The proved settlement of a fair eventual claim whose bound holds over the
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
+#[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn settle_fair_proved(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
@@ -4813,7 +4812,6 @@ fn settle_fair_proved(
     let system = &sys.system;
     let checker = &sys.checker;
     let bindings = &sys.bindings;
-    let binding = sys.binding.clone();
     if fair_eventual && holds && lower_product.is_none() {
         if let Some(interval) = interval {
             let Some(candidate_budget) = candidate_budget.as_mut() else {
@@ -4864,7 +4862,7 @@ fn settle_fair_proved(
                         claim,
                         lower,
                         upper,
-                        binding: binding.as_ref(),
+                        binding: sys.binding.as_ref(),
                         extremum,
                         method: interval.method,
                     },
@@ -4915,7 +4913,14 @@ fn settle_fair_proved(
             )
         });
         return Some(proof_output(
-            checked_report_at_claim(checked, certificate, binding, extremum, subject, claim),
+            checked_report_at_claim(
+                checked,
+                certificate,
+                sys.binding.clone(),
+                extremum,
+                subject,
+                claim,
+            ),
             &system,
             cancel,
         ));
@@ -4926,6 +4931,7 @@ fn settle_fair_proved(
 /// The proved settlement of a claim over a partial product (FSpec FR-411
 /// "Evidence on a partial product"): a lower certificate for the bound of a
 /// holding claim, and the state limit for every other.
+#[implements("FR-1042-AC-11", "FSpec-FR-411-AC-8")]
 fn settle_partial_lower(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
@@ -4955,13 +4961,13 @@ fn settle_partial_lower(
     let item = &sys.item;
     let system = &sys.system;
     let checker = &sys.checker;
-    let binding = sys.binding.clone();
     let reference = sys.reference();
     let tamper = cx.tamper;
     if lower_product.is_some() {
         if !holds || !matches!(bound, Bound::AtLeast(_)) {
             return Some(max_states_limit(&limits, subject));
         }
+        let binding = sys.binding.clone();
         let io = fsl_replay::ProbabilityDocumentIoLimits {
             bytes: document_limits.bytes,
             storage_bytes: document_limits.storage_bytes,
@@ -5239,18 +5245,18 @@ fn settle_interval_claim(
         _ => return broken(),
     };
     let subject_of = IntervalSubject {
-        system: &system,
-        checker: &checker,
-        claims: claims,
+        system,
+        checker,
+        claims,
         claim,
-        item: &item,
-        product: &product,
+        item,
+        product,
         reference,
         monitor: qualified.as_ref(),
         bound,
         extremum,
         binding: binding.as_ref(),
-        work: &work,
+        work,
         request_limits: &limits,
     };
     if subject_of.monitor.is_some() {
@@ -5395,7 +5401,6 @@ fn settle_certificate(
         Vec::new()
     };
     let checked = (|| {
-        let claims = claims;
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
                 &system,
@@ -7368,7 +7373,7 @@ fn replay_produced_witness(
             &witness,
             accounting::replay(accounting, limits),
             cancel,
-            Some(&work),
+            Some(work),
         ),
         claim,
         system,
@@ -8062,7 +8067,7 @@ fn replay_timed_paths(
             &witness,
             accounting::replay(accounting, limits),
             cancel,
-            Some(&work),
+            Some(work),
         ),
         claim,
         system,

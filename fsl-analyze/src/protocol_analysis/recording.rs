@@ -2094,6 +2094,7 @@ fn compiled_edge_obligations(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-14")]
+#[implements("FR-895-AC-3")]
 fn control_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -2766,6 +2767,7 @@ fn compensation_registration_obligations(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-8")]
 fn requirement_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -2878,6 +2880,7 @@ fn requirement_obligations(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-2")]
 fn channel_premise_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -3240,6 +3243,7 @@ fn constraint_obligations(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-3")]
 fn closure_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
