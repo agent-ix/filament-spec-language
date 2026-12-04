@@ -2134,3 +2134,37 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
     assert_eq!(run.document()["items"].as_array().expect("items").len(), 1);
     assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
 }
+
+/// FR-940-AC-64: a `composition` selection over a state clause and
+/// a temporal clause settles `inapplicable-kind` on both routes,
+/// equal to the source route's ordered items and exit.
+#[trace("FR-940-AC-64")]
+#[test]
+fn package_composition_over_non_composition_routes_matches_the_source() {
+    let ws = Workspace::new("compose-package-inapplicable-routes");
+    let body = format!("{}{}", system(), crate::counter::CONTRACT);
+    let path = request_for(
+        &ws,
+        &body,
+        BOUNDED,
+        Some(json!([
+            composition("CanInc"),
+            composition("Inc"),
+            composition("Local"),
+            composition("Typo")
+        ])),
+    );
+    let handoff = package_handoff(&ws, &path);
+    let by_source = analyze(&path);
+    let by_package = analyze(&handoff);
+    let source_document = by_source.document();
+    let package_document = by_package.document();
+    assert_eq!(package_document["items"], source_document["items"]);
+    assert_eq!(by_package.exit, by_source.exit);
+    let items = package_document["items"].as_array().expect("items");
+    assert_eq!(items.len(), 4, "{package_document}");
+    for item in &items[..3] {
+        assert_eq!(cause(item), "inapplicable-kind", "{item}");
+    }
+    assert_eq!(cause(&items[3]), "unknown-claim", "{}", items[3]);
+}

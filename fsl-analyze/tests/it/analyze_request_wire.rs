@@ -143,7 +143,7 @@ fn absent_items_analyze_every_claim_then_the_derived_items() {
 /// state-clause target, so they run without an invocation and carry none.
 #[trace("TC-1580", "FR-620-AC-17")]
 #[test]
-fn function_target_defaults_require_invocation_but_bounded_does_not() {
+fn model_derived_defaults_and_bounded_run_without_invocation() {
     let body = format!("{}{}", bounded(), below_three());
 
     let ws = Workspace::new("wire-missing-function-invocation");
