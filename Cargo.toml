@@ -13,7 +13,7 @@ filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", t
 serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef7f7ba6064067474b9f286a5ec2d3c4f1a933f", features = ["json-object"] }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2c22cfdc71c7506c6f1a75019cb1240281dd642c", features = ["json-object"] }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "745d57477e04fc77aad49f4ff01151b1d9716ef4" }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
