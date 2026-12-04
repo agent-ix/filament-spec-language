@@ -4149,8 +4149,7 @@ fn run(
         // into a disposition holds disposition identity, which the cancelled
         // (result-settled) item must not inherit.
         if let Ok(owner) = ran.accounting {
-            if owner.settled_by() == fsl_replay::outcome::accounting::AccountingSettlement::Result
-            {
+            if owner.settled_by() == fsl_replay::outcome::accounting::AccountingSettlement::Result {
                 cancelled.accounting = Ok(owner);
             }
         }
