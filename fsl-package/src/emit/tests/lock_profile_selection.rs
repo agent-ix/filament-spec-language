@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[trace("FR-530-AC-11")]
 #[test]
 fn push_selection_keeps_one_copy_of_a_selection() {
     let mut selections = Vec::new();

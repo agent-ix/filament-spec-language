@@ -9242,9 +9242,6 @@ pub(crate) fn emitted_document_nodes(
 /// document-held operand indices when `keep_nodes` is set (empty otherwise).
 /// The emission itself never holds them: a caller that reads typed nodes
 /// (the per-protocol results) takes them here and drops them when done.
-/// `#[string_edge]`: the admitted timed nominal form selects the unit-node
-/// emission branch.
-#[string_edge]
 #[implements(
     "FSpec-FR-322-AC-137",
     "FSpec-FR-322-AC-553",
@@ -9396,8 +9393,9 @@ fn emit_package_nodes(
             &mut nodes,
             &mut source_map,
             &mut use_budget,
-            probe,
         )?);
+        #[cfg(test)]
+        probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     }
     // FSpec FR-370: a `duration` window typed by a model-owned time unit
     // names that unit's nodes, which S3 does not lower; each is written once,
@@ -9902,6 +9900,9 @@ struct TypedGraph<'a> {
 
 /// Streams model-correspondence bodies into the typed nodes and assembles the
 /// graph the encoder reads. `keep_document` retains a copy for document nodes.
+/// `#[string_edge]`: a node's `text` or `integer` semantic form selects the
+/// literal kind its streamed body is typed by.
+#[string_edge]
 fn assemble_typed_graph<'a>(
     nodes: Vec<CheckedSemanticNodeV2>,
     streaming_views: Vec<Option<&'a fsl_semantics::model::normalize::EffectiveView>>,
@@ -10135,7 +10136,6 @@ fn emit_time_source_models(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     use_budget: &mut UseEmissionBudget<'_>,
-    probe: &mut dyn EmitProbe,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut timed_substitutions = Vec::new();
     let mut existing_node_ids: BTreeSet<CheckedNodeId> =
@@ -10189,8 +10189,6 @@ fn emit_time_source_models(
         merge_equal_timed_nodes(nodes, source_map)?;
     }
     timed_substitutions.extend(settle_clock_predicates(ids, nodes, source_map)?);
-    #[cfg(test)]
-    probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     Ok(timed_substitutions)
 }
 
@@ -10518,7 +10516,6 @@ fn append_refinement_nodes<'g>(
     let mut emitted_refinements = Vec::new();
     let mut emitted_refinement_ids = HashMap::new();
     let mut step_rows = Vec::new();
-    let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     for refinement in graph.refinements() {
         if !refinement.v2_emittable() {
             return Err(EmitRefusal::RefinementNotEmitted);
