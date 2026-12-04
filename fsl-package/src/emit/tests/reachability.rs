@@ -172,14 +172,12 @@ pub(super) fn lower_package(
          model M = {package:?};\n\
          {clauses}\n"
     );
-    let graph = assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{clauses}: {refusals:?}"));
+    let (graph, owner) = check_prepared(
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("{clauses}: {refusals:?}"));
     let claim_domains = graph
         .requirements()
         .iter()
@@ -270,9 +268,9 @@ pub(super) fn lower_package(
                 })
         }))
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let activation_rows = package.protocol_activation_relation();
-    let emission = crate::emit::emit_checked_with_temporal_selections(
+    let emission = super::temporal_clause::emit_selected(
         &package,
         &temporal_selections,
         crate::EmitLimits::fixture(),

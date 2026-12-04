@@ -348,9 +348,37 @@ fn ceiling() -> crate::EmitLimits {
     crate::EmitLimits::fixture()
 }
 
-/// The entry with the fixture ceiling the caller must state.
+/// The fixture route for a source check: the checked graph and the original
+/// source-use owner that prepared it (FSpec FR-322-AC-666). A package linked
+/// from them emits through its explicit original operation.
+pub(crate) fn check_prepared(
+    declarations: PackageDeclarations,
+    mode: CheckMode,
+    limits: CheckingLimits,
+) -> Result<
+    (fsl_semantics::CheckedGraph, crate::UseEmissionBudget),
+    Vec<fsl_semantics::check::SemanticCheckRefusal>,
+> {
+    let mut owner = crate::UseEmissionBudget::new(ceiling(), &filament_exact::Cancel::new());
+    match owner.check_source(
+        declarations,
+        mode,
+        limits,
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        false,
+    ) {
+        Ok(graph) => Ok((graph, owner)),
+        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals)) => Err(refusals),
+        Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal)) => {
+            panic!("the fixture source preparation is admitted: {refusal:?}")
+        }
+    }
+}
+
+/// The entry with the fixture ceiling the caller must state. A package that
+/// carries its original prepared owner emits through that explicit operation.
 fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
-    super::emit_checked(package, ceiling())
+    emit_checked_with_limits(package, ceiling())
 }
 
 fn emit_checked_with_typed_graph(
@@ -382,20 +410,34 @@ fn emit_checked_with_limits(
     package: &CheckedPackage,
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    super::emit_checked(package, limits)
+    if package.has_original_source_operation() {
+        package.original_source_operation()?.emit_checked(limits)
+    } else {
+        super::emit_checked(package, limits)
+    }
 }
 
 fn emit_checked_with_protocol_results(
     package: &CheckedPackage,
 ) -> Result<ProtocolEmission, EmitRefusal> {
-    super::emit_checked_with_protocol_results(package, ceiling())
+    if package.has_original_source_operation() {
+        let mut operation = package.original_source_operation()?;
+        let cancel = operation.cancel();
+        operation.emit_protocol_results(&[], &cancel, ceiling())
+    } else {
+        super::emit_checked_with_protocol_results(package, ceiling())
+    }
 }
 
 fn emit_package(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<Emission, EmitRefusal> {
-    super::emit_package(package, regions, ceiling())
+    if package.has_original_source_operation() {
+        package.original_source_operation()?.emit_package(regions, ceiling())
+    } else {
+        super::emit_package(package, regions, ceiling())
+    }
 }
 
 /// `package` emitted with every occurrence placed at the whole of the unit it
@@ -4885,6 +4927,36 @@ pub(crate) fn package_from_text(declarations: &str) -> (String, CheckedPackage) 
         )
         .expect("the package checks");
     (text, CheckedPackage::link(graph))
+}
+
+/// [`package_from_text`] through the explicit original source-use owner: the
+/// package emits through its original operation (FSpec FR-322-AC-666).
+pub(crate) fn package_from_text_prepared(declarations: &str) -> (String, CheckedPackage) {
+    let text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         {declarations}"
+    );
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 admits the unit");
+    assert_eq!(parsed.diagnostics(), []);
+    let raw = parsed.source().reference().clone();
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let declarations =
+        PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new())
+            .expect("the unit assembles");
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
+        .expect("the package checks");
+    (
+        text,
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
+    )
 }
 
 #[trace("TC-416", "FR-093-AC-9")]

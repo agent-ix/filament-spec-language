@@ -47,6 +47,13 @@ impl<'a> SourceEmissionOperation<'a> {
         match &mut self.owner { Owner::Original(owner) => owner, Owner::Caller(owner) => owner }
     }
 
+    /// This operation's cancellation handle, for callers that must pass the
+    /// owner's own context back unchanged.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn cancel(&mut self) -> Cancel {
+        self.budget().cancel()
+    }
+
     /// Emit under this operation's original cancellation identity.
     /// # Errors
     /// Preserves source/metadata, output, cancellation and original budget refusals.

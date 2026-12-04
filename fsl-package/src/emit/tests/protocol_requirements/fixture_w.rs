@@ -1174,11 +1174,13 @@ pub(in crate::emit::tests) fn tc134_clock() -> filament_contract_model::ClockCon
     }
 }
 
-fn tc134_timed_graph() -> fsl_semantics::CheckedGraph {
+fn tc134_timed_graph() -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
     tc134_timed_graph_with(|source| source)
 }
 
-fn tc134_timed_graph_with(edit: impl FnOnce(String) -> String) -> fsl_semantics::CheckedGraph {
+fn tc134_timed_graph_with(
+    edit: impl FnOnce(String) -> String,
+) -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
     let domain = document();
     let packages =
         fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
@@ -1191,14 +1193,12 @@ fn tc134_timed_graph_with(edit: impl FnOnce(String) -> String) -> fsl_semantics:
             "on origin { always[0,3] true }"
         ))
     );
-    assemble_with_models(source.as_bytes(), &packages)
-        .expect("unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("timed TC-134 checks: {refusals:?}"))
+    check_prepared(
+        assemble_with_models(source.as_bytes(), &packages).expect("unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("timed TC-134 checks: {refusals:?}"))
 }
 
 /// One clock selection per clock-reading declaration of `graph`, including
@@ -1276,7 +1276,7 @@ pub(in crate::emit::tests) fn tc134_selections(
 #[trace("FR-048-AC-8", "FR-050-AC-13", "FSpec-FR-322-AC-305", "TC-134")]
 #[test]
 fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() {
-    let graph = tc134_timed_graph();
+    let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
     let compensation_count: usize = graph
         .protocols()
@@ -1287,8 +1287,8 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
         compensation_count, 2,
         "the fixture writes two refund windows"
     );
-    let package = CheckedPackage::link(graph);
-    let emission = crate::emit::emit_checked_with_temporal_selections(
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
         crate::EmitLimits::fixture(),
@@ -1383,10 +1383,10 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
 )]
 #[test]
 fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
-    let graph = tc134_timed_graph();
+    let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+    let emission = super::super::temporal_clause::emit_selected(
+        &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )
@@ -1443,10 +1443,10 @@ fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
 #[trace("FSpec-FR-322-AC-305", "TC-134")]
 #[test]
 fn tc134_strict_reader_admits_compensation_rows() {
-    let graph = tc134_timed_graph();
+    let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link(graph);
-    let emission = crate::emit::emit_checked_with_temporal_selections(
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
         crate::EmitLimits::fixture(),
@@ -1505,11 +1505,11 @@ fn tc134_strict_reader_admits_compensation_rows() {
 #[test]
 fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
     use crate::emit::EmitRefusal as R;
-    let graph = tc134_timed_graph();
+    let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emit = |s: &[crate::emit::TemporalClockSelection]| {
-        crate::emit::emit_checked_with_temporal_selections(
+        super::super::temporal_clause::emit_selected(
             &package,
             s,
             crate::EmitLimits::fixture(),
@@ -1656,7 +1656,7 @@ fn tc134_compensation_rejects_a_protocol_profile_alias() {
 #[test]
 fn tc134_template_without_a_written_node_writes_no_row() {
     use crate::emit::EmitRefusal as R;
-    let graph = tc134_timed_graph_with(|source| {
+    let (graph, _owner) = tc134_timed_graph_with(|source| {
         let start = source.find("temporal OrderClosureBounded").expect("clause");
         let end = source[start..]
             .find("protocol OrderFlow")
@@ -1685,10 +1685,10 @@ fn tc134_template_without_a_written_node_writes_no_row() {
 #[trace("FR-048-AC-8", "TC-134")]
 #[test]
 fn tc134_v1_contract_version_is_refused_with_clock_selections_present() {
-    let graph = tc134_timed_graph();
+    let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link(graph);
-    let emission = crate::emit::emit_checked_with_temporal_selections(
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
+    let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
         crate::EmitLimits::fixture(),
@@ -1880,9 +1880,9 @@ fn w_wire_bytes_do_not_follow_unrelated_protocols() {
 #[trace("TC-2525", "FR-892-AC-4")]
 #[test]
 fn a_missing_template_clock_names_the_compensate_template() {
-    let graph = tc134_timed_graph();
+    let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let first = package
         .graph()
         .protocols()
@@ -1892,7 +1892,7 @@ fn a_missing_template_clock_names_the_compensate_template() {
         .expect("a compensation");
     let mut missing = selections.clone();
     missing.retain(|selection| selection.declaration_span != first);
-    let refusal = crate::emit::emit_checked_with_temporal_selections(
+    let refusal = super::super::temporal_clause::emit_selected(
         &package,
         &missing,
         crate::EmitLimits::fixture(),

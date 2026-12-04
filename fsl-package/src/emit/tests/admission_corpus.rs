@@ -659,15 +659,9 @@ fn modelled(
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     declarations.functions.extend(functions);
-    CheckedPackage::link(
-        declarations
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect("the package checks"),
-    )
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
+        .expect("the package checks");
+    CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
 }
 
 fn modelled_with_documents(
@@ -680,15 +674,9 @@ fn modelled_with_documents(
     let mut declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     declarations.functions.extend(functions);
-    CheckedPackage::link(
-        declarations
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect("the package checks"),
-    )
+    let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
+        .expect("the package checks");
+    CheckedPackage::link_prepared(graph, owner).expect("the original source owner links")
 }
 
 /// One family and the fixture that emits it: IR's reader admits the
