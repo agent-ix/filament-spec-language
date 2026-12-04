@@ -49,7 +49,7 @@ serde_path_to_error = "0.1.20"
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation. Every FSL
 # normalized identity encodes through it.
 # `std` for `model::key`'s `WriteSink` over `io::sink`.
-quire-canonical = { workspace = true, features = ["std", "serde_json"] }
+filament-canonical = { workspace = true, features = ["std", "serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.20"
 # FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.

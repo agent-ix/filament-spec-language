@@ -98,7 +98,7 @@ pub enum ProbabilitySourceError {
     Subject(AdmissionFailure),
     /// The emitted package bytes are not a readable document.
     #[error("probability certificate package unreadable: {0}")]
-    PackageRead(quire_canonical::ReadError),
+    PackageRead(filament_canonical::ReadError),
     /// The emitted package does not describe its name and sources.
     #[error("probability certificate package refused: {0}")]
     Package(Box<crate::ReplayRequestRefusal>),
@@ -313,8 +313,9 @@ fn check_recompiled(
             });
         }
     }
-    let packages = fsl_semantics::model::intake::package_input_shared(request.provision.package_documents())
-        .map_err(|refusal| ProbabilitySourceError::Packages(Box::new(refusal)))?;
+    let packages =
+        fsl_semantics::model::intake::package_input_shared(request.provision.package_documents())
+            .map_err(|refusal| ProbabilitySourceError::Packages(Box::new(refusal)))?;
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,
@@ -529,10 +530,10 @@ impl HeldCertificate {
         let written = self
             .restore_identities(&mut structural, item)
             .and_then(|()| {
-                quire_canonical::to_vec(&structural, quire_canonical::Limits::new(u64::MAX))
+                filament_canonical::to_vec(&structural, filament_canonical::Limits::new(u64::MAX))
                     .map_err(|_| ProbabilityDocumentError::Malformed)
             });
-        quire_canonical::drop_value(structural);
+        filament_canonical::drop_value(structural);
         written
     }
 

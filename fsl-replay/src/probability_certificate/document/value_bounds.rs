@@ -213,10 +213,11 @@ fn read_policy_hints(
             .to_owned();
         states.push(decode_key(&state, limits)?);
         let choice = require_member(row, &row_path, "choice")?;
-        TransitionIdentity::read_within(choice, quire_canonical::Limits::new(limits.bytes))
+        TransitionIdentity::read_within(choice, filament_canonical::Limits::new(limits.bytes))
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        let choice = quire_canonical::to_vec(choice, quire_canonical::Limits::new(limits.bytes))
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let choice =
+            filament_canonical::to_vec(choice, filament_canonical::Limits::new(limits.bytes))
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         let choice = String::from_utf8(choice)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         output.push(ValueBoundsPolicyHint { state, choice });
@@ -241,18 +242,18 @@ fn read_wrapper_projection(
             size,
         ));
     }
-    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes).map_err(
-        |error| match error {
-            quire_canonical::ReadError::Limit(limit) => exceeded(
+    let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        .map_err(|error| match error {
+            filament_canonical::ReadError::Limit(limit) => exceeded(
                 ProbabilityDocumentLimit::StorageBytes,
                 limit.bound,
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
-    let respelled = quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        })?;
+    let respelled =
+        filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
     if respelled != bytes {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
@@ -537,22 +538,21 @@ pub(super) fn unwrap(
     // One metered read admits the bytes (size, storage and cancel); the
     // `Value` below is built only from bytes that read admitted, and only for
     // a bound document.
-    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes).map_err(
-        |error| match error {
-            quire_canonical::ReadError::Limit(limit) => exceeded(
+    let parsed = filament_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes)
+        .map_err(|error| match error {
+            filament_canonical::ReadError::Limit(limit) => exceeded(
                 ProbabilityDocumentLimit::StorageBytes,
                 limit.bound,
                 limit.required,
             ),
             _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
+        })?;
     // An exact document is read by its own profile; only a bound is rewritten.
     let Some(side) = parsed
         .root()
         .get("kind")
         .and_then(|node| match node.node() {
-            quire_canonical::Node::String(kind) => side_of(kind),
+            filament_canonical::Node::String(kind) => side_of(kind),
             _ => None,
         })
     else {
@@ -560,8 +560,9 @@ pub(super) fn unwrap(
     };
     poll(cancel)?;
     // The bytes offered must be the one canonical spelling of what was read.
-    let respelled = quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let respelled =
+        filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::Malformed)?;
     if respelled != bytes {
         return Err(ProbabilityDocumentError::Noncanonical);
     }

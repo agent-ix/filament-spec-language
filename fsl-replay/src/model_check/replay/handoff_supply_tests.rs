@@ -148,7 +148,7 @@ fn selecting(name: &str, selected: &str) -> DependencyArtifact {
         },
         package.capability_report(),
         package.diagnostics(),
-        quire_canonical::Limits::new(1 << 32),
+        filament_canonical::Limits::new(1 << 32),
     )
     .expect("the package encodes with its selection");
     artifact.bytes = bytes.into();

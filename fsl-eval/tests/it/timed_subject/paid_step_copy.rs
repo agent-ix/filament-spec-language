@@ -152,7 +152,7 @@ fn rich_transition(step: &GuardedStep) -> ModelTransition {
         step.transition().operation().to_owned(),
         step.transition().receiver().map(str::to_owned),
         arguments,
-        quire_canonical::Limits::new(1 << 20),
+        filament_canonical::Limits::new(1 << 20),
     )
     .expect("complete native transition with opaque canonical arguments")
 }
@@ -174,10 +174,10 @@ fn paid_transition_copy_preserves_complete_native_identity_and_opaque_arguments(
         assert_eq!(copy.receiver(), original.receiver());
         assert_eq!(copy.arguments(), original.arguments());
         assert_eq!(
-            copy.canonical_bytes(quire_canonical::Limits::new(1 << 20))
+            copy.canonical_bytes(filament_canonical::Limits::new(1 << 20))
                 .unwrap(),
             original
-                .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                 .unwrap(),
         );
         assert!(budget.storage > 17 + original.arguments()[0].len());
@@ -271,7 +271,7 @@ fn paid_transition_copy_preserves_first_refusal_and_pre_or_late_cancellation() {
         with_rich_step(|system, _, step, scope, cancel| {
             let original = rich_transition(step);
             let before = original
-                .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                 .unwrap();
             let mut budget = Budget::new(scope);
             if refuse {
@@ -311,7 +311,7 @@ fn paid_transition_copy_preserves_first_refusal_and_pre_or_late_cancellation() {
             assert_eq!((pre_cancelled.storage, pre_cancelled.reservations), (17, 0));
             assert_eq!(
                 original
-                    .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                    .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                     .unwrap(),
                 before,
                 "all source fields survive failed copies"
@@ -867,7 +867,7 @@ fn paid_drawn_key_keeps_spent_storage_and_stops_at_the_original_first_work_denia
         let actual = steps[0].transition();
         let random = &native_draw_for_step(&steps[0], actions).random;
         let before = actual
-            .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+            .canonical_bytes(filament_canonical::Limits::new(1 << 20))
             .unwrap();
         let mut wrong_count = Budget::new(scope);
         assert_eq!(
@@ -962,7 +962,7 @@ fn paid_drawn_key_keeps_spent_storage_and_stops_at_the_original_first_work_denia
         assert_eq!(scope.consumed_work(), METER.work_units);
         assert_eq!(
             actual
-                .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                 .unwrap(),
             before
         );
@@ -977,7 +977,7 @@ fn paid_drawn_key_preserves_first_refusal_and_pre_or_late_native_cancellation() 
             let actual = steps[0].transition();
             let random = &native_draw_for_step(&steps[0], actions).random;
             let before = actual
-                .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                 .unwrap();
             let mut budget = Budget::new(scope);
             if refuse {
@@ -1021,7 +1021,7 @@ fn paid_drawn_key_preserves_first_refusal_and_pre_or_late_native_cancellation() 
             assert_eq!((stopped.storage, stopped.reservations), (17, 0));
             assert_eq!(
                 actual
-                    .canonical_bytes(quire_canonical::Limits::new(1 << 20))
+                    .canonical_bytes(filament_canonical::Limits::new(1 << 20))
                     .unwrap(),
                 before
             );

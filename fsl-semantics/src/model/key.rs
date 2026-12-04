@@ -22,9 +22,9 @@
 //! use filament_checked::key::DeclarationKey;
 //! let _ = DeclarationKey { package: String::new(), node: String::new() };
 //! ```
+use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{InvalidNodeKey, NodeKey, OriginalDeclarationKey};
-use quire_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use serde::Serialize;
 
 use crate::model::normalize::ModelRefusal;
@@ -251,7 +251,7 @@ pub(super) fn declaration_key_wire(key: &DeclarationKey) -> DeclarationKeyWire<'
 /// The RFC 8785 text of `key`'s preimage (FR-120 "Identities"), the identity
 /// text a model transition carries for the declaration `key` names.
 pub fn declaration_identity_text(key: &DeclarationKey) -> String {
-    let bytes = quire_canonical::to_vec(&declaration_key_wire(key), LIMITS)
+    let bytes = filament_canonical::to_vec(&declaration_key_wire(key), LIMITS)
         .unwrap_or_else(|error| panic!("a declaration key encodes: {error}"));
     String::from_utf8(bytes).unwrap_or_else(|error| panic!("RFC 8785 text is UTF-8: {error}"))
 }

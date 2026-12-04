@@ -305,7 +305,7 @@ fn admit_slot_supply_with(
                             let identity =
                                 fsl_semantics::model::clock_reference::identity::PlaceIdentity::decode(
                                     reference.text(),
-                                    quire_canonical::Limits::new(
+                                    filament_canonical::Limits::new(
                                         filament_semantic_value::identity_limits::IdentityLimits::default()
                                             .input_bytes,
                                     ),

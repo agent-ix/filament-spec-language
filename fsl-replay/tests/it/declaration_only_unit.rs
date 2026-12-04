@@ -4,7 +4,6 @@
 //! node-bearing declaration is written when nothing names it; a package with
 //! no node refuses at check as `missing_declaration`/`empty-package`.
 
-
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};

@@ -11,7 +11,7 @@ fn prior_decode_key(
     limits: ProbabilityDocumentLimits,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     super::super::super::decode_key_admitting(text, limits, |parts| {
-        use quire_canonical::Node;
+        use filament_canonical::Node;
         if !matches!(parts[2].node(), Node::Null)
             || !matches!(parts[3].node(), Node::Null)
             || !matches!(parts[6].node(), Node::Null)
@@ -37,7 +37,7 @@ fn prior_decode_key(
                 "values",
             ));
         }
-        let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
+        let raw = filament_canonical::to_vec(&parts[5], filament_canonical::Limits::new(limits.bytes))
             .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
         let control: WireControl<Value> = serde_json::from_slice(&raw)
             .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;

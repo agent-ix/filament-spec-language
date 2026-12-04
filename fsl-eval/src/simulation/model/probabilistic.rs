@@ -251,9 +251,9 @@ pub(crate) fn order_key(value: &Value, typing: Typing<'_>) -> Result<OrderKey, E
         Value::Quantity(quantity) => OrderKey::Number(quantity.magnitude().clone()),
         Value::Enum(member) => OrderKey::Rank(member.rank()),
         _ => OrderKey::Bytes(
-            quire_canonical::to_vec(
+            filament_canonical::to_vec(
                 &value_enc(value, typing),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .map_err(|_| stop(BROKEN))?,
         ),
@@ -697,7 +697,7 @@ impl ModelSystem<'_> {
             transition.operation().to_owned(),
             transition.receiver().map(str::to_owned),
             arguments,
-            quire_canonical::Limits::new(u64::try_from(longest).ok()?),
+            filament_canonical::Limits::new(u64::try_from(longest).ok()?),
         )
         .ok()
     }

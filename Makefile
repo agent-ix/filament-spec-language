@@ -164,7 +164,7 @@ external-oracle:
 # FR-080-AC-2: denies the inventory/linkme/ctor crates outright
 # (deny.toml), so a future contributor cannot repopulate the registry through
 # a link-time/plugin-discovery mechanism instead of the ordinary value FR-075
-# requires. ADR-013 §2: deny.toml's `quire-canonical` entry denies a second
+# requires. ADR-013 §2: deny.toml's `filament-canonical` entry denies a second
 # copy of FSL's one RFC 8785 implementation. The recipe runs with
 # `--workspace`, so both checks cover every workspace crate, not only the
 # root package's graph. Scoped to `check bans` -- deny.toml configures no
@@ -218,7 +218,7 @@ cargo-deny-bans:
 
 SIBLINGS ?= $(shell cd "$$(git rev-parse --path-format=absolute --git-common-dir)/../.." && pwd -P)
 LOCAL_PATCHES ?= filament-contract-ir:filament-contract-model:crates/filament-contract-model \
-	quire-canonical:quire-canonical:. \
+	filament-canonical:filament-canonical:. \
 	ix-trace-rs:ix-trace-rs:.
 
 .PHONY: use-local

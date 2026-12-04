@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 type EncodeResult<T> = Result<T, ExactProbabilityGraphError>;
 
 fn canonical_json(value: &Value) -> EncodeResult<Vec<u8>> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
 }
 
@@ -136,7 +136,7 @@ pub(super) fn digital(input: DigitalProductKeyInput) -> EncodeResult<Probability
         pending.unwrap_or(Value::Null),
     ]);
     let key = canonical_json(&product).map(ProbabilityProductKey::from_canonical_bytes);
-    quire_canonical::drop_value(product);
+    filament_canonical::drop_value(product);
     key
 }
 
@@ -339,7 +339,7 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
         pending.unwrap_or(Value::Null),
     ]);
     let key = canonical_json(&product).map(ProbabilityProductKey::from_canonical_bytes);
-    quire_canonical::drop_value(product);
+    filament_canonical::drop_value(product);
     key
 }
 

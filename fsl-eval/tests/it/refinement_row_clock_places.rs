@@ -482,11 +482,13 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         ]),
         json!([["slot", "1", "0"]]),
     );
-    let identity =
-        clock_reference::identity::PlaceIdentity::decode(&text, quire_canonical::Limits::new(4096))
-            .expect("well-formed v2 numeric forgery, not a legacy codec ID");
+    let identity = clock_reference::identity::PlaceIdentity::decode(
+        &text,
+        filament_canonical::Limits::new(4096),
+    )
+    .expect("well-formed v2 numeric forgery, not a legacy codec ID");
     let forged =
-        clock_reference::encode_identity(&owner, &identity, quire_canonical::Limits::new(4096))
+        clock_reference::encode_identity(&owner, &identity, filament_canonical::Limits::new(4096))
             .expect("hostile v2 value in the actual owner's universe");
     assert!(
         !declared.contains(&forged, &owner, graph.scope().types()),

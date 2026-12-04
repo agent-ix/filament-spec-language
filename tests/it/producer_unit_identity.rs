@@ -290,7 +290,7 @@ fn small_admitted_root_family_completes_exact_handoff() {
     let Err(IdentityRefusal::InputBytes { bound, required }) =
         filament_semantic_value::unit::compound_unit_id(
             roots.iter().map(|root| (root, &exponent)),
-            quire_canonical::Limits::new(64),
+            filament_canonical::Limits::new(64),
         )
     else {
         panic!("the native owner counter must refuse this source-backed term encoding")

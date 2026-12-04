@@ -9,6 +9,7 @@
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::BTreeMap;
 
+use filament_canonical::Encode;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -20,7 +21,6 @@ use fsl_eval::simulation::{
     TransitionSystem,
 };
 use ix_trace_rs::implements;
-use quire_canonical::Encode;
 
 use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::spill::{Frontier, SeenSet, SpillStorageError};
@@ -81,14 +81,14 @@ pub trait RetainedTransitionSystem: TransitionSystem {
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error>;
+    ) -> Result<Self::Reconstruction, filament_canonical::Error>;
 
     /// Capture reconstruction under the operation's canonical identity allowance.
     fn reconstruction_with_identity(
         &self,
         state: &Self::State,
         _identity: IdentityLimits,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         self.reconstruction(state)
     }
 
@@ -115,7 +115,7 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
     fn reconstruction(
         &self,
         state: &ModelSimState,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         self.reconstruction_with_identity(state, IdentityLimits::default())
     }
 
@@ -124,7 +124,7 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         if let Some(payload) = self.packed_state(state) {
             return Ok(ModelReconstruction::Packed(payload));
         }
@@ -177,7 +177,7 @@ where
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         ProtocolSystem::reconstruction(self, state)
     }
 
@@ -193,7 +193,7 @@ where
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         ProtocolSystem::reconstruction_with_identity(self, state, identity)
     }
 
@@ -501,7 +501,7 @@ pub enum StateRebuildError {
     Canonicalization(CatalogCode),
     /// Encoding the replayed state failed.
     #[error(transparent)]
-    Encoding(#[from] quire_canonical::Error),
+    Encoding(#[from] filament_canonical::Error),
     /// A retained identity reader stopped under the operation allowance.
     #[error(transparent)]
     KeyEncoding(EncodingRefusal),
@@ -583,7 +583,7 @@ pub enum RetainError {
     Initial(ProtocolRefusal),
     /// A state or transition identity has no canonical encoding.
     #[error(transparent)]
-    Encoding(#[from] quire_canonical::Error),
+    Encoding(#[from] filament_canonical::Error),
     /// Frontier or exact-key index storage failed.
     #[error(transparent)]
     SpillStorage(#[from] SpillStorageError),
@@ -643,8 +643,8 @@ where
 fn encode(
     value: &impl Encode,
     identity: IdentityLimits,
-) -> Result<Vec<u8>, quire_canonical::Error> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(identity.input_bytes))
+) -> Result<Vec<u8>, filament_canonical::Error> {
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(identity.input_bytes))
 }
 
 /// Retain the reachable graph in FR-101's canonical breadth-first order.
@@ -840,7 +840,7 @@ where
     S::State: Clone,
     Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
     Poll: FnMut() -> bool,
-    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, quire_canonical::Error>,
+    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
     retain_reduced_with_key_with_accounting(system, group, ample, config, workers, hooks, None)
@@ -1217,7 +1217,7 @@ fn intern_transition<S, T, F, R>(
     ids: &mut BTreeMap<Vec<u8>, Vec<usize>>,
     transition: &T,
     key: &[u8],
-) -> Result<usize, quire_canonical::Error>
+) -> Result<usize, filament_canonical::Error>
 where
     T: Clone + Eq + Encode,
 {
@@ -1277,7 +1277,7 @@ mod worker_capacity_tests {
     impl RetainedTransitionSystem for OneState {
         type Reconstruction = u8;
 
-        fn reconstruction(&self, state: &u8) -> Result<u8, quire_canonical::Error> {
+        fn reconstruction(&self, state: &u8) -> Result<u8, filament_canonical::Error> {
             Ok(*state)
         }
 
@@ -1289,7 +1289,7 @@ mod worker_capacity_tests {
             &self,
             state: &u8,
             identity: IdentityLimits,
-        ) -> Result<u8, quire_canonical::Error> {
+        ) -> Result<u8, filament_canonical::Error> {
             encode(state, identity)?;
             Ok(*state)
         }
@@ -1324,7 +1324,7 @@ mod worker_capacity_tests {
         let denied = run(0)
             .err()
             .expect("reconstruction must apply the byte allowance");
-        let RetainError::Encoding(quire_canonical::Error::Limit(limit)) = denied else {
+        let RetainError::Encoding(filament_canonical::Error::Limit(limit)) = denied else {
             panic!("{denied:?}")
         };
         assert_eq!(limit.required, 1);
@@ -1514,7 +1514,7 @@ mod frontier_payload_tests {
     impl RetainedTransitionSystem for Chain {
         type Reconstruction = bool;
 
-        fn reconstruction(&self, state: &Self::State) -> Result<bool, quire_canonical::Error> {
+        fn reconstruction(&self, state: &Self::State) -> Result<bool, filament_canonical::Error> {
             Ok(state.terminal)
         }
 

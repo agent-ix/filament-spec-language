@@ -519,8 +519,9 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
                     .unwrap();
                 row["value"]["numerator"] = json!((value - 2).to_string());
             }
-            let bytes = quire_canonical::to_vec(&document, quire_canonical::Limits::new(1_000_000))
-                .unwrap();
+            let bytes =
+                filament_canonical::to_vec(&document, filament_canonical::Limits::new(1_000_000))
+                    .unwrap();
             witness.subsystem = Some(Box::new(
                 fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
                     &bytes,
@@ -585,8 +586,9 @@ fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
                     row["choice"] = json!(["idle-delay"]);
                 }
             }
-            let bytes = quire_canonical::to_vec(&document, quire_canonical::Limits::new(1_000_000))
-                .unwrap();
+            let bytes =
+                filament_canonical::to_vec(&document, filament_canonical::Limits::new(1_000_000))
+                    .unwrap();
             witness.subsystem = Some(Box::new(
                 fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
                     &bytes,

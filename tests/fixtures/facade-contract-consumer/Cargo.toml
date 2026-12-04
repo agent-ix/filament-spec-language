@@ -17,7 +17,7 @@ fsl-cst = { path = "../../../fsl-cst" }
 filament-contract-model = { workspace = true }
 filament-observation = { workspace = true }
 filament-exact = { workspace = true }
-quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860" }
+filament-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "d03e0b632ba7bccbcc5765ab74687ec21cac1649" }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 
 [dev-dependencies]

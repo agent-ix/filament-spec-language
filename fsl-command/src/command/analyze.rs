@@ -63,11 +63,11 @@ fn receipt_failure(
 }
 
 fn receipt_identity(
-    node: quire_canonical::NodeRef<'_>,
+    node: filament_canonical::NodeRef<'_>,
     pointer: &str,
 ) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, RunCause> {
     let malformed = || invalid(pointer, "document identity is malformed");
-    let quire_canonical::Node::Object(members) = node.node() else {
+    let filament_canonical::Node::Object(members) = node.node() else {
         return Err(malformed());
     };
     // DocumentSelection is a closed pair of strings. Extract only that
@@ -78,7 +78,7 @@ fn receipt_identity(
         if !matches!(name, "authority" | "identity") {
             return Err(malformed());
         }
-        let quire_canonical::Node::String(text) = node.node() else {
+        let filament_canonical::Node::String(text) = node.node() else {
             return Err(malformed());
         };
         value.insert(name.to_owned(), serde_json::Value::String(text.to_owned()));
@@ -2970,7 +2970,7 @@ pub(super) fn read_documents(
             // even when no item selected this provisioned receipt.
             let root = arena.root();
             let format = root.get("format").and_then(|node| match node.node() {
-                quire_canonical::Node::String(value) => Some(value.to_owned()),
+                filament_canonical::Node::String(value) => Some(value.to_owned()),
                 _ => None,
             });
             let identity = root

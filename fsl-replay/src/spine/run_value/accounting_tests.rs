@@ -235,7 +235,7 @@ fn review_fix_legacy_certificate_reference_roundtrip() {
         r#"{"name":"keep"}"#.into(),
         Some(text.clone()),
         vec![text],
-        quire_canonical::Limits::new(100_000),
+        filament_canonical::Limits::new(100_000),
     )
     .unwrap();
     let template = crate::TaskTransitionTemplate {

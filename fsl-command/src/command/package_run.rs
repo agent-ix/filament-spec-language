@@ -1320,16 +1320,18 @@ fn execute_inner(
                         ),
                     )))
                 })?;
-            let digest =
-                quire_canonical::sha256(&package_document, quire_canonical::Limits::new(u64::MAX))
-                    .map_err(|_| {
-                        RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "relationship-admission",
-                                "admitted-package-canonical-digest-is-available",
-                            ),
-                        )))
-                    })?;
+            let digest = filament_canonical::sha256(
+                &package_document,
+                filament_canonical::Limits::new(u64::MAX),
+            )
+            .map_err(|_| {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "relationship-admission",
+                        "admitted-package-canonical-digest-is-available",
+                    ),
+                )))
+            })?;
             let package_selection = fsl_replay::spine::relationship_package_selection(
                 package.name().to_owned(),
                 *digest.as_bytes(),

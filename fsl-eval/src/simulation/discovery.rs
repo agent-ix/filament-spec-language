@@ -172,7 +172,7 @@ fn is_choice<T, S>(
     identity: IdentityLimits,
 ) -> Result<bool, EncodingRefusal>
 where
-    T: quire_canonical::Encode,
+    T: filament_canonical::Encode,
 {
     let mut seen: HashSet<(Vec<u8>, &StateKey)> = HashSet::new();
     for successor in successors {

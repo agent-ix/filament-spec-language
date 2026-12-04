@@ -51,12 +51,12 @@ fn literal<'a, W: FormWork>(
         return Err(malformed().into());
     };
     match value.node().node() {
-        quire_canonical::Node::String(text) => work.text(text)?,
-        quire_canonical::Node::Object(fields) => {
+        filament_canonical::Node::String(text) => work.text(text)?,
+        filament_canonical::Node::Object(fields) => {
             for (name, value) in fields {
                 work.visit()?;
                 work.text(name)?;
-                let quire_canonical::Node::String(text) = value.node() else {
+                let filament_canonical::Node::String(text) = value.node() else {
                     return Err(malformed().into());
                 };
                 work.text(text)?;

@@ -555,9 +555,14 @@ mod tests {
         )
         .expect("parses")
         .into_value();
-        let models = spine::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
-            .expect("selects")
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )
+        .expect("selects")
+        .into_value();
         let checked = spine::check(
             &parsed,
             "fixture".to_owned(),

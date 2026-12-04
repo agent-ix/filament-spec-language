@@ -144,7 +144,7 @@ pub enum PackageCompositionRefusal {
     Graph(#[from] CompositionGraphRefusal),
     /// The actual canonical writer refused.
     #[error(transparent)]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// The existing key wire projection refused.
     #[error(transparent)]
     Key(#[from] super::key::KeyWireError),

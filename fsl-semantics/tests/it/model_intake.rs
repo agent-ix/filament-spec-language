@@ -2356,12 +2356,12 @@ fn admit_selections_refuses_a_second_selection_of_the_same_identity() {
     // below is provably about the *second* selection's repeated identity,
     // not a byte-level failure of the first: the document bytes are its
     // RFC 8785 encoding, from the one encoder (ADR-013:113).
-    let tree = quire_canonical::read(
+    let tree = filament_canonical::read(
         br#"{"package": {"identity": "acme/orders", "version": "1"}}"#,
         u64::MAX,
     )
     .expect("the document reads");
-    let document = quire_canonical::to_vec(
+    let document = filament_canonical::to_vec(
         &tree,
         filament_semantic_value::semantic_node::IDENTITY_LIMITS,
     )

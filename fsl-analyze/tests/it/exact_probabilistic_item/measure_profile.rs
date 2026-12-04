@@ -495,9 +495,7 @@ fn reordered_random_support_vector_refuses_before_membership() {
         "quantile 0.4 of (steps from holds(true) until holds(m.delivered) within 2) >= 1",
     );
     let mut model = retry(&claim);
-    model.body = model
-        .body
-        .replace("self.delivered = (lost = 1)", "true");
+    model.body = model.body.replace("self.delivered = (lost = 1)", "true");
     model.integers.push(("Extra", 2, 3));
     model.operations[0]
         .parameters
@@ -779,7 +777,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     };
     let mut unit_bytes = Vec::new();
     let mut writer =
-        quire_canonical::Writer::new(&mut unit_bytes, quire_canonical::Limits::new(4096));
+        filament_canonical::Writer::new(&mut unit_bytes, filament_canonical::Limits::new(4096));
     fsl_foundation::scalar_wire::unit(Some(unit), &mut writer, |integer, writer| {
         fsl_foundation::scalar_wire::integer(integer, 4096, None, writer)
     })
@@ -1588,11 +1586,15 @@ fn mean_bound(
                         return None;
                     };
                     let transition = schedule
-                        .transition_identity(quire_canonical::Limits::new(document_limits().bytes))
+                        .transition_identity(filament_canonical::Limits::new(
+                            document_limits().bytes,
+                        ))
                         .unwrap();
                     let choice: Value = serde_json::from_slice(
                         &transition
-                            .canonical_bytes(quire_canonical::Limits::new(document_limits().bytes))
+                            .canonical_bytes(filament_canonical::Limits::new(
+                                document_limits().bytes,
+                            ))
                             .unwrap(),
                     )
                     .unwrap();

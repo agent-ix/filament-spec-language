@@ -2075,7 +2075,12 @@ fn references(wire: &Value, set: &Value) -> Vec<Value> {
 /// body is declared at the `choice`'s declaration and its own name (the case
 /// label is no segment); a guard that reads a listed fact names that
 /// entry's node; and IR's reader admits the package.
-#[trace("FSpec-FR-464-AC-1", "FSpec-FR-464-AC-2", "FSpec-FR-464-AC-4", "TC-1021")]
+#[trace(
+    "FSpec-FR-464-AC-1",
+    "FSpec-FR-464-AC-2",
+    "FSpec-FR-464-AC-4",
+    "TC-1021"
+)]
 #[test]
 fn a_choice_emits_its_owner_facts_and_sorted_cases_and_reads_back() {
     let lowered = emitted(&deciding(&format!(
@@ -2165,7 +2170,12 @@ fn choice_and_repeat_visible_entries_reference_expression_nodes() {
 /// Group, its guard, its body and the `exhausted` control present exactly
 /// with a maximum; unwritten optionals are the empty Group and an absent
 /// proof the empty Group; both packages read back.
-#[trace("FSpec-FR-464-AC-1", "FSpec-FR-464-AC-2", "FSpec-FR-464-AC-4", "TC-1021")]
+#[trace(
+    "FSpec-FR-464-AC-1",
+    "FSpec-FR-464-AC-2",
+    "FSpec-FR-464-AC-4",
+    "TC-1021"
+)]
 #[test]
 fn a_repeat_emits_its_bound_proof_guard_body_and_exhausted_and_reads_back() {
     let bounded = emitted(&deciding(&format!(

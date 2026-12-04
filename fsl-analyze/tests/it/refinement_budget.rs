@@ -343,7 +343,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
             operation_identity_text(&key(QUEUE, "Queue/enq")).expect("a text"),
             transition.receiver().map(str::to_owned),
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("an identity"),
         cause: StepRejection::Postcondition,

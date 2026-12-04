@@ -200,13 +200,13 @@ impl Drop for Deep {
 ///
 /// The reader's message for malformed JSON or a duplicate member name.
 pub fn read(bytes: &[u8]) -> std::result::Result<Deep, String> {
-    use quire_canonical::{Node, NodeRef, ReadError};
+    use filament_canonical::{Node, NodeRef, ReadError};
 
     // The file was admitted under the caller's byte ceiling. The shared
     // reader's arena and every conversion stack are bounded by those bytes;
     // neither introduces a second, hidden nesting ceiling.
     let byte_bound = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
-    let document = quire_canonical::read(bytes, byte_bound).map_err(|error| match error {
+    let document = filament_canonical::read(bytes, byte_bound).map_err(|error| match error {
         ReadError::DuplicateName { offset, .. } => {
             // The owner reports the start of the later member's JSON
             // string. Decode only that scalar to preserve its actual name,
