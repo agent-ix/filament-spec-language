@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod api_surface;
+mod fault_helpers;
 use arch_lint::error;
 mod metadata;
 use arch_lint::layering;
@@ -38,6 +39,7 @@ fn usage() -> Error {
         "arch-lint direction --fsl <path> --ir <path> --rt <path> --cg <path>\n\
          arch-lint api-surface --fsl <path> [--cg <path> | --fsl-only]\n\
          arch-lint layering --fsl <path>\n\
+         arch-lint fault-helpers --fsl <path> --base <revision>\n\
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>",
@@ -320,6 +322,15 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
         }
         "qualified-core" => run_qualified_core(args),
         "trusted-base" => run_trusted_base(args),
+        "fault-helpers" => {
+            let mut args = args;
+            let root = require(&mut args, "--fsl")?;
+            let base = take_flag(&mut args, "--base")?.ok_or_else(usage)?;
+            if !args.is_empty() {
+                return Err(usage());
+            }
+            fault_helpers::run(&root, &base)
+        }
         "recursion-scan" => {
             let mut args = args;
             let root = require(&mut args, "--fsl")?;

@@ -201,8 +201,7 @@ fn a_let_binding_does_not_borrow_decimal_context_from_its_later_use() {
     let error = check(&format!("{prefix}function unbound using v(): Amount pure {{ let total = decimal(125,2) + decimal(375,2) in total }}"),&DependencyInput::default()).unwrap_err();
     assert_eq!(error.code(), Code::IllTyped, "{error:?}");
     let refusals = match error.as_ref() {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => refusals,
+        CompileRefusal::Check { refusals } => refusals,
         other => panic!("literal ambiguity belongs to checking: {other:?}"),
     };
     assert!(

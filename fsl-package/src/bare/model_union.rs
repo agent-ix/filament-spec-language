@@ -7,14 +7,8 @@ use filament_contract_model::{
 use filament_exact::{OriginalDeclarationKey, UnionMember};
 use serde::{Deserialize, Serialize};
 
-use super::{IdentityFileRefusal, IdentityMember};
+use super::{fault::malformed, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::{OriginalNodeKey, OriginalValueType};
-
-fn malformed() -> IdentityFileRefusal {
-    IdentityFileRefusal::Malformed {
-        member: IdentityMember::ModelUnions,
-    }
-}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -62,8 +56,10 @@ impl ModelUnionJson {
         Ok(Self {
             structural_node: row.structural_node.clone(),
             selected_document: row.selected_document.to_string(),
-            type_handle: OriginalNodeKey::of(&row.type_handle).map_err(|_| malformed())?,
-            settled_key: OriginalNodeKey::of(&row.settled_key).map_err(|_| malformed())?,
+            type_handle: OriginalNodeKey::of(&row.type_handle)
+                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+            settled_key: OriginalNodeKey::of(&row.settled_key)
+                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
             cases: row
                 .cases
                 .iter()
@@ -77,7 +73,7 @@ impl ModelUnionJson {
                             node: case.original_case.node().to_owned(),
                         },
                         member: OriginalNodeKey::of(case.member.declaration())
-                            .map_err(|_| malformed())?,
+                            .map_err(|error| malformed(IdentityMember::ModelUnions))?,
                         payload: match &case.payload {
                             SelectedModelUnionPayload::None => PayloadJson::None,
                             SelectedModelUnionPayload::Clock { payload_type } => {
@@ -91,7 +87,7 @@ impl ModelUnionJson {
                             } => PayloadJson::Data {
                                 node: node.clone(),
                                 original_type: OriginalValueType::of(original_type)
-                                    .map_err(|_| malformed())?,
+                                    .map_err(|error| malformed(IdentityMember::ModelUnions))?,
                             },
                         },
                     })
@@ -104,8 +100,14 @@ impl ModelUnionJson {
         Ok(SelectedModelUnionRow {
             structural_node: self.structural_node,
             selected_document: self.selected_document.into(),
-            type_handle: self.type_handle.key().map_err(|_| malformed())?,
-            settled_key: self.settled_key.key().map_err(|_| malformed())?,
+            type_handle: self
+                .type_handle
+                .key()
+                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+            settled_key: self
+                .settled_key
+                .key()
+                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
             cases: self
                 .cases
                 .into_iter()
@@ -114,10 +116,12 @@ impl ModelUnionJson {
                         rank: case.rank,
                         position: case.position,
                         member: UnionMember::from_admitted(
-                            case.member.key().map_err(|_| malformed())?,
+                            case.member
+                                .key()
+                                .map_err(|error| malformed(IdentityMember::ModelUnions))?,
                             case.name.clone(),
                         )
-                        .map_err(|_| malformed())?,
+                        .map_err(|error| malformed(IdentityMember::ModelUnions))?,
                         name: case.name.into(),
                         original_case: OriginalDeclarationKey::new(
                             case.original_case.package,
@@ -135,7 +139,9 @@ impl ModelUnionJson {
                                 original_type,
                             } => SelectedModelUnionPayload::Data {
                                 node,
-                                original_type: original_type.value().map_err(|_| malformed())?,
+                                original_type: original_type
+                                    .value()
+                                    .map_err(|error| malformed(IdentityMember::ModelUnions))?,
                             },
                         },
                     })

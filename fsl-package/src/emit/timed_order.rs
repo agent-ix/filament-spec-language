@@ -1123,9 +1123,9 @@ mod tests {
         replay(cases, |case| {
             // CL-65/CL-66 belong to FR-322-AC-484; their reader refusal is
             // tracked by QSL-2769, outside this member-key-order probe.
-            case["rule"].as_str().is_some_and(|rule| {
-                rule.contains("FR-322-AC-265") || rule.contains("FR-322-AC-295")
-            })
+            case["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.contains("AC-265") || rule.contains("AC-295"))
         });
     }
 

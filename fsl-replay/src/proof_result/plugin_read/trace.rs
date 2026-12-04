@@ -7,9 +7,10 @@
 use serde_json::{Map, Value};
 
 use super::{
-    at_index, canonical_integer, child, count_of, first_undefined, invalid, malformed, member,
+    at_index, canonical_integer, child, count_of, first_undefined, invalid, member,
     read_plugin_inconclusive_cause, unknown_member, wrong_kind,
 };
+use crate::fault::malformed_plugin_value as malformed;
 use crate::hybrid_replay::{
     admit, ExactInterval, ExactReal, ExpressionSite, HybridCounterexample,
     HybridCounterexampleKind, HybridTrace, TraceBefore, TraceJump, TraceState, UndefinedCause,

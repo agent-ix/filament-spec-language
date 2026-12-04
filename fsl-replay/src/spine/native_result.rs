@@ -2679,7 +2679,7 @@ impl Disposition {
         selection: Option<&super::ClauseRunSelection>,
         refused_at: Option<u64>,
     ) -> Result<Self, NativeRunResultError> {
-        let mut result = Self::new(value.stage(), Category::of(value.category()));
+        let mut result = Self::new(value.stage(), Category::of(value.category()), None);
         result.truth = value.truth();
         match value.semantic() {
             ClauseDisposition::ConsumingSlot { .. } => {
@@ -3513,7 +3513,11 @@ pub fn temporal_disposition_json(
     };
     // The member list is the declared `Disposition`'s; `basis` is the
     // analyze item's own member, read back into its `axes.settlement`.
-    let mut disposition = Disposition::new(super::ClauseRunStage::Evaluate, Category::of(category));
+    let mut disposition = Disposition::new(
+        super::ClauseRunStage::Evaluate,
+        Category::of(category),
+        None,
+    );
     disposition.truth = truth;
     disposition.outcome = outcome;
     disposition.temporal = Some(temporal);
@@ -3538,6 +3542,21 @@ pub enum ItemRunOutcome {
         /// The record's text fields.
         fields: BTreeMap<&'static str, String>,
     },
+    /// An FSL internal fault, retaining its source through native-result
+    /// construction while projecting only its stable identity to the wire.
+    InternalFault(fsl_foundation::diagnostic::FaultEnvelope),
+}
+
+impl TryFrom<crate::admitted::AdmittedRefusal> for ItemRunOutcome {
+    type Error = crate::admitted::AdmittedRefusal;
+
+    #[implements("FR-090-AC-28")]
+    fn try_from(refusal: crate::admitted::AdmittedRefusal) -> Result<Self, Self::Error> {
+        match refusal {
+            crate::admitted::AdmittedRefusal::Fault(fault) => Ok(Self::InternalFault(fault)),
+            other => Err(other),
+        }
+    }
 }
 
 /// FR-652, FSpec FR-352: the `native-run-result/2` clause-run document of one
@@ -3547,7 +3566,7 @@ pub enum ItemRunOutcome {
 /// # Errors
 ///
 /// [`NativeRunResultError`] when the declared document does not encode.
-#[implements("FR-267-AC-41")]
+#[implements("FR-267-AC-41", "FR-100-AC-26")]
 pub fn item_run_result_value(
     outcome: &ItemRunOutcome,
     usage: &fsl_semantics::model::observation::AdmissionUsage,
@@ -3563,6 +3582,7 @@ pub fn item_run_result_value(
                 } else {
                     Category::Violation
                 },
+                None,
             );
             disposition.truth = Some(*holds);
             disposition.outcome = Some(Outcome::Completed {
@@ -3596,7 +3616,7 @@ pub fn item_run_result_value(
                 Code::category,
             );
             let mut disposition =
-                Disposition::new(super::ClauseRunStage::Admit, Category::of(category));
+                Disposition::new(super::ClauseRunStage::Admit, Category::of(category), None);
             disposition.refusal =
                 Some(RefusalRecord::new(code, Some(cause)).fields(fields.clone()));
             (
@@ -3610,6 +3630,20 @@ pub fn item_run_result_value(
                 },
             )
         }
+        ItemRunOutcome::InternalFault(fault) => (
+            Disposition::new(
+                super::ClauseRunStage::Admit,
+                Category::InternalFailure,
+                Some(fault),
+            ),
+            SettlementBasis::Unavailable,
+            OutcomeAxes {
+                activation: ActivationAxis::Unavailable,
+                execution: None,
+                truth: None,
+                settlement: Some(SettlementBasis::Unavailable),
+            },
+        ),
     };
     let document = ClauseRunDocument {
         format: RunResultFormat::new(),
@@ -4506,6 +4540,49 @@ mod qsl_3117_deciding_run {
             )
             .as_deref(),
             Some("extraction.outcome.diagnostics[0].severity")
+        );
+    }
+}
+
+#[cfg(test)]
+mod admitted_fault_result_tests {
+    use super::{item_run_result_value, ItemRunOutcome};
+    use filament_semantic_value::catalog::InternalFault;
+    use fsl_foundation::diagnostic::FaultEnvelope;
+    use fsl_semantics::model::observation::AdmissionUsage;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-090-AC-28", "FR-100-AC-26")]
+    fn admitted_fault_source_reaches_native_result_internal_fault_without_wire_expansion() {
+        let refusal = crate::admitted::AdmittedRefusal::Fault(FaultEnvelope::with_source(
+            InternalFault::new("replay", "admitted-enum-names-are-identifiers"),
+            std::io::Error::other("invalid identifier source"),
+        ));
+        let outcome = ItemRunOutcome::try_from(refusal).expect("admitted fault is retained");
+        let ItemRunOutcome::InternalFault(fault) = &outcome else {
+            panic!("the admitted fault becomes a fault outcome");
+        };
+        assert!(std::error::Error::source(fault).is_some());
+
+        let result = item_run_result_value(&outcome, &AdmissionUsage::default(), None)
+            .expect("the native result writer emits the fault identity");
+        assert_eq!(
+            result["disposition"]["internal_fault"],
+            json!({
+                "stage": "replay",
+                "invariant": "admitted-enum-names-are-identifiers"
+            })
+        );
+        assert_eq!(
+            result["disposition"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|key| key.as_str() == "internal_fault")
+                .count(),
+            1
         );
     }
 }

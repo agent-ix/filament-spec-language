@@ -752,7 +752,9 @@ fn document_size(
     ) {
         cx.work(1)?;
         let LongRunPolicyChoice::Deterministic(choice) = &row.choice else {
-            return Err(malformed("policy"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "policy",
+            ));
         };
         size = size
             .saturating_add(row.state.as_bytes().len().saturating_mul(8))
@@ -816,7 +818,9 @@ fn action_size(action: &ProductAction) -> Result<usize, ProbabilityDocumentError
     match action {
         ProductAction::PostState(key) => Ok(key.as_bytes().len().saturating_add(32)),
         ProductAction::Identity(schedule) => Ok(schedule.as_bytes().len().saturating_add(32)),
-        _ => Err(malformed("policy")),
+        _ => Err(crate::fault::malformed_probability_document_member(
+            "policy",
+        )),
     }
 }
 
@@ -1607,7 +1611,7 @@ fn selected_drawn_transition(
     let tail = scheduled
         .arguments()
         .get(nonrandom_data..)
-        .ok_or_else(|| malformed("policy"))?;
+        .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
     cx.work(1)?;
     cx.reserve(
         drawn_data
@@ -2290,7 +2294,7 @@ fn source_graph(
                     .choice
                     .to_bytes()
                     .map(|bytes| (bytes, action))
-                    .map_err(|_| malformed("policy"))
+                    .map_err(|_| crate::fault::malformed_probability_document_member("policy"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         ordered.sort_by(|left, right| left.0.cmp(&right.0));
@@ -2481,7 +2485,9 @@ fn expected(
     let mut sum = whole(0);
     for (next, probability) in &action.successors {
         cx.work(1)?;
-        let next = values.get(next).ok_or_else(|| malformed("values"))?;
+        let next = values
+            .get(next)
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("values"))?;
         let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
             probability,
             next,
@@ -2496,12 +2502,14 @@ fn selected<'a>(
     row: &LongRunPolicyRow,
 ) -> Result<&'a Action, ProbabilityDocumentError> {
     let LongRunPolicyChoice::Deterministic(choice) = &row.choice else {
-        return Err(malformed("policy"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "policy",
+        ));
     };
     node.actions
         .iter()
         .find(|action| &action.choice == choice)
-        .ok_or_else(|| malformed("policy"))
+        .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))
 }
 
 /// Repeated SCC refinement removes actions escaping their current candidate.
@@ -2531,10 +2539,9 @@ fn components(
                     .successors
                     .iter()
                     .map(|(next, _)| {
-                        indices
-                            .get(next)
-                            .copied()
-                            .ok_or_else(|| malformed("values"))
+                        indices.get(next).copied().ok_or_else(|| {
+                            crate::fault::malformed_probability_document_member("values")
+                        })
                     })
                     .collect::<Result<Vec<_>, _>>()?,
             );
@@ -2629,7 +2636,7 @@ fn linear(
         cx.work(1)?;
         let swap = (pivot..size)
             .find(|row| !rows[*row][pivot].is_zero())
-            .ok_or_else(|| malformed("components"))?;
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("components"))?;
         rows.swap(pivot, swap);
         let divisor = rows[pivot][pivot].clone();
         for value in &mut rows[pivot][pivot..=size] {
@@ -2638,7 +2645,7 @@ fn linear(
         let (before_pivot, pivot_and_after) = rows.split_at_mut(pivot);
         let (pivot_row, after_pivot) = pivot_and_after
             .split_first_mut()
-            .ok_or_else(|| malformed("components"))?;
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("components"))?;
         let before = before_pivot.iter_mut().enumerate();
         let after = after_pivot
             .iter_mut()
@@ -2684,9 +2691,13 @@ fn selected_ratios(
         let action = selected(&graph.nodes[&row.state], row)?;
         for (next, probability) in &action.successors {
             if probability <= &whole(0) {
-                return Err(malformed("components"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "components",
+                ));
             }
-            let next = *positions.get(next).ok_or_else(|| malformed("policy"))?;
+            let next = *positions
+                .get(next)
+                .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
             edges[state].push(next);
             reverse[next].push(state);
         }
@@ -2712,10 +2723,12 @@ fn selected_ratios(
         for (column, state) in group.iter().enumerate() {
             cx.work(1)?;
             for (target, probability) in &actions[*state].successors {
-                let target = positions
-                    .get(target)
-                    .ok_or_else(|| malformed("components"))?;
-                let row = *local.get(target).ok_or_else(|| malformed("components"))?;
+                let target = positions.get(target).ok_or_else(|| {
+                    crate::fault::malformed_probability_document_member("components")
+                })?;
+                let row = *local.get(target).ok_or_else(|| {
+                    crate::fault::malformed_probability_document_member("components")
+                })?;
                 matrix[row][column] = cx.arithmetic(filament_exact::RationalArithmetic::Add(
                     &matrix[row][column],
                     probability,
@@ -2725,7 +2738,9 @@ fn selected_ratios(
                 filament_exact::RationalArithmetic::Subtract(&matrix[column][column], &whole(1)),
             )?;
         }
-        let last = matrix.last_mut().ok_or_else(|| malformed("components"))?;
+        let last = matrix
+            .last_mut()
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("components"))?;
         last.fill(whole(1));
         let stationary = linear(matrix, cx)?;
         let mut elapsed = whole(0);
@@ -2733,7 +2748,9 @@ fn selected_ratios(
         for (local, state) in group.iter().enumerate() {
             cx.work(1)?;
             if stationary[local] <= whole(0) {
-                return Err(malformed("components"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "components",
+                ));
             }
             let time = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                 &stationary[local],
@@ -2746,13 +2763,17 @@ fn selected_ratios(
             }
         }
         if elapsed <= whole(0) {
-            return Err(malformed("components"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "components",
+            ));
         }
         let ratio = cx.arithmetic(filament_exact::RationalArithmetic::Divide(
             &numerator, &elapsed,
         ))?;
         if &ratio != rho {
-            return Err(malformed("components"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "components",
+            ));
         }
     }
     Ok(())
@@ -2778,15 +2799,20 @@ fn realization(
             let node = graph
                 .nodes
                 .get(&row.state)
-                .ok_or_else(|| malformed("policy"))?;
+                .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
             let action = selected(node, row)?;
             if node.stage != Stage::Reset {
                 continue;
             }
             let ProductAction::PostState(next) = &action.choice else {
-                return Err(malformed("policy"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "policy",
+                ));
             };
-            let next = graph.nodes.get(next).ok_or_else(|| malformed("policy"))?;
+            let next = graph
+                .nodes
+                .get(next)
+                .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
             let Some((interval, side)) = &next.endpoint else {
                 continue;
             };
@@ -2796,33 +2822,50 @@ fn realization(
                 ResetLongRunSide::Point => false,
             };
             if open {
-                let bytes = action.choice.to_bytes().map_err(|_| malformed("policy"))?;
+                let bytes = action
+                    .choice
+                    .to_bytes()
+                    .map_err(|_| crate::fault::malformed_probability_document_member("policy"))?;
                 required.insert((scope.clone(), row.state.clone(), bytes), interval);
             }
         }
     }
     let anchors = match &document.realization {
         ResetLongRunRealization::Fixed if required.is_empty() => return Ok(()),
-        ResetLongRunRealization::Fixed => return Err(malformed("realization")),
+        ResetLongRunRealization::Fixed => {
+            return Err(crate::fault::malformed_probability_document_member(
+                "realization",
+            ))
+        }
         ResetLongRunRealization::Epsilon(rows) => rows,
     };
     if anchors.len() != required.len() || anchors.is_empty() {
-        return Err(malformed("anchors"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "anchors",
+        ));
     }
     for row in anchors {
         cx.work(1)?;
         let order = (
             row.scope.clone(),
             row.state.clone(),
-            row.choice.to_bytes().map_err(|_| malformed("anchor"))?,
+            row.choice
+                .to_bytes()
+                .map_err(|_| crate::fault::malformed_probability_document_member("anchor"))?,
         );
-        let interval = required.remove(&order).ok_or_else(|| malformed("anchor"))?;
+        let interval = required
+            .remove(&order)
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("anchor"))?;
         if row.anchor <= whole(interval.lower) || row.anchor >= whole(interval.upper) {
-            return Err(malformed("anchor"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "anchor",
+            ));
         }
     }
     if !required.is_empty() {
-        return Err(malformed("anchors"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "anchors",
+        ));
     }
     Ok(())
 }
@@ -2846,7 +2889,9 @@ fn validate_graph(
         .keys()
         .eq(certificate.values.iter().map(|row| &row.state))
     {
-        return Err(malformed("values"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "values",
+        ));
     }
     if !graph
         .nodes
@@ -2855,12 +2900,16 @@ fn validate_graph(
         .map(|(key, _)| key)
         .eq(&certificate.predicate_states)
     {
-        return Err(malformed("predicate_states"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "predicate_states",
+        ));
     }
     let keys = graph.nodes.keys().collect::<Vec<_>>();
     let mecs = components(graph, &keys, cx)?;
     if mecs.len() != certificate.components.len() {
-        return Err(malformed("components"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "components",
+        ));
     }
     // Compare every membership before using any candidate component value.
     for (members, component) in mecs.iter().zip(&certificate.components) {
@@ -2869,18 +2918,22 @@ fn validate_graph(
             .map(|index| keys[*index])
             .eq(component.bias.iter().map(|row| &row.state))
         {
-            return Err(malformed("components"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "components",
+            ));
         }
         let policy = component
             .policy
             .as_deref()
-            .ok_or_else(|| malformed("policy"))?;
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
         if !members
             .iter()
             .map(|index| keys[*index])
             .eq(policy.iter().map(|row| &row.state))
         {
-            return Err(malformed("policy"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "policy",
+            ));
         }
     }
     let values = certificate
@@ -2906,10 +2959,10 @@ fn validate_graph(
         let policy = component
             .policy
             .as_deref()
-            .ok_or_else(|| malformed("policy"))?;
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
         let value = values
             .get(keys[members[0]])
-            .ok_or_else(|| malformed("values"))?;
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("values"))?;
         if !side_holds(minimum, value, &component.value) {
             return Ok(failed(keys[members[0]]));
         }
@@ -2917,7 +2970,7 @@ fn validate_graph(
             .tau
             .as_ref()
             .filter(|tau| **tau > whole(0))
-            .ok_or_else(|| malformed("components"))?;
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("components"))?;
         let delta = cx.arithmetic(filament_exact::RationalArithmetic::Divide(tau, &whole(3)))?;
         let q = |stage: Stage| match stage {
             Stage::Reset | Stage::Lock => whole(0),
@@ -2941,7 +2994,9 @@ fn validate_graph(
                 .iter()
                 .all(|(next, _)| membership.contains(next))
             {
-                return Err(malformed("policy"));
+                return Err(crate::fault::malformed_probability_document_member(
+                    "policy",
+                ));
             }
             let centered = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                 &whole(u64::from(node.held)),
@@ -2976,7 +3031,9 @@ fn validate_graph(
                             | (Stage::Endpoint, Stage::Draw)
                             | (Stage::Draw, Stage::Reset)
                     ) {
-                        return Err(malformed("components"));
+                        return Err(crate::fault::malformed_probability_document_member(
+                            "components",
+                        ));
                     }
                     let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                         probability,
@@ -3008,14 +3065,18 @@ fn validate_graph(
         .copied()
         .eq(document.policy.iter().map(|row| &row.state))
     {
-        return Err(malformed("policy"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "policy",
+        ));
     }
     if !transient
         .iter()
         .copied()
         .eq(document.ranking.iter().map(|row| &row.0))
     {
-        return Err(malformed("ranking"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "ranking",
+        ));
     }
     let top = document
         .policy
@@ -3045,12 +3106,16 @@ fn validate_graph(
         if committed.contains(key) {
             continue;
         }
-        let row = top.get(key).ok_or_else(|| malformed("policy"))?;
+        let row = top
+            .get(key)
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("policy"))?;
         let action = selected(node, row)?;
         if *value != expected(action, &values, cx)? {
             return Ok(failed(key));
         }
-        let rank = *ranks.get(key).ok_or_else(|| malformed("ranking"))?;
+        let rank = *ranks
+            .get(key)
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("ranking"))?;
         if rank == 0
             || !action.successors.iter().any(|(next, probability)| {
                 probability > &whole(0)
@@ -3239,7 +3304,9 @@ pub(super) fn check(
     let mut initial_value: Option<Rational> = None;
     for root in &graph.roots {
         cx.work(1)?;
-        let value = values.get(&root.key).ok_or_else(|| malformed("values"))?;
+        let value = values
+            .get(&root.key)
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("values"))?;
         if !match &bound {
             Bound::AtLeast(threshold) => *value >= threshold,
             Bound::AtMost(threshold) => *value <= threshold,
@@ -3269,7 +3336,8 @@ pub(super) fn check(
                 values: coverage,
                 bindings,
             }),
-            value: initial_value.ok_or_else(|| malformed("values"))?,
+            value: initial_value
+                .ok_or_else(|| crate::fault::malformed_probability_document_member("values"))?,
             side: match bound {
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
@@ -3413,7 +3481,11 @@ fn decode_key(
                 });
                 text = std::borrow::Cow::Owned(source);
             }
-            _ => return Err(malformed("values")),
+            _ => {
+                return Err(crate::fault::malformed_probability_document_member(
+                    "values",
+                ))
+            }
         }
     }
 }
@@ -3428,10 +3500,14 @@ fn read_key_control(
         || !matches!(parts[3].node(), Node::Null)
         || !matches!(parts[6].node(), Node::Null)
     {
-        return Err(malformed("values"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "values",
+        ));
     }
     let Node::Array(model) = parts[4].node() else {
-        return Err(malformed("values"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "values",
+        ));
     };
     let model = model.collect::<Vec<_>>();
     if model.len() != 2
@@ -3441,11 +3517,14 @@ fn read_key_control(
         )
         || !super::key::model_form(model[1])
     {
-        return Err(malformed("values"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "values",
+        ));
     }
     let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
-        .map_err(|_| malformed("values"))?;
-    serde_json::from_slice(&raw).map_err(|_| malformed("values"))
+        .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
+    serde_json::from_slice(&raw)
+        .map_err(|_| crate::fault::malformed_probability_document_member("values"))
 }
 
 #[implements("FR-920-AC-7")]
@@ -3459,16 +3538,18 @@ fn admit_key_endpoint(
 ) -> Result<(), ProbabilityDocumentError> {
     let ProductAction::Identity(identity) =
         ProductAction::parse(&canonical(&identity, limits.bytes)?)
-            .map_err(|_| malformed("values"))?
+            .map_err(|_| crate::fault::malformed_probability_document_member("values"))?
     else {
-        return Err(malformed("values"));
+        return Err(crate::fault::malformed_probability_document_member(
+            "values",
+        ));
     };
     let natural = |value: String| {
         value
             .parse::<u64>()
             .ok()
             .filter(|number| number.to_string() == value)
-            .ok_or_else(|| malformed("values"))
+            .ok_or_else(|| crate::fault::malformed_probability_document_member("values"))
     };
     let interval = ResetLongRunInterval {
         lower: natural(interval.lower)?,
@@ -3480,7 +3561,11 @@ fn admit_key_endpoint(
         "lower" => ResetLongRunSide::Lower,
         "upper" => ResetLongRunSide::Upper,
         "point" => ResetLongRunSide::Point,
-        _ => return Err(malformed("values")),
+        _ => {
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ))
+        }
     };
     ResetLongRunControl::Endpoint {
         held,
@@ -3502,12 +3587,16 @@ fn admit_key_pending(
     use quire_canonical::Node;
     if !matches!(parts[7].node(), Node::Null) {
         if !endpoint {
-            return Err(malformed("values"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ));
         }
         // Compare payload bytes with the evaluator's drawn owner during
         // independent reconstruction, after the child and endpoint admission.
         let Node::Array(pending) = parts[7].node() else {
-            return Err(malformed("values"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ));
         };
         let pending = pending.collect::<Vec<_>>();
         if pending.len() != 3
@@ -3515,7 +3604,9 @@ fn admit_key_pending(
             || !matches!(pending[1].node(), Node::Array(schedule) if schedule.len() == 3)
             || !matches!(pending[2].node(), Node::Array(_))
         {
-            return Err(malformed("values"));
+            return Err(crate::fault::malformed_probability_document_member(
+                "values",
+            ));
         }
     }
     super::key::admit_root(parts)
@@ -3760,7 +3851,9 @@ mod tests {
             ProbabilityProductKey::from_canonical_bytes(canonical(&raw, limits().bytes).unwrap());
         assert_eq!(
             decode_key(&key_text(&foreign), limits()),
-            Err(malformed("values"))
+            Err(crate::fault::malformed_probability_document_member(
+                "values"
+            ))
         );
         document.realization = ResetLongRunRealization::Epsilon(vec![ResetLongRunAnchor {
             scope: ResetLongRunScope::Component(
@@ -3819,7 +3912,9 @@ mod tests {
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
             ),
-            Err(malformed("values"))
+            Err(crate::fault::malformed_probability_document_member(
+                "values"
+            ))
         );
     }
 
@@ -3917,7 +4012,9 @@ mod tests {
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
             ),
-            Err(malformed("anchors"))
+            Err(crate::fault::malformed_probability_document_member(
+                "anchors"
+            ))
         );
         let transient_anchor = ResetLongRunAnchor {
             scope: ResetLongRunScope::Quotient,
@@ -3942,7 +4039,9 @@ mod tests {
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
             ),
-            Err(malformed("anchor"))
+            Err(crate::fault::malformed_probability_document_member(
+                "anchor"
+            ))
         );
     }
 
@@ -3968,7 +4067,9 @@ mod tests {
                 limits(),
                 &cancel
             ),
-            Err(malformed("anchors"))
+            Err(crate::fault::malformed_probability_document_member(
+                "anchors"
+            ))
         );
     }
 

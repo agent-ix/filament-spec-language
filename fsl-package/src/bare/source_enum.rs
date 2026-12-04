@@ -7,14 +7,8 @@ use filament_contract_model::{
 use filament_exact::{ValueType, VariantId};
 use serde::{Deserialize, Serialize};
 
-use super::{IdentityFileRefusal, IdentityMember};
+use super::{fault::malformed, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::{OriginalNodeKey, OriginalValueType};
-
-fn malformed() -> IdentityFileRefusal {
-    IdentityFileRefusal::Malformed {
-        member: IdentityMember::SourceEnums,
-    }
-}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -67,9 +61,10 @@ impl SourceEnumJson {
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-                node_key: OriginalNodeKey::of(&declaration.node_key).map_err(|_| malformed())?,
+                node_key: OriginalNodeKey::of(&declaration.node_key)
+                    .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                 shape: OriginalValueType::of_enum_shape(&declaration.shape)
-                    .map_err(|_| malformed())?,
+                    .map_err(|_| malformed(IdentityMember::SourceEnums))?,
             },
             members: row
                 .members
@@ -87,10 +82,10 @@ impl SourceEnumJson {
                             .collect(),
                         case: member.case.to_string(),
                         member_key: OriginalNodeKey::of(&member.member_key)
-                            .map_err(|_| malformed())?,
+                            .map_err(|error| malformed(IdentityMember::SourceEnums))?,
                         variant: VariantJson {
                             owner: OriginalNodeKey::of(member.variant.owner())
-                                .map_err(|_| malformed())?,
+                                .map_err(|error| malformed(IdentityMember::SourceEnums))?,
                             case: member.variant.case().to_owned(),
                         },
                     })
@@ -100,9 +95,13 @@ impl SourceEnumJson {
     }
 
     pub(super) fn row(self) -> Result<SelectedSourceEnumRow, IdentityFileRefusal> {
-        let mut value_type = self.declaration.shape.value().map_err(|_| malformed())?;
+        let mut value_type = self
+            .declaration
+            .shape
+            .value()
+            .map_err(|_| malformed(IdentityMember::SourceEnums))?;
         let ValueType::Enum(shape) = &mut value_type else {
-            return Err(malformed());
+            return Err(malformed(IdentityMember::SourceEnums));
         };
         let shape = std::mem::replace(shape, filament_exact::EnumShape::new(false, []));
         Ok(SelectedSourceEnumRow {
@@ -115,7 +114,10 @@ impl SourceEnumJson {
                     .into_iter()
                     .map(Into::into)
                     .collect(),
-                self.declaration.node_key.key().map_err(|_| malformed())?,
+                self.declaration
+                    .node_key
+                    .key()
+                    .map_err(|_| malformed(IdentityMember::SourceEnums))?,
                 shape,
             ),
             members: self
@@ -133,12 +135,19 @@ impl SourceEnumJson {
                             .map(Into::into)
                             .collect(),
                         member.case,
-                        member.member_key.key().map_err(|_| malformed())?,
+                        member
+                            .member_key
+                            .key()
+                            .map_err(|error| malformed(IdentityMember::SourceEnums))?,
                         VariantId::new(
-                            member.variant.owner.key().map_err(|_| malformed())?,
+                            member
+                                .variant
+                                .owner
+                                .key()
+                                .map_err(|error| malformed(IdentityMember::SourceEnums))?,
                             member.variant.case,
                         )
-                        .map_err(|_| malformed())?,
+                        .map_err(|error| malformed(IdentityMember::SourceEnums))?,
                     ))
                 })
                 .collect::<Result<_, IdentityFileRefusal>>()?,

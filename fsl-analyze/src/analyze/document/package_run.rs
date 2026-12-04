@@ -581,6 +581,7 @@ pub fn with_admitted_package_prove<R>(
 
 #[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-1044-AC-16")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -643,29 +644,8 @@ fn with_package_settlement<R>(
         })
         .into());
     }
-    let runnable = named
-        .iter()
-        .any(|named| !matches!(named, Named::Settled(_)));
-    // The input is built only for an item that runs, so a request whose
-    // items all settle by name settles as the source route's does.
-    let mut input = runnable
-        .then(|| {
-            if source_object_probability {
-                PackageModelInput::of_source_objects(
-                    package,
-                    binding.packages,
-                    limits.normalization,
-                )
-            } else {
-                PackageModelInput::of(package, binding.packages, limits.normalization)
-            }
-        })
-        .transpose()
-        .map_err(input_refusal)?;
-    // FR-1044: each composition the default items select, read from its
-    // admitted facts, and each component package its premise items run over:
-    // the package view the request's own join already authenticated (no
-    // component is joined again).
+    // FR-1044: admit each selected composition's facts before constructing
+    // owning worlds, so their native work and world work share this ledger.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
     for item in &named {
@@ -679,6 +659,48 @@ fn with_package_settlement<R>(
             );
         }
     }
+    let runnable = named
+        .iter()
+        .any(|named| !matches!(named, Named::Settled(_)));
+    let composition_selected = named
+        .iter()
+        .any(|named| matches!(named, Named::Composition { .. }));
+    // The input is built only for an item that runs, so a request whose
+    // items all settle by name settles as the source route's does.
+    let mut input = runnable
+        .then(|| {
+            if source_object_probability {
+                // Defensive: a source-object probability request is all claims, so
+                // it never selects a composition today.
+                if composition_selected {
+                    PackageModelInput::of_source_objects_with_native_budget(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                        &mut budget,
+                    )
+                } else {
+                    PackageModelInput::of_source_objects(
+                        package,
+                        binding.packages,
+                        limits.normalization,
+                    )
+                }
+            } else if composition_selected {
+                PackageModelInput::of_with_native_budget(
+                    package,
+                    binding.packages,
+                    limits.normalization,
+                    &mut budget,
+                )
+            } else {
+                PackageModelInput::of(package, binding.packages, limits.normalization)
+            }
+        })
+        .transpose()
+        .map_err(input_refusal)?;
+    // Component packages below are the already joined views authenticated by
+    // the request's own dependency closure; none is joined again.
     let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
@@ -704,16 +726,25 @@ fn with_package_settlement<R>(
             package: component,
         });
     }
-    let component_inputs = component_packages
-        .iter()
-        .map(|component| {
+    let mut component_inputs = Vec::with_capacity(component_packages.len());
+    for component in &component_packages {
+        let input = if composition_selected {
+            let mut budget = reference_budget
+                .lock()
+                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+            PackageModelInput::of_with_native_budget(
+                component.package,
+                binding.packages,
+                limits.normalization,
+                &mut budget,
+            )
+        } else {
             PackageModelInput::of(component.package, binding.packages, limits.normalization)
-                .map(|input| {
-                    input.with_reference_budget(reference_budget.clone(), reference_identity)
-                })
-                .map_err(input_refusal)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        }
+        .map_err(input_refusal)?
+        .with_reference_budget(reference_budget.clone(), reference_identity);
+        component_inputs.push(input);
+    }
     let mut registry = Registry::new();
     for descriptor in engines.registrations() {
         registry

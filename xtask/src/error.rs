@@ -70,6 +70,9 @@ pub enum Code {
     /// FR-255: `cargo xtask limit-literals` found a literal limit the allowlist
     /// does not name, or an allowance no site needs.
     LimitLiterals,
+    /// QSL-4185: `cargo xtask trace-ids` found a cited criterion id no spec
+    /// row defines.
+    TraceIds,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
     CheckedInput,
@@ -113,6 +116,7 @@ impl Code {
             Self::ImportGraph => "import-graph",
             Self::RouteLint => "route-lint",
             Self::LimitLiterals => "limit-literals",
+            Self::TraceIds => "trace-ids",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
@@ -364,6 +368,13 @@ pub enum Error {
         /// The differences, one per line.
         summary: String,
     },
+    /// `xtask::trace_ids` found a cited criterion id that no spec row defines;
+    /// `summary` lists the sites.
+    #[error("{summary}")]
+    TraceIdsFound {
+        /// The sites, one per line, then the count.
+        summary: String,
+    },
     /// `xtask::checked_input` found one or more `signature` or
     /// `reconstruction` violations; `summary` lists them.
     #[error("{summary}")]
@@ -605,6 +616,7 @@ impl Error {
             Self::ImportGraphParse { .. } => Code::ImportGraph,
             Self::RouteLintParse { .. } | Self::RouteLintFound { .. } => Code::RouteLint,
             Self::LimitLiteralsFound { .. } => Code::LimitLiterals,
+            Self::TraceIdsFound { .. } => Code::TraceIds,
             Self::CheckedInputFound { .. } => Code::CheckedInput,
             Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
             Self::CanonicalTypesSpawn { .. }
@@ -670,6 +682,7 @@ impl Error {
             | Code::ImportGraph
             | Code::RouteLint
             | Code::LimitLiterals
+            | Code::TraceIds
             | Code::CheckedInput
             | Code::CanonicalTypes
             | Code::Conformance

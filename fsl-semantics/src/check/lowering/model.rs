@@ -26,6 +26,7 @@ use super::{
 use crate::check::assemble::DimensionEquivalence;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_path;
+use crate::fault::semantic_key as fault;
 
 use crate::check::node_key::{
     Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, ModelOwner,
@@ -2868,10 +2869,6 @@ pub struct ModelClause {
     /// source-declared object operation. Retained by checking, never rebuilt
     /// from the function's generated label.
     pub source_declaration: Option<Vec<String>>,
-}
-
-fn fault(location: &Location, fault: KeyFault) -> SemanticCheckRefusal {
-    refuse(location, CheckCause::InternalFault(Box::new(fault)))
 }
 
 /// FR-094's `clause` binding value. No postcondition arm:

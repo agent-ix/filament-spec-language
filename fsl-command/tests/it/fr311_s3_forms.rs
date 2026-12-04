@@ -102,8 +102,7 @@ fn assert_s3_refuses(path: &Path, random: bool) {
     };
     assert_eq!(failure.refusal.stage().as_str(), "check");
     let refusals = match &failure.refusal {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => refusals,
+        CompileRefusal::Check { refusals } => refusals,
         other => panic!("the refusal comes from S3: {other:?}"),
     };
     if random {

@@ -311,7 +311,7 @@ fn missing_aligned_record_is_inconclusive() {
     "FR-898-AC-8",
     "FSpec-FR-739-AC-1",
     "FSpec-FR-739-AC-3",
-    "FR-520-AC-15"
+    "FSpec-FR-520-AC-15"
 )]
 #[test]
 fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() {

@@ -3,6 +3,7 @@
 //! Resolution rows have already been checked; original declaration scopes
 //! come from their actual source or admitted-package declaration context.
 
+use crate::fault::clock_path as fault;
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::check::{CollectionShape as CheckedCollectionShape, PlaceRow, PlaceStep};
@@ -173,8 +174,4 @@ fn collection(shape: CheckedCollectionShape) -> Result<CollectionShape, Internal
         minimum: shape.min.into(),
         maximum: shape.max.map(Into::into),
     })
-}
-
-fn fault(invariant: &'static str) -> InternalFault {
-    InternalFault::new("clock-path-normalization", invariant)
 }

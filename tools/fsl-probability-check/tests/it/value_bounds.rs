@@ -1777,7 +1777,7 @@ fn a_strict_quantile_exact_zero_with_tight_activation_is_rejected_at_the_initial
     rejected(&request, "inequality-fails", at_key(&initial));
 }
 
-/// FR-1042-AC-29, FR-1043 "Forms and documents": where activation is
+/// FR-1043 "Forms and documents": where activation is
 /// unreachable the checker refuses an offered numeric bound document, in
 /// either role, at the initial key.
 #[trace("TC-3151")]
