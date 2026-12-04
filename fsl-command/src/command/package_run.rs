@@ -1943,7 +1943,15 @@ pub(super) fn prepare_value_invariants(
             files.push(file);
         }
     }
-    let admitted = admit_files(directory, request, package, dependent_bytes, &files, &stage)?;
+    let admitted = admit_files(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        &files,
+        &stage,
+        None,
+    )?;
     let mut observations = std::collections::BTreeMap::new();
     for (key, file) in &observation_files {
         let bytes = files
