@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use filament_exact::Rational;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{
     ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
@@ -78,6 +79,7 @@ impl Rule {
     /// hybrid rules FSpec FR-331 admits in a `certificate-rejected` cause.
     /// `work-limit` settles `incomplete`, and a `validated-witness` rule is
     /// recorded on the certificate record, never as a result cause.
+    #[implements("FR-338-AC-13")]
     pub const fn is_proof_rule(self) -> bool {
         match self {
             Self::BoxShape

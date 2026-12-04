@@ -884,6 +884,7 @@ fn check_system<S: SubjectSystem>(
 /// partition (`NotPartition` at that state); one that lists none is a
 /// malformed `components` member, the only pair FSpec FR-331 lists at a
 /// certificate member.
+#[implements("FR-339-AC-2")]
 fn partition_of_no_state(components: &[Component]) -> TemporalCertificateCheck {
     let Some(first) = components.first() else {
         return TemporalCertificateCheck::Accepted;
