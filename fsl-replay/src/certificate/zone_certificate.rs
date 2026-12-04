@@ -1803,10 +1803,11 @@ impl<O> Checker<'_, '_, O> {
         self.budgets(limits)?;
         // A writer supplies each node zone as its own closed matrix; the
         // checker accepts a zone only when it is its own shortest-path
-        // closure. Each node's closure is polled and charged like the other
-        // per-node work, after the refusals and budgets above.
+        // closure. Each node's closure is polled for cancellation, after the
+        // refusals and budgets above; it is not charged against the edge
+        // budget, which counts edges.
         for (node, entry) in self.certificate.nodes.iter().enumerate() {
-            self.charge(1)?;
+            self.poll()?;
             if !entry.zone.is_canonical() {
                 return reject(CertificateRule::Malformed, at_node(node));
             }

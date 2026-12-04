@@ -69,19 +69,30 @@ pub(crate) fn node(index: usize) -> CertificateLocus {
     }
 }
 
-/// `certificate` with node `target`'s first finite zone bound lowered by 1000,
-/// stored as given and so not its own closure.
+/// `forged` with node `target`'s zone rebuilt with its first finite bound
+/// lowered by 1000, stored as given and so not its own closure.
 fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     let mut forged = certificate.clone();
-    let zone = &mut forged.nodes[target].zone;
-    let cell = zone
-        .cells
-        .iter()
-        .position(Option::is_some)
-        .expect("a zone with a finite bound");
-    zone.cells[cell] = zone.cells[cell]
-        .clone()
-        .map(|encoded| encoded.sub(&filament_exact::Integer::from(1000_i64)));
+    let zone = &forged.nodes[target].zone;
+    let dim = zone.dim();
+    let mut bounds = Vec::new();
+    let mut lowered = false;
+    for i in 0..dim {
+        for j in 0..dim {
+            let bound = zone.bound(i, j).expect("a cell inside the zone");
+            bounds.push(bound.map(|(value, strict)| {
+                if lowered {
+                    (value, strict)
+                } else {
+                    lowered = true;
+                    (value.sub(&filament_exact::Integer::from(1000_i64)), strict)
+                }
+            }));
+        }
+    }
+    assert!(lowered, "a zone with a finite bound");
+    forged.nodes[target].zone =
+        Zone::from_stored_bounds(dim, bounds).expect("dim * dim bounds");
     assert!(!forged.nodes[target].zone.is_canonical());
     forged
 }
@@ -166,6 +177,29 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             ))
         );
     }
+}
+
+/// The edge budget counts edges only: an honest certificate is accepted with
+/// `max_certificate_edges` set to exactly its edge count.
+#[test]
+fn an_honest_certificate_is_accepted_at_exactly_its_edge_budget() {
+    let (world, certificate) = no_late_reply();
+    let edges = u64::try_from(certificate.edges.len()).expect("a small count");
+    assert!(
+        certificate.nodes.len() > 1 && edges > 0,
+        "the fixture has nodes and edges"
+    );
+    assert_eq!(
+        check(
+            &world,
+            &certificate,
+            CertificateCheckLimits {
+                max_certificate_edges: edges,
+                ..CertificateCheckLimits::default()
+            }
+        ),
+        Ok(ZoneCertificateVerdict::Accepted)
+    );
 }
 
 /// The least source of an edge into `target`.

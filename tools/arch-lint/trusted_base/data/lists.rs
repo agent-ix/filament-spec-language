@@ -495,6 +495,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::target::ModelSubjectTarget::model_root", "C-3"),
     ("fsl_replay::contract_check::DocumentLocus::new", "C-2"),
+    ("fsl_replay::certificate::zone::Zone::from_stored_bounds", "C-2"),
     ("fsl_eval::fairness::graph::Vertex::new", "C-2"),
     ("fsl_eval::fairness::graph::Identity::new", "C-2"),
     ("fsl_eval::fairness::lasso::LoopStep::new", "C-2"),

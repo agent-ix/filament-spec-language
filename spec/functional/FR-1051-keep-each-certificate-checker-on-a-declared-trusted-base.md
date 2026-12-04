@@ -397,6 +397,10 @@ judgment, and supplies no collection-allocation owner, budget or cancellation
 handle. Caller allocation and cancellation obligations remain separate.
 `fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
+`fsl_replay::certificate::zone::Zone::from_stored_bounds` is C-2 supplied-member
+assembly: it checks that `dim * dim` bounds were supplied and stores them in the
+zone's `2c` and `2c + 1` cell encoding, and it runs no closure and derives no
+bound, so a checker accepts the stored zone only when `is_canonical`.
 The value entries retain only supplied collection/composite state and typed
 outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.

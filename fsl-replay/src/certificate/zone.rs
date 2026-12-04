@@ -518,13 +518,8 @@ impl Zone<Integer> {
 /// arbitrary total one, for keying.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Zone<W: Exact = Integer> {
-    /// The dimension: the clock count plus the reference clock.
-    pub dim: usize,
-    /// The `dim * dim` bounds, row-major; the bound `x_i - x_j ≺ c` of
-    /// cell `(i, j)` is encoded `2c` when strict and `2c + 1` when not, and
-    /// `None` is infinity. A writer supplies its own closed matrix; a
-    /// checker accepts it only when [`Self::is_canonical`].
-    pub cells: Vec<Cell<W>>,
+    dim: usize,
+    cells: Vec<Cell<W>>,
 }
 
 /// The per-clock lower and upper bounds of the aLU simulation (ADR-026
@@ -726,6 +721,39 @@ impl<W: Exact> Zone<W> {
         let mut zone = Self { dim, cells };
         zone.close();
         Ok(zone)
+    }
+
+    /// A zone that stores `bounds` as given, `Some((c, strict))` or `None` for
+    /// `∞`, in this type's `2c` and `2c + 1` encoding. Nothing is derived: no
+    /// closure runs, so the matrix is canonical only when the caller supplied
+    /// it closed (see [`Self::is_canonical`]).
+    ///
+    /// # Errors
+    ///
+    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds.
+    pub fn from_stored_bounds(
+        dim: usize,
+        bounds: impl IntoIterator<Item = Option<(W, bool)>>,
+    ) -> Result<Self, ZoneError> {
+        let cells: Vec<Cell<W>> = bounds
+            .into_iter()
+            .map(|bound| {
+                bound.map(|(value, is_strict)| {
+                    if is_strict {
+                        strict(&value)
+                    } else {
+                        non_strict(&value)
+                    }
+                })
+            })
+            .collect();
+        if cells.len() != dim.saturating_mul(dim) {
+            return Err(ZoneError::MatrixShape {
+                cells: cells.len(),
+                dim,
+            });
+        }
+        Ok(Self { dim, cells })
     }
 
     /// Whether the stored matrix has `dim * dim` cells and is its own
