@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
 use fsl_analyze::exact_probabilistic::{
-    build_product, decide_expected_reward, decide_reachability, decide_reachability_threshold,
+    build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability, decide_reachability_threshold,
     ExactProbLimits, ExtRational, MonitorVerdict, ProbBuild, ProbEdge, ProbKey, ProbProduct,
     ProductAction, ProductKind, UnboundedError, UnboundedObjective, UnboundedOutcome,
 };
@@ -368,4 +368,82 @@ fn pending_post_state_resolutions_remain_scheduler_choices_after_the_draw() {
             ExtRational::Finite(expected)
         );
     }
+}
+
+/// A maximal end component of three states, tied optimal actions, and edges
+/// ordered so the shared kernel's member order differs from the stack-pop
+/// order of the copy it replaced. The optimizer's whole result is that of
+/// origin/main (FNV-1a over its `Debug` text, with the text length): a
+/// progress owner or a policy tie broken by member order would change it.
+// Characterisation test: the shared SCC kernel has no FR-196 acceptance criterion yet.
+#[test]
+fn long_run_results_do_not_depend_on_the_component_member_order() {
+    let cycle = |forward: bool| {
+        let mut product = ProbProduct {
+            states: (0..3).map(key).collect(),
+            kind: ProductKind::Mdp,
+            edges: Vec::new(),
+            initial: Vec::new(),
+            decided: Vec::new(),
+            labels: Vec::new(),
+            fairness_operations: Vec::new(),
+            fairness: Vec::new(),
+        };
+        let ids = product.ids().collect::<Vec<_>>();
+        for state in 0..3_usize {
+            let next = if forward { (state + 1) % 3 } else { (state + 2) % 3 };
+            for (to, n, d, action) in [
+                (next, 1, 1, 1_u8),
+                (next, 1, 2, 2),
+                (state, 1, 2, 2),
+                (next, 1, 1, 3),
+            ] {
+                product.edges.push(ProbEdge {
+                    from: ids[state],
+                    choice: ProductAction::PostState(Box::new(key(action))),
+                    action: None,
+                    draw: None,
+                    to: ids[to],
+                    probability: ratio(n, d),
+                    elapsed: ratio(0, 1),
+                    rewards: Vec::new(),
+                });
+            }
+        }
+        product
+    };
+    let mut digests = Vec::new();
+    for forward in [true, false] {
+        for predicate in [[true, false, false], [false, true, true]] {
+            for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
+                let result = decide_long_run_mdp(
+                    &cycle(forward),
+                    &predicate,
+                    None,
+                    objective,
+                    &ExactProbLimits::default(),
+                    &Cancel::new(),
+                )
+                .expect("the cycle is one maximal end component");
+                let text = format!("{result:?}");
+                let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+                digests.push((hash, text.len()));
+            }
+        }
+    }
+    assert_eq!(
+        digests,
+        vec![
+            (6_315_365_455_296_142_127, 826),
+            (4_893_571_048_575_727_847, 826),
+            (11_799_988_898_009_254_199, 824),
+            (16_676_146_437_924_017_208, 824),
+            (6_564_254_061_098_720_739, 826),
+            (15_884_790_131_800_577_519, 826),
+            (8_559_499_874_728_114_397, 824),
+            (3_521_310_132_125_941_080, 824),
+        ]
+    );
 }
