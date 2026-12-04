@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
@@ -68,6 +69,9 @@ pub enum ProjectionRefusal {
     /// The structure did not build for a reason other than a run limit.
     #[error(transparent)]
     Structure(StructureError),
+    /// The caller cancelled the analysis.
+    #[error("the projection was cancelled: {0:?}")]
+    Cancelled(CancelCause),
 }
 
 /// The settlement of one projection (PA-20).
@@ -84,18 +88,23 @@ fn result(
 ///
 /// # Errors
 ///
-/// [`ProjectionRefusal`] for a request the engine refuses at admission.
+/// [`ProjectionRefusal`] for a request the engine refuses at admission or if
+/// the caller cancels while the run is charging its work budget.
+#[implements("FR-276-AC-7")]
 pub fn project(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
+    cancel: &Cancel,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    project_accounted(package, request, &mut |_| {})
+    project_accounted(package, request, cancel, &mut |_| {})
 }
 
 #[implements("FR-621-AC-37")]
+#[implements("FR-276-AC-7")]
 pub(super) fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
+    cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
     let premises = ProtocolPremises::from_view(package, &request.protocol)?;
@@ -135,6 +144,7 @@ pub(super) fn project_accounted(
         .transpose()?
         .flatten();
     capture(request.budget);
+    poll_cancel(cancel)?;
     let structure = match GlobalStructure::from_package(package, &request.protocol, request.budget)
     {
         Ok(structure) => structure,
@@ -196,6 +206,7 @@ pub(super) fn project_accounted(
     let mut evidence = Vec::new();
     let mut best: Option<Candidate> = None;
     for event in structure.events() {
+        poll_cancel(cancel)?;
         let Some(point) = structure.decision_point(&event.at) else {
             continue;
         };
@@ -213,6 +224,9 @@ pub(super) fn project_accounted(
         if basis == ChoiceBasis::MustMerge {
             for (first, case_first) in cases.iter().enumerate() {
                 for case_second in &cases[first + 1..] {
+                    // A branch comparison consumes the remaining transition
+                    // budget inside `merge`; poll at the same work boundary.
+                    poll_cancel(cancel)?;
                     match structure.merge(
                         role,
                         &event.at,
@@ -305,6 +319,18 @@ pub(super) fn project_accounted(
         Ok(witness) => Ok(result(key, AnalysisOutcome::Proved(witness))),
         Err(limit) => Ok(result(key, AnalysisOutcome::Failed(limit))),
     }
+}
+
+#[implements("FR-276-AC-7")]
+fn poll_cancel(cancel: &Cancel) -> Result<(), ProjectionRefusal> {
+    if cancel.poll() {
+        return Err(ProjectionRefusal::Cancelled(
+            cancel
+                .cause()
+                .expect("a cancelled handle records its cancellation cause"),
+        ));
+    }
+    Ok(())
 }
 
 struct Side {

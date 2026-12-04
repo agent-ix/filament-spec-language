@@ -5,8 +5,10 @@
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
+use filament_exact::Cancel;
 use fsl_analyze::protocol_analysis::{
-    project, unsupported_construct, ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
+    project as project_with_cancel, unsupported_construct, ProjectionOutcome, ProjectionRefusal,
+    ProjectionRequest,
 };
 use fsl_package::protocol_view::clause_activation_trigger;
 use fsl_replay::protocol_analysis::{
@@ -207,6 +209,13 @@ fn request(package: &CheckedPackageV2, role: &str) -> ProjectionRequest {
     }
 }
 
+fn project(
+    package: &CheckedPackageV2,
+    request: ProjectionRequest,
+) -> Result<ProjectionOutcome, ProjectionRefusal> {
+    project_with_cancel(package, request, &Cancel::new())
+}
+
 fn run(package: &CheckedPackageV2, role: &str) -> ProjectionOutcome {
     project(package, request(package, role)).expect("the request is admitted")
 }
@@ -223,6 +232,34 @@ fn counterexample(outcome: ProjectionOutcome) -> ProjectionCounterexample {
         AnalysisOutcome::Refuted(counterexample) => counterexample,
         other => panic!("expected a counterexample: {other:?}"),
     }
+}
+
+pub(crate) fn cancel_after_polls(
+    threshold: usize,
+) -> (
+    filament_exact::Cancel,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let handle = Arc::new(OnceLock::<filament_exact::Cancel>::new());
+    let handle_for_observer = Arc::clone(&handle);
+    let polls = Arc::new(AtomicUsize::new(0));
+    let observed_polls = Arc::clone(&polls);
+    let cancel = filament_exact::Cancel::observing(move || {
+        let poll = observed_polls.fetch_add(1, Ordering::Relaxed);
+        if poll + 1 >= threshold {
+            handle_for_observer
+                .get()
+                .expect("the cancellation handle is initialized")
+                .cancel(filament_exact::CancelCause::Requested);
+        }
+    });
+    handle
+        .set(cancel.clone())
+        .expect("the cancellation handle initializes once");
+    (cancel, polls)
 }
 
 /// `Buyer` places an order; `Seller` reads it and owns `ship | cancel`.
@@ -1586,7 +1623,6 @@ fn a_bounded_spawn_projects_to_one_local_role_class() {
     "FR-570-AC-6",
     "FR-890-AC-5"
 )]
-
 #[test]
 fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
     use filament_exact::Cancel;
@@ -1746,4 +1782,73 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         );
         assert_eq!(&wire["items"][0]["counterexample"], body);
     }
+}
+
+#[trace("FR-276-AC-1")]
+#[test]
+fn pre_cancelled_projection_returns_cancelled_before_analysis() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::analyze::{analyze_items, Engines};
+    use fsl_analyze::protocol_analysis::projection_item;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{IncompleteCause, TerminalValue};
+
+    let package = parallel_flow("unordered");
+    let mut request = request(&package, "Seller");
+    request.profile = Some("unsupported-profile".to_owned());
+    let (cancel, polls) = cancel_after_polls(usize::MAX);
+    cancel.cancel(CancelCause::Requested);
+
+    let records = analyze_items(
+        &Engines::fsl().expect("the protocol engine registers"),
+        vec![projection_item(RequestIndex::new(0), &package, request)],
+        &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+
+    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(records[0].protocol_analysis.is_none());
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("a terminal cancellation")
+            .value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        })
+    );
+}
+
+#[trace("FR-276-AC-7")]
+#[test]
+fn projection_stops_at_the_cancelled_work_poll() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::analyze::{analyze_items, Engines};
+    use fsl_analyze::protocol_analysis::projection_item;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{IncompleteCause, TerminalValue};
+
+    let package = parallel_flow("unordered");
+    let request = request(&package, "Seller");
+    let (cancel, polls) = cancel_after_polls(3);
+
+    let records = analyze_items(
+        &Engines::fsl().expect("the protocol engine registers"),
+        vec![projection_item(RequestIndex::new(0), &package, request)],
+        &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+
+    assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(cancel.cause(), Some(CancelCause::Requested));
+    assert!(records[0].protocol_analysis.is_none());
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("a terminal cancellation")
+            .value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        })
+    );
 }

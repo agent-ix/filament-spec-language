@@ -13,7 +13,7 @@ use fsl_replay::protocol_analysis::{
     AnalysisOutcome, ProtocolAnalysisCounterexample, ProtocolAnalysisSettlement,
 };
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolRecordError};
-use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
+use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use ix_trace_rs::implements;
@@ -179,6 +179,7 @@ fn accounted(
 /// as `request` asks (FR-570). A request the engine refuses for an absent
 /// key member, an unknown profile or role is `declined` `invalid-input`; a
 /// read the package refuses is `failed`.
+#[implements("FR-276-AC-7")]
 pub fn projection_item<'a>(
     index: RequestIndex,
     package: &'a CheckedPackageV2,
@@ -190,10 +191,15 @@ pub fn projection_item<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| {
+        move |cancel| {
             accounted(index, |capture| {
-                match super::project::project_accounted(package, request, capture) {
+                match super::project::project_accounted(package, request, cancel, capture) {
                     Ok(result) => found(ProtocolAnalysisArtifact::Projection(Box::new(result))),
+                    Err(ProjectionRefusal::Cancelled(source)) => {
+                        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled {
+                            source,
+                        }))
+                    }
                     Err(ProjectionRefusal::Missing(_)) => invalid("missing-member"),
                     Err(
                         ProjectionRefusal::InvalidProfile(_) | ProjectionRefusal::UnknownRole(_),
@@ -212,6 +218,7 @@ pub fn projection_item<'a>(
 
 /// Like [`projection_item`], owning the admitted package for request-path
 /// callers that emit and admit it during the analysis operation.
+#[implements("FR-276-AC-7")]
 pub(crate) fn projection_item_owned<'a>(
     index: RequestIndex,
     package: Box<CheckedPackageV2>,
@@ -223,10 +230,15 @@ pub(crate) fn projection_item_owned<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| {
+        move |cancel| {
             accounted(index, |capture| {
-                match super::project::project_accounted(&package, request, capture) {
+                match super::project::project_accounted(&package, request, cancel, capture) {
                     Ok(result) => found(ProtocolAnalysisArtifact::Projection(Box::new(result))),
+                    Err(ProjectionRefusal::Cancelled(source)) => {
+                        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled {
+                            source,
+                        }))
+                    }
                     Err(ProjectionRefusal::Missing(_)) => invalid("missing-member"),
                     Err(
                         ProjectionRefusal::InvalidProfile(_) | ProjectionRefusal::UnknownRole(_),
@@ -247,6 +259,7 @@ pub(crate) fn projection_item_owned<'a>(
 /// `request` asks (FR-571). Refusals settle as for [`projection_item`]; a
 /// run limit or the evaluation meter that stops the arena is the result's
 /// own `failed` outcome, naming the limit and its value.
+#[implements("FR-276-AC-7")]
 pub fn realizability_item<'a>(
     index: RequestIndex,
     package: &'a CheckedPackageV2,
@@ -258,10 +271,15 @@ pub fn realizability_item<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| {
+        move |cancel| {
             accounted(index, |capture| {
-                match super::realize::realize_accounted(package, request, capture) {
+                match super::realize::realize_accounted(package, request, cancel, capture) {
                     Ok(result) => found(ProtocolAnalysisArtifact::Realizability(Box::new(result))),
+                    Err(RealizabilityRefusal::Cancelled(source)) => {
+                        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled {
+                            source,
+                        }))
+                    }
                     Err(RealizabilityRefusal::Missing(_)) => invalid("missing-member"),
                     Err(
                         RealizabilityRefusal::InvalidProfile(_)
@@ -287,6 +305,7 @@ pub fn realizability_item<'a>(
 
 /// Like [`realizability_item`], owning the admitted package for request-path
 /// callers that emit and admit it during the analysis operation.
+#[implements("FR-276-AC-7")]
 pub(crate) fn realizability_item_owned<'a>(
     index: RequestIndex,
     package: Box<CheckedPackageV2>,
@@ -298,10 +317,15 @@ pub(crate) fn realizability_item_owned<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| {
+        move |cancel| {
             accounted(index, |capture| {
-                match super::realize::realize_accounted(&package, request, capture) {
+                match super::realize::realize_accounted(&package, request, cancel, capture) {
                     Ok(result) => found(ProtocolAnalysisArtifact::Realizability(Box::new(result))),
+                    Err(RealizabilityRefusal::Cancelled(source)) => {
+                        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled {
+                            source,
+                        }))
+                    }
                     Err(RealizabilityRefusal::Missing(_)) => invalid("missing-member"),
                     Err(
                         RealizabilityRefusal::InvalidProfile(_)
