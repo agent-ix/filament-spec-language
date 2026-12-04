@@ -6,7 +6,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::analyze::{analyze_items, Engine, Engines};
-use fsl_analyze::provider::{provider_item, ExternalProvider, ProviderRequest, ProviderVerdict};
+use fsl_analyze::provider::{
+    provider_item, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict,
+};
 use fsl_conformance::{lifecycle_matrix, run_case_with, MatrixCell};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
@@ -29,9 +31,13 @@ const LINKED: &str = "fsl.test-linked";
 struct Standin;
 
 impl ExternalProvider for Standin {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderVerdict> {
-        let verdict = { ProviderVerdict::Proved };
-        vec![verdict; request.items().len()]
+    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
+        (0..request.items().len())
+            .map(|index| {
+                ProviderAnswer::new(RequestIndex::new(index), ProviderVerdict::Proved)
+                    .expect("a valid request index produces a provider answer")
+            })
+            .collect()
     }
 }
 
