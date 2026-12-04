@@ -6789,6 +6789,37 @@ fn emit_checked_protocol_results_impl(
     })
 }
 
+/// Fixture emission of `package`: through its original source operation when
+/// it carries a source-use owner, else as a plain link emits. A package that
+/// carries an owner refuses raw [`emit_checked`] (FSpec FR-322-AC-666).
+#[cfg(feature = "test-support")]
+pub fn emit_checked_for_fixture(
+    package: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<Emission, EmitRefusal> {
+    if package.has_original_source_operation() {
+        package.original_source_operation()?.emit_checked(limits)
+    } else {
+        emit_checked(package, limits)
+    }
+}
+
+/// As [`emit_checked_for_fixture`], with explicit temporal clock selections.
+#[cfg(feature = "test-support")]
+pub fn emit_checked_with_temporal_selections_for_fixture(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+) -> Result<Emission, EmitRefusal> {
+    if package.has_original_source_operation() {
+        package
+            .original_source_operation()?
+            .emit_with_temporal_selections(selections, limits)
+    } else {
+        emit_checked_with_temporal_selections(package, selections, limits)
+    }
+}
+
 /// Emit a checked package with explicit clock configurations for every
 /// temporal declaration whose selected profile requires one (FR-050,
 /// FR-322-AC-294). Each selection is joined to the checked graph by its exact

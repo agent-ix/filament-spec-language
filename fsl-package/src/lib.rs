@@ -570,6 +570,8 @@ pub use package_admission::{
 #[cfg(feature = "std")]
 pub use source_supply::{SourceSupply, SourceSupplyRefusal};
 #[cfg(all(feature = "std", feature = "test-support"))]
+pub use emit::{emit_checked_for_fixture, emit_checked_with_temporal_selections_for_fixture};
+#[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;
     use std::sync::Arc;
