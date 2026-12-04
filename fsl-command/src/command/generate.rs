@@ -419,6 +419,44 @@ impl GeneratePackageInputs {
             },
         )
     }
+    /// [`Self::route_context`] for a [`ClaimRoute`]: a row's context, or the
+    /// context of a function claim, from the same resolution analyze reads.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::route_context`].
+    #[implements("FSpec-FR-834-AC-23")]
+    pub fn route_context_for(
+        &mut self,
+        route: &ClaimRoute,
+        request_index: usize,
+        subject: &fsl_analyze::analyze::document::SubjectSelection,
+        hybrid_work_limit: u64,
+    ) -> Result<
+        (
+            fsl_semantics::family::Requirements,
+            Option<fsl_route::EvidenceKind>,
+            fsl_route::request::RequirementItemParts,
+        ),
+        GeneratePackageItemError,
+    > {
+        match route {
+            ClaimRoute::Row(row_index) => {
+                self.route_context(*row_index, request_index, subject, hybrid_work_limit)
+            }
+            ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
+                &self.package,
+                &self.identity_rows,
+                self.equality_rows.as_ref(),
+            )
+            .function_clause_context(
+                claim,
+                request_index,
+                subject,
+                &mut self.native_join_budget,
+            ),
+        }
+    }
     /// Whether the selected strict package row needs model admission for its
     /// canonical route context. Other rows can be projected without creating
     /// a model reader that might refuse an unrelated package form.
@@ -574,6 +612,21 @@ pub enum GeneratePackageItemError {
     /// A physical reservation refused by the original fairness owner.
     #[error(transparent)]
     FairnessAllocation(Box<fsl_package::BareFairnessRefusal>),
+    /// A function claim selects no form: declined as FSpec FR-484 "Claim"
+    /// states, never a refusal.
+    #[error("function `{function}` is not a form")]
+    FunctionNotAForm {
+        /// The function the claim names.
+        function: String,
+    },
+    /// A function claim's clause could not be read to classify its extent.
+    #[error("the clause of function `{function}` could not be read: {reason}")]
+    FunctionClauseUnread {
+        /// The function the claim names.
+        function: String,
+        /// The reader's refusal.
+        reason: String,
+    },
     /// A canonical package reader refused the exact route context.
     #[error("strict package route context at row {row_index} was refused: {field}")]
     RouteContextRefused {
@@ -728,6 +781,21 @@ impl GeneratePackageItemError {
                     ("field".to_owned(), json!(field)),
                 ]),
             ),
+            Self::FunctionNotAForm { function } => (
+                "unsupported_projection",
+                "unsupported-requested-capability",
+                "the requested function is not a form",
+                serde_json::Map::from_iter([("function".to_owned(), json!(function))]),
+            ),
+            Self::FunctionClauseUnread { function, reason } => (
+                "unsupported_projection",
+                "unsupported-requested-capability",
+                "the clause of the requested function is not readable from the admitted package",
+                serde_json::Map::from_iter([
+                    ("function".to_owned(), json!(function)),
+                    ("reason".to_owned(), json!(reason)),
+                ]),
+            ),
             Self::ModelInputRefused { row_index, reason } => (
                 "unsupported_projection",
                 "unsupported-requested-capability",
@@ -770,6 +838,8 @@ impl GeneratePackageItemError {
             Self::ClaimNameUnresolved { .. } | Self::ClaimKindUnresolved { .. }
         ) {
             GenerateTerminal::InvalidRequest
+        } else if matches!(self, Self::FunctionNotAForm { .. }) {
+            GenerateTerminal::Unsupported
         } else {
             GenerateTerminal::Refusal
         };
@@ -832,6 +902,90 @@ fn domain_kind_from_row(
         K::Quantity => D::Quantity,
         K::Loop => D::Loop,
         K::InfiniteTrace => D::InfiniteTrace,
+    }
+}
+
+/// How a request claim reaches the driver's FR-290 item: by one requirement
+/// row, or, for a pure function, by the clause its name denotes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClaimRoute {
+    /// The one requirement row of the claim and kind.
+    Row(usize),
+    /// A pure function named by a `value-validity` item: it has no row
+    /// (FSpec FR-484 "Claim"); the claim is what analyze's resolver reads.
+    FunctionClause(fsl_analyze::analyze::document::ValueClaim),
+}
+
+enum Resolved {
+    Tables(fsl_package::ClaimOccurrence),
+    Function(fsl_analyze::analyze::document::ValueClaim),
+}
+
+/// Why a resolved function claim cannot be handed to a generator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UnsupportedClaimReason {
+    /// The function is not `Boolean`-result: not a form (FSpec FR-484).
+    NotAForm,
+    /// A `Boolean` function whose body carries no clause occurrence.
+    NoClauseOccurrence,
+}
+
+/// A function claim that resolves but is no form, settled `unsupported`
+/// after FR-290 selects a backend (FSpec FR-834 "Capability and target selection").
+#[derive(Clone, Debug)]
+struct UnsupportedClaim {
+    reason: UnsupportedClaimReason,
+    function: String,
+    declaration: semantic_value::provenance::OccurrenceKey,
+}
+
+impl UnsupportedClaim {
+    #[implements("FSpec-FR-834-AC-24")]
+    #[implements("FSpec-FR-834-AC-25")]
+    fn settlement(
+        &self,
+        request_index: usize,
+        item: &GenerateRequestItem,
+        backend: &str,
+    ) -> GenerateSettlement {
+        let message = match self.reason {
+            UnsupportedClaimReason::NotAForm => {
+                "the requested function is not a Boolean-result form, so no generator emits for it"
+            }
+            UnsupportedClaimReason::NoClauseOccurrence => {
+                "the requested Boolean function has no claim occurrence to generate for"
+            }
+        };
+        let detail = serde_json::Map::from_iter([
+            ("request_index".to_owned(), json!(request_index)),
+            ("claim".to_owned(), json!(item.claim)),
+            ("function".to_owned(), json!(self.function)),
+            ("kind".to_owned(), json!(item.kind)),
+            ("backend".to_owned(), json!(backend)),
+            ("target".to_owned(), json!(item.target.as_str())),
+            (
+                "locus".to_owned(),
+                json!(format!("/request/items/{request_index}/claim")),
+            ),
+            (
+                "claim_occurrence".to_owned(),
+                json!({
+                    "node": self.declaration.node().to_string(),
+                    "role": self.declaration.origin().role().as_str(),
+                    "ordinal": self.declaration.origin().ordinal(),
+                }),
+            ),
+        ]);
+        GenerateSettlement::from_diagnostic(
+            GenerateTerminal::Unsupported,
+            fsl_replay::outcome::OutcomeDiagnostic::new(
+                Some("unsupported-requested-capability"),
+                "unsupported_projection",
+                None,
+                message,
+            )
+            .with_details(Some(detail)),
+        )
     }
 }
 
@@ -928,18 +1082,26 @@ impl<'a> GeneratePackageRequirementRows<'a> {
 
     /// Resolve a request claim against the exact strict package read used by
     /// preparation. The returned context cannot be constructed from a caller
-    /// string or a driver-selected backend.
+    /// string or a driver-selected backend. A name of the clause and claim
+    /// tables only: a function is reached through [`Self::claim_route`],
+    /// which takes the kind.
     #[implements("FSpec-FR-834-AC-5")]
     pub fn claim_context(
         &self,
         name: &str,
     ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
-        use fsl_package::AnalysisView;
-        let claim = fsl_package::BarePackage::new(self.package)
-            .claim_name(name)
-            .ok_or_else(|| GeneratePackageItemError::ClaimNameUnresolved {
+        let Some(Resolved::Tables(claim)) = self.resolve_claim(name, None) else {
+            return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
-            })?;
+            });
+        };
+        self.context_of_occurrence(&claim)
+    }
+
+    fn context_of_occurrence(
+        &self,
+        claim: &fsl_package::ClaimOccurrence,
+    ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
         let node = fsl_package::BarePackage::new(self.package)
             .node_key(&claim.declaration)
             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
@@ -963,31 +1125,282 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         self.rows.iter().enumerate()
     }
 
+    /// The one resolution of a request claim name (FSL FR-940 "Claim names";
+    /// FSpec FR-484 "Claim"): the clause and claim tables first, through
+    /// `AnalysisView::claim_name`; then, for a `value-validity` item only,
+    /// the pure function the name selects, through the same
+    /// `fsl_analyze::package_value_claim` analyze's resolver reads.
+    fn resolve_claim(
+        &self,
+        name: &str,
+        kind: Option<fsl_semantics::check::Capability>,
+    ) -> Option<Resolved> {
+        use fsl_package::AnalysisView;
+        let view = fsl_package::BarePackage::new(self.package);
+        if let Some(claim) = view.claim_name(name) {
+            return Some(Resolved::Tables(claim));
+        }
+        (kind == Some(fsl_semantics::check::Capability::ValueValidity))
+            .then(|| fsl_analyze::analyze::document::package_value_claim(&view, name, None))
+            .flatten()
+            .map(Resolved::Function)
+    }
+
     /// Resolve one checked-package claim name using FSL's sealed package
     /// view. The returned node and occurrence can be matched against rows
     /// without interpreting a wire name in the caller.
     pub fn claim_occurrence(&self, name: &str) -> Option<fsl_package::ClaimOccurrence> {
-        use fsl_package::AnalysisView;
-        fsl_package::BarePackage::new(self.package).claim_name(name)
+        match self.resolve_claim(name, None)? {
+            Resolved::Tables(claim) => Some(claim),
+            Resolved::Function(_) => None,
+        }
     }
 
     /// Locate a row that is exactly the occurrence selected by the package's
     /// claim-name resolver. A claim with multiple capability rows is
     /// intentionally ambiguous here; callers must select the row kind too.
+    /// `None` for a function claim, which has no row ([`Self::claim_route`]).
     pub fn row_index_for_claim(
         &self,
         name: &str,
         kind: fsl_semantics::check::Capability,
     ) -> Option<usize> {
-        let claim = self.claim_occurrence(name)?;
-        let mut found = self.rows.iter().enumerate().filter_map(|(index, row)| {
-            (row.claim == claim.declaration
-                && row.occurrence == claim.occurrence
-                && capability_from_row(row.kind) == kind)
-                .then_some(index)
-        });
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        match self.claim_route(name, kind) {
+            Ok(ClaimRoute::Row(index)) => Some(index),
+            _ => None,
+        }
+    }
+
+    /// Resolve a request claim to the route the driver derives its item
+    /// from: the one requirement row of a table name and kind, or, for a
+    /// `value-validity` item naming a pure function, the function's clause
+    /// (FSpec FR-484 "Claim": a function has no requirement row of its own).
+    ///
+    /// # Errors
+    ///
+    /// [`GeneratePackageItemError::ClaimNameUnresolved`] when no declaration
+    /// carries the name, or no single row has the kind.
+    #[implements("FSpec-FR-834-AC-23")]
+    pub fn claim_route(
+        &self,
+        name: &str,
+        kind: fsl_semantics::check::Capability,
+    ) -> Result<ClaimRoute, GeneratePackageItemError> {
+        let unresolved = || GeneratePackageItemError::ClaimNameUnresolved {
+            claim: name.to_owned(),
+        };
+        match self
+            .resolve_claim(name, Some(kind))
+            .ok_or_else(unresolved)?
+        {
+            Resolved::Function(claim) => Ok(ClaimRoute::FunctionClause(claim)),
+            Resolved::Tables(claim) => {
+                let mut found = self.rows.iter().enumerate().filter_map(|(index, row)| {
+                    (row.claim == claim.declaration
+                        && row.occurrence == claim.occurrence
+                        && capability_from_row(row.kind) == kind)
+                        .then_some(index)
+                });
+                let first = found.next().ok_or_else(unresolved)?;
+                if found.next().is_some() {
+                    return Err(unresolved());
+                }
+                Ok(ClaimRoute::Row(first))
+            }
+        }
+    }
+
+    /// The claim of a request item for the lifecycle: the table occurrence,
+    /// or the occurrence a function name denotes, and whether that function
+    /// is a form the generator can be asked about.
+    fn claim_target(
+        &self,
+        name: &str,
+        kind: fsl_semantics::check::Capability,
+    ) -> Result<(GenerateClaimContext, Option<UnsupportedClaim>), GeneratePackageItemError> {
+        let Some(resolved) = self.resolve_claim(name, Some(kind)) else {
+            return Err(GeneratePackageItemError::ClaimNameUnresolved {
+                claim: name.to_owned(),
+            });
+        };
+        match resolved {
+            Resolved::Tables(claim) => Ok((self.context_of_occurrence(&claim)?, None)),
+            Resolved::Function(claim) => {
+                let occurrence = self.function_claim_occurrence(&claim)?;
+                let unsupported = match &claim {
+                    fsl_analyze::analyze::document::ValueClaim::Clause { .. } => None,
+                    fsl_analyze::analyze::document::ValueClaim::NotAForm { function, .. } => {
+                        Some(UnsupportedClaim {
+                            reason: UnsupportedClaimReason::NotAForm,
+                            function: function.name.clone(),
+                            declaration: occurrence.clone(),
+                        })
+                    }
+                    fsl_analyze::analyze::document::ValueClaim::Pending { function } => {
+                        Some(UnsupportedClaim {
+                            reason: UnsupportedClaimReason::NoClauseOccurrence,
+                            function: function.name.clone(),
+                            declaration: occurrence.clone(),
+                        })
+                    }
+                };
+                Ok((
+                    GenerateClaimContext::from_occurrence(occurrence),
+                    unsupported,
+                ))
+            }
+        }
+    }
+
+    /// The occurrence a function claim is carried at: the clause for a form,
+    /// the function's `declaration` otherwise.
+    fn function_claim_occurrence(
+        &self,
+        claim: &fsl_analyze::analyze::document::ValueClaim,
+    ) -> Result<semantic_value::provenance::OccurrenceKey, GeneratePackageItemError> {
+        use fsl_analyze::analyze::document::ValueClaim;
+        match claim {
+            ValueClaim::Clause { claim, .. } | ValueClaim::NotAForm { claim, .. } => {
+                Ok(claim.clone())
+            }
+            ValueClaim::Pending { function } => {
+                let node = fsl_package::BarePackage::new(self.package)
+                    .node_key(&function.node)
+                    .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
+                Ok(semantic_value::provenance::OccurrenceKey::new(
+                    node,
+                    filament_exact::Origin::new(
+                        filament_exact::Role::new("declaration"),
+                        function.declaration.ordinal,
+                    ),
+                ))
+            }
+        }
+    }
+
+    /// The extent of a function claim, from the parameter domains of the
+    /// function's clause as analyze reads them (`ValueTarget::select_package`
+    /// over the identity-supplied package), so an unbounded-parameter
+    /// function is `unbounded` here as it is there and FR-290 selects over
+    /// that extent. A claim that is no form has no clause to classify and is
+    /// `bounded`; the lifecycle settles it `unsupported` after selection.
+    ///
+    /// # Errors
+    ///
+    /// [`GeneratePackageItemError::FunctionClauseUnread`] when the identity
+    /// supply or the function's projection is refused: the extent is never
+    /// guessed.
+    fn function_clause_extent(
+        &self,
+        claim: &fsl_analyze::analyze::document::ValueClaim,
+        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<fsl_semantics::family::ClaimExtent, GeneratePackageItemError> {
+        use fsl_analyze::analyze::document::ValueClaim;
+        let ValueClaim::Clause {
+            function, claim, ..
+        } = claim
+        else {
+            return Ok(fsl_semantics::family::ClaimExtent::Bounded);
+        };
+        let unread = |reason: String| GeneratePackageItemError::FunctionClauseUnread {
+            function: function.name.clone(),
+            reason,
+        };
+        let identities = self
+            .identity_rows
+            .ok_or_else(|| unread("no admitted identity rows".to_owned()))?;
+        let bare = fsl_package::BarePackage::new(self.package)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities,
+                    equality: self.equality_rows,
+                },
+                native_join_budget,
+            )
+            .map_err(|failure| unread(format!("{failure:?}")))?;
+        match fsl_analyze::analyze::document::clause_target(&bare, function, claim) {
+            fsl_analyze::analyze::document::ClauseTarget::Target(target) => Ok(target
+                .clause_extent()
+                .cloned()
+                .unwrap_or(fsl_semantics::family::ClaimExtent::Bounded)),
+            fsl_analyze::analyze::document::ClauseTarget::NotAForm => {
+                Err(GeneratePackageItemError::FunctionNotAForm {
+                    function: function.name.clone(),
+                })
+            }
+            fsl_analyze::analyze::document::ClauseTarget::Unread(refusal) => {
+                Err(unread(format!("{refusal:?}")))
+            }
+        }
+    }
+
+    /// The route context and item parts of a function claim, from the same
+    /// [`fsl_analyze::analyze::document::ValueClaim`] analyze's resolver
+    /// builds its claim item from: kind `value-validity`, the claim's
+    /// occurrence, the extent its parameters classify to and no form. A claim that is not a form
+    /// carries its declaration occurrence; the lifecycle settles it
+    /// `unsupported` once FR-290 has selected a backend.
+    ///
+    /// # Errors
+    ///
+    /// [`GeneratePackageItemError::NodeNotInPackage`] for a node the package lacks.
+    #[implements("FSpec-FR-834-AC-23")]
+    pub fn function_clause_context(
+        &self,
+        claim: &fsl_analyze::analyze::document::ValueClaim,
+        request_index: usize,
+        subject: &fsl_analyze::analyze::document::SubjectSelection,
+        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<
+        (
+            fsl_semantics::family::Requirements,
+            Option<fsl_route::EvidenceKind>,
+            fsl_route::request::RequirementItemParts,
+        ),
+        GeneratePackageItemError,
+    > {
+        use fsl_analyze::analyze::document::ValueClaim;
+        let occurrence = self.function_claim_occurrence(claim)?;
+        let claim_extent = self.function_clause_extent(claim, native_join_budget)?;
+        let extent = fsl_route::request::ExtentClassification::of(&claim_extent);
+        let unbounded: Vec<_> = match &claim_extent {
+            fsl_semantics::family::ClaimExtent::Bounded => Vec::new(),
+            fsl_semantics::family::ClaimExtent::Unbounded(domains) => domains
+                .iter()
+                .map(|(key, kind)| (key.clone(), kind))
+                .collect(),
+        };
+        let kind = fsl_semantics::check::Capability::ValueValidity;
+        let mut requirements = fsl_semantics::family::Requirements::new(kind, claim_extent);
+        if subject_is_model(subject) {
+            requirements = requirements.over_model_subject();
+        }
+        let result_bound = match claim {
+            ValueClaim::Clause {
+                semantic_type: Some(semantic_type),
+                ..
+            } => semantic_type.clone(),
+            _ => occurrence.node().clone(),
+        };
+        let parts = fsl_route::request::RequirementItemParts {
+            index: fsl_foundation::RequestIndex::new(request_index),
+            occurrence,
+            kind,
+            hybrid_dynamics: requirements.hybrid_dynamics(),
+            task_product: requirements.task_product(),
+            extent,
+            unbounded,
+            proof_bounds: Vec::new(),
+            subject_proof_bounds: Vec::new(),
+            model_subject: requirements.model_subject(),
+            result_bound,
+            conversion_context: None,
+            path_condition: Vec::new(),
+            unsupported: requirements.unsupported().cloned(),
+            evidence: None,
+            options: std::collections::BTreeMap::new(),
+        };
+        Ok((requirements, None, parts))
     }
 
     /// Derive the owned FSL candidate constraints and typed route item parts
@@ -1801,6 +2214,7 @@ impl GenerateRequest {
     #[implements("FR-280-AC-12")]
     #[implements("FSpec-FR-834-AC-3")]
     #[implements("FSpec-FR-834-AC-4")]
+    #[implements("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22")]
     #[implements("FSpec-FR-834-AC-20")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
         let document = crate::unique_json::Deep::new(document);
@@ -1828,30 +2242,11 @@ impl GenerateRequest {
         let Some(request) = object.get("request").and_then(Value::as_object) else {
             return Err(invalid("/request", "request must be an object"));
         };
-        const ROOT_MEMBERS: &[&str] = &[
-            "program",
-            "package",
-            "models",
-            "libraries",
-            "extensions",
-            "refinement_internals",
-            "integer_division",
-            "documents",
-            "memory",
-            "subject",
-            "boundary",
-            "limits",
-            "deadline_ms",
-            "invocation",
-            "require_certified",
-            "items",
-            "diagnostics",
-            "kani",
-        ];
-        if let Some(key) = request
-            .keys()
-            .find(|key| !ROOT_MEMBERS.contains(&key.as_str()))
-        {
+        // FSpec FR-834: the analyze request's members (one list, shared)
+        // plus `kani`.
+        if let Some(key) = request.keys().find(|key| {
+            key.as_str() != "kani" && !super::wire::ANALYZE_REQUEST_MEMBERS.contains(&key.as_str())
+        }) {
             return Err(invalid(
                 &format!("/request/{key}"),
                 "unknown request member",
@@ -2696,13 +3091,22 @@ fn generate_admitted<E: GenerateExecutor>(
     }
     let rows = GeneratePackageRequirementRows::new(prepared.checked_package());
     let mut claim_contexts = Vec::with_capacity(request.items.len());
+    let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
+        Vec::with_capacity(request.items.len());
     for (index, item) in request.items.iter().enumerate() {
-        match rows.claim_context(&item.claim) {
-            Ok(context) => claim_contexts.push(Some(context)),
+        let resolved = fsl_semantics::check::Capability::from_wire(&item.kind)
+            .map_err(|_| GenerateRunFailure::SelectionPlan)
+            .map(|kind| rows.claim_target(&item.claim, kind));
+        match resolved? {
+            Ok((context, unsupported)) => {
+                claim_contexts.push(Some(context));
+                unsupported_claims.push(unsupported);
+            }
             Err(error) => {
                 selections[index] =
                     GenerateSelection::Settled(error.settlement_for_item(index, item, None));
                 claim_contexts.push(None);
+                unsupported_claims.push(None);
             }
         }
     }
@@ -2730,6 +3134,15 @@ fn generate_admitted<E: GenerateExecutor>(
                 outcome_item(index, item, &settlement, &[])
             }
             GenerateSelection::Selected { backend } => {
+                if let Some(unsupported) = unsupported_claims[index].as_ref() {
+                    items.push(outcome_item(
+                        index,
+                        item,
+                        &unsupported.settlement(index, item, &backend),
+                        &[],
+                    ));
+                    continue 'items;
+                }
                 if cancel.poll() {
                     let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
                     stopped = Some(settlement.clone());
@@ -3274,6 +3687,9 @@ fn stopped_settlement(
         last_stage: None,
     }
 }
+
+#[cfg(test)]
+mod claim_route_tests;
 
 #[cfg(test)]
 mod tests {

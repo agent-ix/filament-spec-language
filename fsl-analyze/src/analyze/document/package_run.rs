@@ -53,6 +53,9 @@ use super::super::{
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
+use super::package_value::{
+    clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
+};
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 #[cfg(feature = "test-support")]
@@ -1814,7 +1817,13 @@ fn resolve_names<'s>(
                     selection,
                 });
             }
-            if let Some((_, declaration)) = declared.iter().find(|(declared, _)| declared == name) {
+            let function = view.value_function(name).map(|function| function.node);
+            if let Some(declaration) = function.as_ref().or_else(|| {
+                declared
+                    .iter()
+                    .find(|(declared, _)| declared == name)
+                    .map(|(_, declaration)| *declaration)
+            }) {
                 if !derived
                     && selection.kind.as_deref() == Some(Capability::ValueValidity.to_wire())
                 {
@@ -2543,44 +2552,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 node: None,
             })
         };
-        let functions = self
-            .package
-            .package()
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                node.node_tag.as_ref() == "function"
-                    && node.semantic_form.as_ref() == "pure_function"
-                    && node.declaration.as_ref().is_some_and(|declared| {
-                        declared.qualified_name.len() == 1
-                            && declared.qualified_name[0].as_ref() == name
-                    })
-            })
-            .collect::<Vec<_>>();
-        let [function] = functions.as_slice() else {
-            return Err(pending());
-        };
-        let inapplicable = || {
-            let declarations = function
-                .occurrences
-                .iter()
-                .filter(|occurrence| {
-                    occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration
-                })
-                .collect::<Vec<_>>();
-            let [occurrence] = declarations.as_slice() else {
+        let inapplicable = |function: fsl_package::ValueFunction| {
+            let ValueClaim::NotAForm { claim, .. } = not_a_form(self.package, function) else {
                 return Err(pending());
             };
-            let claim = OccurrenceKey::new(
-                self.package
-                    .node_key(&function.node_id)
-                    .ok_or_else(pending)?,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new("declaration"),
-                    occurrence.ordinal,
-                ),
-            );
             let kind = Capability::ValueValidity;
             let named = selection.backend.as_deref().map(BackendId::new);
             let candidates = tie(
@@ -2608,39 +2583,31 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 None,
             ))
         };
-        if selected_claim.is_none()
-            && self.package.package().node_kind(&function.semantic_type)
-                != Some(filament_contract_model::CheckedNodeKind::ScalarType(
-                    filament_contract_model::ScalarTypeForm::Boolean,
-                ))
-        {
-            return inapplicable();
-        }
-        let body = self
-            .package
-            .function_body(name)
-            .ok()
-            .flatten()
-            .ok_or_else(pending)?;
-        let mut clauses: Vec<&OccurrenceKey> = body
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                matches!(occurrence.origin().role().as_str(), "claim" | "declaration")
-            })
-            .collect();
-        clauses.sort();
-        let claim = selected_claim
-            .or_else(|| clauses.first().copied())
-            .ok_or_else(pending)?;
-        let target = match ValueTarget::select_package(self.package, name, claim) {
-            Ok(target) => target,
-            Err(fsl_replay::value_check::PackageSelection::Selection(
-                fsl_replay::value_check::Selection::NoForm,
-            )) if selected_claim.is_none() => {
-                return inapplicable();
+        let (function, claim, semantic_type) =
+            match package_value_claim(self.package, name, selected_claim) {
+                None | Some(ValueClaim::Pending { .. }) => return Err(pending()),
+                Some(ValueClaim::NotAForm { function, .. }) => return inapplicable(function),
+                Some(ValueClaim::Clause {
+                    function,
+                    claim,
+                    semantic_type,
+                }) => (function, claim, semantic_type),
+            };
+        let claim = &claim;
+        let target = match clause_target(self.package, &function, claim) {
+            ClauseTarget::Target(target) => *target,
+            ClauseTarget::NotAForm if selected_claim.is_none() => {
+                return inapplicable(function);
             }
-            Err(refusal) => {
+            ClauseTarget::NotAForm => {
+                return Err(PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(index),
+                    note: Some("Selection(NoForm)".to_owned()),
+                    family: PendingFamily::ValueShape,
+                    node: None,
+                }));
+            }
+            ClauseTarget::Unread(refusal) => {
                 return Err(PackageRunError::Pending(PendingPackageFamily {
                     request_index: Some(index),
                     note: Some(format!("{refusal:?}")),
@@ -2769,7 +2736,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }),
             Some(PackageValue {
                 target,
-                result_bound: body.semantic_type.clone(),
+                result_bound: semantic_type,
                 record,
             }),
         ))
