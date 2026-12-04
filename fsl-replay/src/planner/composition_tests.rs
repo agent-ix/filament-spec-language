@@ -30,12 +30,12 @@ const PRODUCER: &str = "producer@1";
 const CONSUMER: &str = "consumer@1";
 const THIRD: &str = "third@1";
 
-const COMPONENT_PRODUCER: usize = 0;
-const COMPONENT_CONSUMER: usize = 1;
-const RELY: usize = 2;
-const LIVENESS: usize = 3;
-const FAIRNESS: usize = 4;
-const ENVIRONMENT: usize = 5;
+pub(super) const COMPONENT_PRODUCER: usize = 0;
+pub(super) const COMPONENT_CONSUMER: usize = 1;
+pub(super) const RELY: usize = 2;
+pub(super) const LIVENESS: usize = 3;
+pub(super) const FAIRNESS: usize = 4;
+pub(super) const ENVIRONMENT: usize = 5;
 
 fn subject(package: &str) -> String {
     json::canonical_text(&json!({"package": package, "model": "Model"}))
@@ -126,7 +126,7 @@ fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
 /// `Consumer`'s liveness guarantee depends on `Producer`'s `Sends` under
 /// `fair weak each` and relies on `Producer`'s safety guarantee `Safe`
 /// (FSpec TC-983).
-fn declaration() -> PlannerDeclaration {
+pub(super) fn declaration() -> PlannerDeclaration {
     let mut fairness = pool_slot(SlotRole::Fairness, &["Sends", "inc"], None, None, 40);
     fairness.constraint = Some(weak_each());
     composition_shell(vec![
@@ -174,7 +174,7 @@ fn pool_entry(key: &ItemKey, index: usize) -> Value {
 
 /// The request for `declaration`: every item slot `proved`, the environment
 /// record filled and `pool` as the guarantee pool.
-fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Value {
+pub(super) fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Value {
     let slots: Vec<Value> = declaration
         .slots
         .iter()
@@ -214,11 +214,11 @@ fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Value {
     })
 }
 
-fn positive_pool() -> Vec<ItemKey> {
+pub(super) fn positive_pool() -> Vec<ItemKey> {
     vec![sends(), safe()]
 }
 
-fn with_assumptions(key: &ItemKey, assumptions: &[usize]) -> ItemKey {
+pub(super) fn with_assumptions(key: &ItemKey, assumptions: &[usize]) -> ItemKey {
     let mut key = key.clone();
     let temporal = key.temporal.as_mut().expect("a temporal guarantee key");
     let mut subject: Value = serde_json::from_str(&temporal.subject).expect("canonical subject");
@@ -234,7 +234,7 @@ fn with_assumptions(key: &ItemKey, assumptions: &[usize]) -> ItemKey {
     key
 }
 
-fn selected_cycle() -> (AdmittedCompositionFixture, PlannerDeclaration) {
+pub(super) fn selected_cycle() -> (AdmittedCompositionFixture, PlannerDeclaration) {
     let fixture = AdmittedCompositionFixture::new(CompositionCase::CyclicSelected);
     let composition = fixture
         .source
@@ -273,7 +273,7 @@ fn selected_acyclic_prefix() -> (AdmittedCompositionFixture, PlannerDeclaration)
     (fixture, declaration)
 }
 
-fn selected_cycle_request(declaration: &PlannerDeclaration, guarantees: Vec<Value>) -> Value {
+pub(super) fn selected_cycle_request(declaration: &PlannerDeclaration, guarantees: Vec<Value>) -> Value {
     let slots = declaration
         .slots
         .iter()
@@ -310,7 +310,7 @@ fn selected_cycle_request(declaration: &PlannerDeclaration, guarantees: Vec<Valu
     })
 }
 
-fn cycle_candidate(key: &ItemKey, index: usize, result: &str) -> Value {
+pub(super) fn cycle_candidate(key: &ItemKey, index: usize, result: &str) -> Value {
     let entry = if result == "proved" {
         proved_entry(key, index)
     } else {
@@ -376,7 +376,7 @@ fn incomplete_cycle_candidate(key: &ItemKey, index: usize) -> Value {
     json!({"request": item_json(key, index), "result": entry})
 }
 
-fn authorized_assumptions(key: &ItemKey) -> Vec<usize> {
+pub(super) fn authorized_assumptions(key: &ItemKey) -> Vec<usize> {
     let subject = &key.temporal.as_ref().expect("temporal key").subject;
     let subject: Value = serde_json::from_str(subject).expect("canonical subject");
     subject
