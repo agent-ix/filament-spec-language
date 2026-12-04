@@ -44,10 +44,12 @@ fn ids(outcome: CandidateOutcome) -> Vec<String> {
     "FR-075-AC-2",
     "FR-075-AC-3",
     "FR-075-AC-4",
+    "FR-075-AC-7",
     "TC-193",
     "TC-194",
     "TC-195",
-    "TC-196"
+    "TC-196",
+    "TC-448"
 )]
 #[test]
 fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflicts() {
@@ -84,7 +86,10 @@ fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflict
         let mut registry = Registry::new();
         for index in order {
             if let Err(refusal) = registry.register(descriptors[index].clone()) {
-                assert_eq!(refusal.backend().id(), &BackendId::new("poisoned"));
+                assert!(
+                    ["live", "poisoned"].contains(&refusal.backend().id().as_str()),
+                    "only the repeated identities are refused"
+                );
                 assert_eq!(refusal.cause(), &RegistrationCause::DuplicateBackend);
             }
         }
@@ -98,12 +103,15 @@ fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflict
             "a rejected revival changes no live descriptor"
         );
         let refusals = registry.refusals().collect::<Vec<_>>();
-        assert_eq!(refusals.len(), 1, "one refusal per conflicted identity");
-        assert_eq!(refusals[0].backend().id(), &BackendId::new("poisoned"));
-        assert_eq!(refusals[0].cause(), &RegistrationCause::DuplicateBackend);
+        assert_eq!(refusals.len(), 2, "one refusal per repeated identity");
+        assert_eq!(refusals[0].backend().id(), &BackendId::new("live"));
+        assert_eq!(refusals[1].backend().id(), &BackendId::new("poisoned"));
+        for refusal in &refusals {
+            assert_eq!(refusal.cause(), &RegistrationCause::DuplicateBackend);
+        }
         assert_eq!(
             ids(registry.candidates(Capability::ValueValidity, None)),
-            ["alt", "live"]
+            ["alt"]
         );
         assert_eq!(
             ids(registry.candidates_for_evidence(
@@ -125,7 +133,7 @@ fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflict
             ids(registry.candidates(Capability::Refinement, None)),
             Vec::<String>::new()
         );
-        for name in ["poisoned", "never-registered"] {
+        for name in ["live", "poisoned", "never-registered"] {
             assert_eq!(
                 registry.candidates(Capability::ValueValidity, Some(&BackendId::new(name))),
                 CandidateOutcome::UnknownBackend(BackendId::new(name))
