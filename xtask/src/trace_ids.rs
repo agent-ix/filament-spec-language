@@ -2,7 +2,7 @@
 //! `cargo xtask trace-ids` (QSL-4185): fails when a `.rs` file cites an
 //! acceptance-criterion id as a whole string literal (the id between quotes),
 //! that no `| FR-n-AC-m |` row under `spec/` defines. A standard id carries
-//! the `FSpec-` prefix (`FSpec-` before the id), is a different literal, and is
+//! the `FSpec-` prefix, is a different literal, and is
 //! not read here.
 //!
 //! The scan is textual: every `.rs` file under the workspace root, skipping
@@ -222,6 +222,7 @@ mod tests {
         format!("{prefix}-{requirement}-AC-{criterion}")
     }
 
+    #[ix_trace_rs::trace("QSL-4185")]
     #[test]
     fn only_whole_literal_ids_are_cited() {
         let source = "#[trace(\"FR-1-AC-2\", \"FSpec-FR-3-AC-4\")]\n\
@@ -233,6 +234,7 @@ mod tests {
         );
     }
 
+    #[ix_trace_rs::trace("QSL-4185")]
     #[test]
     fn only_table_rows_define_ids() {
         let markdown = "| FR-1-AC-2 | text | Test |\n| NFR-5-AC-6 | text |\n\
@@ -240,6 +242,7 @@ mod tests {
         assert_eq!(defined_ids(markdown), [id("FR", 1, 2), id("NFR", 5, 6)]);
     }
 
+    #[ix_trace_rs::trace("QSL-4185")]
     #[test]
     fn a_cited_id_no_row_defines_is_dangling_at_each_site() {
         let cited = BTreeMap::from([(
@@ -255,6 +258,7 @@ mod tests {
         );
     }
 
+    #[ix_trace_rs::trace("QSL-4185")]
     #[test]
     fn the_report_lists_sites_and_fails_on_a_dangling_id() {
         let root = crate::test_support::tempdir();

@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+#[ix_trace_rs::trace("QSL-4185")]
 #[test]
 fn every_cited_acceptance_criterion_id_has_a_spec_row() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
