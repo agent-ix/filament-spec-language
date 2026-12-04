@@ -1041,13 +1041,25 @@ impl StateModel {
             )
             .map_err(StateObjectTypesFailure::Assembly)?;
         }
-        // A type the snapshot admission would later find without attributes
-        // (an object type Contract IR's projection refused) is refused here
-        // at its original declaration, never faulted at admission.
+        self.types = StateTypes::Owned(Box::new(types));
+        self.observation_facts.take();
+        Ok(&self.types)
+    }
+
+    /// Refuse, at its original declaration, an object type of a selected
+    /// domain package that has no checked attributes: the snapshot admission
+    /// of a value-invariant run would otherwise find it and fault. Other
+    /// analyses never read such a type's attributes and do not call this.
+    ///
+    /// # Errors
+    ///
+    /// [`StateObjectTypesFailure::Assembly`] naming the declaration.
+    pub fn require_object_attributes(&self) -> Result<(), StateObjectTypesFailure> {
+        let span = fsl_foundation::Span { start: 0, end: 0 };
         for view in self.views.iter().filter(|view| !view.is_source()) {
             for (key, effective) in view.view.type_identities() {
                 if view.view.object_universe_of(key).is_some()
-                    && types.attributes(effective.clone()).is_none()
+                    && self.types.attributes(effective.clone()).is_none()
                 {
                     return Err(StateObjectTypesFailure::Assembly(
                         crate::check::AssemblyRefusal {
@@ -1068,9 +1080,7 @@ impl StateModel {
                 }
             }
         }
-        self.types = StateTypes::Owned(Box::new(types));
-        self.observation_facts.take();
-        Ok(&self.types)
+        Ok(())
     }
 
     /// Reconstruct a dense timed model from the selected domain package whose

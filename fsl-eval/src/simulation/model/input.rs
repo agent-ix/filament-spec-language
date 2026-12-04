@@ -927,7 +927,7 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(
+        let input = Self::of_trace_input(
             package,
             packages,
             normalization,
@@ -935,7 +935,20 @@ impl<'p> PackageModelInput<'p> {
             false,
             false,
             native_budget,
-        )
+        )?;
+        // A value-invariant run reads every object type's attributes.
+        input
+            .model
+            .require_object_attributes()
+            .map_err(|failure| match failure {
+                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                    PendingPackageForm::Model(failure)
+                }
+                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                    PendingPackageForm::Operations(refusal)
+                }
+            })?;
+        Ok(input)
     }
 
     /// [`Self::of`] using the invocation's cumulative native ledger for the
