@@ -235,6 +235,7 @@ use crate::value::composite::{self, construct_record, construct_tuple, present_s
 /// A shared collection operation's halt as the evaluator's. The cases the
 /// evaluator handles where they arise (a `sum` seed, an `only` population)
 /// are invariant breaks if they reach here.
+#[implements("FSpec-FR-145-AC-14")]
 fn lift(halt: collections::Halt) -> Halt {
     match halt {
         collections::Halt::Stop(stop) => Halt::from(stop),
@@ -3450,6 +3451,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-063-AC-7", "FSpec-FR-322-AC-659")]
     #[implements("FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FSpec-FR-144-AC-30")]
     fn apply_as(
         &mut self,
         node: N,

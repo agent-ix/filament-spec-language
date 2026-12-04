@@ -460,6 +460,7 @@ impl Iteration {
     /// # Errors
     /// [`Halt::OnlyNotOne`], the undefined empty reduction, or the meter's
     /// denial.
+    #[implements("FSpec-FR-145-AC-15")]
     pub fn start(
         spec: &Spec<'_>,
         source: ValueArc<CollectionValue>,
@@ -571,6 +572,7 @@ impl Iteration {
     ///
     /// # Errors
     /// The meter's denial.
+    #[implements("FSpec-FR-145-AC-15")]
     pub fn next(&mut self, spec: &Spec<'_>, meter: &mut Meter) -> Result<Flow, Halt> {
         let Some(element) = self.source.elements().get(self.next).cloned() else {
             return Ok(Flow::Exhausted);

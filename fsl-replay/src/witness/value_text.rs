@@ -13,6 +13,7 @@ use filament_exact::NodeKey;
 use std::collections::{HashMap, HashSet};
 
 use filament_exact::Integer;
+use ix_trace_rs::implements;
 use quire_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
 
 use super::value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
@@ -457,6 +458,7 @@ fn with_array<'v>(
 }
 
 /// The steps that write one value.
+#[implements("FSpec-FR-144-AC-29")]
 fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task<'v>> {
     match value {
         WitnessValue::Boolean(flag) => {
@@ -1176,6 +1178,7 @@ fn visit_native<'d>(
 /// Read the form at `node`: a leaf is pushed as a value, a composite pushes
 /// its parts' visits and then the step that assembles them.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-144-AC-29")]
 fn visit<'d>(
     node: NodeRef<'d>,
     pending: &mut Vec<Step<'d>>,

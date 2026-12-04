@@ -1619,6 +1619,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
 
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
+#[implements("FSpec-FR-145-AC-14")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],

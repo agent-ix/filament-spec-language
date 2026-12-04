@@ -548,6 +548,7 @@ impl<'a> Converter<'a, '_> {
     }
 
     /// Convert argument `parameter`.
+    #[implements("FSpec-FR-144-AC-29")]
     fn convert(
         &mut self,
         parameter: usize,
@@ -700,6 +701,7 @@ impl<'a> Converter<'a, '_> {
 
     /// Convert one node: a leaf is pushed as a value; a composite pushes the
     /// steps that convert its parts and then assemble them.
+    #[implements("FSpec-FR-144-AC-29")]
     fn node(
         &mut self,
         parameter: usize,
