@@ -5280,7 +5280,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         else {
             return Err(fault("reader-record-projection-has-admitted-field").into());
         };
-        if let Some(owner) = self.types().source_identity(field_declaration) {
+        let owner = self.types().source_identity(field_declaration).cloned();
+        if let Some(owner) = owner.as_ref() {
             let declarations = self
                 .index
                 .source_object_declarations

@@ -258,7 +258,8 @@ pub(in crate::reader_protocol_projection) fn locate(
     }
     let mut located = Vec::new();
     let mut functions_with_rows = Vec::new();
-    for (function_index, function) in projection.functions.iter().enumerate() {
+    for function_index in 0..projection.functions.len() {
+        let function = &projection.functions[function_index];
         admission.work(1)?;
         let mut root: Option<&CheckedBodyLocationOrigin> = None;
         for row in &data.body_locations {
