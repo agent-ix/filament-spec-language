@@ -982,7 +982,7 @@ fn spine_refuses_a_same_spelled_binder_and_an_other_protocol_read() {
 /// A guard reading the repeat body's binder checks as a post-test repeat.
 #[trace("FR-880-AC-8", "FR-218-AC-33", "TC-1308")]
 #[test]
-fn spine_refuses_post_test_repeat_guard_with_typed_construct_evidence() {
+fn spine_checks_post_test_repeat_guard_reading_the_body_binder() {
     let source = format!(
         "{HEADER}model M = \"acme/orders\";\n\
          record Plain {{ ready: Boolean; }}\n\
