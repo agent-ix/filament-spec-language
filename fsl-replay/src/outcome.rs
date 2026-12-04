@@ -6463,12 +6463,12 @@ mod tests {
         );
     }
 
-    /// FR-520-AC-15 / FR-290-AC-20: an analyze item diagnostic with code
+    /// FR-621-AC-18 / FSpec FR-520-AC-15: an analyze item diagnostic with code
     /// `invalid_result` keeps its separate `{code, cause, reason}` spelling
     /// under the published schema; the same shape with an extra member, a
     /// wrong cause, an unknown or missing reason is refused, and a general
     /// diagnostic still validates beside it.
-    #[trace("FR-290-AC-20", "FR-520-AC-15")]
+    #[trace("FR-621-AC-18", "FSpec-FR-520-AC-15")]
     #[test]
     fn invalid_result_item_diagnostic_keeps_its_code_cause_reason_shape() {
         let terminal = TerminalRecord::declined_with(
