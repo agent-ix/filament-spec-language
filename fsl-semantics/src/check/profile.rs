@@ -23,6 +23,11 @@ use crate::value::layer::HeaderLayer;
 /// The publishing authority of the clause families' profiles.
 pub(super) const CLAUSE_PROFILE_AUTHORITY: &str = "agent-ix";
 
+/// The source profile persisted in the checked-package lock and consumed by
+/// FR-1052.
+const CERTIFIED_ASSURANCE_PROFILE: &str =
+    fsl_foundation::selection::CERTIFIED_ASSURANCE_PROFILE_IDENTITY;
+
 /// The protocol clause family's one profile: bounded finite global
 /// choreography (FSpec FR-322 `protocol_profile`).
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
@@ -285,6 +290,7 @@ pub fn resolve_integer_division(
 /// An identity no layer has that `extension_of` classifies as an extension
 /// definition is an extension selection (FR-110 "Extension selection"), not a
 /// refusal. The selections are returned in header source order, each once.
+#[implements("FR-1052-AC-17")]
 pub fn resolve_profiles(
     profiles: &[AuthoredProfileSelection],
     extension_of: &dyn Fn(&str) -> Option<DefinitionRef>,
@@ -299,6 +305,7 @@ pub fn resolve_profiles(
                 || protocol_profile(selected).is_some()
                 || TemporalProfile::from_identity(selected).is_some()
                 || integer_division_role(selected).is_some()
+                || selected == CERTIFIED_ASSURANCE_PROFILE
             {
                 return None;
             } else if let Some(extension) = extension_of(selected) {
@@ -374,6 +381,23 @@ mod tests {
             resolve_profiles(&[selection("filament.value.complete/v1")], &|_| None).is_ok(),
             "a known filament profile resolves without a refusal"
         );
+    }
+
+    /// FR-1052: the certified assurance profile is a recognized source
+    /// selection and is persisted by the package emitter under its fixed
+    /// `agent-ix` authority.
+    #[trace("TC-3240", "FR-1052-AC-17")]
+    #[test]
+    fn the_certified_assurance_profile_resolves_as_a_source_profile() {
+        let selected = AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "assurance".to_owned(),
+                identity: CERTIFIED_ASSURANCE_PROFILE.to_owned(),
+            },
+            span: Span { start: 0, end: 0 },
+            identity_span: Span { start: 0, end: 0 },
+        };
+        assert_eq!(resolve_profiles(&[selected], &|_| None), Ok(Vec::new()));
     }
 
     /// FR-110: a header profile naming the protocol clause family's profile

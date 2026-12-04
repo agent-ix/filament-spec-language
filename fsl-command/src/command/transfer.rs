@@ -46,6 +46,7 @@ pub struct PreparedTransfer {
     pub(super) limits: Box<CallerLimits>,
 }
 
+#[implements("FR-1052-AC-17")]
 pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result<RunResult> {
     let PreparedTransfer {
         directory,
@@ -66,7 +67,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         require_certified,
         ..
     } = request;
-    let certification = super::analyze::read_certification(require_certified)?;
+    let certification_override = super::analyze::read_certification_override(require_certified)?;
     let Some(member) = refinement_transfer else {
         return Err(invalid("refinement_transfer", "missing transfer member"));
     };
@@ -124,6 +125,13 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         integer_division,
         None,
         |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
+            let certification = super::analyze::certification_for_selected_source_profile(
+                certification_override,
+                checked
+                    .package()
+                    .graph()
+                    .certified_assurance_profile_selected(),
+            );
             Transfer {
                 member: &member,
                 checked: &checked,

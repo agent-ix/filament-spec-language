@@ -1095,6 +1095,8 @@ pub struct FslCheckedGraph {
     /// FR-110: the header-selectable layers the unit's header profiles
     /// resolve to, ascending.
     header_layers: Vec<crate::value::layer::HeaderLayer>,
+    /// Whether the unit selected FR-1052's certified-proof source profile.
+    certified_assurance_profile_selected: bool,
     /// The synthetic domain packages the unit's `object` declarations build
     /// (FR-569), which view admission normalizes in place of a document.
     source_packages: Vec<crate::model::domain_package::DomainPackage>,
@@ -1338,6 +1340,7 @@ impl DebugWith for FslCheckedGraph {
             model_roots,
             model_root_locations,
             header_layers,
+            certified_assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -1477,6 +1480,10 @@ impl DebugWith for FslCheckedGraph {
             .field("model_roots", &NodeList(model_roots.iter(), table))
             .field("model_root_locations", model_root_locations)
             .field("header_layers", &header_layers)
+            .field(
+                "certified_assurance_profile_selected",
+                certified_assurance_profile_selected,
+            )
             .field("source_packages", &source_packages)
             .field(
                 "source_object_identity_fields",
@@ -2470,7 +2477,7 @@ impl PackageDeclarations {
     /// charge, inside a declaration as well as between them. The stop is a
     /// refusal list like a reached work budget; a caller that holds the
     /// handle reads [`Cancel::tripped`] to tell the two apart.
-    #[implements("FR-276-AC-2")]
+    #[implements("FR-276-AC-2", "FR-1052-AC-17")]
     pub fn check_with_cancel(
         self,
         mode: CheckMode,
@@ -2566,7 +2573,7 @@ impl PackageDeclarations {
         clippy::too_many_arguments,
         reason = "one internal pipeline entry whose callers pass the stage flags; a parameter struct is a separate refactor"
     )]
-    #[implements("FR-503-AC-5", "FR-503-AC-6")]
+    #[implements("FR-503-AC-5", "FR-503-AC-6", "FR-1052-AC-17")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -8848,6 +8855,10 @@ impl PackageDeclarations {
         let evaluator_dispatch_tables = evaluator_dispatch_tables(&dispatch_tables);
         let evaluator_task_sets = crate::evaluator::task_sets(&checked_task_sets);
         let evaluator_probabilistic = crate::evaluator::probabilistic_model(&probabilistic_model);
+        let certified_assurance_profile_selected = self.profile_selections.iter().any(|profile| {
+            profile.selection.identity
+                == fsl_foundation::selection::CERTIFIED_ASSURANCE_PROFILE_IDENTITY
+        });
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
@@ -8896,6 +8907,7 @@ impl PackageDeclarations {
             model_roots,
             model_root_locations,
             header_layers,
+            certified_assurance_profile_selected,
             source_packages,
             source_object_identity_fields,
             extension_selections,
@@ -10205,6 +10217,12 @@ impl FslCheckedGraph {
     /// `requires` closure of these.
     pub fn header_layers(&self) -> &[crate::value::layer::HeaderLayer] {
         &self.header_layers
+    }
+
+    /// Whether this checked source selected FR-1052's certified-proof profile.
+    #[implements("FR-1052-AC-17")]
+    pub fn certified_assurance_profile_selected(&self) -> bool {
+        self.certified_assurance_profile_selected
     }
 
     /// FR-110 "Extension selection": the extension definitions the unit

@@ -34,6 +34,116 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     }
 }
 
+/// Parse the optional request override while retaining absence until the
+/// source or checked-package lock is available.
+#[implements("FR-1052-AC-7", "FR-1052-AC-17")]
+pub(super) fn read_certification_override(
+    member: Option<serde_json::Value>,
+) -> Result<Option<bool>> {
+    match member {
+        None => Ok(None),
+        Some(serde_json::Value::Bool(value)) => Ok(Some(value)),
+        Some(_) => Err(invalid(
+            "require_certified",
+            "require_certified must be a boolean",
+        )),
+    }
+}
+
+/// Resolve explicit request precedence over the selected exact lock row.
+#[implements("FR-1052-AC-17")]
+pub(super) fn certification_for_lock(
+    override_value: Option<bool>,
+    profile_selections: &[filament_contract_model::CheckedSelection],
+) -> CertificationPolicy {
+    let selected = profile_selections.iter().any(|selection| {
+        selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
+            && selection.definition.authority
+                == fsl_foundation::selection::CERTIFIED_ASSURANCE_PROFILE_AUTHORITY
+            && selection.definition.identity
+                == fsl_foundation::selection::CERTIFIED_ASSURANCE_PROFILE_IDENTITY
+    });
+    certification_for_selected_source_profile(override_value, selected)
+}
+
+/// Resolve an override against a just-checked source profile before its
+/// checked-package lock is emitted.
+#[implements("FR-1052-AC-17")]
+pub(super) fn certification_for_selected_source_profile(
+    override_value: Option<bool>,
+    selected: bool,
+) -> CertificationPolicy {
+    match override_value {
+        Some(true) => CertificationPolicy::RequireCertified,
+        Some(false) => CertificationPolicy::AdmitAny,
+        None if selected => CertificationPolicy::RequireCertified,
+        None => CertificationPolicy::AdmitAny,
+    }
+}
+
+#[cfg(test)]
+mod certification_profile_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn row(authority: &str, identity: &str) -> filament_contract_model::CheckedSelection {
+        filament_contract_model::CheckedSelection {
+            role: filament_contract_model::CheckedSelectionRole::AssuranceProfile,
+            definition: filament_contract_model::CheckedArtifactRef {
+                authority: authority.into(),
+                identity: identity.into(),
+            },
+        }
+    }
+
+    #[test]
+    #[trace("TC-3240", "FR-1052-AC-17")]
+    fn only_the_exact_profile_selects_the_default_and_request_booleans_override_it() {
+        let exact = row("agent-ix", "filament.assurance.certified/v1");
+        let wrong_authority = row("other", "filament.assurance.certified/v1");
+        let wrong_identity = row("agent-ix", "filament.assurance.certified/v2");
+
+        assert_eq!(
+            certification_for_lock(None, std::slice::from_ref(&exact)),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_for_lock(Some(true), std::slice::from_ref(&exact)),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_for_lock(Some(false), std::slice::from_ref(&exact)),
+            CertificationPolicy::AdmitAny
+        );
+        for selections in [
+            &[][..],
+            std::slice::from_ref(&wrong_authority),
+            std::slice::from_ref(&wrong_identity),
+        ] {
+            assert_eq!(
+                certification_for_lock(None, selections),
+                CertificationPolicy::AdmitAny
+            );
+            assert_eq!(
+                certification_for_lock(Some(false), selections),
+                CertificationPolicy::AdmitAny
+            );
+            assert_eq!(
+                certification_for_lock(Some(true), selections),
+                CertificationPolicy::RequireCertified
+            );
+        }
+        assert_eq!(
+            certification_for_selected_source_profile(None, true),
+            CertificationPolicy::RequireCertified
+        );
+        assert_eq!(
+            certification_for_selected_source_profile(Some(false), true),
+            CertificationPolicy::AdmitAny
+        );
+    }
+}
+
 fn receipt_failure(
     error: fsl_analyze::analyze::document::effect_decision::ReceiptError,
 ) -> RunCause {
@@ -317,7 +427,7 @@ pub struct AnalyzeInput {
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
-    pub certification: CertificationPolicy,
+    certification_override: Option<bool>,
     /// The optional request-supplied integer-division law.
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
 }
@@ -437,6 +547,7 @@ fn package_composition_cause(
 /// its admitted package, read through `AnalysisView`, never compiling
 /// source, with the caller's `negotiate` under `cancel` and its deadline.
 /// Each item reads the admitted package form its engine family supports.
+#[implements("FR-1052-AC-17")]
 fn run_package(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -923,6 +1034,7 @@ mod package_intake_tests {
 
 /// The request's inputs and the intake that read them, which still charges
 /// the libraries and domain packages compilation reads.
+#[implements("FR-1052-AC-17")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -936,10 +1048,14 @@ fn read<'d>(
         cause => cause,
     })?;
     validate_items(request.items.as_deref())?;
-    let certification = read_certification(request.require_certified.take())?;
+    let certification_override = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller)?;
+        let certification = certification_for_lock(
+            certification_override,
+            &admitted.package.lock().profile_selections,
+        );
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
@@ -1000,24 +1116,11 @@ fn read<'d>(
             items: request.items,
             limits,
             deadline_ms: request.deadline_ms,
-            certification,
+            certification_override,
             integer_division,
         }),
         intake,
     ))
-}
-
-/// FR-620 "Reading": `require_certified` selects the certification policy.
-#[implements("FR-1052-AC-7")]
-pub(super) fn read_certification(member: Option<serde_json::Value>) -> Result<CertificationPolicy> {
-    match member {
-        None | Some(serde_json::Value::Bool(false)) => Ok(CertificationPolicy::AdmitAny),
-        Some(serde_json::Value::Bool(true)) => Ok(CertificationPolicy::RequireCertified),
-        Some(_) => Err(invalid(
-            "require_certified",
-            "require_certified must be a boolean",
-        )),
-    }
 }
 
 /// Read the `native-analyze/1` request at `path`, compile its program,
@@ -1161,6 +1264,7 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
     Ok(engines)
 }
 
+#[implements("FR-1052-AC-17")]
 fn run_input(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1182,7 +1286,7 @@ fn run_input(
         items,
         limits,
         deadline_ms,
-        certification,
+        certification_override,
         integer_division,
     } = input;
     let routed = RoutedItems {
@@ -1192,7 +1296,7 @@ fn run_input(
         items,
         limits,
         deadline_ms,
-        certification,
+        certification_override,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
@@ -1245,7 +1349,7 @@ pub(super) struct RoutedItems {
     /// The run's deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// Which proofs settle `proved` (FR-1052).
-    pub certification: CertificationPolicy,
+    pub certification_override: Option<bool>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -1259,7 +1363,7 @@ pub(super) struct RoutedItems {
 ///
 /// A whole-request refusal (FR-624) of the subject binding or source
 /// provision, or an internal fault.
-#[implements("FR-480-AC-2")]
+#[implements("FR-480-AC-2", "FR-1052-AC-17")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1324,7 +1428,10 @@ pub(super) fn settle_items<'u>(
         items: resolved,
         engines: settle.engines,
         limits: routed.limits,
-        certification: routed.certification,
+        certification: certification_for_selected_source_profile(
+            routed.certification_override,
+            package.graph().certified_assurance_profile_selected(),
+        ),
     };
     let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
         settle_run(run, settle.negotiate, settle.cancel)

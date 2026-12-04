@@ -547,7 +547,7 @@ fn read_record(
 /// reads it in a `native-analyze/1` request; `None` for a request without
 /// `items`, which carries none of the three; `require_certified` is read the
 /// same way (FR-1052).
-#[implements("FR-1052-AC-14")]
+#[implements("FR-1052-AC-14", "FR-1052-AC-17")]
 fn read_routed(
     intake: &mut super::Intake<'_>,
     request: &mut wire::MonitorRequest,
@@ -581,9 +581,10 @@ fn read_routed(
     super::analyze::validate_items(Some(&items))?;
     let documents = super::analyze::read_documents(intake, &request.documents, Some(&items))?;
     let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
-    let certification = super::analyze::read_certification(request.require_certified.take())?;
+    let certification_override =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
-        certification,
+        certification_override,
         documents,
         subject,
         memory: Vec::new(),

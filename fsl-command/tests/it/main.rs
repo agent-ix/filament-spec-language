@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! External consumers of the non-core request-file owner.
 
+mod assurance_profile;
 mod check_imports;
 mod check_source_identity;
 mod cli_contract;

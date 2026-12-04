@@ -18,6 +18,12 @@ use alloc::{string::String, vec::Vec};
 use crate::Span;
 use filament_semantic_value::selection::ProfileSelection;
 
+/// The assurance profile that defaults package-backed proof settlement to
+/// certified proofs.
+pub const CERTIFIED_ASSURANCE_PROFILE_AUTHORITY: &str = "agent-ix";
+/// The definition identity of the certified-proof assurance profile.
+pub const CERTIFIED_ASSURANCE_PROFILE_IDENTITY: &str = "filament.assurance.certified/v1";
+
 /// Source-located header profile selection: `profile <alias> = "<identity>";`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthoredProfileSelection {

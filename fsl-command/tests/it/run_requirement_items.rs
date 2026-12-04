@@ -20,6 +20,12 @@ const SQ: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function seven using v(): Int[0, 9] pure { 7 }\n";
 
 const PROVIDER: &str = "fsl.test-recording-provider";
+const CERTIFIED_PROFILE_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.value.complete/v1\";\n\
+    profile assurance = \"filament.assurance.certified/v1\";\n\
+    function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }\n\
+    function Even using v(n: Integer): Boolean pure { n * 2 - n = n }\n\
+    function seven using v(): Int[0, 9] pure { 7 }\n";
 
 fn source() -> Value {
     json!({"file": "unit.native", "authority": "agent-ix", "identity": "test:requirements",
@@ -1137,6 +1143,247 @@ fn require_certified_withholds_a_call_s_trusted_items() {
         );
         assert!(item["record"].get("certification").is_none(), "{item}");
     }
+}
+
+/// FR-1052: the selected lock profile defaults source and package call
+/// settlement on, while either explicit boolean remains authoritative.
+#[trace("TC-3240", "FR-1052-AC-17")]
+#[test]
+fn assurance_profile_defaults_source_and_package_run_calls_to_certified() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = write(
+        directory.path(),
+        "Even",
+        json!([{"parameter": "n", "value": {"type":"integer","value":"4"}}]),
+        Some(json!({"backend": PROVIDER})),
+    );
+    std::fs::write(directory.path().join("unit.native"), CERTIFIED_PROFILE_UNIT).unwrap();
+
+    let run = |path: &Path| {
+        run_with_providers(
+            path,
+            Scenario::Limits {
+                deadline_ms: 250,
+                max_frame_bytes: 1_048_576,
+            },
+        )
+        .expect("the provider-routed call completes")
+    };
+    let assert_label = |run: &ProviderRun, label: &str| {
+        for item in entries(&run.document) {
+            assert_eq!(item["record"]["result"], label, "{}", item);
+        }
+    };
+
+    assert_label(&run(&path), "inconclusive");
+    let set_override = |value: Option<bool>| {
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        match value {
+            Some(value) => request["request"]["require_certified"] = json!(value),
+            None => {
+                request["request"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("require_certified");
+            }
+        }
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    };
+    set_override(Some(false));
+    assert_label(&run(&path), "proved");
+    set_override(Some(true));
+    assert_label(&run(&path), "inconclusive");
+
+    compile_handoff_unit(directory.path(), CERTIFIED_PROFILE_UNIT);
+    set_override(None);
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    request["request"]["package"] = json!({"directory": "handoff"});
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    assert_label(&run(&path), "inconclusive");
+    set_override(Some(false));
+    assert_label(&run(&path), "proved");
+    set_override(Some(true));
+    assert_label(&run(&path), "inconclusive");
+}
+
+/// FR-1052: native-analyze's source and supplied-package routes use the same
+/// profile default and explicit override precedence as native-run.
+#[trace("TC-3240", "FR-1052-AC-17")]
+#[test]
+fn assurance_profile_defaults_source_and_package_analyze_to_certified() {
+    use fsl_analyze::provider::ProviderVerdict;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("unit.native"), CERTIFIED_PROFILE_UNIT).unwrap();
+    let request = directory.path().join("analyze.json");
+    let item = json!({"claim": "Even", "kind": "value-validity", "backend": PROVIDER});
+    let analyze_request = json!({"format": "native-analyze/1", "request": {
+        "program": {"source": source()}, "models": [], "documents": [],
+        "items": [item]
+    }});
+    std::fs::write(&request, serde_json::to_vec(&analyze_request).unwrap()).unwrap();
+    let run = |path: &Path| {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        command::analyze_with_providers(
+            path,
+            &Fr290,
+            vec![recording_provider(&seen, ProviderVerdict::Proved)],
+            &fsl_analyze::provider::ProviderOptions::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap_or_else(|error| panic!("analyze succeeds: {}", error.value().unwrap()))
+    };
+    let assert_result = |result: &command::RunResult, expected: &str| {
+        let document = result.value.as_value();
+        assert_eq!(
+            document["items"][0]["record"]["result"], expected,
+            "{document}"
+        );
+    };
+
+    assert_result(&run(&request), "inconclusive");
+    let set_override = |value: Option<bool>| {
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+        match value {
+            Some(value) => document["request"]["require_certified"] = json!(value),
+            None => {
+                document["request"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("require_certified");
+            }
+        }
+        std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    };
+    set_override(Some(false));
+    assert_result(&run(&request), "proved");
+    set_override(Some(true));
+    assert_result(&run(&request), "inconclusive");
+
+    let compile = json!({"format": "native-compile/1", "request": {
+        "models": [], "program": {"source": source()},
+        "handoff": {"directory": "analyze-handoff", "package_name": "test:requirements",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+    }});
+    let compile_path = directory.path().join("compile.json");
+    std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
+    command::compile(&compile_path).expect("profiled package and handoff emit");
+    set_override(None);
+    let mut document: Value = serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+    document["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("program");
+    document["request"]["package"] = json!({"directory": "analyze-handoff"});
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    assert_result(&run(&request), "inconclusive");
+    set_override(Some(false));
+    assert_result(&run(&request), "proved");
+    set_override(Some(true));
+    assert_result(&run(&request), "inconclusive");
+}
+
+/// FR-1052: a monitor's provider-routed items use the checked source profile,
+/// with explicit false overriding the package-backed default.
+#[trace("TC-3240", "FR-1052-AC-17")]
+#[test]
+fn assurance_profile_defaults_monitor_items_to_certified() {
+    let directory = tempfile::tempdir().unwrap();
+    let monitor_unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        profile t = \"filament.temporal.infinite-trace/v1\";\n\
+        profile assurance = \"filament.assurance.certified/v1\";\n\
+        record Load { bins: Int[0, 15]; }\n\
+        function Even using v(n: Integer): Boolean pure { n * 2 - n = n }\n\
+        temporal StaysLow using t over (s: Load) clock \"steps\" on origin { always holds(s.bins <= 6) }\n";
+    std::fs::write(directory.path().join("unit.native"), monitor_unit).unwrap();
+    std::fs::write(directory.path().join("records.jsonl"), "{\"end\":true}\n").unwrap();
+    let request = directory.path().join("monitor.json");
+    let mut document = json!({"format": "native-monitor/1", "request": {
+        "models": [], "program": {"source": source()},
+        "clauses": [{"name": "StaysLow"}], "trace": {"kind": "finite"},
+        "records": "records.jsonl",
+        "items": [{"claim": "Even", "kind": "value-validity", "backend": PROVIDER}]
+    }});
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    let run = |path: &Path| {
+        run_with_providers(
+            path,
+            Scenario::Limits {
+                deadline_ms: 250,
+                max_frame_bytes: 1_048_576,
+            },
+        )
+        .expect("the monitor provider route completes")
+    };
+    let assert_result = |result: &ProviderRun, expected: &str| {
+        assert_eq!(
+            result.document["items"][0]["record"]["result"], expected,
+            "{}",
+            result.document
+        );
+    };
+
+    assert_result(&run(&request), "inconclusive");
+    document["request"]["require_certified"] = json!(false);
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_result(&run(&request), "proved");
+    document["request"]["require_certified"] = json!(true);
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_result(&run(&request), "inconclusive");
+}
+
+/// FR-1052: a verification-plan source run resolves the assurance profile
+/// after compilation and passes the effective policy into plan settlement.
+#[trace("TC-3240", "FR-1052-AC-17")]
+#[test]
+fn assurance_profile_defaults_verification_plan_to_certified() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        profile assurance = \"filament.assurance.certified/v1\";\n\
+        function Even using v(n: Integer): Boolean pure { n * 2 - n = n }\n\
+        verify P using v { check even claim Even method value_check; }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let request = directory.path().join("plan.json");
+    let mut document = json!({"format": "native-run/1", "request": {
+        "models": [], "program": {"source": source()},
+        "requirements": {"backend": PROVIDER},
+        "verification_plan": {"plan": "P", "execute": true}
+    }});
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    let run = |path: &Path| {
+        run_with_providers(
+            path,
+            Scenario::Limits {
+                deadline_ms: 250,
+                max_frame_bytes: 1_048_576,
+            },
+        )
+        .expect("the verification plan completes")
+    };
+    let assert_result = |result: &ProviderRun, expected: &str| {
+        assert_eq!(
+            result.document["verification_plan"]["dispositions"]["even"]["status"], expected,
+            "{}",
+            result.document
+        );
+    };
+
+    assert_result(&run(&request), "inconclusive");
+    document["request"]["require_certified"] = json!(false);
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_result(&run(&request), "proved");
+    document["request"]["require_certified"] = json!(true);
+    std::fs::write(&request, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_result(&run(&request), "inconclusive");
 }
 
 /// FR-961-AC-1, FR-961-AC-3, FR-963-AC-2, FR-964-AC-1, FR-964-AC-2: the run

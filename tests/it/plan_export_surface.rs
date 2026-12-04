@@ -2825,6 +2825,43 @@ fn require_certified_withholds_an_uncertified_transfer() {
     assert!(result.get("certification").is_none(), "{value}");
 }
 
+/// FR-1052: transfer uses the exact compiled lock profile when the request
+/// omits `require_certified`, with explicit booleans retaining precedence.
+#[test]
+#[trace("TC-3240", "FR-1052-AC-17")]
+fn assurance_profile_and_boolean_precedence_apply_to_transfer() {
+    let seed = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
+    let (_, seed_value) = transfer_run_over(&[("refinement_transfer", seed.clone())], true, true);
+    let premises = &transfer(&seed_value, "PrevSafe")["transfer"]["premises"];
+    let mut supplied = seed;
+    supplied["premises"] = json!({
+        "refinement": transfer_premise(&premises[0]["identity"], "proved"),
+        "claims": {"PrevSafe": transfer_premise(&premises[1]["identity"], "proved")},
+    });
+    let plain = transfer_declarations(true);
+    let certified = format!("profile assurance = \"filament.assurance.certified/v1\";\n{plain}");
+
+    for (declarations, override_value, expected) in [
+        (&plain, None, "proved"),
+        (&plain, Some(false), "proved"),
+        (&plain, Some(true), "inconclusive"),
+        (&certified, None, "inconclusive"),
+        (&certified, Some(false), "proved"),
+        (&certified, Some(true), "inconclusive"),
+    ] {
+        let mut members = vec![("refinement_transfer", supplied.clone())];
+        let required = override_value.map(|value| json!(value));
+        if let Some(value) = required {
+            members.push(("require_certified", value));
+        }
+        let (exit, value) =
+            transfer_run_declaring(&members, true, declarations, &Default::default());
+        let result = transfer(&value, "PrevSafe");
+        assert_eq!(result["value"], expected, "{value}");
+        assert_eq!(exit, if expected == "proved" { 0 } else { 22 }, "{value}");
+    }
+}
+
 /// FR-1030-AC-4: the liveness premise is analyzed over stutter closure before
 /// its result transfers through the non-step-for-step CAS refinement.
 #[test]

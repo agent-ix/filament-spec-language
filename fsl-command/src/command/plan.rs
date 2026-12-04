@@ -85,7 +85,7 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 /// # Errors
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
-#[implements("FR-480-AC-2", "FR-1038-AC-2")]
+#[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -126,7 +126,8 @@ pub(super) fn run_bytes(
         });
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
-    let certification = super::analyze::read_certification(request.require_certified.take())?;
+    let certification_override =
+        super::analyze::read_certification_override(request.require_certified.take())?;
     let program = super::required_program(&request)?;
     let mut intake = intake_with_bytes(
         directory,
@@ -186,6 +187,10 @@ pub(super) fn run_bytes(
         None,
         |intake, checked, _, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
+            let certification = super::analyze::certification_for_selected_source_profile(
+                certification_override,
+                package.graph().certified_assurance_profile_selected(),
+            );
             let plans = emit_verification_plans(package);
             let plan = select(&plans, plan_request.plan.as_deref())?;
             let mut provision = SourceProvision::default();

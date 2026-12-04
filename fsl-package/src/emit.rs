@@ -8022,7 +8022,7 @@ pub(crate) fn emitted_document_nodes(
 /// `#[string_edge]`: the admitted timed nominal form selects the unit-node
 /// emission branch.
 #[string_edge]
-#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
+#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553", "FR-1052-AC-17")]
 #[allow(clippy::too_many_arguments)]
 fn emit_package_nodes(
     package: &CheckedPackage,
@@ -8599,6 +8599,18 @@ fn emit_package_nodes(
     // follow every other emitted node and source-map entry.
     move_model_roots_to_end(&mut nodes, &mut source_map);
     let (mut profile_selections, mut laws) = split_laws(&order);
+    if graph.certified_assurance_profile_selected() {
+        let selection = CheckedSelection {
+            role: CheckedSelectionRole::AssuranceProfile,
+            definition: CheckedArtifactRef {
+                authority: fsl_foundation::selection::CERTIFIED_ASSURANCE_PROFILE_AUTHORITY.into(),
+                identity: fsl_foundation::selection::CERTIFIED_ASSURANCE_PROFILE_IDENTITY.into(),
+            },
+        };
+        if !profile_selections.contains(&selection) {
+            profile_selections.push(selection);
+        }
+    }
     for refinement in emitted_refinements {
         let selection = CheckedSelection {
             role: CheckedSelectionRole::TemporalProfile,

@@ -66,7 +66,6 @@ use fsl_foundation::{Code, Diagnostic, Source};
 /// The label of a model unit accepted by `fsl run`.
 const MODEL_UNIT_FORMAT: &str = WireFormat::ModelUnit.as_str();
 use fsl_replay::spine::SpineLimits;
-use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::domain_package::DOMAIN_PACKAGE_PROFILE;
 use ix_trace_rs::implements;
 use settle::Settle;
@@ -670,7 +669,7 @@ struct FunctionRunData {
     /// FR-960: the call's `requirements`; `None` settles no item.
     requirements: Option<requirements::Requirements>,
     /// FR-1052: which of those items' proofs settle `proved`.
-    certification: CertificationPolicy,
+    certification_override: Option<bool>,
     /// The limits its requirement items settle under.
     item_limits: fsl_analyze::analyze::AnalyzeLimits,
 }
@@ -697,8 +696,9 @@ impl PreparedFunctionRun {
         self.data.requirements.as_ref()
     }
 
-    pub(in crate::command) fn certification(&self) -> CertificationPolicy {
-        self.data.certification
+    #[implements("FR-1052-AC-17")]
+    pub(in crate::command) fn certification_override(&self) -> Option<bool> {
+        self.data.certification_override
     }
 
     /// Transfer the prepared typed values without executing a stage.
@@ -4948,6 +4948,7 @@ fn prepare_run_bytes(
     prepare_run_bytes_with_sources(directory, bytes, dependent_bytes, overrides, &mut sources)
 }
 
+#[implements("FR-1052-AC-17")]
 fn prepare_run_bytes_with_sources(
     directory: &Path,
     bytes: &[u8],
@@ -4980,7 +4981,7 @@ fn prepare_run_bytes_with_sources(
     refuse_transfer_selection_conflict(&request)?;
     // FR-1052: a `require_certified` that is not a boolean refuses before any
     // selected file is opened.
-    analyze::read_certification(request.require_certified.clone())?;
+    analyze::read_certification_override(request.require_certified.clone())?;
     // FR-1045: reject malformed correlation selection before any selected
     // program, package, model or snapshot file is opened.
     relationships::validate_request(request.call.as_ref())?;
@@ -5422,6 +5423,7 @@ fn read_integer_division(
 }
 
 #[implements("FR-960-AC-3")]
+#[implements("FR-1052-AC-17")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
@@ -5618,7 +5620,9 @@ fn prepare_complete_run(
             call: spine_call,
             integer_division,
             requirements,
-            certification: analyze::read_certification(request.require_certified.clone())?,
+            certification_override: analyze::read_certification_override(
+                request.require_certified.clone(),
+            )?,
             item_limits: overrides::item_limits(overrides),
         }),
     }))
@@ -5706,6 +5710,7 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     })
 }
 
+#[implements("FR-1052-AC-17")]
 fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Result<RunResult> {
     let prepared = match prepared {
         PreparedRun::Function(prepared) => prepared,
@@ -5858,7 +5863,13 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
                     &prepared.packages,
                     prepared.item_limits,
                     settle,
-                    prepared.certification,
+                    analyze::certification_for_selected_source_profile(
+                        prepared.certification_override,
+                        checked
+                            .package()
+                            .graph()
+                            .certified_assurance_profile_selected(),
+                    ),
                 )
             },
         )

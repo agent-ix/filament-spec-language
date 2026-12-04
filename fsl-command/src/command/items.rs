@@ -5,6 +5,7 @@ use super::{
     output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
     RunLimits, RunResult,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
@@ -25,7 +26,7 @@ struct CallOutput {
     source: fsl_foundation::source::Source,
     function: String,
     requirements: Option<super::requirements::Requirements>,
-    certification: fsl_replay::CertificationPolicy,
+    certification_override: Option<bool>,
     packages: fsl_semantics::model::intake::PackageInput,
 }
 
@@ -42,6 +43,7 @@ struct PreparedValueInvariants {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-1052-AC-17")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -431,7 +433,7 @@ pub(super) fn run_bytes(
                 }
                 Ok(super::PreparedRun::Function(prepared_function)) => {
                     let requirements = prepared_function.requirements().cloned();
-                    let certification = prepared_function.certification();
+                    let certification_override = prepared_function.certification_override();
                     let mut input = prepared_function.into_input();
                     if let (Some(parameter), Some(object)) =
                         (population_parameters.get(&index), object.as_ref())
@@ -445,7 +447,7 @@ pub(super) fn run_bytes(
                         source: input.source.clone(),
                         function: input.call.function.clone(),
                         requirements: requirements.clone(),
-                        certification,
+                        certification_override,
                         packages: input.packages.clone(),
                     });
                     ItemExecution::Batch {
@@ -597,7 +599,16 @@ pub(super) fn run_bytes(
                                     &call_output.packages,
                                     *call_output.item_limits,
                                     settle,
-                                    call_output.certification,
+                                    super::analyze::certification_for_selected_source_profile(
+                                        call_output.certification_override,
+                                        batch
+                                            .checked
+                                            .as_ref()
+                                            .ok_or(RunCause::ItemsFault)?
+                                            .package()
+                                            .graph()
+                                            .certified_assurance_profile_selected(),
+                                    ),
                                 )?)
                             }
                             (None, None) => None,
