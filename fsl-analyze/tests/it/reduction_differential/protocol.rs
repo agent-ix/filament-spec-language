@@ -177,8 +177,9 @@ fn assert_symmetry_refusals(document: &Value, case: &ProtocolCase, route: &str) 
 
 /// Compare source and package protocol runs for safe, violated, and deadlocked
 /// subjects. Partial-order runs must agree with their unreduced baseline and
-/// replay each refutation after concretising it. Formula subjects retain typed
-/// symmetry refusal coverage on both routes (FR-160-AC-8).
+/// replay each refutation after concretising it. All three subjects retain
+/// typed symmetry and combined-reduction refusal coverage on both routes
+/// (FR-160-AC-8).
 #[trace("TC-886", "FR-160-AC-6", "FR-160-AC-8")]
 #[test]
 fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() {
@@ -201,33 +202,28 @@ fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() 
             serde_json::from_slice(&std::fs::read(&request).expect("source request"))
                 .expect("request JSON");
         let (members, _) = package_selection(&ws, &document["request"]);
-        let symmetry_items = if case.item["temporal"]["item_kind"] == "deadlock-freedom" {
-            Vec::new()
-        } else {
-            let mut symmetry_item = case.item.clone();
-            symmetry_item["reductions"] = json!({"symmetry": symmetry.clone()});
-            let mut combined_item = case.item.clone();
-            combined_item["reductions"] = json!({
-                "symmetry": symmetry,
-                "partial_order": true,
-            });
-            let mut source_symmetry_request = document["request"].clone();
-            source_symmetry_request["items"] =
-                json!([symmetry_item.clone(), combined_item.clone(),]);
-            let source_symmetry = analyze(
-                &ws.write(
-                    "analyze-symmetry.json",
-                    json!({
-                        "format": "native-analyze/1",
-                        "request": source_symmetry_request,
-                    })
-                    .to_string()
-                    .as_bytes(),
-                ),
-            );
-            assert_symmetry_refusals(&source_symmetry.document(), &case, "source");
-            vec![symmetry_item, combined_item]
-        };
+        let mut symmetry_item = case.item.clone();
+        symmetry_item["reductions"] = json!({"symmetry": symmetry.clone()});
+        let mut combined_item = case.item.clone();
+        combined_item["reductions"] = json!({
+            "symmetry": symmetry,
+            "partial_order": true,
+        });
+        let mut source_symmetry_request = document["request"].clone();
+        source_symmetry_request["items"] = json!([symmetry_item.clone(), combined_item.clone(),]);
+        let source_symmetry = analyze(
+            &ws.write(
+                "analyze-symmetry.json",
+                json!({
+                    "format": "native-analyze/1",
+                    "request": source_symmetry_request,
+                })
+                .to_string()
+                .as_bytes(),
+            ),
+        );
+        assert_symmetry_refusals(&source_symmetry.document(), &case, "source");
+        let symmetry_items = vec![symmetry_item, combined_item];
 
         std::fs::remove_file(ws.path("program.fsl")).expect("package route runs without source");
         let package_request = |name: &str, items: Vec<Value>| {
@@ -246,12 +242,10 @@ fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() 
         ));
         assert_results(&packaged.document(), &case, "package");
 
-        if !symmetry_items.is_empty() {
-            let package_symmetry = analyze(&package_request(
-                "analyze-package-symmetry.json",
-                symmetry_items,
-            ));
-            assert_symmetry_refusals(&package_symmetry.document(), &case, "package");
-        }
+        let package_symmetry = analyze(&package_request(
+            "analyze-package-symmetry.json",
+            symmetry_items,
+        ));
+        assert_symmetry_refusals(&package_symmetry.document(), &case, "package");
     }
 }

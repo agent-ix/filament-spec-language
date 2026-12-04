@@ -32,10 +32,17 @@ ADR-027, and the FSpec conformance vectors FSL runs.
 4. Compare the ADR-018 verdicts of each remaining pair, and replay every
    counterexample from either run (FR-128), with fairness re-established for
    a lasso.
+5. For each protocol case whose system does not admit symmetry, request
+   symmetry alone and symmetry with partial-order reduction through both the
+   source and package routes. Require the typed `unsupported-requested-capability`
+   refusal with code `unsupported_projection`, before exploration and without
+   a counterexample. These unavailable selections are refusal controls, not
+   reduced/unreduced verdict pairs.
 
-Tag the tests `#[trace("TC-886", "FR-160-AC-6")]`. The test runs under `make ci`
-(`cargo test --locked --workspace`) over the whole corpus and is not
-`#[ignore]`, so the differential is part of the gate.
+Tag the differential assertions `#[trace("TC-886", "FR-160-AC-6")]` and the
+protocol refusal assertions `#[trace("TC-886", "FR-160-AC-8")]`. The test runs
+under `make ci` (`cargo test --locked --workspace`) over the whole corpus and is
+not `#[ignore]`, so the differential is part of the gate.
 
 ## Expected Results
 
@@ -48,3 +55,7 @@ Tag the tests `#[trace("TC-886", "FR-160-AC-6")]`. The test runs under `make ci`
   reduction and unreduced.
 - ADR-021 §7.5 and §7.6: every vector `Violated` under partial-order
   reduction and unreduced.
+- The safe store-buffering, violated store-buffering, and full-queue deadlock
+  protocol cases refuse unsupported symmetry selections through both routes;
+  each refusal records `unsupported_projection` and no exploration or
+  counterexample.
