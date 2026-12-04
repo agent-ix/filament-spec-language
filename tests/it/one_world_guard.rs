@@ -18,8 +18,6 @@ const OPEN_PR_4737: &str =
     "file in open PR #4737; merged into the shared World by QSL-4213 once it lands";
 const OPEN_PR_4853: &str =
     "file in open PR #4853; merged into the shared World by QSL-4213 once it lands";
-const OPEN_PR_BOTH: &str =
-    "file in open PRs #4737 and #4853; merged into the shared World by QSL-4213 once they land";
 /// The deferred reason of the fsl-analyze Worlds with a different field set.
 const ANALYZE_SHAPES: &str =
     "fsl-analyze core-shape World with its own extras, `#[path]`-shared across binaries; merge is QSL-4213";
@@ -37,7 +35,7 @@ const WORLDS: &[(&str, &str)] = &[
     ("fsl-analyze/tests/it/flag_world.rs", OPEN_PR_4737),
     ("fsl-analyze/tests/it/hybrid_provider.rs", OPEN_PR_4737),
     ("fsl-analyze/tests/it/hyper_world.rs", OPEN_PR_4737),
-    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR_BOTH),
+    ("fsl-analyze/tests/it/timed_world.rs", OPEN_PR_4853),
     ("fsl-package/src/emit/tests/composition.rs", OPEN_PR_4853),
     // Deferred: fsl-analyze core shapes.
     ("fsl-analyze/tests/it/graph_world.rs", ANALYZE_SHAPES),
