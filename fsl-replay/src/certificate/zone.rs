@@ -518,8 +518,13 @@ impl Zone<Integer> {
 /// arbitrary total one, for keying.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Zone<W: Exact = Integer> {
-    dim: usize,
-    cells: Vec<Cell<W>>,
+    /// The dimension: the clock count plus the reference clock.
+    pub dim: usize,
+    /// The `dim * dim` bounds, row-major; the bound `x_i - x_j ≺ c` of
+    /// cell `(i, j)` is encoded `2c` when strict and `2c + 1` when not, and
+    /// `None` is infinity. A writer supplies its own closed matrix; a
+    /// checker accepts it only when [`Self::is_canonical`].
+    pub cells: Vec<Cell<W>>,
 }
 
 /// The per-clock lower and upper bounds of the aLU simulation (ADR-026
@@ -608,12 +613,6 @@ pub enum ZoneError {
     MatrixShape {
         /// The bounds given.
         cells: usize,
-        /// The dimension named.
-        dim: usize,
-    },
-    /// A matrix read as already canonical is not its own shortest-path closure.
-    #[error("the matrix of a zone of dimension {dim} is not in canonical form")]
-    NotCanonical {
         /// The dimension named.
         dim: usize,
     },
@@ -729,45 +728,16 @@ impl<W: Exact> Zone<W> {
         Ok(zone)
     }
 
-    /// The zone of the matrix `bounds`, row-major as for [`Self::from_matrix`],
-    /// which a writer has already closed with its own code: the matrix is
-    /// accepted unchanged (a data constructor, C-2), and it is refused when it
-    /// is not already its own canonical form, so the checker, not the writer,
-    /// decides what is canonical.
-    ///
-    /// # Errors
-    ///
-    /// [`ZoneError::MatrixShape`] when there are not `dim * dim` bounds;
-    /// [`ZoneError::NotCanonical`] when closing the matrix changes it.
-    pub fn from_canonical_matrix(
-        dim: usize,
-        bounds: impl IntoIterator<Item = Option<(W, bool)>>,
-    ) -> Result<Self, ZoneError> {
-        let cells: Vec<Cell<W>> = bounds
-            .into_iter()
-            .map(|bound| {
-                bound.map(|(value, is_strict)| {
-                    if is_strict {
-                        strict(&value)
-                    } else {
-                        non_strict(&value)
-                    }
-                })
-            })
-            .collect();
-        if cells.len() != dim.saturating_mul(dim) {
-            return Err(ZoneError::MatrixShape {
-                cells: cells.len(),
-                dim,
-            });
+    /// Whether the stored matrix has `dim * dim` cells and is its own
+    /// shortest-path closure, as every zone made by this type's operations is.
+    /// A certificate checker refuses a node zone that is not.
+    pub fn is_canonical(&self) -> bool {
+        if self.cells.len() != self.dim.saturating_mul(self.dim) {
+            return false;
         }
-        let written = Self { dim, cells };
-        let mut closed = written.clone();
+        let mut closed = self.clone();
         closed.close();
-        if closed != written {
-            return Err(ZoneError::NotCanonical { dim });
-        }
-        Ok(written)
+        closed == *self
     }
 
     /// The dimension: the clock count plus the reference clock.

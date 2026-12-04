@@ -75,7 +75,6 @@ use crate::simulation::model::{
     ModelSystem, Observed, TerminalClass, Verdict, BROKEN,
 };
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
-use crate::simulation::progress::ZeroProgressError;
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
@@ -4233,19 +4232,6 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
 
     fn counts_step(&self, transition: &ProtocolTransition) -> bool {
         transition.counts()
-    }
-
-    fn progress_constraints(
-        &self,
-        authored: &[filament_semantic_value::fairness::FairnessConstraint],
-        transitions: &[ProtocolTransition],
-        identity: &dyn Fn(&ProtocolTransition) -> Result<Identity, ZeroProgressError>,
-    ) -> Result<Vec<Constraint>, ZeroProgressError> {
-        let members = self.fairness_set(authored)?;
-        Ok(protocol_constraints(&members, transitions, identity)?
-            .into_iter()
-            .map(|(_, constraint)| constraint)
-            .collect())
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]

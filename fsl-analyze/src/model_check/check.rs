@@ -114,11 +114,11 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
-    ExpansionStop, FairLoop, InitialStateRefusal, Location, NotSimulated, OfferedReductions,
+    ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions,
     Permutation, RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
-    ZeroProgress, ZeroProgressError,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use super::zero_progress::{FairLoop, ZeroProgress, ZeroProgressError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;

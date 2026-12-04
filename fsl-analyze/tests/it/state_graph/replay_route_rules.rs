@@ -362,7 +362,9 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
     }
 }
 
-/// FR-1051-AC-2: graph replay explores its own integer-clock graph. Over
+/// FR-170-AC-10: a `digital-clocks` replay reproduces a hand-true witness and
+/// a hand-false trap from the checker's own integer-clock graph (FR-1051 S-11
+/// is removed; the producer's exploration is not called). Over
 /// `send` guarded by `x >= 1 ms`, from the one state `phase 0, x 0`:
 /// `Reached` (`phase = 2`) is true by hand, since one unit of delay makes
 /// `x = 1` and `send` then sets `phase 2`; `Back` (`phase = 3`) is false
@@ -370,7 +372,7 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
 /// and a self-consistent forgery for `Reached`: its stem is a real state and
 /// its shape is valid, but the checker's own graph reaches the target, so the
 /// forgery must not reproduce.
-#[trace("FR-1051-AC-2")]
+#[trace("TC-595", "FR-170-AC-10")]
 #[test]
 fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reach() {
     let world = guarded_with(

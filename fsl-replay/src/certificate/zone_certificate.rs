@@ -1123,6 +1123,18 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         // Only a schedulability item carries FR-418's task-product member.
         return Ok(malformed_verdict(CertificateMember::TaskProduct));
     }
+    // A writer supplies each node zone as its own closed matrix; the checker
+    // accepts a zone only when it is its own shortest-path closure.
+    if let Some(node) = certificate
+        .nodes
+        .iter()
+        .position(|node| !node.zone.is_canonical())
+    {
+        return Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
+            rule: CertificateRule::Malformed,
+            at: at_node(node),
+        }));
+    }
     let mismatch = || ZoneCertificateRefusal::ObligationMismatch {
         certificate: Box::new(certificate.obligation.clone()),
         item: Box::new(item.clone()),

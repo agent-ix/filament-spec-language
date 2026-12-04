@@ -1245,7 +1245,7 @@ struct CheckedDigitalGraph {
 struct DigitalStop;
 
 impl CheckedDigitalGraph {
-    #[implements("FR-1051-AC-2")]
+    #[implements("FR-170-AC-10")]
     fn explore(
         timed: &TimedSystem<'_, '_>,
         max_states: u64,
