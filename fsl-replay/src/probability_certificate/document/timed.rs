@@ -5271,12 +5271,12 @@ fn enumerate_region_deadline(
             }
         }
         // A quiescent state's idle tail: it waits to the time successor, and
-        // after a wait may observe the unchanged state as a position. Interim: part
+        // after a wait may observe the unchanged state as a position. Part
         // of a walk over a finer grid, not the symbolic region MDP of ADR-038
-        // RL-3 (QSL-3495), and no claim of exactness. Known contradiction: FR-196
-        // "Idle tail of a timed window monitor" item 1 has a bounded-window
-        // region product take one move to a decided "idle-entry" state and hold
-        // no "idle-ready" or "idle-delayed" state, as this walk does.
+        // RL-3, kept only for a form with no tail rule (QSL-4211). A
+        // bounded-window or plain-deadline product takes one move to a decided
+        // "idle-entry" state instead (FR-196 "Idle tail of a timed window
+        // monitor" item 1) and never reaches this walk.
         if current.tail != DigitalTail::Running {
             let mut choices = Vec::new();
             let waiting = RegionState {
@@ -8741,8 +8741,8 @@ fn digital_state_after_delay(
 /// off an integer and another onto one in the same unit. A window residual's
 /// obligation clocks are lowered with the model clocks, in one order.
 ///
-/// Interim: part of a walk over a finer grid, not the symbolic region MDP of
-/// ADR-038 RL-3 (QSL-3495), and no claim of exactness. The walk's idle states
+/// Part of a walk over a finer grid, not the symbolic region MDP of
+/// ADR-038 RL-3 (QSL-4210 for windows, QSL-4211 otherwise). The walk's idle states
 /// contradict FR-196 "Idle tail of a timed window monitor" item 1, which has a
 /// bounded-window region product take one move to a decided idle-entry state.
 #[implements("FR-922-AC-4")]
@@ -9243,7 +9243,11 @@ fn certificate_scale(
                 .clone(),
         );
     }
-    if let fsl_semantics::check::ProbForm::MeanTime { bound, .. } = &claim.form {
+    // On the region route the threshold is compared with the solved value as a
+    // rational and is no clock constant, so it adds no region unit (FR-922).
+    if let (fsl_semantics::check::ProbForm::MeanTime { bound, .. }, false) =
+        (&claim.form, route == TimedProbabilityRoute::Region)
+    {
         let value = match bound {
             Bound::AtLeast(value) | Bound::AtMost(value) => value,
         };

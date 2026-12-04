@@ -1889,7 +1889,10 @@ fn scale_of_in(
                 note(constant)?;
             }
         }
-        Form::MeanTime { bound, .. } => note(bound)?,
+        // The threshold is compared with the solved value as a rational; on the
+        // region route it is no clock constant and adds no region unit (FR-922).
+        Form::MeanTime { bound, .. } if !region => note(bound)?,
+        Form::MeanTime { .. } => {}
         Form::Elapsed {
             threshold, window, ..
         } => {
@@ -6930,8 +6933,8 @@ impl<'c> Builder<'_, '_, 'c> {
     /// first region the walk reaches that differs from the one `state` is in,
     /// both read under the tail `tail`.
     ///
-    /// Interim: a walk over a finer grid, not the symbolic region MDP of
-    /// ADR-038 RL-3 (QSL-3495), and no claim of exactness.
+    /// A walk over a finer grid, not the symbolic region MDP of
+    /// ADR-038 RL-3; it remains for the forms of QSL-4211 and the windows of QSL-4210.
     #[implements("FR-922-AC-4")]
     fn successor_delay(
         &mut self,
