@@ -349,6 +349,7 @@ source_cases! {
     carried_quantity_sum => sourced!("carried-quantity-sum", &["filament.op.collection.sum.carried_quantity"], &[("scalar_type", "carried_quantity")]),
     rational_narrow => sourced!("rational-narrow", &["filament.op.rational.narrow"], &[]),
     source_dispatch => sourced!("source-dispatch", &["filament.op.model.dispatch_call"], &[]),
+    #[trace("FR-350-AC-24", "FSpec-FR-322-AC-659")]
     map_value => sourced!(
         "map-value",
         &[],
@@ -841,6 +842,72 @@ fn resolved_package_graph(admitted: &CheckedPackageV2, _: &[u8]) -> Result<Value
 }
 
 #[test]
+#[trace("FR-350-AC-24", "FSpec-FR-322-AC-659")]
+fn source_map_entries_keep_their_shape_and_order_through_admission() {
+    for (body, count) in [
+        ("map[]", 0),
+        ("map[1 -> 2, 3 -> 4]", 2),
+        ("map[first -> value, second -> value]", 2),
+    ] {
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function build using v(first: Integer, second: Integer, value: Integer): \
+             Map<Integer, Integer> pure {{ {body} }}"
+        );
+        let package = try_compile_supplied_inspecting(
+            "map-entry-shapes",
+            &source,
+            &pool_with(&[]),
+            Supplies::NOTHING,
+            resolved_package_graph,
+        )
+        .unwrap_or_else(|refusal| panic!("{body} must admit: {refusal:?}"));
+        let nodes = graph_nodes(&package);
+        let maps: Vec<_> = nodes
+            .iter()
+            .filter(|node| node["node_tag"] == "value" && node["semantic_form"] == "map_value")
+            .collect();
+        assert_eq!(maps.len(), 1, "one map constructor in {body}");
+        let map = maps[0];
+        let entries = map["body"]["members"].as_array().expect("map aggregate");
+        assert_eq!(entries.len(), count, "{body}");
+        let mut targets = vec![&map["semantic_type"]];
+        for entry in entries {
+            assert_eq!(entry["term"], "aggregate", "{body}");
+            let pair = entry["members"].as_array().expect("entry aggregate");
+            assert_eq!(pair.len(), 2, "key then value in {body}");
+            for operand in pair {
+                assert_eq!(operand["term"], "reference", "source operands in {body}");
+                targets.push(&operand["target"]);
+            }
+        }
+        let expected: Vec<_> = targets
+            .into_iter()
+            .map(|target| {
+                let position = nodes
+                    .iter()
+                    .position(|node| &node["node_id"] == target)
+                    .expect("the target belongs to the admitted graph");
+                serde_json::json!({"node": position})
+            })
+            .collect();
+        let path = map["node_id"]["path"].as_array().expect("map path");
+        assert_eq!(
+            &path[2..],
+            expected,
+            "type first, then every operand in {body}"
+        );
+        if body.contains("second") {
+            assert_eq!(
+                entries[0]["members"][1]["target"], entries[1]["members"][1]["target"],
+                "the repeated value target remains in both path positions"
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FR-350-AC-24", "FR-092-AC-30")]
 fn source_quantity_bounds_survive_the_strict_reader_exactly() {
     let case = CASES
@@ -1282,15 +1349,6 @@ macro_rules! float_composite_equality {
 /// without the item; entries with `Expect::Unprobed` have none and are guarded
 /// by the corpus sweep only.
 const UNPRODUCED: &[Unproduced] = &[
-    Unproduced {
-        id: "value/map_value",
-        keys: &["QSL-2806"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("value/map_value"),
-            expect: Expect::Unprobed,
-        },
-    },
     Unproduced {
         id: "filament.op.collection.index",
         keys: &["IR-1491"],
@@ -2121,19 +2179,22 @@ fn the_unproduced_list_shrinks_only_by_a_covering_case() {
 #[trace("TC-3218", "FR-350-AC-25")]
 fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
     const OPERATION: &str = "filament.op.collection.index";
-    const MAP_VALUE: &str = "value/map_value";
     let published = published();
     let produced = produced();
     let failures = |list: &[Unproduced]| run_list(list, &published, &produced, false).failures;
 
     assert_eq!(failures(UNPRODUCED), []);
-    for removed in [OPERATION, MAP_VALUE].iter().chain(FEATURES) {
+    for removed in [OPERATION].iter().chain(FEATURES) {
         assert_eq!(
             failures(&list_without(removed)),
             [ListFailure::Unlisted((*removed).to_owned())]
         );
     }
-    for stale in ["filament.op.boolean.not", "composite_type/option"] {
+    for stale in [
+        "filament.op.boolean.not",
+        "composite_type/option",
+        "value/map_value",
+    ] {
         assert_eq!(
             failures(&list_with(unprobed(stale))),
             [ListFailure::Stale(stale)]
