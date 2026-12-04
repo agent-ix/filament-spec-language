@@ -287,6 +287,7 @@ impl WitnessValue {
             Self::OrderedSet(_) => Self::OrderedSet(children.collect()),
             Self::Set(_) => Self::Set(children.collect()),
             Self::Bag(_) => Self::Bag(children.collect()),
+            Self::Unavailable => Self::Unavailable,
         }
     }
 
