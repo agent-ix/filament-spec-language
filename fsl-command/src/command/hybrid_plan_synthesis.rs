@@ -542,6 +542,7 @@ fn provider_validates_final_mode_candidate(
     };
     if let Err(trace_error) = answer.check_trace_bounds() {
         return Err(super::RunCause::SynthesisRequest {
+            last_stage: None,
             reason: format!("{}: {}", trace_error.code.as_str(), trace_error.pointer),
             path: trace_error.pointer,
             code: fsl_foundation::Code::InvalidRuntimeInput,

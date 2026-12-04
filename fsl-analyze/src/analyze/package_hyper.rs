@@ -234,7 +234,7 @@ impl<'a> PackageHyperSubject<'a> {
                 &mut accounting,
             ) {
                 Ok(outcome) => outcome,
-                Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+                Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
             };
             let settled = fsl_replay::settle_package_hyper_check(
                 &outcome,

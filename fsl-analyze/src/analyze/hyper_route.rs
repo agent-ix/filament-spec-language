@@ -196,7 +196,7 @@ pub(super) fn hyper_item<'a>(
                         &mut accounting,
                     ) {
                         Ok(outcome) => outcome,
-                        Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+                        Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
                     };
                     // The certificate is checked over each alias's own model, as the
                     // engine built it.
@@ -659,7 +659,7 @@ fn run_relation(
         ) {
             Ok(outcome) => outcome,
             Err(ModelRelationRefusal::Model(refusal)) => {
-                return EngineReport::Refused(model_refusal(&refusal));
+                return EngineReport::Refused(model_refusal(refusal));
             }
             Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
         };

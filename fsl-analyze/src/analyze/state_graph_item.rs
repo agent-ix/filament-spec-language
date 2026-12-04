@@ -267,7 +267,7 @@ fn run_with_accounting(
         match check_and_settle_state_graph_with_accounting(request, cancel, replay, accounting) {
             Ok(settled) => settled,
             Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-                return EngineReport::Refused(model_refusal(&refusal));
+                return EngineReport::Refused(model_refusal(refusal));
             }
             Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
                 return EngineReport::Refused(Refusal::Declined(

@@ -1162,6 +1162,29 @@ fn check_and_settle_state_graph_until(
                     result
                 },
             );
+            let record = match record {
+                Ok(record) => record,
+                Err(stop) => {
+                    if let Some(record) = allocation {
+                        return Err(ModelCheckRefusal::Admission(Box::new(
+                            AdmissionFailure::Incomplete(record),
+                        ))
+                        .into());
+                    }
+                    return Err(match stop.allocation_record() {
+                        Some(record) => ModelCheckRefusal::Admission(Box::new(
+                            AdmissionFailure::Incomplete(Box::new(record)),
+                        )),
+                        None => ModelCheckRefusal::Fault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "analyze",
+                                "state-graph-settlement-stop",
+                            ),
+                        ),
+                    }
+                    .into());
+                }
+            };
             capture_accounting(accounting.as_deref_mut(), |core| {
                 crate::analyze::accounting::reached(core, record.limit_reached)?;
                 core.set_method(
@@ -1176,17 +1199,6 @@ fn check_and_settle_state_graph_until(
                         .into(),
                 );
             }
-            let record = record.map_err(|stop| match stop.allocation_record() {
-                Some(record) => ModelCheckRefusal::Admission(Box::new(
-                    AdmissionFailure::Incomplete(Box::new(record)),
-                )),
-                None => {
-                    ModelCheckRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                        "analyze",
-                        "state-graph-settlement-stop",
-                    ))
-                }
-            })?;
             settled.push(record);
         }
         records.push(settled);

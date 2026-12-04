@@ -35,6 +35,10 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let document_limits =
                 ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
             let mut candidate = CandidateBudget::new(document_limits, &work, &cancel);
+            let mut accounting: accounting::Capture = fsl_replay::outcome::accounting::AccountingRecord::new(
+                fsl_foundation::RequestIndex::new(0),
+                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+            );
             let grid = kernel::derive_grid(
                 &timed,
                 original,
@@ -52,6 +56,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                 document_limits,
                 &cancel,
                 &mut candidate,
+                &mut accounting,
             )
             .expect("retain the typed original preparation cause before terminal conversion");
             assert_eq!(parts.len(), 1);

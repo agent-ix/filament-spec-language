@@ -331,9 +331,10 @@ fn settle_model_item_inner(
                 _ => None,
             };
             EngineReport::Clause(Box::new(record), over, None, output)
+        },
+        Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
         }
-        Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
-    })();
+    )();
     report.with_accounting(accounting)
 }
 
@@ -510,7 +511,8 @@ pub(super) fn settle_protocol_item(
                     });
                 EngineReport::Protocol(Box::new(record), subject)
             }
-        Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
+            Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+        }
     })();
     report.with_accounting(accounting)
 }

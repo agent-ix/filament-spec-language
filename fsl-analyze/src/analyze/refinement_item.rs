@@ -185,7 +185,7 @@ fn run(
                 });
                 return EngineReport::Model(Box::new(record));
             }
-            Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+            Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
         };
         // The checker reads the concrete subject's model input from its package.
         let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
