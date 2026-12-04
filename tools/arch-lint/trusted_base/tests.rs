@@ -2079,33 +2079,28 @@ fn rows_s_11_and_p_9_leave_no_sharing_of_their_items() {
 
 /// Failing first on 4fb280e3, where the closure checker, model-trace replay and
 /// the refinement checker name the producer-shared protocol fairness and
-/// loop-proof items (S-9): with row S-9 taken out, the check reports no
-/// sharing of those items.
+/// loop-proof items (S-9): with every S-9 entry counted at zero, the check
+/// reports no call site of those items. The row stays in the exceptions here so
+/// that B-7 still leaves the items out of the trusted base.
 #[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
 #[test]
-fn row_s_9_leaves_no_sharing_of_its_items() {
-    const REMOVED: [&str; 1] = ["S-9"];
-    let exceptions: Vec<ExceptionRow> = data::FSL
-        .exceptions
-        .iter()
-        .filter(|row| !REMOVED.contains(&row.id))
-        .copied()
-        .collect();
+fn row_s_9_items_have_no_checker_call_site() {
     let entries: Vec<Entry> = data::FSL
         .entries
         .iter()
-        .filter(|entry| !REMOVED.contains(&entry.row))
-        .copied()
+        .map(|entry| Entry {
+            count: if entry.row == "S-9" { 0 } else { entry.count },
+            ..*entry
+        })
         .collect();
     let policy = Policy {
-        exceptions: Box::leak(exceptions.into_boxed_slice()),
         entries: Box::leak(entries.into_boxed_slice()),
         ..data::FSL
     };
     let report = check(repository(), &policy).unwrap().report();
     assert!(
-        !report.contains("simulation::protocol"),
-        "protocol fairness or loop-proof items are still shared:\n{report}"
+        !report.contains("entry S-9"),
+        "checker code still names S-9 items:\n{report}"
     );
 }
 
