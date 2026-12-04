@@ -563,6 +563,7 @@ fn emit_monitor_plan(
                 ordinal: 0,
             };
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: id.clone(),
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
@@ -722,6 +723,7 @@ fn emit_monitor_plan(
     dependencies.sort();
     dependencies.dedup();
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: root_id.clone(),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
@@ -846,6 +848,7 @@ impl Rekey<'_> {
             role: _,
             ordinal: _,
             regions: _,
+            temporal_intervals: _,
         } = entry;
         self.id(node_id);
     }

@@ -388,6 +388,8 @@ impl<'g> Graph<'g> {
                 | CheckedTerm::ComponentComposition { .. }
                 | CheckedTerm::ExtensionForm { .. }
                 | CheckedTerm::ModelCorrespondence { .. }
+                | CheckedTerm::StepRead { .. }
+                | CheckedTerm::StepIdentityType { .. }
                 | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
             }
         }

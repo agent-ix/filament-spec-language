@@ -6164,6 +6164,7 @@ fn source_map(
             let source = source_artifact(region.source());
             sources.insert(source.clone());
             entries.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: candidate.id.clone(),
                 role: occurrence.role.clone(),
                 ordinal: occurrence.ordinal,
@@ -6319,6 +6320,7 @@ fn refinement_node(
     let source_entries = occurrences
         .iter()
         .map(|(occurrence, region)| CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
@@ -7047,6 +7049,7 @@ fn append_schedulability_claims(
             ordinal: 0,
         };
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
@@ -7149,6 +7152,7 @@ fn append_schedulability_claims(
             )
             .map_err(encoding)?;
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: id.clone(),
                 role: CheckedOccurrenceRole::Claim,
                 ordinal: *ordinal,
@@ -7608,6 +7612,7 @@ fn push_scalar_type_unchecked(
         ordinal: 0,
     };
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
@@ -8191,6 +8196,7 @@ fn append_model_roots<'a>(
         let root = model_root_node(ids, selection, key);
         let region = region.ok_or(EmitRefusal::SourceMapInvariant)?;
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: root.node_id.clone(),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
@@ -8317,6 +8323,7 @@ fn normalize_model_declaration_occurrences(
         });
         if !inserted {
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: node.node_id.clone(),
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
@@ -9753,6 +9760,7 @@ fn emit_package_nodes(
                         .copied()
                         .unwrap_or((source_region.start(), source_region.end()));
                     source_map.push(CheckedSourceMapEntry {
+                        temporal_intervals: None,
                         node_id: node.node_id.clone(),
                         role: occurrence.role.clone(),
                         ordinal: occurrence.ordinal,
@@ -11887,6 +11895,7 @@ fn write_time_nominal(
         None => generated.clone(),
     };
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
