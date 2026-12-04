@@ -1887,6 +1887,7 @@ pub(super) fn apply_certification_override(
 /// caller's providers registered beside them, under the run's provider
 /// `options`.
 #[implements("FR-964-AC-3")]
+#[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
     let linked = match options.engine_set {
         EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
