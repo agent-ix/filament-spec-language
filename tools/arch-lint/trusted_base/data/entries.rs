@@ -160,17 +160,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_eval::simulation::protocol::ProtocolLoopProofTarget",
         8,
     ),
-    shared("S-10", "fsl_eval::simulation::progress::ZeroProgress", 2),
-    shared(
-        "S-10",
-        "fsl_eval::simulation::progress::ZeroProgressError",
-        5,
-    ),
-    shared(
-        "S-10",
-        "fsl_eval::simulation::progress::ZeroProgress::new",
-        1,
-    ),
     shared(
         "S-11",
         "fsl_replay::model_check::digital_state_graph::DigitalStateGraph",
@@ -202,26 +191,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::Schedule::read_transition",
         3,
     ),
-    shared(
-        "S-13",
-        "fsl_replay::model_check::counterexample::undefined_finding",
-        2,
-    ),
-    shared(
-        "S-14",
-        "fsl_replay::model_check::identity::ClauseIdentity::of_admitted",
-        2,
-    ),
-    shared(
-        "S-14",
-        "fsl_replay::model_check::identity::HyperIdentity::resolve",
-        1,
-    ),
-    shared(
-        "S-14",
-        "fsl_replay::model_check::identity::StateGraphIdentity::resolve",
-        1,
-    ),
     call(
         "P-9",
         "fsl_replay::certificate::task_product::wire::same_source_transition",
@@ -238,10 +207,4 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::hybrid_replay::class::polynomial_class_gap",
         1,
     ),
-    call(
-        "P-13",
-        "fsl_replay::certificate::zone::Zone::from_matrix",
-        2,
-    ),
-    call("P-13", "fsl_replay::certificate::zone::Zone::zero", 1),
 ];

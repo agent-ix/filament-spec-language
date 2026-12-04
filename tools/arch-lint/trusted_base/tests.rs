@@ -2182,8 +2182,8 @@ fn a_changed_table_is_named() {
             "`fsl_eval::model_reading` | module |",
         )
         .replace(
-            "| `model_check/identity.rs` |",
-            "| `model_check/identities.rs` |",
+            "| `product_action.rs` |",
+            "| `product_actions.rs` |",
         )
         .replace("| S-11 | Shared semantics |", "| S-99 | Shared semantics |");
     let differences = spec::differences(&changed, &data::FSL);
@@ -2199,8 +2199,8 @@ fn a_changed_table_is_named() {
         "base row B-4: extent \"type items\" is not the data's WholeCrate",
         "base row B-8: FR-1051 has fsl_eval::model_reading, the data does not",
         "base row B-8: the data has fsl_eval::model_subject, FR-1051 does not",
-        "exception row S-14: FR-1051 has model_check/identities.rs, the data does not",
-        "exception row S-14: the data has model_check/identity.rs, FR-1051 does not",
+        "exception row S-12: FR-1051 has product_actions.rs, the data does not",
+        "exception row S-12: the data has product_action.rs, FR-1051 does not",
         "exception row S-99: not in the data",
         "exception row S-11: not in FR-1051",
     ] {

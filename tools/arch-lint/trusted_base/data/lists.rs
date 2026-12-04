@@ -498,6 +498,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_eval::fairness::graph::Vertex::new", "C-2"),
     ("fsl_eval::fairness::graph::Identity::new", "C-2"),
     ("fsl_eval::fairness::lasso::LoopStep::new", "C-2"),
+    ("fsl_replay::certificate::zone::Zone::from_canonical_matrix", "C-2"),
     ("fsl_replay::hybrid_replay::certificate::wire::HybridCertificate::body", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::name", "C-3"),
