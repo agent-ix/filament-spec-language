@@ -139,6 +139,7 @@ pub(in crate::qualification) fn with_settlement<C: NativeI11Caller, R>(
 }
 
 #[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+#[implements("FR-350-AC-31")]
 fn serialize_observation(observation: &impl serde::Serialize) -> Result<Execution, Failure> {
     let bytes = serde_json::to_vec(observation).map_err(|error| {
         Failure::decode(

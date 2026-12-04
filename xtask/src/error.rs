@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 use crate::refinement::report::Verdict;
 
 /// A stable cause for an FR-353 qualification refusal.
-#[implements("FR-353-AC-5", "FR-353-AC-6")]
+#[implements("FR-353-AC-5", "FR-353-AC-6", "FR-353-AC-8")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QualificationCause {
     /// The default qualification scope resolved to no capabilities.
@@ -29,7 +29,7 @@ pub enum QualificationCause {
 }
 
 impl fmt::Display for QualificationCause {
-    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-1061-AC-6")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-1061-AC-6", "FR-353-AC-8")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyScope => f.write_str("empty-scope"),
@@ -590,7 +590,7 @@ impl Error {
     }
 
     /// This error's stable failure category, independent of its message text.
-    #[implements("FR-353-AC-5", "FR-353-AC-6")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6", "FR-353-AC-8")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,

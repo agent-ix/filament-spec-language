@@ -532,10 +532,12 @@ pub fn execute_with_fspec(fspec: &Path, operands: &[OsString]) -> Result<Executi
 
 /// Shared corpus, schema, scope and settings preflight. No vector executes here.
 #[implements("FR-353-AC-5")]
+#[implements("FR-352-AC-7", "FR-353-AC-8")]
 fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus<'static>> {
     prepare_with_metadata(fspec, operands, policy::published())
 }
 
+#[implements("FR-352-AC-7", "FR-351-AC-6", "FR-353-AC-8")]
 fn prepare_with_metadata<'a>(
     fspec: &Path,
     operands: &[OsString],
@@ -762,6 +764,7 @@ pub(crate) fn execute_with_host(
     )
 }
 
+#[implements("FR-353-AC-8", "FR-353-AC-9", "FR-567-AC-9", "FR-567-AC-10")]
 pub(crate) fn execute_with_host_metadata<'a>(
     fspec: &Path,
     operands: &[OsString],
@@ -816,6 +819,7 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     )
 }
 
+#[implements("FR-353-AC-8", "FR-353-AC-9", "FR-1061-AC-5", "FR-1061-AC-6")]
 pub(crate) fn execute_with_i11_host_metadata<'a, C: runtime_i11::NativeI11Caller>(
     fspec: &Path,
     operands: &[OsString],
@@ -843,6 +847,7 @@ pub(crate) fn execute_with_i11_host_metadata<'a, C: runtime_i11::NativeI11Caller
     )
 }
 
+#[implements("FR-350-AC-28", "FR-350-AC-29", "FR-353-AC-8")]
 fn preflight_policy(
     prepared: &mut PreparedCorpus<'_>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
@@ -893,6 +898,7 @@ fn require_analysis_host(
     "FR-352-AC-5",
     "FR-352-AC-6"
 )]
+#[implements("FR-351-AC-5", "FR-351-AC-6", "FR-352-AC-7", "FR-352-AC-8", "FR-352-AC-9", "FR-353-AC-7", "FR-353-AC-9")]
 fn execute_prepared(
     prepared: PreparedCorpus<'_>,
     matrix: Option<&[fsl_conformance::MatrixCell]>,
@@ -1337,6 +1343,7 @@ fn execute_vector_with_analysis(
 }
 
 #[implements("FR-350-AC-27", "FR-567-AC-12", "FR-1061-AC-5", "FR-1061-AC-6")]
+#[implements("FR-350-AC-30", "FR-350-AC-31")]
 fn settle_execution(
     vector: &Vector,
     result: std::result::Result<adapters::Execution, adapters::Failure>,
@@ -1424,6 +1431,7 @@ fn matches_expected(expected: &Expected, actual: &Value) -> bool {
     }
 }
 
+#[implements("FR-352-AC-8")]
 fn vector_failure(
     vector: &Vector,
     expected: Expected,
@@ -1517,6 +1525,7 @@ fn count_outcomes(capabilities: &[CapabilityReport]) -> Counts {
 }
 
 #[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
+#[implements("FR-352-AC-9", "FR-353-AC-7")]
 fn render_text(report: &Report) -> String {
     let label = if report.default_scope {
         "complete-v1"

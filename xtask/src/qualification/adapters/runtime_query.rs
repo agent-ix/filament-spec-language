@@ -479,6 +479,7 @@ pub(super) fn with_settlement<R>(
 }
 
 #[implements("FR-1063-AC-2", "FR-1063-AC-3")]
+#[implements("FR-350-AC-31")]
 fn observe(native: &Result<query::Evaluation, QueryRefusal>) -> Result<Execution, Failure> {
     match native {
         Ok(evaluation) => {

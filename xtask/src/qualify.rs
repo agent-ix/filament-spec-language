@@ -355,6 +355,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     })
 }
 
+#[implements("FR-353-AC-9")]
 fn metadata<'a>(inputs: &'a QualifyInputs<'_>) -> qualification::Metadata<'a> {
     #[cfg(feature = "test-support")]
     return (

@@ -169,6 +169,7 @@ pub(super) struct Execution {
 }
 
 /// Observe expected categories only after the existing adapter selects a carrier.
+#[implements("FR-350-AC-28", "FR-350-AC-30", "FR-350-AC-31")]
 pub(super) fn expected_observation(
     vector: &Vector,
     root: &Path,
@@ -356,6 +357,7 @@ impl<'a> Inputs<'a> {
 
 /// Execute a corpus native-compile request through the public command route.
 #[implements("FR-660-AC-3")]
+#[implements("FR-350-AC-28", "FR-350-AC-31")]
 fn compile_native_request(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
@@ -585,6 +587,7 @@ fn object<'a>(
         .ok_or_else(|| Failure::decode(pointer, "expected an object"))
 }
 
+#[implements("FR-350-AC-31")]
 fn from_document(document: OutcomeDocument, actual: Option<Deep>) -> Result<Execution, Failure> {
     let partition = partition(document.category());
     let bytes = document
@@ -625,6 +628,7 @@ fn partition(category: Category) -> Partition {
     }
 }
 
+#[implements("FR-350-AC-28")]
 fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Failure> {
     let diagnostic = match refusal {
         fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
@@ -663,6 +667,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
 }
 
 #[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27")]
+#[implements("FR-350-AC-28", "FR-350-AC-31")]
 fn execute(
     vector: &Vector,
     root: &Path,
@@ -764,6 +769,7 @@ fn execute(
     }
 }
 
+#[implements("FR-350-AC-28")]
 fn diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Result<Execution, Failure> {
     Ok(Execution {
         actual: Deep::new(
@@ -805,6 +811,7 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
     }
 }
 
+#[implements("FR-350-AC-28", "FR-350-AC-31")]
 fn run(
     inputs: &Inputs<'_>,
     limits: &fsl_replay::CallerLimits,
@@ -1079,6 +1086,7 @@ fn run(
     from_document(OutcomeDocument::from_run(&result), None)
 }
 
+#[implements("FR-350-AC-28")]
 fn admission_failure(failure: observation::AdmissionFailure) -> Result<Execution, Failure> {
     let partition = match &failure {
         observation::AdmissionFailure::Refused(_) => Partition::Result,

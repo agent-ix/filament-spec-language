@@ -10,6 +10,7 @@ use filament_specification::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use ix_trace_rs::implements;
 
 use super::{ConsumerType, Corpus, Subject, Vector};
 use crate::error::{Error, QualificationCause, Result};
@@ -21,6 +22,7 @@ pub(crate) type Metadata<'a> = (
 
 pub(super) type Observation = (Option<bool>, Option<Category>, Vec<Option<Category>>);
 
+#[implements("FR-350-AC-30", "FR-350-AC-31")]
 pub(super) fn native_observation(value: &crate::qualify::NativeOutcomeAssessment) -> Observation {
     let whole = if matches!(&value.0, Ok(Ok(_))) {
         value.1.and_then(|root| {
@@ -38,6 +40,7 @@ pub(super) fn native_observation(value: &crate::qualify::NativeOutcomeAssessment
     (whole, value.1, value.2.clone())
 }
 
+#[implements("FR-352-AC-7", "FR-353-AC-9")]
 pub(super) fn published() -> Metadata<'static> {
     (
         filament_specification::V1_CAPABILITIES,
@@ -59,6 +62,7 @@ pub(super) struct FullInventory {
 }
 
 impl FullInventory {
+    #[implements("FR-352-AC-7", "FR-351-AC-6")]
     pub(super) fn assess(value: &Value, inventory: &[InventoryCapability<'_>]) -> Self {
         let primary = value.pointer("/coverage/primary").and_then(Value::as_array);
         let mut gaps = inventory
@@ -85,6 +89,7 @@ impl FullInventory {
         }
     }
 
+    #[implements("FR-352-AC-7", "FR-353-AC-8")]
     pub(super) fn invalid_applicability(
         &mut self,
         value: &Value,
@@ -132,16 +137,19 @@ impl FullInventory {
         self.status = "incomplete";
     }
 
+    #[implements("FR-352-AC-7", "FR-353-AC-7")]
     pub(super) fn complete(&self) -> bool {
         self.gaps.is_empty()
     }
 
+    #[implements("FR-352-AC-7", "FR-353-AC-8")]
     pub(super) fn has_invalid_applicability(&self) -> bool {
         self.gaps
             .iter()
             .any(|gap| gap.reason == "invalid-applicability")
     }
 
+    #[implements("FR-353-AC-7")]
     pub(super) fn failures(&self) -> impl Iterator<Item = String> + '_ {
         self.gaps
             .iter()
@@ -166,6 +174,7 @@ pub(super) struct Assessment {
 }
 
 impl Assessment {
+    #[implements("FR-352-AC-8", "FR-353-AC-8")]
     pub(super) fn refusal(&self, cause: QualificationCause, locus: String) -> Error {
         Error::QualificationAssessedRefusal {
             cause,
@@ -174,6 +183,7 @@ impl Assessment {
         }
     }
 
+    #[implements("FR-351-AC-5", "FR-352-AC-8")]
     pub(super) fn record(
         &mut self,
         vector: &Vector,
@@ -223,6 +233,7 @@ impl Assessment {
         }
     }
 
+    #[implements("FR-351-AC-5")]
     pub(super) fn adverse_only(
         &mut self,
         vector: &Vector,
@@ -244,6 +255,7 @@ impl Assessment {
         });
     }
 
+    #[implements("FR-352-AC-9")]
     pub(super) fn sort(&mut self) {
         self.required_gaps.sort_by(|left, right| {
             (
@@ -264,6 +276,7 @@ impl Assessment {
     }
 }
 
+#[implements("FR-350-AC-29")]
 pub(super) fn subject(subject: &Subject) -> CorpusSubject<'_> {
     CorpusSubject {
         consumer_type: match subject.consumer_type {
@@ -278,6 +291,7 @@ pub(super) fn subject(subject: &Subject) -> CorpusSubject<'_> {
     }
 }
 
+#[implements("FR-350-AC-29", "FR-353-AC-8")]
 pub(super) fn preflight<'a>(
     corpus: &Corpus,
     corpus_file: &str,

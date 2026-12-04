@@ -36,6 +36,7 @@ pub(in crate::qualification) fn requires_host(
     "FR-567-AC-13"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FR-350-AC-30", "FR-350-AC-31")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     file: &InputFile,

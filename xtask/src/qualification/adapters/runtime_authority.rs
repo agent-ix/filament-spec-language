@@ -206,6 +206,7 @@ pub(super) fn observation_limits(bounds: [usize; 13]) -> filament_observation::a
 
 /// Complete fixture execution uses the existing full-value comparator.
 #[implements("FR-1062-AC-1", "FR-1062-AC-2", "FR-1062-AC-3")]
+#[implements("FR-350-AC-31")]
 pub(super) fn with_settlement<R>(
     inputs: &Inputs<'_>,
     file: &InputFile,
