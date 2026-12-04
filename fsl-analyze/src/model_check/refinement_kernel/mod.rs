@@ -20,7 +20,7 @@ pub(crate) use liveness::{
     candidate_lasso_has_fair_run_with_recurring_edge, AbstractClass,
 };
 pub(crate) use map::map_state;
-pub(crate) use package::read_package_refinement;
+pub use package::read_package_refinement;
 #[cfg(test)]
 pub(crate) use path::materialize_protocol_path;
 pub(crate) use position::physical_clock_block_count;

@@ -186,6 +186,7 @@ pub fn f(_: BTreeMap<StateKey, Integer>) -> Option<ModelSystem> { None }
 #[test]
 fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
     const CODEC: &str = "fsl_replay::product_action::Schedule::read_canonical";
+    const BUDGETED: &str = "fsl_replay::product_action::Schedule::read_canonical_with_budget";
     const ACTION_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
         modules: &["product_action"],
@@ -196,16 +197,17 @@ fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
         type_items: &[],
     }];
     assert!(data::FSL.codec.contains(&(CODEC, "C-1")));
+    assert!(data::FSL.codec.contains(&(BUDGETED, "C-1")));
     let fixture = Fixture::new();
-    fixture.write("fsl-replay/src/product_action.rs", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
-    fixture.checker("use crate::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::of(); ProductAction::parse(); }");
+    fixture.write("fsl-replay/src/product_action.rs", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn read_canonical_with_budget() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
+    fixture.checker("use crate::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::read_canonical_with_budget(); Schedule::of(); ProductAction::parse(); }");
     fixture.write(
         "fsl-replay/src/lib.rs",
         "pub mod certificate; pub mod product_action;",
     );
     let outcome = fixture.run(&Policy {
         base: ACTION_DATA,
-        codec: &[(CODEC, "C-1")],
+        codec: &[(CODEC, "C-1"), (BUDGETED, "C-1")],
         ..BARE
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());

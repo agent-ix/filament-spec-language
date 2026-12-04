@@ -71,6 +71,8 @@ pub mod contract_check;
 pub mod exact_probabilistic;
 mod extent_failure;
 pub mod model_check;
+/// Read package refinement mappings through the producer-owned admission.
+pub use model_check::refinement_kernel::read_package_refinement;
 pub mod monitor;
 pub mod monitor_entries;
 pub mod monitor_plan;
