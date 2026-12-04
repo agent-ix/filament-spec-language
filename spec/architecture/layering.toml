@@ -187,22 +187,33 @@ build = []
 name = "fsl-command"
 layer = "command"
 core = false
+# QSL-4180: the command layer calls the stage APIs in DAG order; the ratified
+# edges (filament-checked, filament-eval, fsl-eval, fsl-forms, fsl-inspect,
+# fsl-package, fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
 normal = [
+    "filament-checked",
     "filament-contract-model",
+    "filament-eval",
     "filament-exact",
     "filament-mltl",
     "filament-semantic-value",
     "filament-walk",
     "fsl-analyze",
     "fsl-cst",
+    "fsl-eval",
+    "fsl-forms",
     "fsl-foundation",
+    "fsl-inspect",
+    "fsl-package",
     "fsl-replay",
+    "fsl-route",
     "fsl-semantics",
+    "fsl-source",
     "quire-canonical",
     "tl-mltl",
     "tl-syntax",
 ]
-dev = ["filament-checked", "filament-observation", "fsl-package"]
+dev = ["filament-observation"]
 build = []
 
 [[packages]]
@@ -239,6 +250,8 @@ build = []
 name = "fsl-replay"
 layer = "6"
 core = true
+# ADR-011 layer 6 row (QSL-4180): reads layer R (`fsl-route`) item-obligation and
+# reduction vocabulary and `Registry` in `build_inventory`.
 normal = [
     "filament-checked",
     "filament-contract-model",
@@ -253,6 +266,7 @@ normal = [
     "fsl-forms",
     "fsl-foundation",
     "fsl-package",
+    "fsl-route",
     "fsl-semantics",
     "fsl-source",
     "quire-canonical",
@@ -293,6 +307,8 @@ normal = [
     "agent-ix-extraction-frontend",
     "agent-ix-semantic-ir",
     "filament-checked",
+    # check/ half removed by QSL-4181; see ADR-011 §6.1 row 3
+    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "filament-walk",
@@ -390,13 +406,17 @@ no_build = true
 name = "fsl-analyze"
 layer = "A"
 core = false
+# ADR-011 layer A row (QSL-4180): `filament-contract-model` for the v2 wire read
+# result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
     "filament-checked",
+    "filament-contract-model",
     "filament-eval",
     "filament-exact",
     "filament-observation",
     "filament-semantic-value",
     "filament-walk",
+    "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
     "fsl-hybrid-reference",
@@ -412,8 +432,8 @@ dev = [
     "fsl-analyze",
     "fsl-certificate-mutation",
     "fsl-command",
-    "fsl-cst",
     "fsl-definitional-reference",
+    "fsl-forms",
     "fsl-proptest-policy",
 ]
 build = []
@@ -462,6 +482,7 @@ layer = "P"
 core = false
 normal = [
     "filament-checked",
+    "filament-contract-model",
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
