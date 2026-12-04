@@ -1566,6 +1566,8 @@ impl RunCause {
                 _ => self.code().category(),
             },
             Self::SpineRun(refusal) => refusal.category(),
+            // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
+            Self::PackageReadLimit { .. } => filament_semantic_value::catalog::Category::Refusal,
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,

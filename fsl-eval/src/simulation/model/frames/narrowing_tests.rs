@@ -36,6 +36,7 @@ fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let targets = FieldTargets {
         equations: vec![Some(equal.clone())],
         bounds: Vec::new(),
+        outside_domain: false,
     };
 
     let Allowed::Listed(positions) = Allowed::of(&domain, &targets).expect("one equation") else {
@@ -52,6 +53,7 @@ fn a_solved_size_integer_assignment_uses_its_domain_index() {
     let outside = FieldTargets {
         equations: vec![Some(Value::Integer(Integer::from(1_i64 << 24)))],
         bounds: Vec::new(),
+        outside_domain: false,
     };
     assert!(matches!(
         Allowed::of(&domain, &outside),
@@ -636,4 +638,39 @@ fn an_equation_over_an_undefined_pre_state_query_is_enumerated() {
         .iter()
         .all(|finding| finding.contains("PreconditionFalse")));
     assert_eq!(view(&unsolved), view(&full));
+}
+
+/// FR-120-AC-43: the solver's evaluation runs on the shared evaluation meter
+/// when the request shares one, so its work is charged there; with no shared
+/// meter it runs on a fresh one and the shared meter is untouched.
+#[trace("TC-1418", "FR-120-AC-43")]
+#[test]
+fn the_solver_evaluation_is_charged_to_the_shared_evaluation_meter() {
+    use filament_exact::{Charge, ChargePoint, LimitKind};
+    let post = "self.a = pre(self.b) and self.b = pre(self.a)";
+    let world = cell_with_bounds(post, false, 99, 3, 5, &[]);
+    let system = world.system();
+    let work = |system: &ModelSystem<'_>| {
+        system
+            .shared_meter
+            .lock()
+            .expect("evaluation meter lock")
+            .consumed(LimitKind::WorkUnits)
+    };
+    let charge_one = |meter: &mut filament_exact::Meter| {
+        meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+            .expect("one work unit fits");
+    };
+    let unshared = work(&system);
+    system.with_narrowing_meter(None, &mut |meter| charge_one(meter));
+    assert_eq!(work(&system), unshared, "no shared meter: a fresh meter");
+    system.share_evaluation_meter(system.meter_limits());
+    let before = work(&system);
+    system.with_narrowing_meter(None, &mut |meter| charge_one(meter));
+    assert_eq!(
+        work(&system),
+        before + 1,
+        "the shared meter carries the work"
+    );
 }

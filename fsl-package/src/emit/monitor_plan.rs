@@ -567,6 +567,7 @@ fn emit_monitor_plan(
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
                 regions: clause_region.clone(),
+                temporal_intervals: None,
             });
             nodes.push(CheckedSemanticNodeV2 {
                 owner_model: None,
@@ -726,6 +727,7 @@ fn emit_monitor_plan(
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
         regions: clause_region,
+        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,
@@ -846,6 +848,7 @@ impl Rekey<'_> {
             role: _,
             ordinal: _,
             regions: _,
+            temporal_intervals: _,
         } = entry;
         self.id(node_id);
     }

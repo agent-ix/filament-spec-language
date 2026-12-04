@@ -3464,6 +3464,11 @@ fn contextual(mut expression: ExprRef<'_>) -> bool {
             operator: BinaryOperator::Divide,
             ..
         } => true,
+        // A conditional whose two branches take their type from context does too:
+        // `(if c then 0.10 else 0.40) * x` types the branches from `x`.
+        ExprNode::If {
+            then, otherwise, ..
+        } => contextual(expression.at(*then)) && contextual(expression.at(*otherwise)),
         _ => false,
     }
 }
