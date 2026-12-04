@@ -131,7 +131,18 @@ fn population(closure: &str, traces: Value) -> Value {
 }
 
 fn record_trace(identity: &str, states: &[(u64, u64)]) -> Value {
-    json!({"identity":identity, "states":states.iter().map(|(inp,res)| json!({"inp":inp,"res":res})).collect::<Vec<_>>()})
+    let integer = |value: u64| json!({"type": "integer", "value": value.to_string()});
+    let states = states.iter().map(|(inp, res)| {
+        json!({
+            "type": "record",
+            "name": r#"{"node":"Obs","package":"finite"}"#,
+            "fields": [
+                {"name": "inp", "value": integer(*inp)},
+                {"name": "res", "value": integer(*res)},
+            ],
+        })
+    });
+    json!({"identity": identity, "states": states.collect::<Vec<_>>()})
 }
 
 fn deterministic_population(last: (u64, u64)) -> Value {

@@ -16,8 +16,8 @@ use crate::certificate::subject::SubjectBinding;
 use crate::execute::ReplayRefusal;
 use crate::model_check::replay::ModelTraceRefusal;
 
-mod data;
 pub(crate) mod checked_body;
+mod data;
 pub use data::{PopulationDocument, PopulationTrace};
 
 /// Original inputs of one finite hyper claim. Semantic readings come only
@@ -153,7 +153,8 @@ pub fn replay_finite_hyper_refutation(
         for state in &trace.states {
             poll(request)?;
             let fields = state
-                .as_object()
+                .get("fields")
+                .and_then(Json::as_array)
                 .ok_or_else(|| invalid("finite state is not a record"))?;
             let record = project_value(
                 state,
@@ -169,7 +170,9 @@ pub fn replay_finite_hyper_refutation(
                     .split_once('.')
                     .ok_or_else(|| invalid("finite expression field is not qualified"))?;
                 let value = fields
-                    .get(field)
+                    .iter()
+                    .find(|entry| entry.get("name").and_then(Json::as_str) == Some(field))
+                    .and_then(|entry| entry.get("value"))
                     .ok_or_else(|| invalid("finite record field is absent"))?;
                 let projected = project_value(value, value_type, types, request.cancel);
                 poll(request)?;
@@ -403,13 +406,18 @@ fn project_value(
             return None;
         }
         match read {
-            Read::Value(json, ty) => match (json, ty) {
-                (Json::Bool(value), ValueType::Boolean) => values.push(Value::Boolean(*value)),
-                (Json::Number(value), ValueType::Integer | ValueType::Int(_)) => {
-                    let integer = value
-                        .as_i64()
-                        .map(Integer::from)
-                        .or_else(|| value.as_u64().map(Integer::from))?;
+            Read::Value(json, ty) => match (json.get("type").and_then(Json::as_str), ty) {
+                (Some("boolean"), ValueType::Boolean) => {
+                    closed(json, &["type", "value"])?;
+                    values.push(Value::Boolean(json.get("value")?.as_bool()?));
+                }
+                (Some("integer"), ValueType::Integer | ValueType::Int(_)) => {
+                    closed(json, &["type", "value"])?;
+                    let text = json.get("value")?.as_str()?;
+                    let integer = text.parse::<Integer>().ok()?;
+                    if integer.to_string() != text {
+                        return None;
+                    }
                     if let ValueType::Int(range) = ty {
                         if !range.contains(&integer) {
                             return None;
@@ -417,37 +425,47 @@ fn project_value(
                     }
                     values.push(Value::Integer(integer));
                 }
-                (Json::String(value), ValueType::String) => {
-                    values.push(Value::String(value.clone()))
+                (Some("string"), ValueType::String) => {
+                    closed(json, &["type", "value"])?;
+                    values.push(Value::String(json.get("value")?.as_str()?.to_owned()));
                 }
-                (Json::Null, ValueType::Option(payload)) => {
-                    values.push(filament_exact::OptionValue::none((**payload).clone()))
+                (Some("option"), ValueType::Option(payload)) => {
+                    closed(json, &["type", "value"])?;
+                    let inner = json.get("value")?;
+                    if inner.is_null() {
+                        values.push(filament_exact::OptionValue::none((**payload).clone()));
+                    } else {
+                        work.push(Read::Present(payload));
+                        work.push(Read::Value(inner, payload));
+                    }
                 }
-                (_, ValueType::Option(payload)) => {
-                    work.push(Read::Present(payload));
-                    work.push(Read::Value(json, payload));
-                }
-                (Json::Object(object), ValueType::Composite(key)) => {
+                (Some("record"), ValueType::Composite(key)) => {
+                    closed(json, &["type", "name", "fields"])?;
                     let declaration = types.composite(key.clone())?;
                     let CompositeShape::Record(fields) = declaration.shape() else {
                         return None;
                     };
-                    if object
-                        .keys()
-                        .any(|name| !fields.iter().any(|field| field.name() == name))
+                    if json.get("name")?.as_str()?
+                        != fsl_eval::simulation::model::run_declaration_name(key)?
                     {
                         return None;
                     }
-                    let supplied: Vec<_> = fields
-                        .iter()
-                        .filter_map(|field| object.get(field.name()).map(|json| (field, json)))
-                        .collect();
+                    let entries = json.get("fields")?.as_array()?;
+                    if entries.len() != fields.len() {
+                        return None;
+                    }
+                    for (entry, field) in entries.iter().zip(fields) {
+                        closed(entry, &["name", "value"])?;
+                        if entry.get("name")?.as_str()? != field.name() {
+                            return None;
+                        }
+                    }
                     work.push(Read::Record(
                         key,
-                        supplied.iter().map(|(field, _)| field.name()).collect(),
+                        fields.iter().map(|field| field.name()).collect(),
                     ));
-                    for (field, json) in supplied.into_iter().rev() {
-                        work.push(Read::Value(json, field.value_type()));
+                    for (entry, field) in entries.iter().zip(fields).rev() {
+                        work.push(Read::Value(entry.get("value")?, field.value_type()));
                     }
                 }
                 _ => return None,
@@ -471,4 +489,11 @@ fn project_value(
         return None;
     }
     values.pop()
+}
+
+/// A canonical value form carries exactly the named members.
+fn closed(form: &Json, members: &[&str]) -> Option<()> {
+    let object = form.as_object()?;
+    (object.len() == members.len() && members.iter().all(|member| object.contains_key(*member)))
+        .then_some(())
 }
