@@ -5363,6 +5363,7 @@ fn with_settlement<'a, R>(
                         records: outcome.records,
                         counterexamples: outcome.counterexamples,
                         details: outcome.details,
+                        item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
                         graphs: outcome.graphs,
                     },
@@ -5791,6 +5792,7 @@ struct SettledParts {
     records: Vec<TerminalRecord>,
     counterexamples: Vec<super::ItemCounterexample>,
     details: Vec<super::ItemDetail>,
+    item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
     graphs: super::DocumentGraphs,
 }
@@ -5830,8 +5832,14 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
-    let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let base = super::analyze_document_routed_with_conformance(
+        &records,
+        &outcome.counterexamples,
+        routes,
+        &BTreeMap::new(),
+        &outcome.item_diagnostics,
+    )
+    .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut category = base.category();
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     document["operation"] =
@@ -6468,6 +6476,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");
     let counterpart = record.remove("counterpart");
+    let diagnostics = record.remove("diagnostics");
     // FR-621 "Item notes": one array holds the record's notes and the item's
     // own, ascending by `code`; the sort is stable, so the notes of one code
     // keep the order their writer gave them.
@@ -6673,6 +6682,9 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     }
     if let Some(counterpart) = counterpart {
         item.insert("counterpart".to_owned(), counterpart);
+    }
+    if let Some(diagnostics) = diagnostics {
+        item.insert("diagnostics".to_owned(), diagnostics);
     }
     Value::Object(item)
 }

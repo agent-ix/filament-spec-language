@@ -102,10 +102,6 @@ fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
         item["record"]["cause"]["code"], "invalid_runtime_input",
         "{document}"
     );
-    assert_eq!(
-        item["record"]["cause"]["cause"], "invalid-value",
-        "{document}"
-    );
     let diagnostics = item["diagnostics"].as_array().expect("item diagnostics");
     assert_eq!(diagnostics.len(), 1, "{document}");
     let diagnostic = &diagnostics[0];

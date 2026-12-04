@@ -1223,6 +1223,11 @@ fn with_package_settlement<R>(
         }
         let records = super::super::analyze_items(engines, analyzed, cancel, certification);
         let details = records.iter().map(super::super::ItemDetail::of).collect();
+        let item_diagnostics = records
+            .iter()
+            .filter(|record| !record.item_diagnostics.is_empty())
+            .map(|record| (record.request_index, record.item_diagnostics.clone()))
+            .collect();
         let protocol_conformance = records
             .iter()
             .filter_map(|record| {
@@ -1265,6 +1270,7 @@ fn with_package_settlement<R>(
                 records,
                 counterexamples,
                 details,
+                item_diagnostics,
                 protocol_conformance,
                 graphs: super::super::DocumentGraphs {
                     own: super::super::DocumentGraphs::of_bytes(package_bytes),

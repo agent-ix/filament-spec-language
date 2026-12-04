@@ -187,12 +187,14 @@ pub(super) fn item<'a>(
                                 ),
                             );
                         }
-                        Err(fsl_replay::spine::CanonicalValueReadError::Fault(_))
-                        | Err(fsl_replay::spine::CanonicalValueReadError::Refusal(_)) => {
+                        Err(fsl_replay::spine::CanonicalValueReadError::Fault(_)) => {
                             return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                                 "runtime_invariant",
                                 "established-invariant-broken",
                             )));
+                        }
+                        Err(fsl_replay::spine::CanonicalValueReadError::Refusal(refusal)) => {
+                            return EngineReport::Refused(canonical_read_refusal(refusal));
                         }
                     };
                     let Some(fields) = canonical_record
@@ -500,6 +502,58 @@ pub(super) fn item<'a>(
         },
     )
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
+}
+
+#[implements("FR-898-AC-8")]
+fn canonical_read_refusal(refusal: Box<fsl_replay::spine::RunRefusal>) -> Refusal {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
+
+    if let Some(source) = refusal.cancel_cause() {
+        return Refusal::Incomplete(IncompleteCause::Cancelled { source });
+    }
+
+    let category = refusal.category();
+    let code = refusal.code();
+    let catalog = CatalogCode::new(
+        code.as_str(),
+        match category {
+            Category::Unsupported => "unsupported-feature",
+            Category::Incomplete => "resource-exhausted",
+            Category::InternalFailure => "established-invariant-broken",
+            _ => "invalid-input",
+        },
+    );
+
+    match category {
+        Category::Incomplete => Refusal::Incomplete(IncompleteCause::ResourceExhausted),
+        Category::InternalFailure => match *refusal {
+            fsl_replay::spine::RunRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+            _ => Refusal::Failed(catalog),
+        },
+        Category::Unsupported => Refusal::Unsupported(catalog),
+        _ => Refusal::Declined(ProofRefusalCause::InvalidInput, DeclineCode::Fsl(code), catalog),
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-898-AC-8")]
+    fn canonical_value_cancel_refusal_stays_incomplete() {
+        let report = canonical_read_refusal(Box::new(
+            fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Requested),
+        ));
+        assert!(matches!(
+            report,
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            })
+        ));
+    }
 }
 
 fn record_type_name(
