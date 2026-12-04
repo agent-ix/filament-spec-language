@@ -241,7 +241,7 @@ pub(crate) fn sorted_by_key<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> V
     if items.len() < 2 {
         return items;
     }
-    let ranks = batch_ranks(items.iter().map(&key));
+    let (ranks, _) = batch_ranks(items.iter().map(&key));
     let mut keyed: Vec<(usize, T)> = ranks.into_iter().zip(items).collect();
     keyed.sort_by_key(|(rank, _)| *rank);
     keyed.into_iter().map(|(_, item)| item).collect()
@@ -258,9 +258,9 @@ pub fn node_keys_within<'a>(
 ) -> bool {
     let subset: Vec<&NodeKey> = subset.into_iter().collect();
     let superset: Vec<&NodeKey> = superset.into_iter().collect();
-    let ranks = batch_ranks(subset.iter().chain(&superset).copied());
+    let (ranks, distinct) = batch_ranks(subset.iter().chain(&superset).copied());
     let (wanted, held) = ranks.split_at(subset.len());
-    let mut present = vec![false; ranks.len()];
+    let mut present = vec![false; distinct];
     for &rank in held {
         present[rank] = true;
     }
@@ -268,7 +268,8 @@ pub fn node_keys_within<'a>(
 }
 
 /// The dense rank of each of `keys` in `NodeKey` order, in input order; equal
-/// keys, built apart or shared, have one rank.
+/// keys, built apart or shared, have one rank. Also the number of distinct
+/// ranks, which bounds every rank.
 ///
 /// The table is built under a policy that admits every reservation, so its
 /// only failures are the allocator refusing storage or more than 2^32 - 1
@@ -276,20 +277,23 @@ pub fn node_keys_within<'a>(
 /// maps without a fallible path, so exhausting storage is the same abort it
 /// always was, and they stay infallible for callers that cannot refuse
 /// (`FromIterator`, iterator getters).
-fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> Vec<usize> {
+fn batch_ranks<'k>(keys: impl Iterator<Item = &'k NodeKey> + Clone) -> (Vec<usize>, usize) {
     let mut admit = |_: RankRequest| Ok::<(), Infallible>(());
     let table = match NodeRankTable::build(keys.clone(), keys.size_hint().0, &mut admit) {
         Ok(table) => table,
         Err(error) => storage_exhausted(error),
     };
-    keys.map(|key| {
-        // Every input of `build` is recorded under its sharing address, even
-        // when an equal key already held the entry, so the lookup finds it.
-        table
-            .rank_index(key)
-            .expect("every key the table was built from has a rank")
-    })
-    .collect()
+    let ranks = keys
+        .map(|key| {
+            // Every input of `build` is recorded under its sharing address,
+            // even when an equal key already held the entry, so the lookup
+            // finds it.
+            table
+                .rank_index(key)
+                .expect("every key the table was built from has a rank")
+        })
+        .collect();
+    (ranks, table.len())
 }
 
 /// Abort as an allocation the table could not make, as a failed `Vec` growth does.
@@ -1290,7 +1294,7 @@ mod tests {
         let parents: Vec<NodeKey> = [3, 1, 2].into_iter().map(parent).collect();
         let shared_clone = shared.clone();
         let parent_clone = parents[0].clone();
-        let ranks = batch_ranks(
+        let (ranks, _) = batch_ranks(
             [&shared, &shared_clone, &parents[0], &parents[1], &parents[2], &parent_clone]
                 .into_iter(),
         );
@@ -1325,7 +1329,6 @@ mod tests {
             .unwrap()
         };
         let nested_only = NodeKey::new("p", vec![PathSegment::Node(inner.clone())], 0).unwrap();
-        let empty_path = NodeKey::new("p", Vec::new(), 0).unwrap();
         // (key, owner): owner 1 and 4 hold equal keys built apart.
         let table = [
             (nested_only.clone(), 0),
@@ -1335,7 +1338,7 @@ mod tests {
             (wrap("a", 1).try_clone().unwrap(), 4),
             (leaf("p", "a", 1), 5),
             (inner.clone(), 6),
-            (empty_path.clone(), 7),
+            (leaf("p", "", 0), 7),
             (wrap("a", 0), 8),
             (leaf("p", "a", 0), 9),
         ];
@@ -1343,7 +1346,7 @@ mod tests {
             .into_iter()
             .map(|(_, owner)| owner)
             .collect();
-        // empty path, "a"#0 (6, 9 equal, input order), "a"#1, "a"+node#0,
+        // "" (empty text), "a"#0 (6, 9 equal, input order), "a"#1, "a"+node#0,
         // "a"+node#1 (1, 4 equal), "ab", node-only, package q.
         assert_eq!(owners, vec![7, 6, 9, 5, 8, 1, 4, 3, 0, 2]);
     }
