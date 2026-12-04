@@ -73,6 +73,8 @@ pub enum Code {
     /// QSL-4185: `cargo xtask trace-ids` found a cited criterion id no spec
     /// row defines.
     TraceIds,
+    /// QSL-4184: `cargo xtask function-size` found a non-test function over the limit.
+    FunctionSize,
     /// FR-270: `cargo xtask checked-input` found a stage entry that takes,
     /// or a stage crate function that rebuilds, a pre-check representation.
     CheckedInput,
@@ -117,6 +119,7 @@ impl Code {
             Self::RouteLint => "route-lint",
             Self::LimitLiterals => "limit-literals",
             Self::TraceIds => "trace-ids",
+            Self::FunctionSize => "function-size",
             Self::CheckedInput => "checked-input",
             Self::CanonicalTypes => "canonical-types",
             Self::Metadata => "metadata",
@@ -375,6 +378,13 @@ pub enum Error {
         /// The sites, one per line, then the count.
         summary: String,
     },
+    /// `xtask::function_size` found a non-test function over the line limit,
+    /// or a source that does not parse; `summary` lists them.
+    #[error("{summary}")]
+    FunctionSizeFound {
+        /// The functions, one per line.
+        summary: String,
+    },
     /// `xtask::checked_input` found one or more `signature` or
     /// `reconstruction` violations; `summary` lists them.
     #[error("{summary}")]
@@ -617,6 +627,7 @@ impl Error {
             Self::RouteLintParse { .. } | Self::RouteLintFound { .. } => Code::RouteLint,
             Self::LimitLiteralsFound { .. } => Code::LimitLiterals,
             Self::TraceIdsFound { .. } => Code::TraceIds,
+            Self::FunctionSizeFound { .. } => Code::FunctionSize,
             Self::CheckedInputFound { .. } => Code::CheckedInput,
             Self::CanonicalTypesFound { .. } => Code::CanonicalTypes,
             Self::CanonicalTypesSpawn { .. }
@@ -683,6 +694,7 @@ impl Error {
             | Code::RouteLint
             | Code::LimitLiterals
             | Code::TraceIds
+            | Code::FunctionSize
             | Code::CheckedInput
             | Code::CanonicalTypes
             | Code::Conformance
