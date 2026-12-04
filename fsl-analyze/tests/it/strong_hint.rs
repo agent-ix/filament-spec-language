@@ -112,6 +112,7 @@ fn strong(clause: &CheckedTemporalClause, granularity: FairnessGranularity) -> F
 /// counterexample. Both bindings give length 3, so the lasso is bound to `a`
 /// and loops on `b`, and the hint names `a`'s update.
 #[trace("TC-534", "FR-133-AC-2")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
 fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let world = config_over(false, WHOLE, FORMULA, (0, 0));
@@ -126,6 +127,40 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
         strong(&world.clauses[0], FairnessGranularity::Each)
     );
     assert_eq!(hint.first_enabled_position, 0);
+    let warning = fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone());
+    let wire = serde_json::to_value(&warning).expect("native warning projection");
+    assert_eq!(wire["code"], "fairness.strong-would-exclude");
+    assert_eq!(wire["constraint"]["operation"]["name"], "attemptUpdate");
+    assert_eq!(wire["position"], 0);
+    let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(mut decoded) =
+        serde_json::from_value::<fsl_replay::RecordedWarning>(wire.clone())
+            .expect("strict warning read")
+    else {
+        panic!("the actual fairness warning");
+    };
+    let subject = world.unlimited();
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation)
+        .expect("the original ConfigVersion model");
+    let operations =
+        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
+    decoded.identity = decoded.identity.map(|identity| {
+        operations
+            .restore(identity)
+            .expect("the original model's public operation identity")
+    });
+    assert_eq!(decoded, *hint);
+    let mut weak = wire.clone();
+    weak["constraint"]["kind"] = serde_json::json!("weak");
+    assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(weak).is_err());
+    let mut missing_identity = wire.clone();
+    missing_identity
+        .as_object_mut()
+        .expect("warning object")
+        .remove("identity");
+    assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(missing_identity).is_err());
+    let mut unsafe_position = wire;
+    unsafe_position["position"] = serde_json::json!(9007199254740992_u64);
+    assert!(serde_json::from_value::<fsl_replay::RecordedWarning>(unsafe_position).is_err());
     let identity = hint.identity.as_ref().expect("an identity");
     assert!(identity.operation().contains("attemptUpdate"));
     assert!(
@@ -298,6 +333,7 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
 /// The same lasso under `strong each` is refused by replay `UnfairLasso`, so
 /// no replay result carries a hint, and its EN-1 settlement carries none.
 #[trace("TC-534", "FR-133-AC-1", "FR-133-AC-5")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
 fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let fixture = mutex("fair strong M::Counter::setTo;");
@@ -330,6 +366,114 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
         identity.arguments(),
         [r#"{"type":"integer","value":"1"}"#],
         "acq(1)"
+    );
+
+    let ws = crate::analyze_cli_support::Workspace::new("native-strong-warning-accounting");
+    let snapshots: Vec<_> = fixture
+        .documents
+        .snapshot_bytes()
+        .map(|(_, bytes)| bytes.clone())
+        .collect();
+    let path = crate::analyze_cli_support::request_over(
+        &ws,
+        std::str::from_utf8(&fixture.unit).expect("native fixture source"),
+        &fixture.documents.document,
+        &snapshots,
+        serde_json::json!({"items":[{"claim":"C"}]}),
+    );
+    let native = crate::analyze_cli_support::analyze(&path);
+    let item = native.item(0);
+    assert_eq!(item["record"]["result"], "refuted", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    let warnings = item["accounting"]["warnings"]
+        .as_array()
+        .expect("the actual native warning list");
+    assert_eq!(warnings.len(), 1, "{item}");
+    assert_eq!(warnings[0]["position"], 0);
+    assert_eq!(
+        warnings[0]["identity"]["operation"],
+        "ix://test/counter/Counter/setTo"
+    );
+    assert_eq!(warnings[0]["identity"]["receiver"]["identity"], "63");
+    assert_eq!(
+        warnings[0]["identity"]["arguments"],
+        serde_json::json!([{"type":"integer","value":"1"}])
+    );
+    let actual: fsl_replay::RecordedWarning = serde_json::from_value(warnings[0].clone())
+        .expect("the canonical warning owner reads its native projection");
+    let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(mut actual) = actual else {
+        panic!("the real fairness warning family");
+    };
+    let system = fixture.system();
+    let operations =
+        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
+    actual.identity = actual.identity.map(|identity| {
+        operations
+            .restore(identity)
+            .expect("the public operation resolves against this actual model")
+    });
+    assert_eq!(
+        &actual, hint,
+        "the resolved constraint, transition identity and position survive"
+    );
+    let document = native.document();
+    crate::analyze_cli_support::assert_no_nested_node_ids(&document);
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("the actual native item and accounting strict-read");
+    assert_eq!(
+        serde_json::to_value(decoded.accounting(0).unwrap()).unwrap(),
+        item["accounting"]
+    );
+    let request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let (_, package) = crate::analyze_cli_support::package_selection(&ws, &request["request"]);
+    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(
+        &serde_json::from_slice(&package).expect("the actual emitted package"),
+    )
+    .expect("its own native graph");
+    decoded
+        .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
+        .expect("warning identities stay in the actual item graph scope");
+    let filament_exact::ValueType::Reference(over_type) = &fixture.clauses[0].over().1 else {
+        panic!("the Counter clause binds an object reference");
+    };
+    let over = counterexample.over_binding.as_ref().map(|instance| {
+        system
+            .written_reference(over_type.clone(), instance)
+            .expect("the original model's binding")
+    });
+    let unchanged =
+        fsl_replay::temporal_wire(counterexample, over.as_ref(), Some(&fixture.claims[0]))
+            .expect("the actual reproduced witness's public writer");
+    assert_eq!(
+        item["counterexample"], unchanged,
+        "accounting preserves the complete original bound, fair lasso"
+    );
+    let public = &item["counterexample"];
+    assert_eq!(public["over_binding"]["identity"], "63");
+    assert_eq!(
+        public["over_binding"]["object_type"],
+        serde_json::json!({
+        "owner_effective_type":null,"original":{
+            "package":"test/counter","node":"ix://test/counter/Counter"}})
+    );
+    assert_eq!(public["prefix"].as_array().map(Vec::len), Some(0));
+    assert_eq!(public["loop"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        public["loop"][0]["transition"]["operation"],
+        "ix://test/counter/Counter/setTo"
+    );
+    assert_eq!(
+        public["loop"][0]["transition"]["arguments"],
+        serde_json::json!([{"type":"integer","value":"2"}])
+    );
+    assert_eq!(
+        public["loop"][1]["transition"]["operation"],
+        "ix://test/counter/Counter/inc"
+    );
+    assert_eq!(
+        public["loop"][1]["transition"]["arguments"],
+        serde_json::json!([])
     );
 
     let (each, payload) =

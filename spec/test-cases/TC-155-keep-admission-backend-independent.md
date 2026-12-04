@@ -50,16 +50,11 @@ FR-057-AC-6, FR-057-AC-8, FR-057-AC-12 and FR-057-AC-15.
    empty `domains`. Register one advertising a `bounded` pair with
    `domains` [`collection`, `population`, `integer`, `recursive`] and read its
    descriptor's `domains()`.
-8. Read `code()` of each `NegotiationOutcome` member. Call
-   `fsl_route::settle_candidates` with kind `operation-contract` on step 4's
-   four candidate outcomes (two candidates unnamed, one named candidate, the
-   empty set, the unregistered name), and on step 4's two-candidate set
-   paired with a named backend, and read the `outcome()` and `code()` of each
-   `NegotiationSettlement::Cause`.
+8. Read `code()` of each `NegotiationOutcome` member, and the `outcome()` and
+   `code()` of each `NegotiationCause` variant.
 9. Register the linked engines' descriptors and compute the candidates of
    `local-projection` and of `realizability` with no named backend, naming
-   `protocol-analysis`, and naming `en-1`; call
-   `fsl_route::settle_candidates` on the last two.
+   `protocol-analysis`, and naming `en-1`.
 
 ## Expected Results
 
@@ -94,20 +89,9 @@ FR-057-AC-6, FR-057-AC-8, FR-057-AC-12 and FR-057-AC-15.
 - Step 8: `NegotiationOutcome::code()` gives
   `invalid_capability`/`unknown-backend`,
   `invalid_capability`/`ambiguous-backend` and
-  `unsupported_projection`/`unsupported-requested-capability`. The two
-  unnamed candidates give `NegotiationSettlement::Cause` of
-  `NegotiationCause::AmbiguousBackend` naming both in identity order; the
-  named candidate gives `NegotiationSettlement::Single` naming it; the empty
-  set gives `NegotiationSettlement::Cause` of
-  `NegotiationCause::UnsupportedRequestedCapability` naming
-  `operation-contract` and the named backend; the unregistered name gives
-  `NegotiationSettlement::Cause` of `NegotiationCause::UnknownBackend` naming
-  it; the two candidates with a named backend give
-  `NegotiationSettlement::Inconsistent`.
+  `unsupported_projection`/`unsupported-requested-capability`.
   Each cause's `outcome()` is its member and its `code()` that member's code.
 - Step 9: each kind has exactly the candidate `protocol-analysis`; naming it
-  gives `NegotiationSettlement::Single` naming it; naming `en-1` gives
-  `NegotiationSettlement::Cause` of
-  `NegotiationCause::UnsupportedRequestedCapability` naming the kind and
-  `en-1`, the cause unchanged.
+  carries exactly that candidate; naming `en-1` carries an empty candidate
+  set. FSL makes no settlement: Codegen's `negotiate_*` does (FR-281, AD-016).
 - Assertions compare typed codes, causes and identities, never message text.

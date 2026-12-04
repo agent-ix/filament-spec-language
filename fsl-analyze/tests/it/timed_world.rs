@@ -1386,7 +1386,7 @@ pub(crate) fn mixed_due_draw_world_with(
     world(&serde_json::to_vec(&document).unwrap(), profiles, &body)
 }
 
-pub fn ready_zero_share_world(outside_positive: bool, toggle: bool) -> crate::timed_world::World {
+pub fn ready_zero_share_world(outside_positive: bool, toggle: bool) -> self::World {
     let mut operations: Vec<(&str, &[&str])> = vec![("a", &["late", "retried"]), ("b", &["phase"])];
     if outside_positive {
         operations.push(("later", &[]));
@@ -1395,9 +1395,9 @@ pub fn ready_zero_share_world(outside_positive: bool, toggle: bool) -> crate::ti
         operations.push(("c", &["late"]));
     }
     let mut document: serde_json::Value =
-        serde_json::from_slice(&crate::timed_world::document(&["x"], &operations)).unwrap();
+        serde_json::from_slice(&self::document(&["x"], &operations)).unwrap();
     document["types"][1]["operations"][0]["params"] =
-        serde_json::json!([crate::timed_world::boolean_parameter("a", "which")]);
+        serde_json::json!([self::boolean_parameter("a", "which")]);
     let later = if outside_positive {
         "pre Later using v on M::Call::later { self.phase = 0 }\n\
          post Same using v on M::Call::later { true }\n\
@@ -1441,8 +1441,8 @@ pub fn ready_zero_share_world(outside_positive: bool, toggle: bool) -> crate::ti
         workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; {later_weight}{toggle_weight} }}\n\
         probabilistic ZeroLaw using inf on M under Zero on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n\
         probabilistic UnitLaw using inf on M under Unit on origin {{ long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
-        crate::timed_world::DENSE);
-    crate::timed_world::world(
+        self::DENSE);
+    self::world(
         &serde_json::to_vec(&document).unwrap(),
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
         &body,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-570: project a checked global protocol onto one role.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
@@ -88,6 +89,15 @@ pub fn project(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
+    project_accounted(package, request, &mut |_| {})
+}
+
+#[implements("FR-621-AC-37")]
+pub(super) fn project_accounted(
+    package: &CheckedPackageV2,
+    request: ProjectionRequest,
+    capture: &mut dyn FnMut(RunBudget),
+) -> Result<ProjectionOutcome, ProjectionRefusal> {
     let premises = ProtocolPremises::from_view(package, &request.protocol)?;
     let role_text = node_text(&request.role).map_err(|_| MissingMember::new("role"))?;
     let key = ProtocolAnalysisKey::projection(ProjectionKeyDraft {
@@ -124,6 +134,7 @@ pub fn project(
         .map(role_replication_maximum)
         .transpose()?
         .flatten();
+    capture(request.budget);
     let structure = match GlobalStructure::from_package(package, &request.protocol, request.budget)
     {
         Ok(structure) => structure,

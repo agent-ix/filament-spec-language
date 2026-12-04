@@ -13,20 +13,14 @@ use crate::analyze_cli_support::{
 };
 use crate::counter::{unit_text, CONTRACT};
 
-fn function_invocation() -> Value {
-    json!({
-        "authority": "agent-ix",
-        "identity": "ix://test/analyze-invocation",
-        "revision_namespace": "git",
-        "revision": "0123456789abcdef0123456789abcdef01234567"
-    })
-}
+use crate::analyze_cli_support::function_invocation;
 
 /// FR-620-AC-1, AC-2: the admitted item is echoed as its FR-331 request item,
 /// and that echo, written back as a document item, reads to an equal item.
 #[trace("TC-1580", "FR-620-AC-1")]
 #[trace("TC-1580", "FR-620-AC-2")]
 #[trace("TC-1080", "FSpec-FR-520-AC-1")]
+#[trace("FR-621-AC-39")]
 #[test]
 fn an_admitted_item_echoes_its_request_and_round_trips() {
     let ws = Workspace::new("wire-echo");
@@ -35,6 +29,8 @@ fn an_admitted_item_echoes_its_request_and_round_trips() {
     let request = first.item(0)["request"].clone();
     assert_eq!(request["request_index"], 0);
     assert_eq!(request["kind"], "temporal-satisfaction");
+    assert!(request.get("requirements").is_none());
+    assert!(request.get("hybrid").is_none());
     assert_eq!(request["temporal"]["item_kind"], "formula");
     assert!(request["claim"]["node"].is_object(), "{request}");
     assert!(

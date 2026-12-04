@@ -16,11 +16,12 @@ use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolRecordError};
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
+use ix_trace_rs::implements;
 
 use super::manifest::BACKEND_ID;
 use super::{
-    project, realize, ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
-    RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest,
+    ProjectionOutcome, ProjectionRefusal, ProjectionRequest, RealizabilityOutcome,
+    RealizabilityRefusal, RealizabilityRequest,
 };
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 
@@ -131,6 +132,49 @@ fn found(artifact: ProtocolAnalysisArtifact) -> EngineReport {
     EngineReport::ProtocolAnalysis(Box::new(artifact))
 }
 
+/// Retain one canonical item record across admission, search and final projection.
+#[implements("FR-621-AC-37")]
+fn accounted(
+    index: RequestIndex,
+    run: impl FnOnce(&mut dyn FnMut(fsl_replay::protocol_analysis::RunBudget)) -> EngineReport,
+) -> EngineReport {
+    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
+    let report = run(&mut |budget| {
+        crate::analyze::accounting::update(&mut accounting, |record| {
+            record.set_limit("max_states", budget.max_states)?;
+            record.set_limit("max_transitions", budget.max_transitions)
+        });
+    });
+    if let EngineReport::ProtocolAnalysis(artifact) = &report {
+        let stop = match artifact.as_ref() {
+            ProtocolAnalysisArtifact::Projection(result) => match &result.outcome {
+                AnalysisOutcome::Failed(stop) => Some(stop),
+                _ => None,
+            },
+            ProtocolAnalysisArtifact::Realizability(result) => match &result.outcome {
+                AnalysisOutcome::Failed(stop) => Some(stop),
+                _ => None,
+            },
+        };
+        if let Some(stop) = stop {
+            crate::analyze::accounting::update(&mut accounting, |record| {
+                if matches!(
+                    stop.limit,
+                    fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
+                ) {
+                    return Ok(());
+                }
+                record.set_limit(stop.limit.as_str(), stop.value)?;
+                record.mark_reached(stop.limit.as_str())
+            });
+        }
+    }
+    report.with_accounting(accounting)
+}
+
 /// The `local-projection` item at `index` that projects `package`'s protocol
 /// as `request` asks (FR-570). A request the engine refuses for an absent
 /// key member, an unknown profile or role is `declined` `invalid-input`; a
@@ -146,18 +190,22 @@ pub fn projection_item<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| match project(package, request) {
-            Ok(result) => found(ProtocolAnalysisArtifact::Projection(Box::new(result))),
-            Err(ProjectionRefusal::Missing(_)) => invalid("missing-member"),
-            Err(ProjectionRefusal::InvalidProfile(_) | ProjectionRefusal::UnknownRole(_)) => {
-                invalid("invalid-value")
-            }
-            Err(
-                ProjectionRefusal::View(_)
-                | ProjectionRefusal::Premises(_)
-                | ProjectionRefusal::Inconsistent(_)
-                | ProjectionRefusal::Structure(_),
-            ) => fault(),
+        move |_| {
+            accounted(index, |capture| {
+                match super::project::project_accounted(package, request, capture) {
+                    Ok(result) => found(ProtocolAnalysisArtifact::Projection(Box::new(result))),
+                    Err(ProjectionRefusal::Missing(_)) => invalid("missing-member"),
+                    Err(
+                        ProjectionRefusal::InvalidProfile(_) | ProjectionRefusal::UnknownRole(_),
+                    ) => invalid("invalid-value"),
+                    Err(
+                        ProjectionRefusal::View(_)
+                        | ProjectionRefusal::Premises(_)
+                        | ProjectionRefusal::Inconsistent(_)
+                        | ProjectionRefusal::Structure(_),
+                    ) => fault(),
+                }
+            })
         },
     )
 }
@@ -175,18 +223,22 @@ pub(crate) fn projection_item_owned<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| match project(&package, request) {
-            Ok(result) => found(ProtocolAnalysisArtifact::Projection(Box::new(result))),
-            Err(ProjectionRefusal::Missing(_)) => invalid("missing-member"),
-            Err(ProjectionRefusal::InvalidProfile(_) | ProjectionRefusal::UnknownRole(_)) => {
-                invalid("invalid-value")
-            }
-            Err(
-                ProjectionRefusal::View(_)
-                | ProjectionRefusal::Premises(_)
-                | ProjectionRefusal::Inconsistent(_)
-                | ProjectionRefusal::Structure(_),
-            ) => fault(),
+        move |_| {
+            accounted(index, |capture| {
+                match super::project::project_accounted(&package, request, capture) {
+                    Ok(result) => found(ProtocolAnalysisArtifact::Projection(Box::new(result))),
+                    Err(ProjectionRefusal::Missing(_)) => invalid("missing-member"),
+                    Err(
+                        ProjectionRefusal::InvalidProfile(_) | ProjectionRefusal::UnknownRole(_),
+                    ) => invalid("invalid-value"),
+                    Err(
+                        ProjectionRefusal::View(_)
+                        | ProjectionRefusal::Premises(_)
+                        | ProjectionRefusal::Inconsistent(_)
+                        | ProjectionRefusal::Structure(_),
+                    ) => fault(),
+                }
+            })
         },
     )
 }
@@ -206,24 +258,29 @@ pub fn realizability_item<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| match realize(package, request) {
-            Ok(result) => found(ProtocolAnalysisArtifact::Realizability(Box::new(result))),
-            Err(RealizabilityRefusal::Missing(_)) => invalid("missing-member"),
-            Err(RealizabilityRefusal::InvalidProfile(_) | RealizabilityRefusal::PremiseFact(_)) => {
-                invalid("invalid-value")
-            }
-            // FSpec FR-785-AC-3: a refused capacity binding.
-            Err(RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) => {
-                invalid(refusal.cause())
-            }
-            Err(
-                RealizabilityRefusal::View(_)
-                | RealizabilityRefusal::Premises(_)
-                | RealizabilityRefusal::Admission(_)
-                | RealizabilityRefusal::Protocol(_)
-                | RealizabilityRefusal::UnnamedNode(_)
-                | RealizabilityRefusal::Stopped(_),
-            ) => fault(),
+        move |_| {
+            accounted(index, |capture| {
+                match super::realize::realize_accounted(package, request, capture) {
+                    Ok(result) => found(ProtocolAnalysisArtifact::Realizability(Box::new(result))),
+                    Err(RealizabilityRefusal::Missing(_)) => invalid("missing-member"),
+                    Err(
+                        RealizabilityRefusal::InvalidProfile(_)
+                        | RealizabilityRefusal::PremiseFact(_),
+                    ) => invalid("invalid-value"),
+                    // FSpec FR-785-AC-3: a refused capacity binding.
+                    Err(RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) => {
+                        invalid(refusal.cause())
+                    }
+                    Err(
+                        RealizabilityRefusal::View(_)
+                        | RealizabilityRefusal::Premises(_)
+                        | RealizabilityRefusal::Admission(_)
+                        | RealizabilityRefusal::Protocol(_)
+                        | RealizabilityRefusal::UnnamedNode(_)
+                        | RealizabilityRefusal::Stopped(_),
+                    ) => fault(),
+                }
+            })
         },
     )
 }
@@ -241,23 +298,28 @@ pub(crate) fn realizability_item_owned<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |_| match realize(&package, request) {
-            Ok(result) => found(ProtocolAnalysisArtifact::Realizability(Box::new(result))),
-            Err(RealizabilityRefusal::Missing(_)) => invalid("missing-member"),
-            Err(RealizabilityRefusal::InvalidProfile(_) | RealizabilityRefusal::PremiseFact(_)) => {
-                invalid("invalid-value")
-            }
-            Err(RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) => {
-                invalid(refusal.cause())
-            }
-            Err(
-                RealizabilityRefusal::View(_)
-                | RealizabilityRefusal::Premises(_)
-                | RealizabilityRefusal::Admission(_)
-                | RealizabilityRefusal::Protocol(_)
-                | RealizabilityRefusal::UnnamedNode(_)
-                | RealizabilityRefusal::Stopped(_),
-            ) => fault(),
+        move |_| {
+            accounted(index, |capture| {
+                match super::realize::realize_accounted(&package, request, capture) {
+                    Ok(result) => found(ProtocolAnalysisArtifact::Realizability(Box::new(result))),
+                    Err(RealizabilityRefusal::Missing(_)) => invalid("missing-member"),
+                    Err(
+                        RealizabilityRefusal::InvalidProfile(_)
+                        | RealizabilityRefusal::PremiseFact(_),
+                    ) => invalid("invalid-value"),
+                    Err(RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) => {
+                        invalid(refusal.cause())
+                    }
+                    Err(
+                        RealizabilityRefusal::View(_)
+                        | RealizabilityRefusal::Premises(_)
+                        | RealizabilityRefusal::Admission(_)
+                        | RealizabilityRefusal::Protocol(_)
+                        | RealizabilityRefusal::UnnamedNode(_)
+                        | RealizabilityRefusal::Stopped(_),
+                    ) => fault(),
+                }
+            })
         },
     )
 }

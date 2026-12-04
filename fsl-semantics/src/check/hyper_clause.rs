@@ -2809,37 +2809,35 @@ fn body_refusal_at(
             location,
         );
     }
-    let cause = match *refusal.cause {
-        CheckCause::MissingName(_) if missing_member.is_some() => HyperCause::BodyMissing {
-            name: missing_member.expect("checked above"),
-            span,
+    let missing_body = match (missing_member, &*refusal.cause) {
+        (
+            Some(name),
+            CheckCause::MissingName(_) | CheckCause::IllTyped(_) | CheckCause::StateModel(_),
+        ) => Some(HyperCause::BodyMissing { name, span }),
+        _ => None,
+    };
+    let cause = match missing_body {
+        Some(cause) => cause,
+        None => match *refusal.cause {
+            CheckCause::MissingName(name) => HyperCause::BodyMissing { name, span },
+            CheckCause::MissingQualifiedName(name) => HyperCause::BodyMissing {
+                name: name.name,
+                span,
+            },
+            CheckCause::MissingSegment { name, .. } => HyperCause::BodyMissing { name, span },
+            CheckCause::AmbiguousName { name, .. } => HyperCause::BodyShadows { name, span },
+            CheckCause::IllTyped(filament_exact::IllTypedCause::AmbiguousLiteral) => {
+                HyperCause::BodyAmbiguousLiteral { span }
+            }
+            CheckCause::Unproved(obligation) => HyperCause::BodyUnproved { obligation, span },
+            CheckCause::Hyper(_) => HyperCause::BodyUnsupported { span },
+            CheckCause::UnsupportedNavigation(_)
+            | CheckCause::ObjectReadInValueInvariant
+            | CheckCause::PopulationFormOutsideRefinement
+            | CheckCause::PopulationFormNotChecked { .. } => HyperCause::BodyUnsupported { span },
+            CheckCause::ProfileProhibitedOperator(_) => HyperCause::BodyIllTyped { span },
+            _ => HyperCause::BodyIllTyped { span },
         },
-        CheckCause::IllTyped(_) if missing_member.is_some() => HyperCause::BodyMissing {
-            name: missing_member.expect("checked above"),
-            span,
-        },
-        CheckCause::StateModel(_) if missing_member.is_some() => HyperCause::BodyMissing {
-            name: missing_member.expect("checked above"),
-            span,
-        },
-        CheckCause::MissingName(name) => HyperCause::BodyMissing { name, span },
-        CheckCause::MissingQualifiedName(name) => HyperCause::BodyMissing {
-            name: name.name,
-            span,
-        },
-        CheckCause::MissingSegment { name, .. } => HyperCause::BodyMissing { name, span },
-        CheckCause::AmbiguousName { name, .. } => HyperCause::BodyShadows { name, span },
-        CheckCause::IllTyped(filament_exact::IllTypedCause::AmbiguousLiteral) => {
-            HyperCause::BodyAmbiguousLiteral { span }
-        }
-        CheckCause::Unproved(obligation) => HyperCause::BodyUnproved { obligation, span },
-        CheckCause::Hyper(_) => HyperCause::BodyUnsupported { span },
-        CheckCause::UnsupportedNavigation(_)
-        | CheckCause::ObjectReadInValueInvariant
-        | CheckCause::PopulationFormOutsideRefinement
-        | CheckCause::PopulationFormNotChecked { .. } => HyperCause::BodyUnsupported { span },
-        CheckCause::ProfileProhibitedOperator(_) => HyperCause::BodyIllTyped { span },
-        _ => HyperCause::BodyIllTyped { span },
     };
     Found::Typed(cause, location)
 }

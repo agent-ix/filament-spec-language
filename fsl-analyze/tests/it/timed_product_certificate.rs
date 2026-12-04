@@ -33,6 +33,7 @@ mod elapsed_region;
 mod general_source_oracles;
 mod region_idle;
 mod region_successor;
+mod region_tails;
 mod region_walks;
 mod reset_long_run;
 mod tie_elapsed;
@@ -666,6 +667,40 @@ fn strict_mean_time_is_certified_over_boundary_regions() {
     let key: Value = serde_json::from_slice(&bytes).expect("canonical ProductKey");
     assert_eq!(key[4][1][0], "boundary-region");
     assert!(accepted(&world, "MeanTime", &doc));
+}
+
+/// FR-922-AC-3: the expected-time threshold is no clock constant, so `<= 3 ms`
+/// and `<= 3.01 ms` over the same strict guard state one document scale and
+/// one set of states (hand: the constants are 1 ms and the guard's, so the
+/// unit stays 1 ms and the value is `20/9` in both).
+#[trace("TC-2491", "FR-922-AC-3")]
+#[test]
+fn an_expected_time_threshold_leaves_the_certificate_scale_alone() {
+    let documents: Vec<Value> = ["<= 3 ms", "<= 3.01 ms"]
+        .into_iter()
+        .map(|bound| {
+            let world = retx(
+                STRICT,
+                true,
+                "",
+                &format!(
+                    "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler \
+                     on origin {{ expected elapsed until holds(c.late) {bound} }}\n"
+                ),
+            );
+            let record = settle(&world, "MeanTime");
+            assert_eq!(proved_value(&record), ratio(20, 9), "{bound}");
+            document(&record)
+        })
+        .collect();
+    assert_eq!(
+        documents[0]["objective"]["timed"]["scale"],
+        documents[1]["objective"]["timed"]["scale"]
+    );
+    assert_eq!(
+        documents[0]["values"].as_array().map(Vec::len),
+        documents[1]["values"].as_array().map(Vec::len)
+    );
 }
 
 /// FR-198-AC-6: strong send fairness retains the fair extrema and objective

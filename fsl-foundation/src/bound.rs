@@ -145,6 +145,31 @@ pub enum FiniteBound {
     },
 }
 
+impl Ord for FiniteBound {
+    /// Variants order by [`FiniteBoundKind`]; within one variant, by its
+    /// members (an integer range by lower then upper bound).
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.kind()
+            .cmp(&other.kind())
+            .then_with(|| match (self, other) {
+                (Self::Cardinality { maximum: a }, Self::Cardinality { maximum: b }) => a.cmp(b),
+                (Self::IntegerRange(a), Self::IntegerRange(b)) => a
+                    .lower()
+                    .cmp(b.lower())
+                    .then_with(|| a.upper().cmp(b.upper())),
+                (Self::Depth { maximum: a }, Self::Depth { maximum: b }) => a.cmp(b),
+                (Self::Variants { members: a }, Self::Variants { members: b }) => a.cmp(b),
+                _ => core::cmp::Ordering::Equal,
+            })
+    }
+}
+
+impl PartialOrd for FiniteBound {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// A [`FiniteBound`] constructor was given an empty or inverted range.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EmptyFiniteBound {
@@ -223,7 +248,7 @@ impl FiniteBound {
 /// Its `kind` (FSpec FR-331 `kind`) pairs with its bound: [`ProofBound::new`]
 /// refuses a bound whose kind is not the one [`DomainKind::finite_kind`]
 /// names, so no `ProofBound` exists with a missing or mispaired kind.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProofBound {
     domain: DomainKey,
     kind: Option<DomainKind>,
@@ -399,7 +424,7 @@ impl TimedIntervalKey {
 
 #[cfg(test)]
 mod tests {
- /// TC-1295: a tick interval's integral closed bounds are read
+    /// TC-1295: a tick interval's integral closed bounds are read
     /// from `[a, b]` (zero width included); an open end, a rational bound or a
     /// bound above `u64::MAX` is no tick interval.
     #[trace("TC-1295")]
@@ -584,7 +609,7 @@ mod tests {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
     }
 
- /// "Behavior": a timed interval admits `0 <= a <= b`, refusing a
+    /// "Behavior": a timed interval admits `0 <= a <= b`, refusing a
     /// negative lower bound, `a > b` and an open end with `a = b`; `[a, a]`
     /// is punctual; membership and reach read each end's openness exactly;
     /// the FR-255 key tells `[a, b)` from `[a, b]`.
@@ -635,7 +660,7 @@ mod tests {
         );
     }
 
- /// `[q, *)` has a least distance and no upper bound; it contains
+    /// `[q, *)` has a least distance and no upper bound; it contains
     /// every offset from `q` on and reaches every offset, `[0, *)` is the whole
     /// half line, and its key differs from a bounded interval's.
     #[trace("TC-2623")]

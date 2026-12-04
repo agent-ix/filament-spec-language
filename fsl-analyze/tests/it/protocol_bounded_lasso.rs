@@ -34,7 +34,8 @@ use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
     CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep, ModelTraceRefusal,
     ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, StepSite, TemporalCounterexample,
+    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
+    TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
@@ -52,6 +53,11 @@ const FORK_JOIN: &str = "repeat Loop by w visible () while { true } \
 fn fork_join(formula: &str) -> Case {
     let unit = contracts("self.v <= 1") + &protocol("P", "", FORK_JOIN, "d");
     Case::new(&(unit + &claim(formula)))
+}
+
+fn fork_join_tp4(formula: &str) -> Case {
+    let unit = contracts("self.v <= 1") + &protocol("P", "", FORK_JOIN, "d");
+    Case::new(&(unit + &tp3("on origin", formula)))
 }
 
 fn is_one(value: i64) -> bool {
@@ -307,6 +313,21 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
             at: TemporalPosition::new(0)
         })
     );
+}
+
+/// A fair fork/join cycle has no counted transition. The interval in this
+/// TP-4 obligation therefore never reaches distance one, even though its
+/// atom holds at every protocol position.
+#[trace("FR-126-AC-35")]
+#[test]
+fn tp4_interval_proof_uses_protocol_counted_transitions() {
+    let case = fork_join_tp4("always eventually[1,1] holds(k.v = 0)");
+    let outcome = case.check("P", &CellV(is_zero));
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Violated { .. }),
+        "a fair zero-counted loop never reaches interval distance one: {outcome:?}"
+    );
+    assert_eq!(case.label("P", &CellV(is_zero), &outcome), ResultLabel::Refuted);
 }
 
 /// The body of a protocol whose loop takes one counted step per pass.

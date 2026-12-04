@@ -102,7 +102,7 @@ mod instance_tuples;
 mod lift;
 mod reductions;
 
-use std::cell::{Cell, Ref};
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
@@ -140,6 +140,7 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
+use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{
     AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
     HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
@@ -155,8 +156,9 @@ use super::check::{
 };
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
-    retain_reduced_admitting, retain_with_fingerprint, GraphExploration, ProductStateId,
-    RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+    retain_reduced_admitting_with_accounting, retain_with_fingerprint, GraphExploration,
+    ProductStateId, RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem,
+    StateRebuildError,
 };
 use super::reduce;
 use crate::analyze::EngineBounds;
@@ -188,6 +190,7 @@ pub use alias::{alias_provisions, alias_system};
 pub use closed_read::{read_closed_undefined, ClosedRead};
 pub(crate) use instance_tuples::{claim_instance_tuples, parameter_instances, ParameterRequest};
 
+pub(crate) use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
 /// The refusal that an atom's recorded stop settles, as the temporal check
@@ -334,6 +337,26 @@ pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    check_hyper_inner(request, cancel, None, None)
+}
+
+#[implements("FR-621-AC-37")]
+pub(crate) fn check_hyper_capturing_reductions(
+    request: HyperCheckRequest<'_>,
+    cancel: &Cancel,
+    used: &std::cell::Cell<bool>,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
+    check_hyper_inner(request, cancel, Some(used), Some(accounting))
+}
+
+#[implements("FR-126-AC-33", "FR-126-AC-35", "FR-621-AC-37")]
+fn check_hyper_inner(
+    request: HyperCheckRequest<'_>,
+    cancel: &Cancel,
+    used_reductions: Option<&std::cell::Cell<bool>>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(
@@ -408,6 +431,9 @@ pub fn check_hyper(
     };
     let admitted = admitted_keys(&instances);
     let instances = if symmetric && clause.parameters().len() == 1 {
+        if let Some(used) = used_reductions {
+            used.set(true);
+        }
         orbit_representatives(instances, &keys, &admitted)
     } else {
         instances
@@ -415,6 +441,8 @@ pub fn check_hyper(
     let evaluator_clause = clause.evaluator_view();
     let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
     let run = Run {
+        accounting: accounting.map(RefCell::new),
+        used_reductions,
         request: &request,
         systems,
         group: copy_symmetry(&copy),
@@ -1077,6 +1105,8 @@ struct PartnerPath<'p> {
 }
 
 struct Run<'r, 'a> {
+    accounting: Option<RefCell<&'r mut Result<ItemAccounting, AccountingError>>>,
+    used_reductions: Option<&'r std::cell::Cell<bool>>,
     request: &'r HyperCheckRequest<'a>,
     systems: Vec<ModelSystem<'a>>,
     /// The group the products are reduced by: the clause's copy group
@@ -1664,6 +1694,7 @@ impl<'a> Run<'_, 'a> {
     /// HC-8: explore each distinct subject's reachable graph once under the
     /// request's limits. A subject that alone reaches a limit stops the item
     /// before any product is built.
+    #[implements("FR-621-AC-37")]
     fn precheck(&self, totals: &mut Totals) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
         let limits = self.request.limits.limits;
         for system in &self.systems {
@@ -1673,7 +1704,8 @@ impl<'a> Run<'_, 'a> {
             };
             // Each subject state is charged to the item's retained-bytes
             // allowance before the graph stores it (FR-255-AC-43).
-            let exploration = retain_reduced_admitting(
+            let mut accounting = self.accounting.as_ref().map(RefCell::borrow_mut);
+            let exploration = retain_reduced_admitting_with_accounting(
                 &watched,
                 &SymmetryGroup::default(),
                 None,
@@ -1686,6 +1718,7 @@ impl<'a> Run<'_, 'a> {
                 },
                 || self.cancel.poll() && self.cancel.cause().is_some(),
                 |_: &_, key_len: usize| self.admit(key_len),
+                accounting.as_mut().map(|capture| &mut ***capture),
             )
             .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
             totals.fingerprint_key_inputs = totals
@@ -1905,6 +1938,7 @@ impl<'a> Run<'_, 'a> {
 
     /// The retained graph of `product` under the limits `totals` leave.
     #[implements("FR-126-AC-34")]
+    #[implements("FR-621-AC-37")]
     fn retained<P>(
         &self,
         product: &P,
@@ -1925,7 +1959,8 @@ impl<'a> Run<'_, 'a> {
         >,
     {
         let identity = IdentityLimits::default();
-        let retained = retain_reduced_admitting(
+        let mut accounting = self.accounting.as_ref().map(RefCell::borrow_mut);
+        let retained = retain_reduced_admitting_with_accounting(
             product,
             group,
             None,
@@ -1938,6 +1973,7 @@ impl<'a> Run<'_, 'a> {
             },
             || self.cancel.poll() && self.cancel.cause().is_some(),
             |_: &HyperState, key_len: usize| self.admit(key_len),
+            accounting.as_mut().map(|capture| &mut ***capture),
         );
         match retained {
             Ok(graph) => Ok(graph),
@@ -2031,6 +2067,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Explore `instance`'s product. `Err(outcome)` is a run that ended
     /// before it had a graph to examine.
+    #[implements("FR-621-AC-37")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
@@ -2044,6 +2081,11 @@ impl<'a> Run<'_, 'a> {
         let spent = self.request.limits.limits;
         let reduced = product.swaps_copies() && !self.group.is_trivial();
         let group = self.reduced_by(&product, instance);
+        if !group.is_trivial() {
+            if let Some(used) = self.used_reductions {
+                used.set(true);
+            }
+        }
         let exploration = match &product {
             Built::Universal(product) => {
                 self.retained(product, &group, cap, totals, || product.take_halt())?
