@@ -1,0 +1,16 @@
+{
+  "observation_identity": "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+  "possibilities": {
+    "can_be_false": false,
+    "can_be_true": true,
+    "reason": "known"
+  },
+  "interval": {
+    "clock_identity": "clock:event-time",
+    "clock_revision": "1",
+    "unit": "USD",
+    "earliest": "8",
+    "latest": "12"
+  },
+  "ingestion_position": "11"
+}

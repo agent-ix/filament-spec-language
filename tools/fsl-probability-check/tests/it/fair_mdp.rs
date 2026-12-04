@@ -184,7 +184,7 @@ fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() {
     let (request, settlement) = request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
     let mut request =
         request.unwrap_or_else(|| panic!("the fair maximum is one half: {settlement:?}"));
-    super::bounded::replace_source_and_rebind(
+    super::bounded::replace_source(
         &mut request,
         &source.replace(
             "probability <= rational(3,5)",

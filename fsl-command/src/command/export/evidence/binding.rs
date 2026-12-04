@@ -17,7 +17,7 @@ use std::path::Path;
 pub(super) enum Binding {
     /// The re-derived export holds the obligation's record and equals the
     /// caller's `package`.
-    Bound(Assembled),
+    Bound(Box<Assembled>),
     /// The re-derivation did not assemble: its own outcome, unchanged.
     Unchanged(Box<RunResult>),
 }
@@ -131,7 +131,7 @@ pub(super) fn bind(
     export.floor = Floor::Any;
     let assembled = match assemble_for_evidence(directory, bytes, &export, limits, overrides)? {
         Rederived::Outcome(result) => return Ok(Binding::Unchanged(result)),
-        Rederived::Assembled(assembled) => assembled,
+        Rederived::Assembled(assembled) => *assembled,
     };
     let record = assembled
         .records
@@ -166,5 +166,5 @@ pub(super) fn bind(
             "the package is not the package this request's export assembles; export again and pass its package member",
         ));
     }
-    Ok(Binding::Bound(assembled))
+    Ok(Binding::Bound(Box::new(assembled)))
 }

@@ -364,8 +364,7 @@ fn an_ineligible_equality_keeps_its_operator_refusal() {
         &[("v", QUERIES)],
         "predicate f using v(a: Population<M::Node>[1], b: Population<M::Node>[1]): Boolean { a = b }",
     );
-    let CompileRefusal::Check { refusals } = *compiled.expect_err("unequal types refuse")
-    else {
+    let CompileRefusal::Check { refusals } = *compiled.expect_err("unequal types refuse") else {
         panic!("check-stage refusal")
     };
     assert_eq!(refusals.len(), 1);

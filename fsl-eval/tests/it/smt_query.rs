@@ -3,12 +3,12 @@
 //! model subject's transition relation and of a temporal item's proof
 //! queries, over the `Counter` and `Slot` subjects.
 
+use crate::support::{UnitSource, World};
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::ScalarLimits;
-use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
@@ -16,12 +16,10 @@ use fsl_eval::smt::{
     encode_smt_query, Measure, MonitorTable, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtItem, SmtQueryKind,
 };
-use fsl_foundation::SourceIdentity;
-use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations, TemporalProfile};
+use fsl_semantics::check::{CheckedTemporalClause, TemporalProfile};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::model::intake::{meaning, package_input};
+use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -165,16 +163,20 @@ fn document(object: &str, fields: Vec<Json>, operations: Vec<Json>) -> Vec<u8> {
     .into_bytes()
 }
 
-/// A checked package over a domain, its clauses and the snapshot of its
-/// initial state.
-struct World {
-    /// The keys of the start objects: the universe of the default query.
+/// A [`World`] with its clauses and the keys of the start objects, the
+/// universe of the default query.
+struct SmtQuery {
+    world: World,
     keys: Vec<String>,
-    package: CheckedPackage,
     clauses: Vec<CheckedTemporalClause>,
-    packages: fsl_semantics::model::intake::PackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: DocumentRef,
+}
+
+impl std::ops::Deref for SmtQuery {
+    type Target = World;
+
+    fn deref(&self) -> &World {
+        &self.world
+    }
 }
 
 /// The unit selecting `document` as `M` with `contracts` and, under the
@@ -187,7 +189,7 @@ fn world(
     profile: &str,
     formulas: &[&str],
     start: &[(&str, Json)],
-) -> World {
+) -> SmtQuery {
     world_with_activation(
         (object, variable),
         document,
@@ -207,7 +209,7 @@ fn world_with_activation(
     activation: &str,
     formulas: &[&str],
     start: &[(&str, Json)],
-) -> World {
+) -> SmtQuery {
     world_with_edited_graph(
         (object, variable),
         document,
@@ -229,8 +231,7 @@ fn world_with_edited_graph(
     (activation, edit): (&str, fn(&mut CheckedGraph)),
     formulas: &[&str],
     start: &[(&str, Json)],
-) -> World {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+) -> SmtQuery {
     let packages = package_input([document]).unwrap();
     let clauses: String = formulas
         .iter()
@@ -248,42 +249,16 @@ fn world_with_edited_graph(
          model M = \"{PACKAGE}\";\n\
          function Noop using v(): Boolean pure {{ true }}\n{contracts}{clauses}",
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
-        SourceIdentity::new("agent-ix", "smt"),
-        "smt.native",
-        unit.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
+    let mut graph = World::check_unit(
+        &unit,
+        &UnitSource {
+            authority: "agent-ix",
+            identity: "smt",
+            path: "smt.native",
+        },
         &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
-            &fsl_cst::ParserContext::new(),
-            text,
-            fsl_cst::Limits::default(),
-        )
-    })
-    .expect("the operation clauses parse");
-    let mut graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles")
-    .check(
         CheckMode::Linked,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
+        false,
     )
     .unwrap_or_else(|refusals| panic!("{unit}: the unit checks: {refusals:?}"));
     edit(&mut graph);
@@ -298,30 +273,10 @@ fn world_with_edited_graph(
         .iter()
         .map(|(key, fields)| json!({"key": key, "type": ident(object), "fields": fields}))
         .collect();
-    let header = json!({"identity": PACKAGE});
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": "s0"},
-        "observation": "current", "model": header,
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{"population": ident("objects"), "complete": true,
-            "objects": objects}],
-    });
-    let bytes = snapshot.to_string().into_bytes();
-    World {
+    SmtQuery {
         keys: start.iter().map(|(key, _)| (*key).to_owned()).collect(),
-        package: CheckedPackage::link(graph),
         clauses,
-        packages,
-        snapshots: BTreeMap::from([(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        )]),
-        initial: DocumentRef {
-            authority: "test".to_owned(),
-            identity: "s0".to_owned(),
-        },
+        world: World::of_graph(graph, packages, PACKAGE, &ident("objects"), json!(objects)),
     }
 }
 
@@ -338,7 +293,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     result_units: 1 << 30,
 };
 
-impl World {
+impl SmtQuery {
     fn subject(&self, keys: &[&str]) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
@@ -623,7 +578,7 @@ fn monitor_alphabet_width_overflow_is_a_typed_size_refusal() {
 const COUNTER_CONTRACT: &str = "pre CanInc using v on M::Counter::inc { self.value < 3 }\n\
      post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n";
 
-fn counter(profile: &str, formulas: &[&str]) -> World {
+fn counter(profile: &str, formulas: &[&str]) -> SmtQuery {
     counter_with(COUNTER_CONTRACT, profile, formulas)
 }
 
@@ -1051,7 +1006,7 @@ fn monitor_queries_encode_one_monitor_per_over_binding() {
     ));
 }
 
-fn counter_with(contracts: &str, profile: &str, formulas: &[&str]) -> World {
+fn counter_with(contracts: &str, profile: &str, formulas: &[&str]) -> SmtQuery {
     let document = document(
         "Counter",
         vec![field("Counter", "value", &ident("Level"), "required")],
@@ -1232,7 +1187,7 @@ fn satisfiable(script: &str) -> bool {
     search(0, &kinds, &names, &by_last, &mut Vec::new())
 }
 
-fn sat(world: &World, clause: usize, kind: SmtQueryKind) -> bool {
+fn sat(world: &SmtQuery, clause: usize, kind: SmtQueryKind) -> bool {
     satisfiable(&world.query(clause, kind).expect("encodes"))
 }
 
@@ -1321,7 +1276,7 @@ fn a_finite_trace_cannot_end_where_an_operation_is_certainly_enabled() {
     assert!(!sat(&world, 0, SmtQueryKind::Unrolling { depth: 2 }));
 }
 
-fn slot(formulas: &[&str], held: Json) -> World {
+fn slot(formulas: &[&str], held: Json) -> SmtQuery {
     let document = document(
         "Slot",
         vec![field("Slot", "held", &ident("Level"), "optional")],
@@ -1702,7 +1657,7 @@ fn a_query_too_large_to_write_is_refused_with_its_measure() {
 #[test]
 fn a_deadlock_is_a_terminal_state_no_declaration_intends() {
     let undeclared = counter_with(COUNTER_CONTRACT, INFINITE, &[]);
-    let sat_at = |world: &World, depth| {
+    let sat_at = |world: &SmtQuery, depth| {
         satisfiable(
             &world
                 .deadlock(SmtQueryKind::Unrolling { depth })
@@ -1771,7 +1726,7 @@ const TALLY_CONTRACT: &str =
      post B using v on M::Tally::bump { self.tally - pre(self.tally) = 1 }\n\
      post C using v on M::Tally::bump { self.tally < 3 and self.next = self.tally + 1 }\n";
 
-fn tally(contracts: &str, profile: &str, formulas: &[&str]) -> World {
+fn tally(contracts: &str, profile: &str, formulas: &[&str]) -> SmtQuery {
     let document = document(
         "Tally",
         vec![

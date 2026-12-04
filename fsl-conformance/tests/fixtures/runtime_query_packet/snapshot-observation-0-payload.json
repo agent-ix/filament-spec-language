@@ -1,0 +1,246 @@
+{
+  "observation_id": "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+  "binding_identity": "binding:refund",
+  "source_identity": "source:payments",
+  "schema_identity": "schema:refund/v1",
+  "subject": {
+    "authority": {
+      "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+      "bundleRevision": {
+        "namespace": "filament-core-data/producer-object-revision-1",
+        "value": "2026-09-11-1"
+      },
+      "digest": {
+        "label": "filament-canonical-json-1/1",
+        "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+      }
+    },
+    "kind": [
+      105,
+      120,
+      58,
+      47,
+      47,
+      97,
+      103,
+      101,
+      110,
+      116,
+      45,
+      105,
+      120,
+      47,
+      99,
+      111,
+      109,
+      109,
+      101,
+      114,
+      99,
+      101,
+      47,
+      116,
+      121,
+      112,
+      101,
+      47,
+      79,
+      114,
+      100,
+      101,
+      114
+    ],
+    "identity": [
+      111,
+      114,
+      100,
+      101,
+      114,
+      58,
+      79,
+      49
+    ]
+  },
+  "signal_identity": "signal:refund",
+  "trigger_identity": "trigger:refund-request",
+  "unit": "USD",
+  "value": {
+    "state": "present",
+    "value_type": "signed-integer",
+    "canonical_value": "4"
+  },
+  "visibility": "external",
+  "anchor": {
+    "kind": "timestamp",
+    "instant_nanos": "10"
+  },
+  "event_time_nanos": "-100",
+  "ingestion_time_nanos": "-99",
+  "causal_relationship": {
+    "declaration_identity": "ix://agent-ix/commerce/relationship/Order-shipment",
+    "authority": {
+      "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+      "bundleRevision": {
+        "namespace": "filament-core-data/producer-object-revision-1",
+        "value": "2026-09-11-1"
+      },
+      "digest": {
+        "label": "filament-canonical-json-1/1",
+        "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+      }
+    },
+    "interface_version": "1.2.0",
+    "identity": [
+      114,
+      101,
+      108,
+      97,
+      116,
+      105,
+      111,
+      110,
+      115,
+      104,
+      105,
+      112,
+      58,
+      114,
+      101,
+      102,
+      117,
+      110,
+      100,
+      58,
+      48
+    ],
+    "source": {
+      "authority": {
+        "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+        "bundleRevision": {
+          "namespace": "filament-core-data/producer-object-revision-1",
+          "value": "2026-09-11-1"
+        },
+        "digest": {
+          "label": "filament-canonical-json-1/1",
+          "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+        }
+      },
+      "kind": [
+        105,
+        120,
+        58,
+        47,
+        47,
+        97,
+        103,
+        101,
+        110,
+        116,
+        45,
+        105,
+        120,
+        47,
+        99,
+        111,
+        109,
+        109,
+        101,
+        114,
+        99,
+        101,
+        47,
+        116,
+        121,
+        112,
+        101,
+        47,
+        79,
+        114,
+        100,
+        101,
+        114
+      ],
+      "identity": [
+        111,
+        114,
+        100,
+        101,
+        114,
+        58,
+        79,
+        49
+      ]
+    },
+    "target": {
+      "authority": {
+        "bundleIdentity": "ix://agent-ix/commerce/bundle/orders-static-a",
+        "bundleRevision": {
+          "namespace": "filament-core-data/producer-object-revision-1",
+          "value": "2026-09-11-1"
+        },
+        "digest": {
+          "label": "filament-canonical-json-1/1",
+          "value": "sha256:18ac55664360042344dfd2edcf08981b3059dbac6bb0ca337cfbca47fc98774c"
+        }
+      },
+      "kind": [
+        105,
+        120,
+        58,
+        47,
+        47,
+        97,
+        103,
+        101,
+        110,
+        116,
+        45,
+        105,
+        120,
+        47,
+        99,
+        111,
+        109,
+        109,
+        101,
+        114,
+        99,
+        101,
+        47,
+        116,
+        121,
+        112,
+        101,
+        47,
+        83,
+        104,
+        105,
+        112,
+        109,
+        101,
+        110,
+        116
+      ],
+      "identity": [
+        115,
+        104,
+        105,
+        112,
+        109,
+        101,
+        110,
+        116,
+        58,
+        83,
+        49
+      ]
+    }
+  },
+  "clock": {
+    "identity": "clock:event-time",
+    "revision": "1",
+    "uncertainty_nanos": "0"
+  },
+  "lateness": "on-time",
+  "cutoff_identity": "sha256-jcs:f2d7c09be1bc40d377287ef3944f4621f9592953f1dd3c8f932f74e2b5a0bb41"
+}

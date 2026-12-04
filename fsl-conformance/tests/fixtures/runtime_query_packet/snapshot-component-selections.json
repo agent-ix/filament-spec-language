@@ -1,0 +1,219 @@
+{
+  "capture": [
+    "trigger:refund-request",
+    {
+      "kind": "timestamp-nanos",
+      "instant": "10"
+    },
+    [
+      [
+        "capture:refund:0",
+        "binding:refund",
+        "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+      ],
+      [
+        "capture:refund:1",
+        "binding:refund",
+        "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52"
+      ]
+    ]
+  ],
+  "progress": [
+    [
+      "clock:event-time",
+      "1"
+    ],
+    [
+      "source:payments"
+    ],
+    {
+      "clock_family": "timestamped-event",
+      "lower_nanos": "0",
+      "upper_inclusive_nanos": "29",
+      "carrier_end_exclusive_nanos": "30",
+      "watermark_nanos": "30"
+    },
+    "closed",
+    "trigger:refund-request",
+    [
+      "clock:event-time",
+      "1",
+      "40",
+      "ingestion-time-at-or-before",
+      "1"
+    ],
+    "restoration:O1"
+  ],
+  "closure": [
+    "clock:event-time",
+    "1",
+    [
+      "source:payments"
+    ],
+    {
+      "clock_family": "timestamped-event",
+      "lower_nanos": "0",
+      "upper_inclusive_nanos": "29",
+      "carrier_end_exclusive_nanos": "30",
+      "watermark_nanos": "30"
+    },
+    "closed"
+  ],
+  "completeness": [
+    "boundary:O1",
+    {
+      "clock_family": "timestamped-event",
+      "lower_nanos": "0",
+      "upper_inclusive_nanos": "29",
+      "carrier_end_exclusive_nanos": "30",
+      "watermark_nanos": "30"
+    },
+    [
+      [
+        "member:refund:0",
+        "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+        "available"
+      ],
+      [
+        "member:refund:1",
+        "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52",
+        "available"
+      ]
+    ]
+  ],
+  "activation": {
+    "trigger": [
+      "obligation:refund",
+      "binding:refund",
+      "trigger:refund-request",
+      "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+    ],
+    "interval": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "8",
+      "12"
+    ],
+    "captures": [
+      [
+        "capture:refund:0",
+        "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+        "signed-integer",
+        "4",
+        "source:payments"
+      ],
+      [
+        "capture:refund:1",
+        "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52",
+        "signed-integer",
+        "6",
+        "source:payments"
+      ]
+    ],
+    "deadline": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "0",
+      "29"
+    ],
+    "progress": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "30",
+      "30"
+    ],
+    "event": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "8",
+      "12"
+    ],
+    "cutoff": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "10",
+      "20"
+    ],
+    "proofs": [
+      true,
+      true,
+      true
+    ],
+    "contributions": [
+      null,
+      null
+    ]
+  },
+  "position": [
+    "ledger:query",
+    "clock:event-time",
+    "1",
+    [
+      [
+        0,
+        "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52"
+      ],
+      [
+        1,
+        "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7"
+      ]
+    ]
+  ],
+  "clock": [
+    "clock:event-time",
+    "1"
+  ],
+  "partial": [
+    "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+    [
+      false,
+      true,
+      "known"
+    ],
+    [
+      "clock:event-time",
+      "1",
+      "USD",
+      "8",
+      "12"
+    ],
+    "11"
+  ],
+  "availability": [
+    [
+      "result:query"
+    ],
+    [
+      "result:query"
+    ],
+    "available",
+    "available"
+  ],
+  "observations": [
+    [
+      "sha256-jcs:503a8a50414b56e71cbc28377a2eb1bfe2fb952bcff9481e813f66e1372f0bc7",
+      [
+        "clock:event-time",
+        "1",
+        "40",
+        "ingestion-time-at-or-before",
+        "1"
+      ]
+    ],
+    [
+      "sha256-jcs:5f8bd1560633934b83ac96ed624d503495cb1677cc5f676a2040939f45eeeb52",
+      [
+        "clock:event-time",
+        "1",
+        "40",
+        "ingestion-time-at-or-before",
+        "1"
+      ]
+    ]
+  ]
+}

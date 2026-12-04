@@ -488,8 +488,8 @@ they conflict under the registration rule: both are withdrawn, one `duplicate-ba
 refusal keyed by the `BackendId` is recorded, and the identity stays
 unregistered for the run (FR-288). The origin is a driver-supplied fact held in
 the registry. A manifest never states it, so a plugin cannot claim to be
-linked. A byte-identical registration stays idempotent, and the outcome does
-not depend on registration order (PV-2 item 2). The built-in `kani` and a
+linked. A second registration of one identity, byte-identical or not, is refused, and
+the outcome does not depend on registration order (PV-2 item 2). The built-in `kani` and a
 plugin manifest declaring `kani` therefore neither wins: the identity is
 unregistered and its items have no candidate and decline.
 

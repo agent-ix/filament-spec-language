@@ -43,6 +43,19 @@ impl<'a> UseEmissionBudget<'a> {
         }
     }
 
+    /// Run `read` over this emission's own ledger and Cancel, so a traversal
+    /// of the base package continues the one use-location allowance.
+    pub(super) fn traversal<R>(
+        &mut self,
+        read: impl FnOnce(&mut filament_contract_model::CheckedNativeTraversalBudget<'_>) -> R,
+    ) -> R {
+        let mut budget = filament_contract_model::CheckedNativeTraversalBudget::new(
+            &mut self.ledger,
+            self.cancel,
+        );
+        read(&mut budget)
+    }
+
     #[implements("FR-531-AC-68")]
 
     pub(super) fn consumed(&self) -> (u64, u64) {

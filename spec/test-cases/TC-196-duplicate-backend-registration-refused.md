@@ -19,9 +19,9 @@ new one are refused with `invalid_capability`/`duplicate-backend`, naming the
 identity, and the held registration is withdrawn -- **not** left standing.
 Scope: FR-075-AC-4.
 
-Two unequal descriptors under one identity conflict outright, and neither
-survives. Only a registration identical to the one already held is not
-refused (FR-075-AC-7, [TC-448](TC-448-identical-repeat-registration-is-idempotent.md)).
+Two descriptors under one identity conflict outright, and neither
+survives. An identical repeat conflicts as well
+(FR-075-AC-7, [TC-448](TC-448-identical-repeat-registration-is-refused.md)).
 
 Catches an implementation that silently overwrites the first registration
 with the second (losing the original advertisement set), an implementation

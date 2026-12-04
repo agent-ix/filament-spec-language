@@ -806,6 +806,17 @@ pub struct StateModelMembers {
     pub relationships: Vec<DeclarationKey>,
 }
 
+/// Why [`StateModel::read_state_object_types`] stopped.
+#[derive(Debug)]
+pub enum StateObjectTypesFailure {
+    /// A retained owner's original allowance was exhausted at its first
+    /// unpaid charge, or the model retains no owner to charge.
+    Admission(AdmissionFailure),
+    /// Assembly refused a declaration, the request was cancelled, or a model
+    /// type is left without checked attributes.
+    Assembly(crate::check::AssemblyRefusal),
+}
+
 /// FR-106's re-derived model views and the checked type environment.
 #[derive(Debug)]
 pub struct StateModel {
@@ -939,6 +950,137 @@ impl StateModel {
         self.types = StateTypes::Owned(Box::new(types));
         self.observation_facts.take();
         Ok(&self.types)
+    }
+
+    /// How many state-machine and process object types the selected domain
+    /// packages declare, the work [`Self::read_state_object_types`] performs.
+    pub fn state_object_declaration_count(&self) -> usize {
+        self.views
+            .iter()
+            .filter(|view| !view.is_source())
+            .flat_map(|view| view.view.domain_package().records.iter())
+            .filter(|record| {
+                matches!(
+                    record,
+                    DomainPackageRecord::StateMachine(_) | DomainPackageRecord::Process(_)
+                )
+            })
+            .count()
+    }
+
+    /// Declare the state-machine and process object types of this model's
+    /// retained normalization owners beside the types it holds, as S3's
+    /// assembly declares them. A package world projected from Contract IR
+    /// declares object types only, so a snapshot naming a lifecycle or
+    /// process would otherwise fault. No model is re-normalized. Each owner
+    /// pays one work unit per declaration to its original meter (ceiling,
+    /// counter and cancellation), and type admission runs under that owner's
+    /// `ancestor_steps` and the work it has left, and under `cancel`; no
+    /// allowance is granted here.
+    ///
+    /// # Errors
+    ///
+    /// [`StateObjectTypesFailure::Admission`] when an owner's allowance is
+    /// exhausted at its first unpaid charge or the model retains no owners;
+    /// [`StateObjectTypesFailure::Assembly`] when assembly cannot type a
+    /// member, `cancel` is tripped, or a model type is left without attributes.
+    #[implements("FR-940-AC-66", "FR-940-AC-67")]
+    pub fn read_state_object_types(
+        &mut self,
+        units: &BTreeMap<String, filament_exact::UnitId>,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
+        use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
+        let owners = self.normalized_models.clone().ok_or_else(|| {
+            StateObjectTypesFailure::Admission(crate::fault::observation_admission(
+                "state-object-types-need-retained-owners",
+            ))
+        })?;
+        let span = fsl_foundation::Span { start: 0, end: 0 };
+        let mut types = (*self.types).clone();
+        for owner in owners.iter().filter(|owner| !owner.source) {
+            let declarations = owner
+                .view()
+                .domain_package()
+                .records
+                .iter()
+                .filter(|record| {
+                    matches!(
+                        record,
+                        DomainPackageRecord::StateMachine(_) | DomainPackageRecord::Process(_)
+                    )
+                })
+                .count();
+            if declarations == 0 {
+                continue;
+            }
+            owner
+                .charge_reference_work(
+                    NormalizationChargePoint::NormalizeDeclaration,
+                    u64::try_from(declarations).unwrap_or(u64::MAX),
+                )
+                .map_err(|incomplete| {
+                    StateObjectTypesFailure::Admission(AdmissionFailure::Refused(Box::new(
+                        crate::model::observation::normalization_limit_record(&incomplete),
+                    )))
+                })?;
+            let limits = owner.normalization_limits();
+            let environment = filament_semantic_value::declaration::TypeEnvironmentLimits {
+                ancestor_steps: limits.ancestor_steps,
+                work_units: limits
+                    .work_units
+                    .saturating_sub(owner.consumed(NormalizationLimitKind::WorkUnits)),
+            };
+            types = crate::check::state_object_environment(
+                owner.view(),
+                span,
+                &types,
+                units,
+                environment,
+                cancel,
+            )
+            .map_err(StateObjectTypesFailure::Assembly)?;
+        }
+        self.types = StateTypes::Owned(Box::new(types));
+        self.observation_facts.take();
+        Ok(&self.types)
+    }
+
+    /// Refuse, at its original declaration, an object type of a selected
+    /// domain package that has no checked attributes: the snapshot admission
+    /// of a value-invariant run would otherwise find it and fault. Other
+    /// analyses never read such a type's attributes and do not call this.
+    ///
+    /// # Errors
+    ///
+    /// [`StateObjectTypesFailure::Assembly`] naming the declaration.
+    pub fn require_object_attributes(&self) -> Result<(), StateObjectTypesFailure> {
+        let span = fsl_foundation::Span { start: 0, end: 0 };
+        for view in self.views.iter().filter(|view| !view.is_source()) {
+            for (key, effective) in view.view.type_identities() {
+                if view.view.object_universe_of(key).is_some()
+                    && self.types.attributes(effective.clone()).is_none()
+                {
+                    return Err(StateObjectTypesFailure::Assembly(
+                        crate::check::AssemblyRefusal {
+                            errors: vec![crate::check::AssemblyError {
+                                span,
+                                cause: crate::check::AssemblyCause::UnsupportedModelMember {
+                                    alias: view
+                                        .view
+                                        .domain_package()
+                                        .model_selection
+                                        .identity
+                                        .clone(),
+                                    node: key.node.clone(),
+                                },
+                            }],
+                        },
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Reconstruct a dense timed model from the selected domain package whose

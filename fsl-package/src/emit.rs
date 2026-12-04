@@ -19,7 +19,7 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_path_condition_frames, ApplicationOperator,
+    encode_checked_package_v2_with_type_invariant_forms, ApplicationOperator,
     CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
     CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
@@ -424,6 +424,10 @@ pub enum EmitRefusal {
     /// the base nodes at their base positions.
     #[error("the base requirement rows cannot be carried: {0}")]
     RequirementRowCarry(&'static str),
+    /// A writer that re-encodes an admitted base package cannot read the
+    /// base type-invariant table back through its funded accessor.
+    #[error("the base type-invariant table cannot be carried: {0}")]
+    TypeInvariantCarry(String),
     /// FR-640: a clock selection keyed by clock name does not fit the
     /// program's clock-bearing declarations.
     #[error("{0}")]
@@ -871,6 +875,7 @@ impl EmitRefusal {
             Self::TimedModelWriterInvariant(_)
             | Self::MonitorPlanInvariant(_)
             | Self::RequirementRowCarry(_)
+            | Self::TypeInvariantCarry(_)
             | Self::RefinementSubjectNotEmitted => Code::RuntimeInvariant,
             Self::RefinementIdentityEncoding | Self::LiteralEncoding => Code::OutputFailure,
             Self::RefinementNotEmitted => Code::UnsupportedConstruct,
@@ -914,6 +919,7 @@ impl EmitRefusal {
             | Self::TimedModelWriterInvariant(_)
             | Self::MonitorPlanInvariant(_)
             | Self::RequirementRowCarry(_)
+            | Self::TypeInvariantCarry(_)
             | Self::MonitorPlanAmbiguous { .. }
             | Self::RefinementSubjectNotEmitted
             | Self::RefinementIdentityEncoding
@@ -8558,6 +8564,20 @@ pub fn emit_timed_models(
         nodes,
         operand_rows,
     };
+    // The base's genuine invariant table keeps its absence or completeness:
+    // no invariant node is a timed node, so its rows name the same nodes here.
+    let type_invariant_forms = use_budget.traversal(|budget| {
+        base.type_invariant_forms_with_budget(budget)
+            .map_err(|failure| EmitRefusal::TypeInvariantCarry(failure.to_string()))
+            .map(|forms| {
+                forms.map(|forms| {
+                    forms
+                        .into_iter()
+                        .map(|form| form.row.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+    })?;
     let capability_report = base.capability_report().to_vec();
     let diagnostics = base.diagnostics().clone();
     let operation_effects = base.operation_effects().map(|rows| {
@@ -8580,7 +8600,7 @@ pub fn emit_timed_models(
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
     let package = EmittedPackage::new(base.name(), &lock, |name| {
-        encode_checked_package_v2_with_path_condition_frames(
+        encode_checked_package_v2_with_type_invariant_forms(
             name,
             &lock,
             &semantic_graph,
@@ -8600,6 +8620,7 @@ pub fn emit_timed_models(
             (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
             correlation_rows.as_deref(),
             (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+            type_invariant_forms.as_deref(),
             &capability_report,
             &diagnostics,
             limits.canonical(),
@@ -10245,6 +10266,10 @@ fn emit_package_nodes(
     meter.charge(&requirement_rows)?;
     let path_condition_frames =
         value_validity_requirements::frame_rows(ids, &producer_node_ids, &value_validity.frames)?;
+    let type_invariant_forms = type_invariants::rows(graph, &producer_node_ids)?;
+    if let Some(rows) = &type_invariant_forms {
+        meter.charge(rows)?;
+    }
     let selected_source_collection_rows = source_collection_rows(graph, &emitted_node_ids)?;
     let operation_effects = graph
         .operation_effects()
@@ -10395,7 +10420,7 @@ fn emit_package_nodes(
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
     let package = EmittedPackage::new(graph.package_name(), &lock, |name| {
-        encode_checked_package_v2_with_path_condition_frames(
+        encode_checked_package_v2_with_type_invariant_forms(
             name,
             &lock,
             &semantic_graph,
@@ -10418,6 +10443,7 @@ fn emit_package_nodes(
             (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
             Some(&correlation_rows),
             (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+            type_invariant_forms.as_deref(),
             &capability_report,
             &diagnostics,
             limits.canonical(),
@@ -14140,6 +14166,7 @@ mod model_correspondence;
 mod model_relation_requirements;
 mod probabilistic;
 mod selected_rows;
+mod type_invariants;
 mod value_validity_requirements;
 
 #[cfg(test)]

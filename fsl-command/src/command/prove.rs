@@ -24,6 +24,14 @@ pub struct ProveResult {
     pub sources: crate::Sources,
 }
 
+/// Caller-selected controls for one provider-backed `prove` run.
+pub struct ProveRunControls<'a> {
+    /// Optional override for the request's certification policy.
+    pub require_certified: Option<bool>,
+    /// Cancellation shared with the underlying analyze settlement.
+    pub cancel: &'a Cancel,
+}
+
 /// Read and settle a `native-prove/1` request with the linked FSL engines.
 pub fn prove(
     path: &Path,
@@ -91,7 +99,16 @@ pub fn prove_with_providers_and_limits(
     cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
     prove_with_providers_and_limits_and_certification(
-        path, limits, caller, negotiate, providers, options, None, cancel,
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        ProveRunControls {
+            require_certified: None,
+            cancel,
+        },
     )
 }
 
@@ -107,10 +124,9 @@ pub fn prove_with_providers_and_limits_and_certification(
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
-    require_certified: Option<bool>,
-    cancel: &Cancel,
+    controls: ProveRunControls<'_>,
 ) -> Result<ProveResult, Box<RunError>> {
-    let certification = require_certified.map(|required| {
+    let certification = controls.require_certified.map(|required| {
         if required {
             fsl_replay::CertificationPolicy::RequireCertified
         } else {
@@ -124,7 +140,7 @@ pub fn prove_with_providers_and_limits_and_certification(
         negotiate,
         providers,
         options,
-        cancel,
+        controls.cancel,
         fsl_replay::Operation::Prove,
         certification,
     )?;

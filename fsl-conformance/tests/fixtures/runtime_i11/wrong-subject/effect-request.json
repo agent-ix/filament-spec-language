@@ -1,0 +1,1 @@
+{"adapter":"fixture/refund-adapter/1","arguments":{"amount":{"type":"integer","value":"1200"}},"identity":"request:Q1","operation":"refund"}

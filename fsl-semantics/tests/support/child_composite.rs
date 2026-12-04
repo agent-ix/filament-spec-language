@@ -21,7 +21,7 @@ use serde_json::{json, Value};
     reason = "a test binary also loads the K2 builder directly"
 )]
 mod base;
-pub(crate) use base::{id, PACKAGE};
+pub(crate) use base::{clause, id, PACKAGE};
 
 const NATIVE: &str = "ix://filament/native";
 

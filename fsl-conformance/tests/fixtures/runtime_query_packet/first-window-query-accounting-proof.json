@@ -1,0 +1,33 @@
+{
+  "required_identity_lengths": [
+    71,
+    71,
+    71,
+    71,
+    71,
+    71,
+    71,
+    75,
+    9,
+    75,
+    50,
+    13,
+    19
+  ],
+  "optional_component_identity_lengths": [
+    71,
+    71
+  ],
+  "axis_lengths_root_group_effect_u64_enums": [
+    33,
+    8,
+    36,
+    8,
+    2
+  ],
+  "predicate_all_bytes": 1,
+  "selection_input_bytes": 968,
+  "lineage_bytes": 687,
+  "bundle_bytes": 46056,
+  "input_bytes": 47711
+}
