@@ -445,7 +445,10 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
     );
     for (row, produced) in enum_rows.iter().enumerate() {
         if !produced {
-            failures.push(format!("ENUMS row never produced a mutant: {:?}", ENUMS[row]));
+            failures.push(format!(
+                "ENUMS row never produced a mutant: {:?}",
+                ENUMS[row]
+            ));
         }
     }
     for (index, allowed) in ALLOWED_GENERALIZATIONS.iter().enumerate() {

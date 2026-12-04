@@ -21,17 +21,28 @@ fn settle_under_statuses(
     limit: i64,
     pre_cancelled: bool,
     statuses: &[SolverStatus],
-) -> (TerminalValue, Vec<(SolverStatus, Result<TerminalValue, SolverStatus>)>) {
+) -> (
+    TerminalValue,
+    Vec<(SolverStatus, Result<TerminalValue, SolverStatus>)>,
+) {
     let world = world(CONTRACT, &[("c", 0)]);
     let package = crate::counter::bounded_package_with_clauses(
         &world.documents.document,
-        &[("Bounded", "", &format!("always[0,3] holds(c.value <= {limit})"))],
+        &[(
+            "Bounded",
+            "",
+            &format!("always[0,3] holds(c.value <= {limit})"),
+        )],
     );
     let clause_node = &package.graph().temporal_clauses()[0];
     let claim = OccurrenceKey::new(clause_node.identity(), clause_node.claim().clone());
     let clause = clause_node.clause();
     let letters = crate::counter::Letters {
-        atom: if limit == 3 { |value| Some(value <= 3) } else { |value| Some(value <= 2) },
+        atom: if limit == 3 {
+            |value| Some(value <= 3)
+        } else {
+            |value| Some(value <= 2)
+        },
     };
     let temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
         .expect("the temporal declaration has valid clock selections");
@@ -64,7 +75,11 @@ fn settle_under_statuses(
     };
     let subject = SubjectSelection::default_over(&world.documents.snapshots);
     let source = crate::counter::unit_text("")
-        + &crate::counter::clause_text("Bounded", "", &format!("always[0,3] holds(c.value <= {limit})"));
+        + &crate::counter::clause_text(
+            "Bounded",
+            "",
+            &format!("always[0,3] holds(c.value <= {limit})"),
+        );
     let source = source.replace(
         "filament.temporal.infinite-trace/v1",
         "filament.temporal.event-position.false-extension/v1",

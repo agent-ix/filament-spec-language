@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeOutcome, AnalyzeRequest, ClaimItem, Counterexample,
@@ -28,7 +29,6 @@ use fsl_route::request::ExtentClassification;
 use fsl_route::routing::Disposition;
 use fsl_route::{Candidate, Mode, ProviderOrigin};
 use fsl_semantics::check::Capability;
-use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::trace;
 
 pub(crate) const EXTERNAL: &str = "fsl.canonical-test-provider";
@@ -587,7 +587,9 @@ fn assert_process_failure(verdict: ProviderVerdict, cause: ToolFailure) {
     let mut expected = serde_json::json!({
         "kind": "tool-failure", "defect": cause.defect(),
     });
-    if let ToolFailure::FrameLength { limit, value } | ToolFailure::TotalBytes { limit, value } = cause {
+    if let ToolFailure::FrameLength { limit, value } | ToolFailure::TotalBytes { limit, value } =
+        cause
+    {
         expected["limit"] = limit.into();
         expected["value"] = value.into();
     }
@@ -716,7 +718,8 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
         ToolFailure::UnadvertisedKind,
         ToolFailure::MissingTerminalRecord,
     ];
-    let limit_mismatch = InternalFault::new("external-provider", "limit-cause-mismatch").catalog_code();
+    let limit_mismatch =
+        InternalFault::new("external-provider", "limit-cause-mismatch").catalog_code();
     let process_mismatch =
         InternalFault::new("external-provider", "process-cause-mismatch").catalog_code();
     let accepts = |limit: ProviderLimit, cause: ToolFailure| match limit {
@@ -737,7 +740,8 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
             if accepts(limit, cause) {
                 continue;
             }
-            let (analyzed, served) = process_failure_result(ProviderVerdict::Failed { limit, cause });
+            let (analyzed, served) =
+                process_failure_result(ProviderVerdict::Failed { limit, cause });
             assert_eq!(
                 analyzed.records[0].value(),
                 &TerminalValue::Failed,
