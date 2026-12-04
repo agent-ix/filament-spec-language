@@ -644,6 +644,8 @@ fn check_collisions(held: &[HeldExtension], core: &CoreVocabulary) -> Result<(),
 
 /// Why [`strict_definition`] refused a definition. The kind is decided from
 /// the document's member names, never from the deserializer's wording.
+/// An unknown member anywhere wins over a shape failure, so the kind does not
+/// depend on the order the deserializer reads the document in.
 enum StrictDefinitionError {
     /// A member the typed definition does not have.
     UnknownMember { detail: String },
@@ -658,7 +660,14 @@ enum StrictDefinitionError {
 /// member names of one object and, for each member that holds objects, the
 /// table of those objects (an array's elements share one table).
 struct KnownMembers {
-    names: &'static [(&'static str, Option<&'static KnownMembers>)],
+    names: &'static [(&'static str, Option<Nested>)],
+}
+
+/// The table of the objects a member holds, and whether they sit in an array.
+#[derive(Clone, Copy)]
+struct Nested {
+    table: &'static KnownMembers,
+    array: bool,
 }
 
 const CLAUSE_MEMBERS: KnownMembers = KnownMembers {
@@ -668,49 +677,90 @@ const NODE_MEMBERS: KnownMembers = KnownMembers {
     names: &[
         ("keyword", None),
         ("node_kind", None),
-        ("clauses", Some(&CLAUSE_MEMBERS)),
+        (
+            "clauses",
+            Some(Nested {
+                table: &CLAUSE_MEMBERS,
+                array: true,
+            }),
+        ),
     ],
 };
 const PRODUCTION_MEMBERS: KnownMembers = KnownMembers {
     names: &[("keyword", None), ("clauses", None)],
 };
 const GRAMMAR_MEMBERS: KnownMembers = KnownMembers {
-    names: &[("productions", Some(&PRODUCTION_MEMBERS))],
+    names: &[(
+        "productions",
+        Some(Nested {
+            table: &PRODUCTION_MEMBERS,
+            array: true,
+        }),
+    )],
 };
 const TYPED_NODE_MEMBERS: KnownMembers = KnownMembers {
-    names: &[("nodes", Some(&NODE_MEMBERS))],
+    names: &[(
+        "nodes",
+        Some(Nested {
+            table: &NODE_MEMBERS,
+            array: true,
+        }),
+    )],
 };
 const DEFINITION_MEMBERS: KnownMembers = KnownMembers {
     names: &[
-        ("grammar_schema", Some(&GRAMMAR_MEMBERS)),
-        ("typed_node_schema", Some(&TYPED_NODE_MEMBERS)),
+        (
+            "grammar_schema",
+            Some(Nested {
+                table: &GRAMMAR_MEMBERS,
+                array: false,
+            }),
+        ),
+        (
+            "typed_node_schema",
+            Some(Nested {
+                table: &TYPED_NODE_MEMBERS,
+                array: false,
+            }),
+        ),
     ],
 };
 
 /// The JSON pointer of the first member `value` carries that `known` does
 /// not name, if any.
 fn first_unknown_member(value: &Value, known: &KnownMembers, pointer: &str) -> Option<String> {
-    match value {
-        Value::Object(members) => {
-            for (name, member) in members {
-                let member_pointer =
-                    format!("{pointer}/{}", name.replace('~', "~0").replace('/', "~1"));
-                let Some((_, nested)) = known.names.iter().find(|(known, _)| known == name) else {
-                    return Some(member_pointer);
-                };
-                if let Some(nested) = nested {
-                    if let Some(found) = first_unknown_member(member, nested, &member_pointer) {
-                        return Some(found);
-                    }
-                }
+    let Value::Object(members) = value else {
+        return None;
+    };
+    for (name, member) in members {
+        let member_pointer = format!("{pointer}/{}", name.replace('~', "~0").replace('/', "~1"));
+        let Some((_, nested)) = known.names.iter().find(|(known, _)| known == name) else {
+            return Some(member_pointer);
+        };
+        let Some(nested) = nested else {
+            continue;
+        };
+        let found = match (member, nested.array) {
+            (Value::Array(elements), true) => {
+                elements.iter().enumerate().find_map(|(index, element)| {
+                    first_unknown_member(
+                        element,
+                        nested.table,
+                        &format!("{member_pointer}/{index}"),
+                    )
+                })
             }
-            None
+            (Value::Object(_), false) => {
+                first_unknown_member(member, nested.table, &member_pointer)
+            }
+            // A member of the wrong shape is a shape failure, not an unknown one.
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
         }
-        Value::Array(elements) => elements.iter().enumerate().find_map(|(index, element)| {
-            first_unknown_member(element, known, &format!("{pointer}/{index}"))
-        }),
-        _ => None,
     }
+    None
 }
 
 /// The pointer of the first member of a serialized checked definition the

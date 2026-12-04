@@ -660,16 +660,38 @@ fn unknown_members_are_classified_by_name_at_every_level() {
             "{level}: {refusal:?}"
         );
     }
+}
 
-    let mut renamed = retention("retention", "retention");
-    let node = renamed["typed_node_schema"]["nodes"][0]
-        .as_object_mut()
-        .unwrap();
-    let kind = node.remove("node_kind").unwrap();
-    node.insert("node_kind_renamed".into(), kind);
+/// An unknown member wins over a shape failure the deserializer would hit
+/// first, so the refusal kind does not depend on the order it reads the
+/// document in; a member of the wrong shape is a shape failure, never an
+/// unknown one.
+#[test]
+fn an_unknown_member_wins_over_a_shape_failure_and_a_wrong_shape_is_not_unknown() {
+    let refuse = |edit: &dyn Fn(&mut Value)| {
+        let mut document = retention("retention", "retention");
+        edit(&mut document);
+        hold(vec![extension("ext.a", &[], &document)], &["ext.a"]).unwrap_err()
+    };
+    // A production without `clauses` (only serde reads that) beside an unknown
+    // member later in the document.
+    let both = refuse(&|d| {
+        d["grammar_schema"]["productions"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("clauses");
+        d["typed_node_schema"]["nodes"][0]["clauses"] = json!([]);
+        d["typed_node_schema"]["nodes"][0]["surprise"] = json!(1);
+    });
+    assert_eq!(both.cause(), ExtensionCause::UnknownMember, "{both:?}");
+    // An object where the array of clauses belongs: a shape failure.
+    let wrong_shape = refuse(&|d| {
+        d["typed_node_schema"]["nodes"][0]["clauses"] = json!({"surprise": 1});
+    });
     assert_eq!(
-        unknown_at(&|d| *d = renamed.clone()).cause(),
-        ExtensionCause::MissingMember
+        wrong_shape.cause(),
+        ExtensionCause::MissingMember,
+        "{wrong_shape:?}"
     );
 }
 
