@@ -2865,19 +2865,21 @@ fn package_with_temporal_selections_impl(
                 .cloned()
                 .collect();
             let protocol_emission = charged(cancel, &mut work.e4, || {
+                // E4 is an explicit independent request: it supplies its own
+                // owner under the caller's limits and cancellation, borrows the
+                // paid source captures, and pays its own traversal.
+                let mut owner = pkg::UseEmissionBudget::new(limits.emit(), cancel);
+                let mut operation = checked.package.source_emission_operation(&mut owner)?;
                 #[cfg(feature = "test-support")]
                 if let Some(probe) = probe {
-                    return checked.package.original_source_operation()?.emit_protocol_results_with_probe(
+                    return operation.emit_protocol_results_with_probe(
                         &own,
                         cancel,
                         limits.emit(),
                         probe,
                     );
                 }
-                checked
-                    .package
-                    .original_source_operation()?
-                    .emit_protocol_results(&own, cancel, limits.emit())
+                operation.emit_protocol_results(&own, cancel, limits.emit())
             })
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
