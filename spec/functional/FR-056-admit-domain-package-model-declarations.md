@@ -891,7 +891,9 @@ defect in this order, each at the value type and naming what the row names:
    MA-14 and MA-15). The value type is admitted with no checked type, so a
    field, parameter or result it types has no type and refuses
    `ill_typed`/`operator-ineligible` at field typing, naming the owner, the
-   member and `Field.typeRef`.
+   member and the member's `typeRef`: `Field.typeRef` for a field,
+   `Operation.params[<n>].typeRef` for a parameter and
+   `Operation.returns.typeRef` for a result.
 
 A field or parameter whose `typeRef` is a native `String` and which carries a
 `textProfile` member passes the validator and refuses
