@@ -3625,6 +3625,7 @@ impl Emitter<'_, '_, '_> {
     ///
     /// One group of `emit_position_inner`'s node arms, moved out unchanged;
     /// `emit_position_inner` dispatches only the variants of this group here.
+    #[implements("FR-1056-AC-2")]
     fn emit_numeric_arithmetic(
         &mut self,
         node: CheckedNode<'_>,
@@ -4569,6 +4570,7 @@ impl Emitter<'_, '_, '_> {
     ///
     /// One group of `emit_position_inner`'s node arms, moved out unchanged;
     /// `emit_position_inner` dispatches only the variants of this group here.
+    #[implements("FR-1056-AC-2")]
     fn emit_logic_and_integer(
         &mut self,
         node: CheckedNode<'_>,
@@ -4778,6 +4780,7 @@ impl Emitter<'_, '_, '_> {
     ///
     /// One group of `emit_position_inner`'s node arms, moved out unchanged;
     /// `emit_position_inner` dispatches only the variants of this group here.
+    #[implements("FR-1056-AC-2")]
     fn emit_call(
         &mut self,
         node: CheckedNode<'_>,
