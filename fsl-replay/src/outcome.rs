@@ -1553,6 +1553,18 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 }
 
 impl OutcomeItem {
+    /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
+    /// FR-331 does not list at its locus.
+    fn has_unlisted_rejection_pair(&self) -> bool {
+        let ItemCauseMember::Present { cause: Some(cause) } = &self.cause else {
+            return false;
+        };
+        match (&cause.rule, &cause.certificate_at) {
+            (Some(rule), Some(at)) => !rule.listed_at(at),
+            _ => false,
+        }
+    }
+
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
@@ -4158,8 +4170,21 @@ impl OutcomeDocument {
     }
 
     /// This document with one entry per requested item, in request order.
+    ///
+    /// An item whose `certificate-rejected` cause pairs a rule with a locus
+    /// that FSpec FR-331 does not list is FSL's own fault: the document is
+    /// the internal-failure document of that invariant
+    /// (`certificate-rejection-pair`) and holds no item.
     #[must_use]
+    #[implements("FR-338-AC-13")]
     pub fn with_items(mut self, items: Vec<OutcomeItem>) -> Self {
+        if items.iter().any(OutcomeItem::has_unlisted_rejection_pair) {
+            let fault = filament_semantic_value::catalog::InternalFault::new(
+                "outcome",
+                "certificate-rejection-pair",
+            );
+            return Self::faulted(self.operation, &fault);
+        }
         #[cfg(feature = "filament-extraction")]
         {
             self.native_fences = None;
@@ -6926,6 +6951,109 @@ mod tests {
             // FR-331 names the writer's `kind` member `type`.
             let wire = json!({"type": cause["kind"], "rule": cause["rule"], "at": cause["at"]});
             assert!(rejected.is_valid(&wire), "{wire}");
+        }
+    }
+
+    /// An item settled `CertificateRejected` with `rule` at `at`.
+    fn rejected(rule: CertificateRule, at: CertificateLocus) -> OutcomeItem {
+        record(
+            0,
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+        )
+    }
+
+    /// FR-338-AC-13: a rule at a locus FSpec FR-331 does not list is FSL's
+    /// internal fault; the document is the `runtime_invariant` failure of the
+    /// `certificate-rejection-pair` invariant and holds no item.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn an_unlisted_rejection_pair_is_an_internal_fault_and_is_not_written() {
+        let model_state =
+            fsl_eval::simulation::StateKey::from_canonical_bytes(b"model state".to_vec());
+        for (rule, at) in [
+            (
+                CertificateRule::BadState,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Base,
+                },
+            ),
+            (
+                CertificateRule::QueryMismatch,
+                CertificateLocus::ProofStep {
+                    part: crate::QueryPart::Unrolling,
+                    index: 0,
+                },
+            ),
+            (
+                CertificateRule::ProofStepInvalid,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Step { row: None },
+                },
+            ),
+            (
+                CertificateRule::WitnessFails,
+                CertificateLocus::ModelState(model_state),
+            ),
+        ] {
+            let document = OutcomeDocument::settled(
+                Operation::Analyze,
+                Some(OutcomeStage::S6c),
+                vec![rejected(rule, at)],
+            );
+            let written: Value =
+                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
+                    .expect("the outcome is JSON");
+            assert_eq!(written["category"], "internal-failure", "{rule:?}");
+            assert_eq!(written["items"], json!([]), "{rule:?}");
+            assert_eq!(written["diagnostics"][0]["code"], "runtime_invariant");
+            assert!(
+                written["diagnostics"][0]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("certificate-rejection-pair")),
+                "{written}"
+            );
+            assert!(!written.to_string().contains("certificate-rejected"));
+        }
+    }
+
+    /// FR-338-AC-13: the listed neighbours of the unlisted pairs are written.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn a_listed_rejection_pair_is_written() {
+        for (rule, at, spelled) in [
+            (
+                CertificateRule::NotRefutation,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Base,
+                },
+                "not-refutation",
+            ),
+            (
+                CertificateRule::NotRefutation,
+                CertificateLocus::ProofStep {
+                    part: crate::QueryPart::Base,
+                    index: 2,
+                },
+                "not-refutation",
+            ),
+            (
+                CertificateRule::Malformed,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Unrolling,
+                },
+                "malformed",
+            ),
+        ] {
+            let document = OutcomeDocument::settled(
+                Operation::Analyze,
+                Some(OutcomeStage::S6c),
+                vec![rejected(rule, at)],
+            );
+            let written: Value =
+                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
+                    .expect("the outcome is JSON");
+            assert_eq!(written["items"][0]["cause"]["kind"], "certificate-rejected");
+            assert_eq!(written["items"][0]["cause"]["rule"], spelled);
         }
     }
 

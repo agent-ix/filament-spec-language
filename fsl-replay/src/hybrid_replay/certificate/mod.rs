@@ -74,6 +74,27 @@ pub enum Rule {
 }
 
 impl Rule {
+    /// Whether the rule is one of a proof certificate's eleven, the only
+    /// hybrid rules FSpec FR-331 admits in a `certificate-rejected` cause.
+    /// `work-limit` settles `incomplete`, and a `validated-witness` rule is
+    /// recorded on the certificate record, never as a result cause.
+    pub const fn is_proof_rule(self) -> bool {
+        matches!(
+            self,
+            Self::BoxShape
+                | Self::A
+                | Self::B
+                | Self::C
+                | Self::D
+                | Self::Initial
+                | Self::Picard
+                | Self::Successor
+                | Self::Jump
+                | Self::Coverage
+                | Self::Claim
+        )
+    }
+
     /// The rule's spelling.
     pub const fn spelling(self) -> &'static str {
         match self {
