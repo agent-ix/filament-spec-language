@@ -62,7 +62,7 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
             meter:fsl_replay::spine::default_accounting(1_000_000),emit:fsl_package::EmitLimits::new(1_048_576)}).expect("both real initial states admit");
         let states = system.try_initial().expect("the initial states construct");
         assert_eq!(states.len(),2,"a nonempty deep chain must not coalesce with absence");
-        let encode = |state| quire_canonical::to_vec(&system.key(state),quire_canonical::Limits::new(16_777_216)).unwrap();
+        let encode = |state| filament_canonical::to_vec(&system.key(state),filament_canonical::Limits::new(16_777_216)).unwrap();
         let shallow_key = String::from_utf8(encode(&states[0])).unwrap();
         let deep_key = String::from_utf8(encode(&states[1])).unwrap();
         let name = declaration_identity_text(&filament_checked::key::DeclarationKey {package:carrier::PACKAGE.into(),node:carrier::id("Link")}).unwrap();

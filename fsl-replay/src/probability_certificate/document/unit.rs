@@ -2,8 +2,8 @@
 //! Bounded FR-196 unit descriptors, with no recursive serde JSON tree.
 
 use super::*;
+use filament_canonical::{Node, NodeRef};
 use filament_exact::{NodeKey, UnitId};
-use quire_canonical::{Node, NodeRef};
 use std::cell::RefCell;
 
 #[ix_trace_rs::string_edge]
@@ -14,7 +14,7 @@ pub(super) fn read(
 ) -> Result<Option<UnitId>, ProbabilityDocumentError> {
     poll(cancel)?;
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
-    let result = quire_canonical::read_with_reservation(
+    let result = filament_canonical::read_with_reservation(
         bytes,
         limits.bytes,
         &mut writer::Reserve(&admission),
@@ -23,7 +23,7 @@ pub(super) fn read(
         return Err(error);
     }
     let parsed = result.map_err(|error| match error {
-        quire_canonical::ReadError::Limit(limit) => {
+        filament_canonical::ReadError::Limit(limit) => {
             exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
         }
         _ => ProbabilityDocumentError::Malformed,

@@ -2,9 +2,9 @@
 //! FR-230's place/v2 grammar. Declaration authentication belongs to the
 //! checked-source and admitted-package adapters, not to decoded strings.
 
+use filament_canonical::{Encode, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::Integer;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Limits, Node, NodeRef, Sink, Writer};
 
 mod decoding;
 use decoding::Decoder;
@@ -267,10 +267,10 @@ pub enum IdentityError<E: core::error::Error = core::convert::Infallible> {
     Malformed,
     /// Original native canonical encoder failure, retaining its typed fields.
     #[error(transparent)]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
     /// Original native reader failure, retaining its typed fields.
     #[error(transparent)]
-    Read(#[from] quire_canonical::ReadError),
+    Read(#[from] filament_canonical::ReadError),
 }
 
 impl IdentityError {
@@ -399,8 +399,8 @@ fn check_bytes(required: usize, limits: Limits) -> Result<(), IdentityError> {
     let required = u64::try_from(required).unwrap_or(u64::MAX);
     if required > limits.max_bytes() {
         return Err(
-            quire_canonical::Error::Limit(quire_canonical::LimitExceeded {
-                kind: quire_canonical::LimitKind::CanonicalBytes,
+            filament_canonical::Error::Limit(filament_canonical::LimitExceeded {
+                kind: filament_canonical::LimitKind::CanonicalBytes,
                 bound: limits.max_bytes(),
                 required,
             })
@@ -486,7 +486,7 @@ impl IdentityEncoding for DeclarationScope {
     fn write_identity<W: IdentityWriter>(
         &self,
         writer: &mut W,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
             Self::Source {
@@ -516,7 +516,7 @@ impl Encode for DeclarationScope {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         encoding::plain(self, writer)
     }
 }
@@ -525,7 +525,7 @@ impl CollectionShape {
     fn write_fields<W: IdentityWriter>(
         &self,
         writer: &mut W,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.string(self.kind.text())?;
         writer.string(self.minimum.as_str())?;
         match &self.maximum {
@@ -558,7 +558,7 @@ impl IdentityEncoding for Carrier {
     fn write_identity<W: IdentityWriter>(
         &self,
         writer: &mut W,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         for layer in &self.layers {
             writer.begin_array()?;
             match layer {
@@ -592,7 +592,7 @@ impl Encode for Carrier {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         encoding::plain(self, writer)
     }
 }
@@ -651,7 +651,7 @@ impl IdentityEncoding for Path<'_> {
     fn write_identity<W: IdentityWriter>(
         &self,
         writer: &mut W,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for entry in self.0 {
             writer.begin_array()?;
@@ -693,7 +693,7 @@ impl Encode for Path<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         encoding::plain(self, writer)
     }
 }
@@ -744,7 +744,7 @@ impl IdentityEncoding for Indices<'_> {
     fn write_identity<W: IdentityWriter>(
         &self,
         writer: &mut W,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for index in self.0 {
             writer.begin_array()?;
@@ -761,7 +761,7 @@ impl Encode for Indices<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         encoding::plain(self, writer)
     }
 }
@@ -865,12 +865,12 @@ mod tests {
             PlaceIdentity::decode(&text, Limits::new(bytes)).expect("exact selector readback"),
             identity
         );
-        let Err(IdentityError::Canonical(quire_canonical::Error::Limit(limit))) =
+        let Err(IdentityError::Canonical(filament_canonical::Error::Limit(limit))) =
             identity.encode(Limits::new(bytes - 1))
         else {
             panic!("one byte short must retain the canonical limit refusal");
         };
-        assert_eq!(limit.kind, quire_canonical::LimitKind::CanonicalBytes);
+        assert_eq!(limit.kind, filament_canonical::LimitKind::CanonicalBytes);
         assert_eq!(limit.bound, bytes - 1);
         assert_eq!(limit.required, bytes);
     }
@@ -1006,7 +1006,9 @@ mod tests {
         );
         assert!(matches!(
             vector().encode(Limits::new(1)),
-            Err(IdentityError::Canonical(quire_canonical::Error::Limit(_)))
+            Err(IdentityError::Canonical(filament_canonical::Error::Limit(
+                _
+            )))
         ));
     }
     mod preparation_tests {
@@ -1305,7 +1307,7 @@ mod tests {
             let measured = fsv_failing_allocator::disarm()
                 .expect("the original native canonical writer actually failed its reservation");
             assert!(matches!(actual, Err(IdentityError::Canonical(
-                quire_canonical::Error::Allocation { requested })) if requested == measured));
+                filament_canonical::Error::Allocation { requested })) if requested == measured));
             assert!(measured > 0);
             assert_eq!(budget.capacity_calls, 1);
             assert!(

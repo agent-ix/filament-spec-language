@@ -387,7 +387,7 @@ impl<B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized> ReferenceC
 pub fn encode_identity(
     owner: &ObjectReference,
     identity: &identity::PlaceIdentity,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
 ) -> Result<ObjectReference, identity::IdentityError> {
     validate_identity_owner(owner, identity, &mut || Ok(()))?;
     let encoded = identity.encode(limits)?;
@@ -412,12 +412,12 @@ pub fn encode_identity(
 pub fn encode_identity_text_with(
     owner: &ObjectReference,
     identity: &identity::PlaceIdentity,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
     budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
 ) -> Result<String, identity::IdentityError> {
     validate_identity_owner(owner, identity, &mut || {
         budget.work(1).map_err(|_| {
-            identity::IdentityError::Canonical(quire_canonical::Error::ReservationDenied {
+            identity::IdentityError::Canonical(filament_canonical::Error::ReservationDenied {
                 requested: 0,
             })
         })

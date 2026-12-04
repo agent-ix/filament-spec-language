@@ -100,7 +100,7 @@ pub(super) struct Reader<'r> {
 }
 
 /// The JCS bytes of `value` under the identity limits.
-pub(super) fn jcs(value: &impl quire_canonical::Encode) -> Result<Vec<u8>, ProtocolRefusal> {
+pub(super) fn jcs(value: &impl filament_canonical::Encode) -> Result<Vec<u8>, ProtocolRefusal> {
     crate::simulation::key::canonical_bytes(value, super::identity_limits())
         .map_err(|_| ProtocolRefusal::fault("a-protocol-identity-encodes"))
 }
@@ -108,7 +108,7 @@ pub(super) fn jcs(value: &impl quire_canonical::Encode) -> Result<Vec<u8>, Proto
 /// Canonical protocol identity bytes under the operation's representation allowance.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn jcs_with_identity(
-    value: &impl quire_canonical::Encode,
+    value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
 ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
     crate::simulation::key::canonical_bytes(value, identity)
@@ -271,7 +271,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(None);
         };
         let encoded = value_enc(record, self.model.typing());
-        quire_canonical::to_vec(&encoded, quire_canonical::Limits::new(u64::MAX))
+        filament_canonical::to_vec(&encoded, filament_canonical::Limits::new(u64::MAX))
             .map(Some)
             .map_err(|_| super::broken())
     }
@@ -1354,12 +1354,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         let cell = accesses.cell(&location).ok_or_else(|| {
                             ProtocolRefusal::fault("a-reader-location-has-a-cell")
                         })?;
-                        let limits = quire_canonical::Limits::new(u64::MAX);
+                        let limits = filament_canonical::Limits::new(u64::MAX);
                         transition = transition.observing_visibility(VisibilityRead {
-                            thread: quire_canonical::to_vec(path, limits).map_err(|_| {
+                            thread: filament_canonical::to_vec(path, limits).map_err(|_| {
                                 ProtocolRefusal::fault("a-visibility-thread-encodes")
                             })?,
-                            location: quire_canonical::to_vec(
+                            location: filament_canonical::to_vec(
                                 &super::access::location_enc(&location, Some(cell)),
                                 limits,
                             )
@@ -2168,10 +2168,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         memory_access.shared,
                         chosen.choice.as_ref().and_then(|choice| choice.read_depth),
                     ) {
-                        let limits = quire_canonical::Limits::new(u64::MAX);
-                        let thread = quire_canonical::to_vec(path, limits)
+                        let limits = filament_canonical::Limits::new(u64::MAX);
+                        let thread = filament_canonical::to_vec(path, limits)
                             .map_err(|_| ProtocolRefusal::fault("a-visibility-thread-encodes"))?;
-                        let location = quire_canonical::to_vec(
+                        let location = filament_canonical::to_vec(
                             &super::access::location_enc(shared.location, Some(shared.cell)),
                             limits,
                         )
@@ -2298,7 +2298,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .as_ref()
                 .map(|value| {
                     value_enc(value, self.model.typing())
-                        .canonical_text(quire_canonical::Limits::new(u64::MAX))
+                        .canonical_text(filament_canonical::Limits::new(u64::MAX))
                 })
                 .transpose()
                 .map_err(|_| ProtocolRefusal::fault("a-pending-access-value-encodes"))?;
@@ -2368,10 +2368,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if let Some(read_depth) =
                     chosen.choice.as_ref().and_then(|choice| choice.read_depth)
                 {
-                    let limits = quire_canonical::Limits::new(u64::MAX);
-                    let thread = quire_canonical::to_vec(path, limits)
+                    let limits = filament_canonical::Limits::new(u64::MAX);
+                    let thread = filament_canonical::to_vec(path, limits)
                         .map_err(|_| ProtocolRefusal::fault("a-visibility-thread-encodes"))?;
-                    let location_bytes = quire_canonical::to_vec(
+                    let location_bytes = filament_canonical::to_vec(
                         &super::access::location_enc(location, Some(cell)),
                         limits,
                     )
@@ -2528,11 +2528,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let cell = accesses
                         .cell(location)
                         .ok_or_else(|| ProtocolRefusal::fault("a-shared-location-has-a-cell"))?;
-                    let limits = quire_canonical::Limits::new(u64::MAX);
+                    let limits = filament_canonical::Limits::new(u64::MAX);
                     identity = identity.observing_visibility(VisibilityRead {
-                        thread: quire_canonical::to_vec(path, limits)
+                        thread: filament_canonical::to_vec(path, limits)
                             .map_err(|_| ProtocolRefusal::fault("a-visibility-thread-encodes"))?,
-                        location: quire_canonical::to_vec(
+                        location: filament_canonical::to_vec(
                             &super::access::location_enc(location, Some(cell)),
                             limits,
                         )

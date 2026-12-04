@@ -669,7 +669,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
             serde_json::from_slice(key.as_bytes()).expect("a product key is canonical JSON");
         replace_claim_name(&mut encoded);
         *key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
-            quire_canonical::to_vec(&encoded, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(&encoded, filament_canonical::Limits::new(u64::MAX))
                 .expect("the retargeted key re-encodes canonically"),
         );
     }

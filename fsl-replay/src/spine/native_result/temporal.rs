@@ -261,7 +261,7 @@ struct IntervalWire {
 pub(crate) fn fairness_wire(
     constraint: &filament_semantic_value::fairness::FairnessConstraint,
 ) -> Result<Box<RawValue>, CauseCodecError> {
-    let bytes = quire_canonical::to_vec(constraint, quire_canonical::Limits::new(u64::MAX))?;
+    let bytes = filament_canonical::to_vec(constraint, filament_canonical::Limits::new(u64::MAX))?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 

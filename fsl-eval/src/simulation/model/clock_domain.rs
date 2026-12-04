@@ -378,7 +378,7 @@ impl ModelSystem<'_> {
         let mut seen = BTreeSet::new();
         let mut diagnostic_seen = Vec::new();
         let mut charged: u128 = 0;
-        let limits = quire_canonical::Limits::new(
+        let limits = filament_canonical::Limits::new(
             filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
         );
         let source = table.source_declarations();

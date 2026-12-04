@@ -90,7 +90,7 @@ intake seam.
 
 ### Package document
 
-The compiler SHALL parse the selected bytes once, with `quire-canonical`'s
+The compiler SHALL parse the selected bytes once, with `filament-canonical`'s
 reader. A document does not parse when its bytes are not UTF-8 or not JSON,
 begin with a byte order mark, carry a lone UTF-16 surrogate escape (a
 `\uD800`-`\uDFFF` escape that is not a high surrogate followed by a low
@@ -107,7 +107,7 @@ classifies it from that text under the two cases below: `1e400`, `-1e400` and
 every other whole value beyond ±2^53 refuse `inexact-integer`; `1e-400`, which
 has a finite double (zero) and is not whole, refuses `inexact-number`. When the
 bytes carry several reader faults, the refusal is the first one
-`quire-canonical`'s read returns. `{"a":1,"a":2,"n":1e400}` refuses
+`filament-canonical`'s read returns. `{"a":1,"a":2,"n":1e400}` refuses
 `noncanonical_wire`/`inexact-integer` at `/n`, and `[1e400` refuses it at `/0`,
 while `{"a":1,"a":2,"n":1e-400}` has a repeated name the reader refuses first,
 so it is refused `malformed-declaration`.
@@ -131,7 +131,7 @@ exponent, in time linear in the text's length:
   decimal value of the text RFC 8785 writes for its nearest double: the
   shortest round-trip text, which is ECMAScript `Number::toString`'s, and
   where two shortest texts are equally close to the double, the one with the
-  even last digit. That is the text quire-canonical writes for the number;
+  even last digit. That is the text filament-canonical writes for the number;
   the compiler takes it from there, not from any other formatter. The two
   texts are compared by their digits and scale, never as doubles. `0.1`,
   `1.0`, `-0` (zero has no sign) and `5e-324` are exact;
@@ -166,7 +166,7 @@ If the selected bytes exceed the intake byte limit (`intake.input_bytes`),
 then the compiler SHALL refuse the package with
 `resource_exhausted`/`intake-limit-exceeded`, naming the limit, its bound and
 its setting. A document of any nesting depth is read through
-`quire-canonical`'s shared reader and judged on its content
+`filament-canonical`'s shared reader and judged on its content
 ([FR-260](FR-260-admit-semantic-ir-documents-at-any-depth.md)).
 This refusal comes after FR-154's check 2.
 
@@ -174,7 +174,7 @@ If reading the selected bytes cannot reserve
 memory, then the compiler SHALL refuse the package with
 `resource_exhausted`/`allocation-failed`, carrying the size in bytes of the
 reservation that failed
-([FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+([FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
 B6). It names no limit and no setting, and comes where the byte-limit
 refusal does.
 

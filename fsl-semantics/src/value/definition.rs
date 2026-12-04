@@ -39,7 +39,7 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeSet;
 
-use quire_canonical::FixedShape;
+use filament_canonical::FixedShape;
 use serde::{Deserialize, Serialize};
 
 use filament_semantic_value::definition::{PackageCause, PackageRefusal, SelectionRefusalCode};

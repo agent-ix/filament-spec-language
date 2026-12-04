@@ -1503,7 +1503,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
 
     for changed_component in ["population", "scope"] {
         let mut changed =
-            PlaceIdentity::decode(reference.text(), quire_canonical::Limits::new(4096))
+            PlaceIdentity::decode(reference.text(), filament_canonical::Limits::new(4096))
                 .expect("actual producer's canonical identity");
         match changed_component {
             "population" => {
@@ -1521,7 +1521,7 @@ fn clock_reference_scope_disagreement_is_invalid_input_on_source_and_bare() {
             _ => unreachable!("two scope components"),
         }
         let changed = changed
-            .encode(quire_canonical::Limits::new(4096))
+            .encode(filament_canonical::Limits::new(4096))
             .expect("canonical hostile payload");
         for field in ["r", "maybe", "refs"] {
             let mut document: Json = serde_json::from_slice(&valid[&identity()]).expect("snapshot");
@@ -2490,7 +2490,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
         .expect("the declared Call.q collection-of-Clock place");
     let population = PlaceIdentity::decode(
         &expected_place("c1", "x"),
-        quire_canonical::Limits::new(1 << 16),
+        filament_canonical::Limits::new(1 << 16),
     )
     .expect("canonical producer identity")
     .population;
@@ -2503,7 +2503,7 @@ fn clock_reference_seed_ref_outside_timed_selector_range_remains_admitted() {
             index: Decimal::new("7").expect("decimal"),
         }],
     }
-    .encode(quire_canonical::Limits::new(1 << 16))
+    .encode(filament_canonical::Limits::new(1 << 16))
     .expect("canonical seed identity");
     assert!(seed.starts_with("place/v2/"));
     let snapshots = snapshot(&seed, &expected_place("c2", "x"), true);
@@ -2606,7 +2606,7 @@ fn q_identity(package: &CheckedPackage, owner: &str, selectors: &[(&str, &str)])
         .expect("the declared Call.q place");
     let population = PlaceIdentity::decode(
         &expected_place("c1", "x"),
-        quire_canonical::Limits::new(1 << 16),
+        filament_canonical::Limits::new(1 << 16),
     )
     .expect("canonical producer identity")
     .population;
@@ -2622,7 +2622,7 @@ fn q_identity(package: &CheckedPackage, owner: &str, selectors: &[(&str, &str)])
             })
             .collect(),
     }
-    .encode(quire_canonical::Limits::new(1 << 16))
+    .encode(filament_canonical::Limits::new(1 << 16))
     .expect("canonical identity")
 }
 
@@ -2642,12 +2642,12 @@ fn q_identity_raw(package: &CheckedPackage, owner: &str, indices: &str) -> Strin
 fn retargeted(identity: &str, owner: &str) -> String {
     let mut decoded = fsl_semantics::model::clock_reference::identity::PlaceIdentity::decode(
         identity,
-        quire_canonical::Limits::new(1 << 16),
+        filament_canonical::Limits::new(1 << 16),
     )
     .expect("canonical identity");
     decoded.owner = owner.to_owned();
     decoded
-        .encode(quire_canonical::Limits::new(1 << 16))
+        .encode(filament_canonical::Limits::new(1 << 16))
         .expect("canonical identity")
 }
 
@@ -2840,7 +2840,7 @@ fn clock_scope_disagreement_is_invalid_input_at_the_nested_locus_on_source() {
     for component in ["population", "scope"] {
         let mut changed = PlaceIdentity::decode(
             &expected_place("c1", "x"),
-            quire_canonical::Limits::new(4096),
+            filament_canonical::Limits::new(4096),
         )
         .expect("canonical identity");
         if component == "population" {
@@ -2855,7 +2855,7 @@ fn clock_scope_disagreement_is_invalid_input_at_the_nested_locus_on_source() {
             };
         }
         let target = changed
-            .encode(quire_canonical::Limits::new(4096))
+            .encode(filament_canonical::Limits::new(4096))
             .expect("canonical identity");
         for field in ["r", "maybe", "refs"] {
             assert_eq!(
@@ -2927,7 +2927,7 @@ fn an_unlisted_clock_owner_is_dangling_when_complete_and_tolerated_when_incomple
     );
     let mut changed = fsl_semantics::model::clock_reference::identity::PlaceIdentity::decode(
         &unlisted,
-        quire_canonical::Limits::new(4096),
+        filament_canonical::Limits::new(4096),
     )
     .expect("canonical identity");
     changed.template.scope =
@@ -2936,7 +2936,7 @@ fn an_unlisted_clock_owner_is_dangling_when_complete_and_tolerated_when_incomple
             declaration: node(QUEUE, "Queue"),
         };
     let mismatched = changed
-        .encode(quire_canonical::Limits::new(4096))
+        .encode(filament_canonical::Limits::new(4096))
         .expect("canonical identity");
     let ObservationAdmission::Refused(record) = observe(
         &package,

@@ -646,7 +646,7 @@ pub(crate) fn read_package(
     }
     ReplayPackage::read(bytes, bound).map_err(|error| {
         ReplayRefusal::PackageRead(match error {
-            quire_canonical::ReadError::Allocation { .. } => PackageReadRefusal::Allocation,
+            filament_canonical::ReadError::Allocation { .. } => PackageReadRefusal::Allocation,
             _ => PackageReadRefusal::Malformed,
         })
     })

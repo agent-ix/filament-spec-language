@@ -36,11 +36,11 @@ pub trait NodeIdentitySink {
     ) -> Result<(), Self::Error>;
 }
 
-struct CanonicalNode<'w, 's, S: quire_canonical::Sink + ?Sized>(
-    &'w mut quire_canonical::Writer<'s, S>,
+struct CanonicalNode<'w, 's, S: filament_canonical::Sink + ?Sized>(
+    &'w mut filament_canonical::Writer<'s, S>,
 );
-impl<S: quire_canonical::Sink + ?Sized> NodeIdentitySink for CanonicalNode<'_, '_, S> {
-    type Error = quire_canonical::Error;
+impl<S: filament_canonical::Sink + ?Sized> NodeIdentitySink for CanonicalNode<'_, '_, S> {
+    type Error = filament_canonical::Error;
     fn visit(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -151,11 +151,11 @@ impl<'a, const N: usize> TextNodeIdentity<'a, N> {
     }
 }
 
-impl<const N: usize> quire_canonical::Encode for TextNodeIdentity<'_, N> {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+impl<const N: usize> filament_canonical::Encode for TextNodeIdentity<'_, N> {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         self.project(&mut CanonicalNode(writer))
     }
 }
@@ -168,10 +168,10 @@ impl<const N: usize> quire_canonical::Encode for TextNodeIdentity<'_, N> {
 /// # Errors
 ///
 /// The writer's byte, reservation, allocation or scalar refusal.
-pub fn encode_node_key<S: quire_canonical::Sink + ?Sized>(
+pub fn encode_node_key<S: filament_canonical::Sink + ?Sized>(
     key: &NodeKey,
-    writer: &mut quire_canonical::Writer<'_, S>,
-) -> Result<(), quire_canonical::Error> {
+    writer: &mut filament_canonical::Writer<'_, S>,
+) -> Result<(), filament_canonical::Error> {
     project_node_key(key, &mut CanonicalNode(writer))
 }
 

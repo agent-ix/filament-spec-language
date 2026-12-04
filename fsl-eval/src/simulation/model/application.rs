@@ -872,7 +872,7 @@ impl<'a> ModelSystem<'a> {
             .canonical()
             .to_vec(
                 &key.0,
-                quire_canonical::Limits::new(super::identity_limits().input_bytes),
+                filament_canonical::Limits::new(super::identity_limits().input_bytes),
             )
             .ok()
             .map(|bytes| (bytes, format!("{:?}", state.anchor())));

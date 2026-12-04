@@ -668,14 +668,15 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
         );
         assert_eq!(doc["objective"]["base"]["optimization"], "minimum");
         assert_eq!(doc["objective"]["base"]["fairness"], json!([]));
-        let parsed = quire_canonical::read_bounded(
+        let parsed = filament_canonical::read_bounded(
             request["certificate"].as_str().unwrap().as_bytes(),
             1_000_000,
             8_000_000,
         )
         .unwrap();
         let canonical =
-            quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(1_000_000)).unwrap();
+            filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(1_000_000))
+                .unwrap();
         assert_eq!(
             canonical,
             request["certificate"].as_str().unwrap().as_bytes()

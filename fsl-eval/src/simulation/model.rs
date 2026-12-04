@@ -116,6 +116,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::semantic_incomplete::SemanticIncomplete;
+use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::operation::OperationKey;
@@ -143,7 +144,6 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::operation::OperationDeclaration;
 use fsl_semantics::model::state::{StateField, StateModel};
-use quire_canonical::Limits as CanonicalLimits;
 
 use crate::model_subject::ModelInstance;
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
@@ -605,13 +605,13 @@ pub struct ModelRelationTransition {
     pub result: Option<String>,
 }
 
-impl quire_canonical::Encode for ModelRelationTransition {
-    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+impl filament_canonical::Encode for ModelRelationTransition {
+    fn encode_into<S: filament_canonical::Sink + ?Sized>(
         &self,
-        writer: &mut quire_canonical::Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+        writer: &mut filament_canonical::Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
-        quire_canonical::Encode::encode_into(&self.transition, writer)?;
+        filament_canonical::Encode::encode_into(&self.transition, writer)?;
         writer.bool(self.result.is_some())?;
         if let Some(result) = &self.result {
             writer.string(result)?;
@@ -5048,7 +5048,7 @@ impl<'a> ModelSystem<'a> {
             filament_exact::NodeKeyConstructionError::Policy(error) => error,
             filament_exact::NodeKeyConstructionError::Construction(
                 filament_exact::InvalidNodeKey::Allocation { requested },
-            ) => PolicyStateError::Encoding(quire_canonical::Error::Allocation { requested }),
+            ) => PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }),
             filament_exact::NodeKeyConstructionError::Construction(_) => PolicyStateError::Invalid,
         })?;
         if let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent {

@@ -850,10 +850,10 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
         ),
     ] {
         let bytes = crate::spine::write_clause_run_result(&report).unwrap();
-        let document = quire_canonical::read(&bytes, u64::MAX).unwrap();
+        let document = filament_canonical::read(&bytes, u64::MAX).unwrap();
         assert_eq!(
             bytes,
-            quire_canonical::to_vec(&document.root(), quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(&document.root(), filament_canonical::Limits::new(u64::MAX))
                 .unwrap()
         );
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -2631,11 +2631,13 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let encoded = |record: &SeparatingWitnessRecord| {
         let wire = crate::result::RecordWire::of(record).unwrap();
         let value = serde_json::to_value(wire).unwrap();
-        quire_canonical::to_vec(&value, quire_canonical::Limits::new(u64::MAX)).unwrap()
+        filament_canonical::to_vec(&value, filament_canonical::Limits::new(u64::MAX)).unwrap()
     };
-    let native_witness =
-        quire_canonical::to_vec(&native["witness"], quire_canonical::Limits::new(u64::MAX))
-            .unwrap();
+    let native_witness = filament_canonical::to_vec(
+        &native["witness"],
+        filament_canonical::Limits::new(u64::MAX),
+    )
+    .unwrap();
     assert_eq!(encoded(&record), native_witness);
     assert_eq!(encoded(&record), encoded(&repeated));
 
@@ -2734,9 +2736,9 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     assert_eq!(version_report.witness.as_ref(), Some(&version_record));
     let version_bytes = crate::spine::write_clause_run_result(&version_report).unwrap();
     let version_native: serde_json::Value = serde_json::from_slice(&version_bytes).unwrap();
-    let version_native_witness = quire_canonical::to_vec(
+    let version_native_witness = filament_canonical::to_vec(
         &version_native["witness"],
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
     assert_eq!(encoded(&version_record), version_native_witness);

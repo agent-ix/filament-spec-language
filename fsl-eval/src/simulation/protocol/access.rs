@@ -183,7 +183,7 @@ impl WeakAccessShape {
                     .as_ref()
                     .map(|transition| {
                         transition
-                            .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
+                            .canonical_bytes(filament_canonical::Limits::new(u64::MAX))
                             .map_err(|_| ProtocolRefusal::fault("a-weak-access-transition-encodes"))
                     })
                     .transpose()?
@@ -247,26 +247,26 @@ impl WeakAccessShape {
     ///
     /// # Errors
     ///
-    /// [`quire_canonical::Error`] when the text exceeds the identity limits.
-    pub fn failures_text(&self) -> Result<String, quire_canonical::Error> {
+    /// [`filament_canonical::Error`] when the text exceeds the identity limits.
+    pub fn failures_text(&self) -> Result<String, filament_canonical::Error> {
         self.wire
-            .canonical_text(quire_canonical::Limits::new(u64::MAX))
+            .canonical_text(filament_canonical::Limits::new(u64::MAX))
     }
 
     /// The first failure's shape as canonical JSON.
-    pub fn shape_text(&self) -> Result<String, quire_canonical::Error> {
+    pub fn shape_text(&self) -> Result<String, filament_canonical::Error> {
         self.failures
             .first()
-            .ok_or_else(|| quire_canonical::Error::Serialize("no weak-access failures".into()))?
+            .ok_or_else(|| filament_canonical::Error::Serialize("no weak-access failures".into()))?
             .shape_text()
     }
 }
 
 impl WeakAccessFailure {
     /// The shape's canonical text.
-    pub fn shape_text(&self) -> Result<String, quire_canonical::Error> {
+    pub fn shape_text(&self) -> Result<String, filament_canonical::Error> {
         self.wire
-            .canonical_text(quire_canonical::Limits::new(u64::MAX))
+            .canonical_text(filament_canonical::Limits::new(u64::MAX))
     }
 }
 
@@ -1938,7 +1938,7 @@ mod tests {
                         format!("\"op{}x{at}\"", id.0),
                         None,
                         Vec::new(),
-                        quire_canonical::Limits::new(4096),
+                        filament_canonical::Limits::new(4096),
                     )
                     .expect("a short transition text is valid"),
                     access: InstanceAccess::Access {

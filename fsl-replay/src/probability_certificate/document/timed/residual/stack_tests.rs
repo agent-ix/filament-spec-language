@@ -438,7 +438,7 @@ fn timed_normal_members_keep_first_errors_bytes_and_rank_order() {
     );
     let (value, bytes) = write_member(&normalized);
     assert_eq!(bytes, br#"["eventually","0","0","0"]"#);
-    quire_canonical::drop_value(value);
+    filament_canonical::drop_value(value);
     assert_eq!(
         read_window_member(
             &clause,
@@ -615,7 +615,7 @@ fn timed_actual_owners_reach_the_deep_leaf_and_release_on_a_small_stack() {
             let (value, bytes) = write_member(&owed);
             assert!(bytes.starts_with(br#"["or",["or","#));
             assert!(bytes.len() > DEPTH);
-            quire_canonical::drop_value(value);
+            filament_canonical::drop_value(value);
             assert_eq!(tail_truth_of(&clause, clause.top, &|_| false), Some(false));
             // Every owner, including the two Written values, leaves scope normally.
         })
@@ -652,7 +652,7 @@ fn timed_valid_nested_windows_complete_native_normalization() {
             assert_eq!(read, owed);
             let (roundtrip, second) = write_member(&read);
             assert_eq!(bytes, second);
-            quire_canonical::drop_value(roundtrip);
+            filament_canonical::drop_value(roundtrip);
             let read = at_position(&clause, &mut [], &read, &no_read, &());
             assert_eq!(read, owed);
             let delayed = elapse(&clause, &mut [], &read, &mut |_| (1, 0));

@@ -3,8 +3,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::world::WorldError;
 use fsl_replay::spine::{
-    run_clause, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, SpineLimits,
+    run_clause, ClauseRunRefusal, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    DependencyInput, SpineLimits,
 };
 use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision, DocumentRef,
@@ -12,6 +14,35 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
+
+/// Why a snapshot mutation or its clause run could not be produced.
+#[derive(Debug)]
+pub enum SnapshotRunError {
+    /// The fixed model world did not build.
+    World(WorldError),
+    /// The seed snapshot document was not valid JSON.
+    SeedJson(serde_json::Error),
+    /// The world carries no seed snapshot.
+    MissingSeedSnapshot,
+    /// The seed snapshot has no first object.
+    MissingSeedObject,
+    /// The clause run was refused.
+    Clause(ClauseRunRefusal),
+}
+
+impl std::fmt::Display for SnapshotRunError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::World(error) => error.fmt(formatter),
+            Self::SeedJson(error) => error.fmt(formatter),
+            Self::MissingSeedSnapshot => formatter.write_str("missing seed snapshot"),
+            Self::MissingSeedObject => formatter.write_str("missing seed object"),
+            Self::Clause(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for SnapshotRunError {}
 
 /// Generate one JSON snapshot mutation from a fixed checked model.
 #[implements("FR-106-AC-3")]
@@ -23,7 +54,7 @@ pub fn mutated_snapshot(
         fsl_semantics::model::intake::PackageInput,
         DocumentProvision,
     ),
-    String,
+    SnapshotRunError,
 > {
     let model = crate::mc::ring(
         1,
@@ -32,7 +63,7 @@ pub fn mutated_snapshot(
         "invariant Nonnegative using v on M::Cell at current { self.v >= 0 }",
     );
     let world = crate::world::World::build_with_context(&model, &fsl_cst::ParserContext::new())
-        .map_err(|error| error.to_string())?;
+        .map_err(SnapshotRunError::World)?;
     let label = DocumentRef {
         authority: "bench".to_owned(),
         identity: "snapshot-fuzz".to_owned(),
@@ -42,14 +73,14 @@ pub fn mutated_snapshot(
             .snapshots
             .values()
             .next()
-            .ok_or("missing seed snapshot")?,
+            .ok_or(SnapshotRunError::MissingSeedSnapshot)?,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(SnapshotRunError::SeedJson)?;
     snapshot["identity"] =
         json!({"authority": label.authority.clone(), "identity": label.identity.clone()});
     let object = snapshot["populations"][0]["objects"][0]
         .as_object_mut()
-        .ok_or("missing seed object")?;
+        .ok_or(SnapshotRunError::MissingSeedObject)?;
     match data.first().copied().unwrap_or(0) % 10 {
         0 => {}
         1 => {
@@ -95,7 +126,7 @@ pub fn mutated_snapshot(
 }
 
 /// Run a mutated snapshot through invariant admission and evaluation.
-pub fn run(data: &[u8]) -> Result<fsl_replay::spine::ClauseRunReport, String> {
+pub fn run(data: &[u8]) -> Result<fsl_replay::spine::ClauseRunReport, SnapshotRunError> {
     let (source, packages, snapshots) = mutated_snapshot(data)?;
     let selection = ClauseRunSelection::Clause(ClauseSelection {
         name: "Nonnegative".to_owned(),
@@ -131,13 +162,24 @@ pub fn run(data: &[u8]) -> Result<fsl_replay::spine::ClauseRunReport, String> {
         accounting: crate::world::AMPLE,
         clocks: Default::default(),
     };
-    let report = run_clause(request).map_err(|error| error.to_string())?;
-    Ok(report)
+    run_clause(request).map_err(SnapshotRunError::Clause)
 }
 
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
+
+    #[test]
+    fn seed_faults_display_the_text_the_string_errors_carried() {
+        assert_eq!(
+            super::SnapshotRunError::MissingSeedSnapshot.to_string(),
+            "missing seed snapshot"
+        );
+        assert_eq!(
+            super::SnapshotRunError::MissingSeedObject.to_string(),
+            "missing seed object"
+        );
+    }
 
     #[trace("TC-465", "FR-106-AC-3")]
     #[test]

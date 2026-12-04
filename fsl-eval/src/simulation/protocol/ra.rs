@@ -56,12 +56,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::access::location_enc;
 use super::fairness::ProtocolFairness;
@@ -1684,7 +1684,7 @@ impl MemoryModel for Ra {
 
     #[implements("FR-255-AC-42")]
     fn retained_component_bytes(&self, component: &RaComponent) -> usize {
-        let encoded = quire_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
+        let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());
         let mut bytes = std::mem::size_of::<RaComponent>().saturating_add(encoded);
         bytes = bytes.saturating_add(tree_map_bytes::<Location, Shared>(component.shared.len()));

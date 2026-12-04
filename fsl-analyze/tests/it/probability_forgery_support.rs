@@ -97,7 +97,7 @@ pub(crate) fn product_key(state: &Value) -> fsl_replay::ProbabilityProductKey {
 
 /// `key` as a document names it: base64 of its canonical encoding.
 pub(crate) fn encoded_key(key: &Value) -> Value {
-    let bytes = quire_canonical::to_vec(key, quire_canonical::Limits::new(u64::MAX))
+    let bytes = filament_canonical::to_vec(key, filament_canonical::Limits::new(u64::MAX))
         .expect("a product key re-encodes canonically");
     Value::String(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }

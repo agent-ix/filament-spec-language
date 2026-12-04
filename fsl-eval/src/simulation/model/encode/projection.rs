@@ -5,6 +5,7 @@
 use crate::simulation::expansion::ExpansionStop;
 use std::collections::BTreeMap;
 
+use filament_canonical::{Error, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     CollectionKind, EffectiveId, FieldValue, IeeeWidth, Integer, NodeKey, ObjectReference,
@@ -14,7 +15,6 @@ use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape,
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
 use fsl_semantics::source::PlaceStep;
 use ix_trace_rs::implements;
-use quire_canonical::{Error, Limits, Sink, Writer};
 
 use super::{DeclarationRecord, Enc, KeyNames, Placeholder, Typing};
 
@@ -641,7 +641,7 @@ impl ValueSink for Retained<'_, '_, '_> {
             }
         } else if matches!(order, ArrayOrder::CanonicalBytes) {
             items.sort_by_cached_key(|value| {
-                quire_canonical::to_vec(value, Limits::new(u64::MAX)).unwrap_or_default()
+                filament_canonical::to_vec(value, Limits::new(u64::MAX)).unwrap_or_default()
             });
         } else if matches!(order, ArrayOrder::MapKeys) {
             keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -2115,8 +2115,8 @@ mod tests {
             )
         );
         let limits = Limits::new(u64::MAX);
-        let x_bytes = quire_canonical::to_vec(&x_enc, limits).expect("canonical");
-        let y_bytes = quire_canonical::to_vec(&y_enc, limits).expect("canonical");
+        let x_bytes = filament_canonical::to_vec(&x_enc, limits).expect("canonical");
+        let y_bytes = filament_canonical::to_vec(&y_enc, limits).expect("canonical");
         assert_ne!(x_bytes, y_bytes);
         assert_eq!(
             x_bytes.cmp(&y_bytes),

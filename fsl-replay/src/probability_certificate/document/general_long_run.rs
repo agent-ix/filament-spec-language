@@ -7,9 +7,9 @@ use super::{ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityProd
 use crate::Schedule;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use serde_json::Value;
 
 mod envelope;
@@ -585,7 +585,7 @@ impl Encode for ControlEvents<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let stage = match self.control {
             GeneralLongRunControl::Ready { .. } => Stage::Ready,
             GeneralLongRunControl::Free { .. } => Stage::Free,
@@ -638,9 +638,9 @@ impl ControlEvents<'_> {
         &self,
         key: &ProbabilityProductKey,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let length = base64::encoded_len(key.as_bytes().len(), false).ok_or(
-            quire_canonical::Error::Allocation {
+            filament_canonical::Error::Allocation {
                 requested: usize::MAX,
             },
         )?;
@@ -649,9 +649,9 @@ impl ControlEvents<'_> {
             .saturating_add(u64::try_from(length).unwrap_or(u64::MAX))
             .saturating_add(3);
         if required > self.bytes {
-            return Err(quire_canonical::Error::Limit(
-                quire_canonical::LimitExceeded {
-                    kind: quire_canonical::LimitKind::CanonicalBytes,
+            return Err(filament_canonical::Error::Limit(
+                filament_canonical::LimitExceeded {
+                    kind: filament_canonical::LimitKind::CanonicalBytes,
                     bound: self.bytes,
                     required,
                 },
@@ -660,7 +660,7 @@ impl ControlEvents<'_> {
         writer.reserve(length)?;
         let mut text = String::new();
         text.try_reserve_exact(length)
-            .map_err(|_| quire_canonical::Error::Allocation { requested: length })?;
+            .map_err(|_| filament_canonical::Error::Allocation { requested: length })?;
         URL_SAFE_NO_PAD.encode_string(key.as_bytes(), &mut text);
         writer.string(&text)
     }
@@ -668,7 +668,7 @@ impl ControlEvents<'_> {
         &self,
         given: &[(Schedule, u64)],
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for (schedule, delay) in given {
             writer.begin_array()?;
@@ -682,7 +682,7 @@ impl ControlEvents<'_> {
         &self,
         due: &[Schedule],
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for schedule in due {
             schedule.encode_into(writer)?;
@@ -694,21 +694,21 @@ impl ControlEvents<'_> {
 pub(in crate::probability_certificate) fn decimal<S: Sink + ?Sized>(
     mut value: u64,
     writer: &mut Writer<'_, S>,
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     let mut bytes = [b'0'; 20];
     let mut index = bytes.len();
     loop {
         index -= 1;
         bytes[index] = b'0'
             + u8::try_from(value % 10)
-                .map_err(|_| quire_canonical::Error::Serialize("decimal digit".into()))?;
+                .map_err(|_| filament_canonical::Error::Serialize("decimal digit".into()))?;
         value /= 10;
         if value == 0 {
             break;
         }
     }
     let text = std::str::from_utf8(&bytes[index..])
-        .map_err(|_| quire_canonical::Error::Serialize("decimal digit".into()))?;
+        .map_err(|_| filament_canonical::Error::Serialize("decimal digit".into()))?;
     writer.string(text)
 }
 

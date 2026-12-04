@@ -15,6 +15,7 @@ use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{Connective, NodeKind};
 use filament_exact::{
@@ -34,7 +35,6 @@ use fsl_semantics::source::{
     CheckedNode, CheckedOperationClause, CheckedStateClause, StatePredicate,
 };
 use ix_trace_rs::implements;
-use quire_canonical::Limits as CanonicalLimits;
 
 pub(super) mod judge;
 #[cfg(test)]
@@ -78,7 +78,7 @@ fn order_result_candidates(
 ) -> Result<Vec<Value>, ExpansionStop> {
     let mut keyed = Vec::with_capacity(candidates.len());
     for value in candidates {
-        let bytes = quire_canonical::to_vec(&value_enc(&value, typing), text_limits())
+        let bytes = filament_canonical::to_vec(&value_enc(&value, typing), text_limits())
             .map_err(|_| stop(BROKEN))?;
         keyed.push((bytes, value));
     }
@@ -1393,7 +1393,7 @@ pub(super) fn identity_bytes(
         text_limits(),
     )
     .map_err(|_| stop(BROKEN))?;
-    quire_canonical::to_vec(&transition, text_limits()).map_err(|_| stop(BROKEN))
+    filament_canonical::to_vec(&transition, text_limits()).map_err(|_| stop(BROKEN))
 }
 
 /// Fund the original parameter-name index and each observation's shallow

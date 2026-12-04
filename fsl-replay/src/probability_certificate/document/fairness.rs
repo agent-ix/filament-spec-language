@@ -2,11 +2,11 @@
 //! Checked bounded fairness, using the shared model-operation target identity.
 
 use super::*;
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::{Identifier, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Sink, Writer};
 
 /// Actual bounded fair-proof checking stages, for default-off observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -315,15 +315,18 @@ impl Admission<'_> {
             self.cancel,
         );
         struct Reserve<'a, 'b>(&'a mut ProbabilityKeyAdmission<'b>);
-        impl quire_canonical::Reservation for Reserve<'_, '_> {
-            fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+        impl filament_canonical::Reservation for Reserve<'_, '_> {
+            fn reserve(
+                &mut self,
+                bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
                 filament_exact::IntegerDecimalBudget::work(
                     self.0,
                     u64::try_from(bytes).unwrap_or(u64::MAX),
                 )
-                .map_err(|_| quire_canonical::ReservationDenied)?;
+                .map_err(|_| filament_canonical::ReservationDenied)?;
                 filament_exact::Reservation::reserve(self.0, bytes)
-                    .map_err(|_| quire_canonical::ReservationDenied)
+                    .map_err(|_| filament_canonical::ReservationDenied)
             }
         }
         let result =

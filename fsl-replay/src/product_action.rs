@@ -8,7 +8,7 @@
 //! `["enter-idle-delay"]`, `["enter-idle-tail"]`, `["idle-delay"]`, `["idle-observe"]`,
 //! `["workload-resolve",schedule,delay]` and
 //! `["free-delays",[[given,free],...]]`, written and read as RFC 8785 JCS
-//! octets through `quire-canonical`. Parsing is syntactic only: it checks the
+//! octets through `filament-canonical`. Parsing is syntactic only: it checks the
 //! octets, the tag, the members, the decimal delays or class deltas and the
 //! schedule order inside each row, and names schedules by their canonical
 //! bytes. Whether a body is an enabled choice at a state is the checker's:
@@ -20,9 +20,9 @@ use ix_trace_rs::implements;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use filament_canonical::{read, to_vec, Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSystem, ScheduledIdentity};
-use quire_canonical::{read, to_vec, Document, Encode, Limits, Node, NodeRef, Sink, Writer};
 
 use crate::probability_certificate::ProbabilityProductKey;
 
@@ -90,7 +90,7 @@ impl Encode for Schedule {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         self.document.root().encode_into(writer)
     }
 }
@@ -644,7 +644,7 @@ impl Encode for Triple<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for node in &self.0 {
             node.encode_into(writer)?;
@@ -666,7 +666,7 @@ impl Encode for View<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
             Self::Tag(tag) => writer.string(tag)?,
@@ -719,7 +719,7 @@ impl Encode for View<'_> {
 fn write_pairs<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
     pairs: &[(Schedule, u64)],
-) -> Result<(), quire_canonical::Error> {
+) -> Result<(), filament_canonical::Error> {
     writer.begin_array()?;
     for (schedule, delay) in pairs {
         writer.begin_array()?;
