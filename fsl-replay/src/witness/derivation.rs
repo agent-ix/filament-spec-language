@@ -417,63 +417,279 @@ type DecisionEnd<'e> = (
     Option<(&'e fsl_eval::value::ComparisonReport, Vec<OccurrenceKey>)>,
 );
 
+/// What the decision path does at one node, the same for a node of a checked
+/// source graph and of an admitted package projection.
+enum PathStep<N> {
+    /// The path continues into `N` without a recorded decision: a `let`'s
+    /// body or the operand of `not`.
+    Next(N),
+    /// The path continues into one of two nodes the node's recorded decision
+    /// picks: `if_true` when it is `true`.
+    Choose { if_true: N, if_false: N },
+    /// A connective the checker synthesized: it records no decision.
+    Synthesized,
+    /// A `forall` or `exists`, where a stop report settles the witness.
+    Quantifier,
+    /// Any other node: an authored comparison ends the path here.
+    Other,
+}
+
+/// The reads the decision-path walk makes of a clause's nodes. A checked
+/// source graph and an admitted package projection each give them, and
+/// [`walk_decision_path`] is the one walk over either.
+trait DecisionNodes<'e> {
+    /// A handle on one node.
+    type Node: Copy;
+
+    /// The clause body's root.
+    fn root(&self) -> Self::Node;
+
+    /// The path step at `node`; `None` when the node does not read.
+    fn step(&self, node: Self::Node) -> Option<PathStep<Self::Node>>;
+
+    /// The decision S6a recorded at `node`.
+    fn decision(&self, node: Self::Node) -> Result<bool, InternalFault>;
+
+    /// The stop report of the quantifier at `node`.
+    fn stop(&self, node: Self::Node) -> Option<&'e StopReport>;
+
+    /// The comparison S6a retained at `node`.
+    fn comparison(&self, node: Self::Node) -> Option<&'e fsl_eval::value::ComparisonReport>;
+
+    /// The occurrence `node` was admitted under.
+    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, InternalFault>;
+}
+
+/// The step an authored connective takes: the operand evaluation stopped on
+/// when its left operand decided `true` (`if_true`) or `false`.
+fn connective_step<N>(connective: Connective, left: N, right: N) -> PathStep<N> {
+    match connective {
+        Connective::And | Connective::Implies => PathStep::Choose {
+            if_true: right,
+            if_false: left,
+        },
+        Connective::Or => PathStep::Choose {
+            if_true: left,
+            if_false: right,
+        },
+    }
+}
+
+fn walk_decision_path<'e, W: DecisionNodes<'e>>(
+    nodes: &W,
+) -> Result<DecisionEnd<'e>, InternalFault> {
+    let mut node = nodes.root();
+    let mut path = Vec::new();
+    loop {
+        let step = nodes
+            .step(node)
+            .ok_or_else(|| InternalFault::new("witness", "decision-path-node-has-child"))?;
+        let next = match step {
+            PathStep::Next(next) => next,
+            PathStep::Choose { if_true, if_false } => {
+                if nodes.decision(node)? {
+                    if_true
+                } else {
+                    if_false
+                }
+            }
+            PathStep::Synthesized => return Ok((None, None)),
+            PathStep::Quantifier => return Ok((nodes.stop(node), None)),
+            PathStep::Other => {
+                let Some(report) = nodes.comparison(node) else {
+                    return Ok((None, None));
+                };
+                path.push(nodes.occurrence(node)?);
+                return Ok((None, Some((report, path))));
+            }
+        };
+        path.push(nodes.occurrence(node)?);
+        node = next;
+    }
+}
+
+/// A checked source graph's clause body.
+struct SourceNodes<'g, 'e> {
+    graph: &'g CheckedGraph,
+    root: CheckedNode<'g>,
+    evaluation: &'e ClauseEvaluation,
+}
+
+impl<'g, 'e> DecisionNodes<'e> for SourceNodes<'g, 'e> {
+    type Node = CheckedNode<'g>;
+
+    fn root(&self) -> Self::Node {
+        self.root
+    }
+
+    fn step(&self, node: Self::Node) -> Option<PathStep<Self::Node>> {
+        Some(match node.kind() {
+            NodeKind::Let { body, .. } => PathStep::Next(node.at(*body)),
+            NodeKind::If {
+                then, otherwise, ..
+            } => PathStep::Choose {
+                if_true: node.at(*then),
+                if_false: node.at(*otherwise),
+            },
+            NodeKind::Not(operand) => PathStep::Next(node.at(*operand)),
+            NodeKind::Connective(_, ConnectiveOrigin::Synthesized, _, _) => PathStep::Synthesized,
+            NodeKind::Connective(connective, ConnectiveOrigin::Authored, left, right) => {
+                connective_step(*connective, node.at(*left), node.at(*right))
+            }
+            NodeKind::Query {
+                visit: Visit::Forall | Visit::Exists,
+                ..
+            } => PathStep::Quantifier,
+            _ => PathStep::Other,
+        })
+    }
+
+    fn decision(&self, node: Self::Node) -> Result<bool, InternalFault> {
+        recorded_decision(self.evaluation, node)
+    }
+
+    fn stop(&self, node: Self::Node) -> Option<&'e StopReport> {
+        self.evaluation.stop(node.location())
+    }
+
+    fn comparison(&self, node: Self::Node) -> Option<&'e fsl_eval::value::ComparisonReport> {
+        self.evaluation.comparison(node.location())
+    }
+
+    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, InternalFault> {
+        occurrence_at(self.graph, node.location())
+            .ok_or_else(|| InternalFault::new("witness", "decision-path-node-has-occurrence"))
+    }
+}
+
+/// An admitted package projection's clause body.
+struct ProjectionNodes<'p, 'e> {
+    projection: &'p fsl_package::ReaderProtocolProjection,
+    evaluation: &'e ClauseEvaluation,
+}
+
+impl<'p, 'e> DecisionNodes<'e> for ProjectionNodes<'p, 'e> {
+    type Node = usize;
+
+    fn root(&self) -> Self::Node {
+        self.projection.root()
+    }
+
+    fn step(&self, node: Self::Node) -> Option<PathStep<Self::Node>> {
+        Some(match self.projection.kind(node)? {
+            NodeKind::Let { body, .. } => PathStep::Next(*body),
+            NodeKind::If {
+                then, otherwise, ..
+            } => PathStep::Choose {
+                if_true: *then,
+                if_false: *otherwise,
+            },
+            NodeKind::Not(operand) => PathStep::Next(*operand),
+            NodeKind::Connective(_, ConnectiveOrigin::Synthesized, _, _) => PathStep::Synthesized,
+            NodeKind::Connective(connective, ConnectiveOrigin::Authored, left, right) => {
+                connective_step(*connective, *left, *right)
+            }
+            NodeKind::Query {
+                visit: Visit::Forall | Visit::Exists,
+                ..
+            } => PathStep::Quantifier,
+            _ => PathStep::Other,
+        })
+    }
+
+    fn decision(&self, node: Self::Node) -> Result<bool, InternalFault> {
+        if let Some(location) = self.projection.location(node) {
+            self.evaluation.decision(location)
+        } else {
+            self.projection
+                .runtime_position(node)
+                .and_then(|position| self.evaluation.runtime_decision(position))
+        }
+        .ok_or_else(|| InternalFault::new("witness", "decision-path-node-recorded"))
+    }
+
+    fn stop(&self, node: Self::Node) -> Option<&'e StopReport> {
+        self.projection
+            .location(node)
+            .and_then(|location| self.evaluation.stop(location))
+    }
+
+    fn comparison(&self, node: Self::Node) -> Option<&'e fsl_eval::value::ComparisonReport> {
+        self.projection
+            .location(node)
+            .and_then(|location| self.evaluation.comparison(location))
+    }
+
+    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, InternalFault> {
+        self.projection
+            .occurrence(node)
+            .cloned()
+            .ok_or_else(|| InternalFault::new("witness", "decision-path-node-has-occurrence"))
+    }
+}
+
+#[implements("FR-265-AC-3")]
 fn decision_end<'e>(
     graph: &CheckedGraph,
     root: CheckedNode<'_>,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<DecisionEnd<'e>, InternalFault> {
-    let mut node = root;
-    let mut path = Vec::new();
-    loop {
-        let next = match node.kind() {
-            NodeKind::Let { body, .. } => Some(*body),
-            NodeKind::If {
-                then, otherwise, ..
-            } => {
-                let condition = recorded_decision(evaluation, node)?;
-                Some(if condition { *then } else { *otherwise })
-            }
-            NodeKind::Not(operand) => Some(*operand),
-            NodeKind::Connective(_, ConnectiveOrigin::Synthesized, _, _) => {
-                return Ok((None, None));
-            }
-            NodeKind::Connective(connective, ConnectiveOrigin::Authored, left, right) => {
-                let left_value = recorded_decision(evaluation, node)?;
-                let stopped_on_left = match connective {
-                    Connective::And | Connective::Implies => !left_value,
-                    Connective::Or => left_value,
-                };
-                Some(if stopped_on_left { *left } else { *right })
-            }
-            NodeKind::Query {
-                visit: Visit::Forall | Visit::Exists,
-                ..
-            } => {
-                return Ok((evaluation.stop(node.location()), None));
-            }
-            _ => {
-                let Some(report) = evaluation.comparison(node.location()) else {
-                    return Ok((None, None));
-                };
-                path.push(occurrence_at(graph, node.location()).ok_or_else(|| {
-                    InternalFault::new("witness", "decision-path-node-has-occurrence")
-                })?);
-                return Ok((None, Some((report, path))));
-            }
-        };
-        path.push(
-            occurrence_at(graph, node.location()).ok_or_else(|| {
-                InternalFault::new("witness", "decision-path-node-has-occurrence")
-            })?,
-        );
-        let Some(next) = next else {
-            return Err(InternalFault::new(
-                "witness",
-                "decision-path-node-has-child",
-            ));
-        };
-        node = node.at(next);
-    }
+    walk_decision_path(&SourceNodes {
+        graph,
+        root,
+        evaluation,
+    })
+}
+
+/// FR-1039, FR-265: [`derive_separating_witness`] over a state clause the
+/// package carries, walked through the clause's admitted projection with the
+/// same decision rules (ADR-031 SW-2) and the occurrence each walked node was
+/// admitted under.
+///
+/// # Errors
+///
+/// An `InternalFault` when a node the walk reaches has no recorded decision
+/// or no admitted occurrence.
+#[implements("FR-265-AC-3", "FR-1039-AC-14")]
+pub(crate) fn derive_package_separating_witness(
+    projection: &fsl_package::ReaderProtocolProjection,
+    evaluation: &ClauseEvaluation,
+) -> Result<Option<Derived>, InternalFault> {
+    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) =
+        &evaluation.evaluation.outcome
+    else {
+        return Ok(None);
+    };
+    let (stop, comparison) = package_decision_end(projection, evaluation)?;
+    Ok(Some(match (stop, comparison) {
+        (Some(report), _) => Derived {
+            basis: SettlementBasis::decisive(*truth),
+            record: Some(SeparatingWitnessRecord::from_stop(report)),
+        },
+        (None, Some((report, path))) => match evaluation.receiver_path() {
+            Some(root) => Derived {
+                basis: SettlementBasis::decisive(*truth),
+                record: Some(SeparatingWitnessRecord::from_comparison(
+                    report,
+                    path,
+                    root.clone(),
+                )),
+            },
+            None => closed_scope(),
+        },
+        (None, None) => closed_scope(),
+    }))
+}
+
+#[implements("FR-265-AC-3", "FR-1039-AC-14")]
+fn package_decision_end<'e>(
+    projection: &fsl_package::ReaderProtocolProjection,
+    evaluation: &'e ClauseEvaluation,
+) -> Result<DecisionEnd<'e>, InternalFault> {
+    walk_decision_path(&ProjectionNodes {
+        projection,
+        evaluation,
+    })
 }
 
 fn recorded_decision(

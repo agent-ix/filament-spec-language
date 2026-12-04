@@ -1905,25 +1905,7 @@ pub fn read_canonical_clause_run_request(
             {
                 return Err(invalid("snapshot", "function requires a current snapshot"));
             }
-            let wire_arguments = arguments
-                .iter()
-                .enumerate()
-                .map(|(index, (parameter, value))| {
-                    let value: serde_json::Value = serde_json::from_str(value.get())
-                        .map_err(|error| invalid("arguments.value", error.to_string()))?;
-                    if !value.is_object() {
-                        return Err(invalid(
-                            format!("clause.selection.function.arguments/{index}/value"),
-                            "expected a typed canonical value object",
-                        ));
-                    }
-                    Ok(super::WireArgument {
-                        parameter: parameter.clone(),
-                        value,
-                        selected_object: None,
-                    })
-                })
-                .collect::<Result<Vec<_>, ClauseRequestReadError>>()?;
+            let wire_arguments = canonical_function_arguments(arguments)?;
             Some(ClauseRunSelection::CanonicalFunction {
                 name: name.clone(),
                 arguments: wire_arguments,
@@ -2478,4 +2460,35 @@ mod tests {
         };
         assert_eq!(pre_call_self(Some(object.clone())), Some(object));
     }
+}
+
+/// The arguments of a `function` selection as the canonical reader takes
+/// them: each a typed canonical value object, retained as written. The
+/// package route reads its function claim through this same function.
+///
+/// # Errors
+/// An argument that is not JSON or not an object.
+#[ix_trace_rs::string_edge]
+pub fn canonical_function_arguments(
+    arguments: &[(String, Box<RawValue>)],
+) -> Result<Vec<super::WireArgument>, ClauseRequestReadError> {
+    arguments
+        .iter()
+        .enumerate()
+        .map(|(index, (parameter, value))| {
+            let value: serde_json::Value = serde_json::from_str(value.get())
+                .map_err(|error| invalid("arguments.value", error.to_string()))?;
+            if !value.is_object() {
+                return Err(invalid(
+                    format!("clause.selection.function.arguments/{index}/value"),
+                    "expected a typed canonical value object",
+                ));
+            }
+            Ok(super::WireArgument {
+                parameter: parameter.clone(),
+                value,
+                selected_object: None,
+            })
+        })
+        .collect()
 }
