@@ -295,6 +295,10 @@ fn supply_extension_definitions(
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
 ) -> std::result::Result<(), AdmissionFailure> {
     let core = fsl_replay::spine::core_vocabulary();
+    // A definition that does not hold alone is left out on purpose: the reader
+    // then finds no held definition for any package node that names it and
+    // refuses `unheld_definition`, as before, while an entry no node names
+    // cannot change the outcome. The compile route reports the real cause.
     for definition in catalog
         .iter()
         .filter(|definition| definition.is_extension())
@@ -316,7 +320,7 @@ fn supply_extension_definitions(
             )
             .map_err(|error| {
                 refusal(
-                    "models",
+                    "extensions",
                     "conflicting-definition",
                     None,
                     format!("{}: {error:?}", selection.identity()),

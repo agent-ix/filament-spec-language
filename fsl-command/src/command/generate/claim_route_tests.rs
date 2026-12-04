@@ -739,7 +739,7 @@ fn analyze_text(directory: &Path, extensions: Option<Value>) -> (Option<u8>, Str
 }
 
 #[test]
-#[trace("FSpec-FR-834-AC-22", "FSpec-FR-520-AC-17", "FR-660-AC-9")]
+#[trace("FSpec-FR-834-AC-22", "FR-660-AC-9")]
 fn a_package_with_an_extension_form_reads_against_the_supplied_definition() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -798,7 +798,27 @@ fn a_package_with_an_extension_form_reads_against_the_supplied_definition() {
     assert_eq!(calls, 1, "exactly one generator call: {text}");
 
     let (exit, text) = analyze_text(directory.path(), Some(entry));
-    assert!(exit.is_some() && !text.contains("InvalidPackage"), "{text}");
+    assert_eq!(exit, Some(21), "{text}");
+    assert!(
+        text.contains("claim_name\": String(\"Small\")")
+            && text.contains("category\": String(\"unsupported\")"),
+        "Small settles unsupported with no provider: {text}"
+    );
+
+    // An unused entry whose definition cannot be held changes nothing.
+    let plain = tempfile::tempdir().unwrap();
+    compile(plain.path(), SMALL, json!({}));
+    std::fs::write(plain.path().join("bad.json"), "{}").unwrap();
+    let bad = json!([{"authority":"agent-ix","identity":"ext.bad","file":"bad.json"}]);
+    let (exit, text, calls) = generate_text(plain.path(), package_items(json!([item("Small")])));
+    assert_eq!((exit, calls), (Some(0), 1), "{text}");
+    let mut package = package_items(json!([item("Small")]));
+    package["extensions"] = bad.clone();
+    let (exit, text, calls) = generate_text(plain.path(), package);
+    assert_eq!((exit, calls), (Some(0), 1), "{text}");
+    let (exit, text) = analyze_text(plain.path(), Some(bad));
+    assert_eq!(exit, Some(21), "{text}");
+    assert!(text.contains("claim_name\": String(\"Small\")"), "{text}");
 }
 
 const SWITCH: &str = include_str!("../../../../examples/switch-transition/switch.native");
