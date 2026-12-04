@@ -217,7 +217,7 @@ pub(crate) fn case(i: u64) -> CaseSpec {
             }
         })
         .collect();
-    let mut declarations = String::new();
+    let mut declared: Vec<String> = Vec::new();
     for (index, signature) in signatures.iter().enumerate() {
         let parameters: Vec<String> = signature
             .parameters
@@ -231,12 +231,15 @@ pub(crate) fn case(i: u64) -> CaseSpec {
             index,
         }
         .root(signature.result);
-        declarations.push_str(&format!(
+        declared.push(format!(
             "function f{index} using v({}): {} pure {{ {body} }}\n",
             parameters.join(", "),
             signature.result.result(),
         ));
     }
+    // A callee is declared before its callers: `f2` first, `f0` last.
+    declared.reverse();
+    let declarations = declared.concat();
     let arguments = signatures[0]
         .parameters
         .iter()

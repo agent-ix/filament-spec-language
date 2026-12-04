@@ -31,6 +31,11 @@ impl CaseSpec {
     /// The case's record, with the `package_id` `compile_package` declares for
     /// its unit and `expected` `null`.
     pub(crate) fn record(&self) -> CaseRecord {
+        self.try_record().unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// As [`Self::record`], or the case id, the compile refusal and the unit.
+    pub(crate) fn try_record(&self) -> Result<CaseRecord, String> {
         let identity = match self
             .case_id
             .strip_prefix("gen/")
@@ -45,9 +50,13 @@ impl CaseSpec {
             &format!("{}.native", self.case_id),
             &self.text,
         );
-        let compiled = admission::compile(&source, &[])
-            .unwrap_or_else(|code| panic!("{}: the unit does not compile: {code}", self.case_id));
-        CaseRecord::new(CaseMembers {
+        let compiled = admission::compile(&source, &[]).map_err(|code| {
+            format!(
+                "{}: the unit does not compile: {code}\n{}",
+                self.case_id, self.text
+            )
+        })?;
+        Ok(CaseRecord::new(CaseMembers {
             case_id: self.case_id.clone(),
             source,
             dependencies: Vec::new(),
@@ -58,7 +67,7 @@ impl CaseSpec {
             limits: self.limits.clone(),
             generated_bodies: Vec::new(),
             expected: None,
-        })
+        }))
     }
 }
 

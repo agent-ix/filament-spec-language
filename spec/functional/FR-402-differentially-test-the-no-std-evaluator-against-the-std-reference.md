@@ -304,13 +304,13 @@ The FSL-owned corpus SHALL be:
    an expression becomes a nullary function whose body is that expression),
    each with `expected` `null`:
    - `fr262/ac1/count-100000`, `fr262/ac1/count-100000-short` and
-     `fr262/ac1/count-100000-exact`: FR-262-AC-1's `count` called with
+     `fr262/ac1/count-100000-exact`: FR-262-AC-1's program (the function `tally`; `count` is a reserved word) called with
      `100000`, at a `work_units` limit that fits, at one unit below the
      reference spend and at exactly the reference spend;
    - `fr262/ac5/two-arguments` and `fr262/ac5/literal`: FR-262-AC-5's source
      call with two argument applications, and a standalone literal;
    - `fr402/count-3`, `fr402/count-3-short` and `fr402/count-3-boolean`: the
-     `count` program called with `3` at default limits, at one unit below
+     `tally` program called with `3` at default limits, at one unit below
      its reference spend, and with the argument `WitnessValue::Boolean(true)`;
    - `tc069/01` to `tc069/14`: TC-069's fourteen signed `div`, `rem`, `+`,
      `-`, `*` and negation vectors, in this order, each a nullary function

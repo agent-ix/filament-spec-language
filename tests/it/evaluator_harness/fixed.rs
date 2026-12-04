@@ -19,7 +19,7 @@ pub(crate) const TRUNCATING: &str =
     "profile d = \"filament.value.integer-division.truncating/v1\";\n";
 
 /// FR-262-AC-1's `count`.
-const COUNT: &str = "function count using v(n: Int[0, 1000000]): Integer pure decreases(n) { if n = 0 then 0 else count(n - 1) + 1 }\n";
+const COUNT: &str = "function tally using v(n: Int[0, 1000000]): Integer pure decreases(n) { if n = 0 then 0 else tally(n - 1) + 1 }\n";
 
 /// What a fixed case must produce, by hand-derivation.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,7 +52,7 @@ fn count_case(id: &str, argument: serde_json::Value, work_units: Option<u64>) ->
     CaseSpec {
         case_id: id.to_owned(),
         text: format!("{HEADER}{COUNT}"),
-        function: "count".to_owned(),
+        function: "tally".to_owned(),
         arguments: vec![argument],
         limits: work_units
             .map(|amount| BTreeMap::from([(LimitKind::WorkUnits, amount)]))

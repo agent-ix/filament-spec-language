@@ -91,7 +91,8 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
                     let result = &value["result"];
                     assert_eq!(result["kind"], "call_failure", "{side} {}", spec.case_id);
                     assert_eq!(result["arm"], "input", "{side} {}", spec.case_id);
-                    assert_eq!(result["code"], "wrong_value_kind", "{side} {}", spec.case_id);
+                    assert_eq!(result["code"], "invalid_runtime_input", "{side} {}", spec.case_id);
+                    assert_eq!(result["cause"], "wrong-value-kind", "{side} {}", spec.case_id);
                 }
             }
         }
@@ -173,6 +174,17 @@ fn corpus_cases_give_equal_outcome_and_charge_log() {
         let calls = charges.iter().filter(|c| c["point"] == "function.call").count();
         assert_eq!(calls, 4, "count(3) applies count four times");
     }
+}
+
+/// FR-402: a generated unit that admission refuses is a generator defect, not a
+/// skipped case. Every generated unit compiles.
+#[test]
+fn every_generated_unit_compiles() {
+    let refused: Vec<String> = generator::cases()
+        .iter()
+        .filter_map(|spec| spec.try_record().err())
+        .collect();
+    assert!(refused.is_empty(), "{} refused:\n{}", refused.len(), refused.join("\n"));
 }
 
 /// The 256 generated cases: the same seed yields the same bytes, every unit

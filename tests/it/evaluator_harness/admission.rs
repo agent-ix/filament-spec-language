@@ -99,7 +99,7 @@ pub(crate) fn compile(source: &Source, dependencies: &[Dependency]) -> Result<Co
         StageLimits::default(),
         ReplayLimits::default(),
     )
-    .map_err(|refusal| refusal.code().as_str().to_owned())?;
+    .map_err(|refusal| format!("{}: {refusal}", refusal.code().as_str()))?;
     let package_id = compiled.package_id();
     let document: serde_json::Value = serde_json::from_slice(compiled.bytes())
         .map_err(|error| format!("emitted package is not JSON: {error}"))?;
