@@ -14,8 +14,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
 
 use fsl_eval::fairness::{EdgeLabel, FairnessError, Identity, Vertex};
-use fsl_eval::simulation::{ConstraintError, EncodingRefusal, SubjectSystem};
+use fsl_eval::simulation::{ConstraintError, EncodingRefusal};
 
+use crate::certificate::protocol_fairness::ClauseConstraints;
 use crate::certificate::scc::{fair_component_vertices, ProductGraph};
 
 /// Why the checker's search for a fair loop could not run to an answer.
@@ -33,14 +34,14 @@ pub(super) enum ZeroProgressStop {
 
 /// The states of a product that hold an interval debt open and the steps
 /// between them that do not count.
-pub(super) struct ZeroGraph<S: SubjectSystem> {
+pub(super) struct ZeroGraph<S: ClauseConstraints> {
     transitions: Vec<S::TransitionId>,
     numbers: BTreeMap<Vec<u8>, usize>,
     enabled: Vec<Vec<usize>>,
     edges: Vec<(usize, usize, usize)>,
 }
 
-impl<S: SubjectSystem> ZeroGraph<S> {
+impl<S: ClauseConstraints> ZeroGraph<S> {
     pub(super) const fn new() -> Self {
         Self {
             transitions: Vec::new(),
@@ -129,7 +130,7 @@ impl<S: SubjectSystem> ZeroGraph<S> {
         }
         let numbers = &self.numbers;
         let constraints = system
-            .clause_constraints(authored, &self.transitions, &|transition| {
+            .resolve(authored, &self.transitions, &|transition| {
                 let key = system.transition_key(transition)?;
                 Ok(numbers.get(&key).map(|number| identity(*number)))
             })

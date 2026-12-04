@@ -35,6 +35,7 @@ use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
+use crate::certificate::protocol_fairness::protocol_constraints;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
@@ -53,7 +54,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
-    protocol_constraints, Capacities, CapacityRefusal, CarriedComponent, MemoryModel,
+    Capacities, CapacityRefusal, CarriedComponent, MemoryModel,
     PackageProtocolProgram, ProtocolFairness, ProtocolFairnessError, ProtocolLoopProofKind,
     ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory,
     Sc, SendRecord, StepKind, SubjectMemory,

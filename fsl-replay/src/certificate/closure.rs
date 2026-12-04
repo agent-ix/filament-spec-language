@@ -107,6 +107,7 @@ use crate::certificate::check::{
     admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
     Budgets, Checker, Halt, Step,
 };
+use crate::certificate::protocol_fairness::ClauseConstraints;
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
@@ -758,7 +759,7 @@ type Instance = (Option<fsl_eval::model_subject::ModelInstance>, Translation);
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-5", "FR-339-AC-6")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-fn check_system<S: SubjectSystem>(
+fn check_system<S: ClauseConstraints>(
     system: &S,
     model: &ModelSystem<'_>,
     bounds: Bounds,
@@ -1096,7 +1097,7 @@ struct Check<'c, S: SubjectSystem> {
     recording: Option<Recording<S>>,
 }
 
-impl<S: SubjectSystem> Check<'_, S> {
+impl<S: ClauseConstraints> Check<'_, S> {
     fn reject(rule: CertificateRule, at: ProductStateRef) -> Halt {
         Halt::Check(rejected(rule, at))
     }
@@ -1122,7 +1123,7 @@ impl<S: SubjectSystem> Check<'_, S> {
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
         let constraints = self
             .system
-            .clause_constraints(clause.fairness(), &recorded.transitions, &|transition| {
+            .resolve(clause.fairness(), &recorded.transitions, &|transition| {
                 recorded.identity(self.system, transition)
             })
             .map_err(|error| match error {

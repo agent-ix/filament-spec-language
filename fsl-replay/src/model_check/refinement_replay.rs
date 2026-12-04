@@ -35,6 +35,7 @@ use fsl_eval::simulation::{Limits, TransitionSystem};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
+use crate::certificate::protocol_fairness::class_of;
 use crate::certificate::simulation::CertifiedEdge;
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{
@@ -758,17 +759,17 @@ fn assumption_lasso_matches(
                         && (expansion
                             .successors
                             .iter()
-                            .any(|(transition, _)| assumption.class_of(transition).is_some())
+                            .any(|(transition, _)| class_of(assumption, transition).is_some())
                             || transitions.get(index).is_some_and(|(_, edge)| {
                                 edge.as_ref().is_some_and(|transition| {
-                                    assumption.class_of(transition).is_some()
+                                    class_of(assumption, transition).is_some()
                                 })
                             }))
                     {
                         return Ok(false);
                     }
                     enabled.push(expansion.successors.iter().any(|(transition, _)| {
-                        assumption.class_of(transition).is_some_and(|class| {
+                        class_of(assumption, transition).is_some_and(|class| {
                             identity.granularity
                                 == filament_semantic_value::fairness::FairnessGranularity::Whole
                                 || matches!(identity.selected,
@@ -778,7 +779,7 @@ fn assumption_lasso_matches(
                     }));
                     taken |= transitions.get(index).is_some_and(|(_, edge)| {
                         edge.as_ref().is_some_and(|transition| {
-                            assumption.class_of(transition).is_some_and(|class| {
+                            class_of(assumption, transition).is_some_and(|class| {
                                 identity.granularity
                                     == filament_semantic_value::fairness::FairnessGranularity::Whole
                                     || matches!(identity.selected,

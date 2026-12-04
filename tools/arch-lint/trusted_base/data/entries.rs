@@ -127,16 +127,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-9",
-        "fsl_eval::simulation::protocol::fairness::ProtocolClass",
-        2,
-    ),
-    shared(
-        "S-9",
-        "fsl_eval::simulation::protocol::fairness::protocol_constraints",
-        2,
-    ),
-    shared(
-        "S-9",
         "fsl_eval::simulation::protocol::fairness::ProtocolFairness",
         12,
     ),

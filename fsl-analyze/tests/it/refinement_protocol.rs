@@ -1586,7 +1586,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
                     step: "flush", branch, ..
                 } if branch == "writer"))
             && matches!(identity.selected, Some(fsl_replay::AssumptionSelectedMember::Protocol(
-                fsl_eval::simulation::protocol::ProtocolClass::Thread(_)
+                fsl_replay::ProtocolClassKey::Thread(_)
             )))
     }), "expected selected memory fairness identity in {:?}; fairness {:?}; protocol steps {:?}", witness.identities, memory_fairness, protocol_steps);
     assert!(witness.identities.iter().any(|identity| {

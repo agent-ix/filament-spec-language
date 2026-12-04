@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual protocol-path payloads, derived formatting and shared-owner release.
 
-use super::{ProtocolCandidate, ProtocolPathNode, ProtocolTransition};
+use super::{ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolTransition};
 use fsl_eval::simulation::protocol::ThreadPath;
 use ix_trace_rs::trace;
 use std::fmt::{self, Write};
@@ -177,4 +177,81 @@ fn actual_protocol_path_debug_shared_owners_and_last_owner_drop_use_a_small_stac
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// FR-217-AC-4, FR-217-AC-7 and FR-339-AC-1: the checker's own class and
+/// constraint derivation equals the producer's over every member and every
+/// transition the fixture reaches.
+#[test]
+#[trace("FR-217-AC-4", "FR-217-AC-7", "FR-339-AC-1")]
+fn the_checker_derives_the_producer_s_classes_and_constraints() {
+    use crate::certificate::protocol_fairness::{class_of, protocol_constraints};
+    use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+    use fsl_eval::fairness::Identity;
+    use fsl_eval::simulation::protocol::{
+        FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolTarget,
+    };
+
+    let (transitions, set, _) = protocol_fixture::reached_transitions();
+    assert!(transitions.len() > 3, "{transitions:?}");
+    let mut members = set;
+    let mut targets = vec![
+        ProtocolTarget::Root,
+        ProtocolTarget::branch("Main", "left"),
+        ProtocolTarget::CompensationTemplate {
+            template: "Flow::undo".to_owned(),
+        },
+    ];
+    for transition in &transitions {
+        if let Some(node) = transition.node() {
+            targets.push(ProtocolTarget::AttemptNode {
+                node: node.to_owned(),
+            });
+        }
+        if let Some(application) = transition.applied_application() {
+            targets.push(ProtocolTarget::Operation {
+                name: application.operation().to_owned(),
+            });
+        }
+    }
+    for target in targets {
+        for kind in [FairnessKind::Weak, FairnessKind::Strong] {
+            for granularity in [FairnessGranularity::Whole, FairnessGranularity::Each] {
+                members.push(ProtocolFairness::new(
+                    kind,
+                    target.clone(),
+                    granularity,
+                    FairnessOrigin::Authored,
+                ));
+            }
+        }
+    }
+    let mut classed = 0;
+    for member in &members {
+        for transition in &transitions {
+            let producer = member.class_of(transition).map(|class| match class {
+                ProtocolClass::Whole => ProtocolClassKey::Whole,
+                ProtocolClass::Application(transition) => {
+                    ProtocolClassKey::Application(transition)
+                }
+                ProtocolClass::Thread(thread) => ProtocolClassKey::Thread(thread),
+            });
+            classed += usize::from(producer.is_some());
+            assert_eq!(class_of(member, transition), producer, "{member:?}");
+        }
+    }
+    assert!(classed > 0);
+    let number = |transition: &ProtocolTransition| -> Result<Identity, ()> {
+        transitions
+            .iter()
+            .position(|known| known == transition)
+            .map(|index| Identity::new(index as u64))
+            .ok_or(())
+    };
+    let producer =
+        fsl_eval::simulation::protocol::protocol_constraints(&members, &transitions, number)
+            .expect("numbered");
+    let checker = protocol_constraints(&members, &transitions, number).expect("numbered");
+    assert!(!checker.is_empty());
+    assert_eq!(checker, producer);
 }

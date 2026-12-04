@@ -5,7 +5,7 @@
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::protocol::{ProtocolClass, ProtocolFairness, ProtocolTransition};
+use fsl_eval::simulation::protocol::{ProtocolFairness, ProtocolTransition};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -543,13 +543,26 @@ pub enum AssumptionTarget {
     },
 }
 
+/// The class of a protocol transition under one fairness member: the member's
+/// one `whole` class, or the `each` class of one application or one thread
+/// (ADR-027 PA-1). The checker derives it itself.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ProtocolClassKey {
+    /// The member's `whole` class.
+    Whole,
+    /// The `each` class of one FR-120 application.
+    Application(ModelTransition),
+    /// The `each` class of one thread.
+    Thread(fsl_eval::simulation::protocol::ThreadPath),
+}
+
 /// A selected class identity for an `each` fairness member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AssumptionSelectedMember {
     /// A concrete operation application identity.
     Model(ModelTransition),
     /// A protocol application or thread identity.
-    Protocol(ProtocolClass),
+    Protocol(ProtocolClassKey),
 }
 
 /// One edge of a paired implementation/protocol path.

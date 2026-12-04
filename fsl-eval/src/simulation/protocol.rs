@@ -97,7 +97,7 @@ pub use identity::{
     Actor, BlockedThread, BusinessEffectOccurrence, CarriedComponent, DeliveryIdentity,
     MessageOccurrence, PathStep, PositionAnchor, ProtocolRecommendation, ProtocolTransition,
     QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord, StepKind, ThreadPath,
-    WaitCause,
+    VisibilityRead, WaitCause,
 };
 pub use memory::{
     Access, CarriedKey, Chosen, FootprintStep, GatedStep, MemoryBranch, MemoryChoice, MemoryModel,

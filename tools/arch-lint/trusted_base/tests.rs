@@ -2077,6 +2077,84 @@ fn rows_s_11_and_p_9_leave_no_sharing_of_their_items() {
     }
 }
 
+/// QSL-4067 S-9 step 1: the S-9 entries for `ProtocolClass` and
+/// `protocol_constraints` are gone, and the check reports no sharing of either:
+/// the checker derives the classes and the constraints itself.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn the_s_9_class_and_constraint_entries_leave_no_sharing() {
+    const REMOVED: [&str; 2] = [
+        "fsl_eval::simulation::protocol::fairness::ProtocolClass",
+        "fsl_eval::simulation::protocol::fairness::protocol_constraints",
+    ];
+    assert!(
+        data::FSL
+            .entries
+            .iter()
+            .all(|entry| !REMOVED.contains(&entry.item)),
+        "the recorded entries still name a removed item"
+    );
+    let report = check(repository(), &data::FSL).unwrap().report();
+    for item in [
+        "protocol::fairness::ProtocolClass",
+        "protocol::fairness::protocol_constraints",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
+/// QSL-4067 S-9 steps 1 and 2: the lint counts names, not method calls or the
+/// B-7 wrappers that delegate into `fairness.rs`, so this reads the checker
+/// files for those calls. No checker file derives a class or a fairness set
+/// through the producer.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3")]
+#[test]
+fn no_checker_file_derives_protocol_fairness_through_the_producer() {
+    fn files(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    files(&path, found);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" {
+                found.push(path);
+            }
+        }
+    }
+    let source = repository().join("fsl-replay/src");
+    let mut checker = vec![
+        source.join("model_check/replay.rs"),
+        source.join("model_check/refinement_replay.rs"),
+        source.join("refinement.rs"),
+    ];
+    for directory in ["certificate", "refinement", "model_check/replay"] {
+        let root = source.join(directory);
+        if root.is_dir() {
+            files(&root, &mut checker);
+        }
+    }
+    const CALLS: [&str; 3] = [".class_of(", ".clause_constraints(", "visibility_constraints("];
+    let mut found = Vec::new();
+    for path in &checker {
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for call in CALLS {
+            for (number, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if code.contains(call) {
+                    found.push(format!("{}:{}: {call}", path.display(), number + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
