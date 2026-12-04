@@ -38,6 +38,7 @@ mod object_sets;
 mod package_forms;
 mod package_protocol_forms;
 mod prob_world;
+mod protocol_read_back;
 mod probabilistic_request_support;
 mod protocol_analysis_differential;
 mod protocol_analysis_vectors;

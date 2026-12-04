@@ -1838,7 +1838,7 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
 
 /// `unit` plus a temporal declaration no item uses, whose clock selection a
 /// request supplies or leaves out.
-fn with_unused_temporal(unit: &str) -> String {
+pub(crate) fn with_unused_temporal(unit: &str) -> String {
     let at = unit.find("profile ").expect("a unit with a profile header");
     let end = at + unit[at..].find('\n').expect("a header line end") + 1;
     format!(
@@ -1854,7 +1854,7 @@ fn with_unused_temporal(unit: &str) -> String {
 /// `request` over the unit of `ws` with the unused temporal declaration,
 /// whose clock selection the request supplies only when `with_clock`; the run
 /// and the strict reads it started.
-fn analyze_with_unused_temporal(
+pub(crate) fn analyze_with_unused_temporal(
     ws: &Workspace,
     request: &std::path::Path,
     with_clock: bool,

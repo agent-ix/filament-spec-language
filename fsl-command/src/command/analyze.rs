@@ -2077,11 +2077,11 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
-/// Whether `items` select only relation, refinement and universal hyper claims
-/// of `package` and name nothing the admitted package route reads differently:
-/// the families whose admitted forms qualify the program route for the
-/// package settlement (FR-940-AC-65).
-fn selects_only_relation_refinement_and_hyper(
+/// Whether `items` select only relation, refinement, universal hyper,
+/// protocol and loop-proof claims of `package` and name nothing the admitted
+/// package route reads differently: the families whose admitted forms qualify
+/// the program route for the package settlement (FR-940-AC-65).
+fn selects_only_admitted_families(
     package: &fsl_package::CheckedPackage,
     items: Option<&[ItemSelection]>,
 ) -> bool {
@@ -2091,49 +2091,106 @@ fn selects_only_relation_refinement_and_hyper(
     };
     graph.source_packages().is_empty()
         && items.iter().all(|item| {
-            let Some(claim) = item.claim.as_deref() else {
-                return false;
-            };
-            let names_family = graph
-                .refinements()
-                .iter()
-                .any(|refinement| refinement.name() == claim)
-                || graph
-                    .step_relations()
-                    .iter()
-                    .any(|relation| relation.name() == claim)
-                || graph
-                    .hyper_clauses()
-                    .iter()
-                    .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper));
-            // FSpec FR-368: an `abstract_subject` naming another package is the
-            // source settlement's invalid request; the admitted route does not
-            // check it yet.
-            let abstract_agrees = item
-                .temporal
-                .as_ref()
-                .and_then(|temporal| temporal.abstract_subject.as_ref())
-                .is_none_or(|subject| {
-                    graph.refinements().iter().any(|refinement| {
-                        refinement.name() == claim
-                            && refinement.abstract_model_selection().identity == subject.identity
-                    })
-                });
-            names_family
-                && abstract_agrees
-                && item.probabilistic.is_none()
-                && item.hybrid.is_none()
-                && item.reductions.is_none()
-                && item.correspondence.is_none()
-                && item.premises.is_none()
-                && item.assessed_root.is_none()
-                && item.trace.is_none()
-                && item.traces.is_none()
-                && item.recording.is_none()
-                && item.population.is_none()
-                && item.assessment.is_none()
-                && item.simulation.is_none()
+            relation_refinement_or_hyper_item(graph, item)
+                || protocol_or_loop_proof_item(graph, item)
         })
+}
+
+/// Whether `item` selects a refinement, a step relation or a universal hyper
+/// claim of `graph` that the admitted package route reads as the source does.
+fn relation_refinement_or_hyper_item(
+    graph: &fsl_semantics::CheckedGraph,
+    item: &ItemSelection,
+) -> bool {
+    let Some(claim) = item.claim.as_deref() else {
+        return false;
+    };
+    let names_family = graph
+        .refinements()
+        .iter()
+        .any(|refinement| refinement.name() == claim)
+        || graph
+            .step_relations()
+            .iter()
+            .any(|relation| relation.name() == claim)
+        || graph
+            .hyper_clauses()
+            .iter()
+            .any(|hyper| hyper.name() == claim && admitted_universal_hyper(hyper));
+    // FSpec FR-368: an `abstract_subject` naming another package is the
+    // source settlement's invalid request; the admitted route does not
+    // check it yet.
+    let abstract_agrees = item
+        .temporal
+        .as_ref()
+        .and_then(|temporal| temporal.abstract_subject.as_ref())
+        .is_none_or(|subject| {
+            graph.refinements().iter().any(|refinement| {
+                refinement.name() == claim
+                    && refinement.abstract_model_selection().identity == subject.identity
+            })
+        });
+    names_family
+        && abstract_agrees
+        && item.probabilistic.is_none()
+        && item.hybrid.is_none()
+        && item.reductions.is_none()
+        && item.correspondence.is_none()
+        && item.premises.is_none()
+        && item.assessed_root.is_none()
+        && item.trace.is_none()
+        && item.traces.is_none()
+        && item.recording.is_none()
+        && item.population.is_none()
+        && item.assessment.is_none()
+        && item.simulation.is_none()
+}
+
+/// Whether `item` selects a protocol analysis, a protocol's derived freedom
+/// item or one of its repeat's loop proofs: the claim names a declared
+/// protocol (or a control path inside one, `Protocol::path`) and the item
+/// kind is one the admitted protocol forms read. A supplied trace or
+/// recording stays with these items: the independent evidence checker reads
+/// it after either intake. A request the admitted forms do not cover settles
+/// as a pending package form and falls back to the source settlement
+/// ([`admitted_forms_do_not_cover`]), so no source capability narrows.
+fn protocol_or_loop_proof_item(
+    graph: &fsl_semantics::CheckedGraph,
+    item: &ItemSelection,
+) -> bool {
+    use fsl_analyze::analyze::document::ItemKindSelection;
+    let Some(claim) = item.claim.as_deref() else {
+        return false;
+    };
+    let protocol = claim
+        .split_once("::")
+        .map_or(claim, |(protocol, _)| protocol);
+    if graph.protocol(protocol).is_none() {
+        return false;
+    }
+    let names_kind = matches!(
+        item.kind.as_deref(),
+        Some("local-projection" | "realizability" | "finite-replay" | "global-conformance")
+    ) || matches!(
+        item.temporal
+            .as_ref()
+            .and_then(|temporal| temporal.item_kind),
+        Some(
+            ItemKindSelection::DeadlockFreedom
+                | ItemKindSelection::RaceFreedom
+                | ItemKindSelection::LoopInvariant
+                | ItemKindSelection::LoopTermination
+        )
+    );
+    names_kind
+        && item.probabilistic.is_none()
+        && item.hybrid.is_none()
+        && item.reductions.is_none()
+        && item.correspondence.is_none()
+        && item.premises.is_none()
+        && item.assessed_root.is_none()
+        && item.traces.is_none()
+        && item.simulation.is_none()
 }
 
 /// Whether `hyper` is the universal infinite-trace form the admitted package
@@ -2174,8 +2231,8 @@ enum AdmittedAttempt<R> {
     Fallback,
 }
 
-/// FR-940-AC-65: the program route's relation, refinement and hyper items
-/// settle over the strict read-back of the program's own emission through the
+/// FR-940-AC-65: the program route's relation, refinement, hyper, protocol and
+/// loop-proof items settle over the strict read-back of the program's own emission through the
 /// same package settlement a package selection reaches, on one native
 /// allowance, the request's Cancel and its deadline. The source settlement
 /// keeps what that read-back does not carry (FR-940-AC-61, AC-66): an
@@ -2279,7 +2336,7 @@ fn with_settled_items<'u, R>(
     let started = std::time::Instant::now();
     let mut visit = Some(visit);
     if let (Some(catalog), fsl_replay::Operation::Analyze) = (catalog, operation) {
-        if selects_only_relation_refinement_and_hyper(package, routed.items.as_deref()) {
+        if selects_only_admitted_families(package, routed.items.as_deref()) {
             let attempt = with_deadline(settle.cancel, routed.deadline_ms, || {
                 settle_over_admitted_package(
                     package, packages, selections, catalog, routed, settle, &mut visit,
