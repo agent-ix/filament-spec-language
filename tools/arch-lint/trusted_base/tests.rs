@@ -2118,7 +2118,10 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
                 if name != "tests" {
                     files(&path, found);
                 }
-            } else if name.ends_with(".rs") && name != "tests.rs" {
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.ends_with("_fixture.rs")
+            {
                 found.push(path);
             }
         }
@@ -2135,7 +2138,14 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
             files(&root, &mut checker);
         }
     }
-    const CALLS: [&str; 3] = [".class_of(", ".clause_constraints(", "visibility_constraints("];
+    const CALLS: [&str; 6] = [
+        ".class_of(",
+        ".clause_constraints(",
+        "visibility_constraints(",
+        ".fairness_set(",
+        ".fairness_set_with_targets(",
+        "package_fairness_set(",
+    ];
     let mut found = Vec::new();
     for path in &checker {
         let Ok(text) = fs::read_to_string(path) else {
@@ -2153,7 +2163,6 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
-
 
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]

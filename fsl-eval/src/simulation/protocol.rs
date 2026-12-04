@@ -2605,6 +2605,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     )));
                 }
             }
+            for template in &package.templates {
+                members.push(ProtocolFairness::scheduler(
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    },
+                ));
+            }
         }
 
         let branches = self

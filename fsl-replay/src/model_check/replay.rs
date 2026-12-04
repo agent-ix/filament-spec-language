@@ -35,7 +35,7 @@ use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
-use crate::certificate::protocol_fairness::protocol_constraints;
+use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, FairnessInputs};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
@@ -2181,6 +2181,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
             let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
             let replayed = ProtocolReplay {
                 payload,
+                inputs: FairnessInputs::of(&protocol_subject),
                 clause,
                 claim: envelope.occurrence_key(),
                 meter,
@@ -2457,6 +2458,7 @@ pub fn replay_protocol_trace_from_package(
     admit_protocol_capacities(&model, &protocol_subject.model.simulation, subject)?;
     let replayed = ProtocolReplay {
         payload,
+        inputs: FairnessInputs::of(&protocol_subject),
         clause: clause.as_ref(),
         claim: envelope.occurrence_key(),
         meter,
@@ -2523,6 +2525,8 @@ fn admit_replay_fairness(
 
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
+    /// What the checker rebuilds the fairness set from: its own subject.
+    inputs: FairnessInputs,
     clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
     claim: &'r OccurrenceKey,
     meter: ScalarLimits,
@@ -2566,8 +2570,12 @@ impl ProtocolReplay<'_> {
             admitted_over(system.model(), clause, payload.over_binding.as_ref())?;
         }
         let fairness = match clause {
-            Some(clause) => system
-                .fairness_set_with_targets(clause.fairness(), clause.protocol_fairness())
+            Some(clause) => fairness_set(
+                system,
+                &self.inputs,
+                clause.fairness(),
+                clause.protocol_fairness(),
+            )
                 .map_err(|error| match error {
                     ProtocolFairnessError::UnknownOperation { name } => {
                         refused(ModelTraceRefusal::UnknownFairnessOperation { name })

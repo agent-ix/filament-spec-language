@@ -103,6 +103,7 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
     pub(super) fn fair_states(
         self,
         system: &S,
+        context: &S::Context,
         authored: &[FairnessConstraint],
         cancel: &Cancel,
     ) -> Result<BTreeSet<usize>, ZeroProgressStop> {
@@ -130,7 +131,7 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
         }
         let numbers = &self.numbers;
         let constraints = system
-            .resolve(authored, &self.transitions, &|transition| {
+            .resolve(context, authored, &self.transitions, &|transition| {
                 let key = system.transition_key(transition)?;
                 Ok(numbers.get(&key).map(|number| identity(*number)))
             })

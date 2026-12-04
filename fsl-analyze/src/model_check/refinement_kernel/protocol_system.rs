@@ -144,6 +144,8 @@ impl<'a> AbstractProtocolSystem<'a> {
             inner,
             required_temporal_fairness,
             replay_transitions: fresh_replay_transitions(),
+            protocol: subject.protocol.clone(),
+            memory: subject.memory.clone(),
         }))
     }
 

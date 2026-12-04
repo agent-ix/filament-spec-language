@@ -107,7 +107,7 @@ use crate::certificate::check::{
     admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
     Budgets, Checker, Halt, Step,
 };
-use crate::certificate::protocol_fairness::ClauseConstraints;
+use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
@@ -445,6 +445,7 @@ fn check_model(
     )?;
     check_system(
         &system,
+        &(),
         &system,
         Bounds::default(),
         SubjectKind::Ordinary,
@@ -728,6 +729,7 @@ fn check_protocol_system<M: MemoryModel>(
     )?;
     check_system(
         system,
+        &FairnessInputs::of(subject),
         model,
         bounds,
         SubjectKind::Protocol,
@@ -761,6 +763,7 @@ type Instance = (Option<fsl_eval::model_subject::ModelInstance>, Translation);
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn check_system<S: ClauseConstraints>(
     system: &S,
+    context: &S::Context,
     model: &ModelSystem<'_>,
     bounds: Bounds,
     subject_kind: SubjectKind,
@@ -890,6 +893,7 @@ fn check_system<S: ClauseConstraints>(
 
     let mut check = Check {
         subject_kind,
+        context,
         stutter_closure,
         system,
         model,
@@ -1065,13 +1069,15 @@ type SubjectExpansion<S> = (
     Cut,
 );
 
-struct Check<'c, S: SubjectSystem> {
+struct Check<'c, S: ClauseConstraints> {
     /// The subject's kind, which decides whether every step counts.
     subject_kind: SubjectKind,
     /// Whether every model state with an enabled operation also has FSpec
     /// FR-380's unfair stutter edge, as the run being checked explored it.
     stutter_closure: bool,
     system: &'c S,
+    /// What the subject's clause constraints are resolved from beside it.
+    context: &'c S::Context,
     /// The subject's model system, which reads an invariant item's letter
     /// over each reached state's model state (FR-951).
     model: &'c ModelSystem<'c>,
@@ -1123,7 +1129,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
         let constraints = self
             .system
-            .resolve(clause.fairness(), &recorded.transitions, &|transition| {
+            .resolve(self.context, clause.fairness(), &recorded.transitions, &|transition| {
                 recorded.identity(self.system, transition)
             })
             .map_err(|error| match error {
@@ -1999,7 +2005,7 @@ impl<S: ClauseConstraints> Check<'_, S> {
             };
             graph.edge(self.system, *from, *to, transition)?;
         }
-        let fair = match graph.fair_states(self.system, clause.fairness(), self.cancel) {
+        let fair = match graph.fair_states(self.system, self.context, clause.fairness(), self.cancel) {
             Ok(fair) => fair,
             Err(ZeroProgressStop::Cancelled) => {
                 self.poll()?;

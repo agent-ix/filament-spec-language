@@ -14,14 +14,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::{CheckedProtocolFairness, CheckedProtocolTarget};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::fairness::{Constraint, Identity, Obligation};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::model_subject::ProtocolSubject;
+use fsl_eval::simulation::model::{ModelSystem, ProtocolDefinition};
 use fsl_eval::simulation::protocol::{
-    MemoryModel, ProtocolFairness, ProtocolSystem, ProtocolTarget, ProtocolTransition, StepKind,
+    FairnessOrigin, MemoryBranch, MemoryModel, ProtocolFairness, ProtocolFairnessError,
+    ProtocolSystem, ProtocolTarget, ProtocolTransition, ResolvedMemory, StepKind,
 };
 use fsl_eval::simulation::{ConstraintError, SubjectSystem, TransitionNumbering};
+use fsl_package::protocol_view::{ControlBody, ProtocolExecutionView, Scheduling};
+use fsl_semantics::source::{CheckedProtocol, CheckedScheduling, ControlStep, ProtocolNodeId};
 use ix_trace_rs::implements;
 
 use crate::certificate::fairness::enablement_constraint;
@@ -217,10 +222,338 @@ pub(crate) fn protocol_constraints<E>(
     Ok(constraints)
 }
 
+/// What the checker rebuilds a protocol's fairness set from: the protocol and
+/// the resolved memory of its own checked subject. It never reads a payload or
+/// a value the producer built.
+#[derive(Clone)]
+pub(crate) struct FairnessInputs {
+    protocol: String,
+    memory: ResolvedMemory,
+}
+
+impl FairnessInputs {
+    /// The inputs of `protocol` over `memory`.
+    pub(crate) fn new(protocol: String, memory: ResolvedMemory) -> Self {
+        Self { protocol, memory }
+    }
+
+    /// The inputs of the checked `subject`.
+    pub(crate) fn of(subject: &ProtocolSubject<'_>) -> Self {
+        Self {
+            protocol: subject.protocol.clone(),
+            memory: subject.memory.clone(),
+        }
+    }
+}
+
+/// A member of `kind` and `granularity` over `target` from `origin`.
+fn member(
+    kind: FairnessKind,
+    target: ProtocolTarget,
+    granularity: FairnessGranularity,
+    origin: FairnessOrigin,
+) -> ProtocolFairness {
+    ProtocolFairness::new(kind, target, granularity, origin)
+}
+
+/// The `fair weak whole` scheduler constraint over `target` (ADR-027 PA-3).
+fn scheduler(target: ProtocolTarget) -> ProtocolFairness {
+    member(
+        FairnessKind::Weak,
+        target,
+        FairnessGranularity::Whole,
+        FairnessOrigin::Scheduler,
+    )
+}
+
+/// The branch `branch` of the `parallel` at `parallel`.
+fn branch_target(parallel: &str, branch: &str) -> ProtocolTarget {
+    ProtocolTarget::Branch {
+        parallel: parallel.to_owned(),
+        branch: branch.to_owned(),
+    }
+}
+
+/// The fairness set of a clause whose authored operation constraints are
+/// `authored` and authored protocol targets `targets`, over the protocol of
+/// `inputs` as `system` steps it (FSpec FR-430): the authored members, the
+/// scheduler constraints unless the protocol declares `scheduling
+/// adversarial` (one per branch of each `parallel`, one over the root, one per
+/// compensation template) and the `memory` members of the models that govern
+/// its `parallel`s, each once, in ascending JCS bytes. The checker reads the
+/// protocol from the system's checked input and the governing models from the
+/// subject's resolved memory.
+///
+/// A package-route protocol refuses an authored protocol target as
+/// `UnknownProtocolTarget`, as the source target's checked node identity does
+/// not name a package control (QSL-4214 records the rest).
+///
+/// # Errors
+///
+/// [`ProtocolFairnessError`] when an authored operation is not one the model
+/// applies, a protocol target does not resolve, or a member has no canonical
+/// encoding.
+#[implements("FR-217-AC-4", "FR-217-AC-7")]
+pub(crate) fn fairness_set<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    inputs: &FairnessInputs,
+    authored: &[FairnessConstraint],
+    targets: &[CheckedProtocolFairness],
+) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+    let unresolved = || ProtocolFairnessError::UnknownProtocolTarget {
+        name: inputs.protocol.clone(),
+    };
+    let input = system.model().input();
+    let definition = input
+        .protocol_definition(&inputs.protocol)
+        .ok_or_else(unresolved)?;
+    let mut members = Vec::new();
+    let operations = |members: &mut Vec<ProtocolFairness>| {
+        for constraint in authored {
+            let operation = constraint.operation();
+            let name = system
+                .model()
+                .operation_text(operation.declaring_type(), operation.name())
+                .ok_or_else(|| ProtocolFairnessError::UnknownOperation {
+                    name: operation.name().to_owned(),
+                })?;
+            members.push(member(
+                constraint.kind(),
+                ProtocolTarget::Operation {
+                    name: name.to_owned(),
+                },
+                constraint.granularity(),
+                FairnessOrigin::Authored,
+            ));
+        }
+        Ok(())
+    };
+    let branches = match &definition {
+        ProtocolDefinition::Source(protocol) => {
+            operations(&mut members)?;
+            for constraint in targets {
+                if constraint.protocol() != protocol.name {
+                    return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                        name: constraint.protocol().to_owned(),
+                    });
+                }
+                members.push(member(
+                    constraint.kind(),
+                    source_target(protocol, constraint)?,
+                    constraint.granularity(),
+                    FairnessOrigin::Authored,
+                ));
+            }
+            members.extend(source_scheduler(protocol));
+            let governing = inputs
+                .memory
+                .governing(protocol)
+                .map_err(|_| unresolved())?;
+            source_branches(protocol, &governing)
+        }
+        ProtocolDefinition::Package(view) => {
+            if let Some(target) = targets.first() {
+                return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                    name: target.protocol().to_owned(),
+                });
+            }
+            operations(&mut members)?;
+            members.extend(package_scheduler(view, input.admitted_package())?);
+            let governing = inputs
+                .memory
+                .governing_package(view)
+                .map_err(|_| unresolved())?;
+            package_branches(view, &governing)
+        }
+    };
+    members.extend(system.memory().fairness(&branches));
+    let mut keyed: BTreeMap<Vec<u8>, ProtocolFairness> = BTreeMap::new();
+    for member in members {
+        let bytes = quire_canonical::to_vec(&member, quire_canonical::Limits::new(u64::MAX))
+            .map_err(|error| ProtocolFairnessError::Encoding(error.to_string()))?;
+        keyed.entry(bytes).or_insert(member);
+    }
+    Ok(keyed.into_values().collect())
+}
+
+/// The target an authored protocol constraint names, as `protocol` resolves it.
+fn source_target(
+    protocol: &CheckedProtocol,
+    constraint: &CheckedProtocolFairness,
+) -> Result<ProtocolTarget, ProtocolFairnessError> {
+    let unresolved = || ProtocolFairnessError::UnknownProtocolTarget {
+        name: constraint.protocol().to_owned(),
+    };
+    Ok(match constraint.target() {
+        CheckedProtocolTarget::Root => ProtocolTarget::Root,
+        CheckedProtocolTarget::AttemptNode { node } => {
+            let control = protocol
+                .controls
+                .control(ProtocolNodeId(node.index()))
+                .ok_or_else(unresolved)?;
+            ProtocolTarget::AttemptNode {
+                node: control.path.join("/"),
+            }
+        }
+        CheckedProtocolTarget::Branch { parallel, branch } => {
+            let control = protocol
+                .controls
+                .control(ProtocolNodeId(parallel.index()))
+                .ok_or_else(unresolved)?;
+            branch_target(&control.path.join("/"), branch)
+        }
+        CheckedProtocolTarget::CompensationTemplate { index } => {
+            let compensation = protocol
+                .obligations
+                .compensations
+                .get(*index)
+                .ok_or_else(unresolved)?;
+            ProtocolTarget::CompensationTemplate {
+                template: format!("{}::{}", protocol.name, compensation.name),
+            }
+        }
+    })
+}
+
+/// The scheduler constraints of `protocol`; none under `scheduling
+/// adversarial` (ADR-027 PA-3).
+fn source_scheduler(protocol: &CheckedProtocol) -> Vec<ProtocolFairness> {
+    if protocol.slots.scheduling == CheckedScheduling::Adversarial {
+        return Vec::new();
+    }
+    let tree = &protocol.controls;
+    let mut members = vec![scheduler(ProtocolTarget::Root)];
+    for control in &tree.controls {
+        if control.step() != ControlStep::Parallel {
+            continue;
+        }
+        let parallel = control.path.join("/");
+        for child in control
+            .children
+            .iter()
+            .filter_map(|node| tree.control(*node))
+        {
+            if child.step() == ControlStep::Branch {
+                members.push(scheduler(branch_target(&parallel, &child.name)));
+            }
+        }
+    }
+    for compensation in &protocol.obligations.compensations {
+        members.push(scheduler(ProtocolTarget::CompensationTemplate {
+            template: format!("{}::{}", protocol.name, compensation.name),
+        }));
+    }
+    members
+}
+
+/// Every branch of every `parallel` of `protocol` that `governing` has a model
+/// for, with that model.
+fn source_branches(
+    protocol: &CheckedProtocol,
+    governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
+) -> Vec<MemoryBranch> {
+    let tree = &protocol.controls;
+    let mut branches = Vec::new();
+    for control in &tree.controls {
+        if control.step() != ControlStep::Parallel {
+            continue;
+        }
+        let Some(model) = governing.get(&control.node) else {
+            continue;
+        };
+        let parallel = control.path.join("/");
+        for child in control
+            .children
+            .iter()
+            .filter_map(|node| tree.control(*node))
+        {
+            if child.step() == ControlStep::Branch {
+                branches.push(MemoryBranch {
+                    model: *model,
+                    parallel: parallel.clone(),
+                    branch: child.name.clone(),
+                });
+            }
+        }
+    }
+    branches
+}
+
+/// The scheduler constraints of the package protocol `view`, read from its
+/// admitted controls and compensation declarations.
+fn package_scheduler(
+    view: &ProtocolExecutionView<'_>,
+    admitted: Option<&fsl_package::CheckedPackageV2>,
+) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+    if view.protocol.scheduling() == Some(Scheduling::Adversarial) {
+        return Ok(Vec::new());
+    }
+    let mut members = vec![scheduler(ProtocolTarget::Root)];
+    for control in &view.controls {
+        if let ControlBody::Parallel { branches, .. } = &control.body {
+            let parallel = control.path.join("/");
+            for (label, _) in branches {
+                members.push(scheduler(branch_target(&parallel, label)));
+            }
+        }
+    }
+    for compensation in view.protocol.compensations() {
+        let name = admitted
+            .and_then(|package| {
+                package
+                    .resolved_graph()
+                    .nodes
+                    .iter()
+                    .find(|node| &node.node_id == *compensation)
+            })
+            .and_then(|node| node.declaration.as_ref())
+            .and_then(|declaration| declaration.qualified_name.last())
+            .ok_or_else(|| ProtocolFairnessError::UnknownProtocolTarget {
+                name: view.name.clone(),
+            })?;
+        members.push(scheduler(ProtocolTarget::CompensationTemplate {
+            template: format!("{}::{name}", view.name),
+        }));
+    }
+    Ok(members)
+}
+
+/// Every branch of every `parallel` of the package protocol `view` that
+/// `governing` has a model for, with that model.
+fn package_branches(
+    view: &ProtocolExecutionView<'_>,
+    governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
+) -> Vec<MemoryBranch> {
+    let mut branches = Vec::new();
+    for control in &view.controls {
+        let (
+            Some(model),
+            ControlBody::Parallel {
+                branches: labels, ..
+            },
+        ) = (governing.get(&control.id), &control.body)
+        else {
+            continue;
+        };
+        let parallel = control.path.join("/");
+        for (label, _) in labels {
+            branches.push(MemoryBranch {
+                model: *model,
+                parallel: parallel.clone(),
+                branch: (*label).to_owned(),
+            });
+        }
+    }
+    branches
+}
+
 /// A subject whose clause constraints the closure checker resolves: a model
 /// subject by its own FR-123 reading, a protocol subject by this module's
 /// reading of its fairness set.
 pub(crate) trait ClauseConstraints: SubjectSystem {
+    /// What the subject's constraints are resolved from beside the system.
+    type Context;
+
     /// FR-339: the kernels' resolved constraints of a clause's `authored`
     /// fairness over `transitions`, numbered by `identity`.
     ///
@@ -230,6 +563,7 @@ pub(crate) trait ClauseConstraints: SubjectSystem {
     /// is not numbered.
     fn resolve(
         &self,
+        context: &Self::Context,
         authored: &[FairnessConstraint],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
@@ -237,8 +571,11 @@ pub(crate) trait ClauseConstraints: SubjectSystem {
 }
 
 impl ClauseConstraints for ModelSystem<'_> {
+    type Context = ();
+
     fn resolve(
         &self,
+        _context: &(),
         authored: &[FairnessConstraint],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
@@ -248,13 +585,18 @@ impl ClauseConstraints for ModelSystem<'_> {
 }
 
 impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
+    type Context = FairnessInputs;
+
     fn resolve(
         &self,
+        context: &FairnessInputs,
         authored: &[FairnessConstraint],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
-        let members = self.fairness_set(authored)?;
+        // The closure checker reads the clause's operation constraints only,
+        // as the producer's clause constraints did (QSL-4214).
+        let members = fairness_set(self, context, authored, &[])?;
         Ok(protocol_constraints(&members, transitions, |transition| {
             identity(transition)?.ok_or(ConstraintError::Unnumbered)
         })?

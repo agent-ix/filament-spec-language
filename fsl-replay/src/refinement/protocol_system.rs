@@ -10,7 +10,7 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolSystem, ProtocolTransition, Ra, Sc, SubjectMemory, Tso,
+    ProtocolSystem, ProtocolTransition, Ra, ResolvedMemory, Sc, SubjectMemory, Tso,
 };
 use fsl_eval::simulation::{
     Cut, EncodingRefusal, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
@@ -20,6 +20,7 @@ use fsl_foundation::{Setting, SettingLimits};
 use fsl_semantics::check::CheckedProtocol;
 use ix_trace_rs::implements;
 
+use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 
 /// One operation-class fairness row selected through a protocol's admitted
@@ -62,6 +63,10 @@ pub struct AbstractProtocolSystem<'a> {
     pub required_temporal_fairness: Vec<RequiredTemporalFairness>,
     /// The original transition and retained-byte ledgers.
     pub replay_transitions: ReplayTransitions,
+    /// The protocol the fairness set is rebuilt for.
+    pub protocol: String,
+    /// The resolved memory that governs the protocol's `parallel`s.
+    pub memory: ResolvedMemory,
 }
 
 /// Why a replay charge was not made.
@@ -207,6 +212,8 @@ impl<'a> AbstractProtocolSystem<'a> {
             inner,
             required_temporal_fairness,
             replay_transitions: ReplayTransitions::default(),
+            protocol: subject.protocol.clone(),
+            memory: subject.memory.clone(),
         })
     }
 
@@ -388,15 +395,28 @@ impl<'a> AbstractProtocolSystem<'a> {
             .collect()
     }
 
+    /// The fairness set of the protocol with the authored operation rows
+    /// `authored`, rebuilt from the checker's own subject (FSpec FR-430).
+    fn inputs(&self) -> FairnessInputs {
+        FairnessInputs::new(self.protocol.clone(), self.memory.clone())
+    }
+
+    fn authored_fairness_set(
+        &self,
+        authored: &[FairnessConstraint],
+    ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+        match &self.inner {
+            ProtocolSystemKind::Sc(system) => fairness_set(system, &self.inputs(), authored, &[]),
+            ProtocolSystemKind::Tso(system) => fairness_set(system, &self.inputs(), authored, &[]),
+            ProtocolSystemKind::Ra(system) => fairness_set(system, &self.inputs(), authored, &[]),
+        }
+    }
+
     /// FR-148's specification environment assumptions: the protocol's
     /// derived scheduler and memory fairness members. Authored protocol
     /// constraints are supplied by the checked request when present.
     pub fn environment_fairness(&self) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
-        match &self.inner {
-            ProtocolSystemKind::Sc(system) => system.fairness_set(&[]),
-            ProtocolSystemKind::Tso(system) => system.fairness_set(&[]),
-            ProtocolSystemKind::Ra(system) => system.fairness_set(&[]),
-        }
+        self.authored_fairness_set(&[])
     }
 
     /// FR-148's specification assumptions, including only operation-class
@@ -413,17 +433,7 @@ impl<'a> AbstractProtocolSystem<'a> {
             })
             .collect();
         for source in &self.required_temporal_fairness {
-            let authored = match &self.inner {
-                ProtocolSystemKind::Sc(system) => {
-                    system.fairness_set(std::slice::from_ref(&source.constraint))?
-                }
-                ProtocolSystemKind::Tso(system) => {
-                    system.fairness_set(std::slice::from_ref(&source.constraint))?
-                }
-                ProtocolSystemKind::Ra(system) => {
-                    system.fairness_set(std::slice::from_ref(&source.constraint))?
-                }
-            };
+            let authored = self.authored_fairness_set(std::slice::from_ref(&source.constraint))?;
             let Some(fairness) = authored.into_iter().find(|fairness| {
                 fairness.origin() == fsl_eval::simulation::protocol::FairnessOrigin::Authored
             }) else {

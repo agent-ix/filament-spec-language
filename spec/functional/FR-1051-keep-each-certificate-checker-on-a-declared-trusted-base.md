@@ -254,6 +254,10 @@ interface data definition:
 - `fsl_replay::hybrid_replay::certificate::wire::Body`
 - `fsl_replay::hybrid_replay::certificate::wire::WireStep`
 - `fsl_replay::hybrid_replay::certificate::wire::WireBox`
+- `fsl_eval::simulation::protocol::fairness::FairnessOrigin`
+- `fsl_eval::simulation::protocol::fairness::ProtocolFairness`
+- `fsl_eval::simulation::protocol::fairness::ProtocolFairnessError`
+- `fsl_eval::simulation::protocol::fairness::ProtocolTarget`
 - `fsl_eval::fairness::constraint::Constraint`
 - `fsl_eval::fairness::constraint::Obligation`
 - `fsl_eval::fairness::constraint::Strength`
@@ -395,6 +399,11 @@ enabledness, a transition identity, an obligation or a fairness judgment.
 This permits no semantic iterator, other method, graph analysis or loop
 judgment, and supplies no collection-allocation owner, budget or cancellation
 handle. Caller allocation and cancellation obligations remain separate.
+`fsl_eval::simulation::protocol::fairness::ProtocolFairness::new` is C-2
+supplied-member assembly: it stores the supplied kind, target, granularity and
+origin. Its plain accessors `kind`, `target`, `granularity` and `origin` are C-3
+reads. Neither derives a class, a constraint or a fairness set; the checker
+rebuilds the set from its checked protocol and resolved memory.
 `fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
 `fsl_replay::certificate::zone::Zone::from_stored_bounds` is C-2 supplied-member
@@ -498,7 +507,7 @@ the shared storage does not grant a caller's readers or systems authority.
   subjects: subject binding; producer and checker construct the request
   independently),
   `ParameterBinding` (the clause instance: claim binding), `FiniteFalseTuple`
-  (the counterexample itself), `ProtocolClass` and `ProtocolFairness` (members
+  (the counterexample itself), `ProtocolFairness` (a member
   of the protocol assumption witness the replay checks) and `UndefinedCause`
   (a member of the contract counterexample the replay checks).
 
@@ -688,8 +697,10 @@ route; a route it does not yet cover is tracked by QSL-3500.
 Direct native fairness sharing (S-4) is removed: checker code owns constraint
 assembly, lasso judgment, component traversal and fair-cycle refinement. The
 native records remain B-12 data and the exact supplied-member constructors
-above remain C-2. S-9 protocol constraint/loop-proof derivation remains a separate open
-exception. The closure checker owns its zero-progress search (graph numbering,
+above remain C-2. S-9 class and constraint derivation and the protocol
+fairness set are removed from S-9: checker code derives the class key, the
+constraints and the set from its checked protocol, and the fairness types are
+B-12 type items. S-9 keeps the loop proof. The closure checker owns its zero-progress search (graph numbering,
 fair-component traversal), the replay checkers own their identity reads and
 their choice of the first undefined site, and the zone producers close their
 own DBMs and reach the core zone through a data constructor that refuses a
