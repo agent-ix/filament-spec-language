@@ -83,9 +83,8 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
     };
     // An unreadable certificate is no witness: exact replay still settles a
     // trace it decides, and a trace it cannot decide stays inconclusive.
-    let certificate: Option<HybridCertificate> = item_record
-        .pointer("/certificate/form")
-        .and_then(|form| {
+    let certificate: Option<HybridCertificate> =
+        item_record.pointer("/certificate/form").and_then(|form| {
             read_hybrid_certificate(
                 model,
                 HybridCertificateExpect::Witness(&counterexample.trace),
@@ -312,7 +311,11 @@ mod tests {
         });
     }
 
-    fn refuted(backend: &str, counterexample: Value, certificate: Option<Value>) -> CandidateRecord {
+    fn refuted(
+        backend: &str,
+        counterexample: Value,
+        certificate: Option<Value>,
+    ) -> CandidateRecord {
         let mut record = json!({
             "category": "violation",
             "record": {"result": "refuted", "settled_by": "engine", "backend": backend},
@@ -339,27 +342,41 @@ mod tests {
     #[test]
     #[trace("TC-1193", "FR-448-AC-1", "FR-448-AC-4")]
     fn a_hybrid_item_refuted_by_two_backends_is_reproduced_and_agrees() {
-        with_hybrid_item(BRAKING, "Positive", fsl_replay::CallerLimits::default(), |item| {
-            let wire = braking_counterexample("0");
-            let mut backends = ["en-1", "other"].map(|name| replayed(item, refuted(name, wire.clone(), None)));
-            for candidate in &backends {
-                assert_eq!(candidate.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
-            }
-            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
-        });
+        with_hybrid_item(
+            BRAKING,
+            "Positive",
+            fsl_replay::CallerLimits::default(),
+            |item| {
+                let wire = braking_counterexample("0");
+                let mut backends =
+                    ["en-1", "other"].map(|name| replayed(item, refuted(name, wire.clone(), None)));
+                for candidate in &backends {
+                    assert_eq!(
+                        candidate.replay,
+                        Some(Recheck::ReproducedWithEvaluatedWitness)
+                    );
+                }
+                assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+            },
+        );
     }
 
     #[test]
     #[trace("TC-1193", "FR-448-AC-4")]
     fn a_tampered_hybrid_trace_does_not_reproduce_and_the_item_conflicts() {
-        with_hybrid_item(BRAKING, "Positive", fsl_replay::CallerLimits::default(), |item| {
-            let honest = replayed(item, refuted("en-1", braking_counterexample("0"), None));
-            let forged = replayed(item, refuted("other", braking_counterexample("1"), None));
-            assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
-            assert_eq!(forged.replay, Some(Recheck::Inconclusive));
-            let mut pair = [honest, forged];
-            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
-        });
+        with_hybrid_item(
+            BRAKING,
+            "Positive",
+            fsl_replay::CallerLimits::default(),
+            |item| {
+                let honest = replayed(item, refuted("en-1", braking_counterexample("0"), None));
+                let forged = replayed(item, refuted("other", braking_counterexample("1"), None));
+                assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
+                assert_eq!(forged.replay, Some(Recheck::Inconclusive));
+                let mut pair = [honest, forged];
+                assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+            },
+        );
     }
 
     #[test]
@@ -370,7 +387,10 @@ mod tests {
             let mut backends = ["en-1", "other"]
                 .map(|name| replayed(item, refuted(name, wire.clone(), Some(grow_witness(9)))));
             for candidate in &backends {
-                assert_eq!(candidate.replay, Some(Recheck::ReproducedWithValidatedWitness));
+                assert_eq!(
+                    candidate.replay,
+                    Some(Recheck::ReproducedWithValidatedWitness)
+                );
             }
             assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
         });
@@ -399,7 +419,8 @@ mod tests {
         limits.accounting.0.work_units = 0;
         with_hybrid_item(BRAKING, "Positive", limits, |item| {
             let wire = braking_counterexample("0");
-            let mut backends = ["en-1", "other"].map(|name| replayed(item, refuted(name, wire.clone(), None)));
+            let mut backends =
+                ["en-1", "other"].map(|name| replayed(item, refuted(name, wire.clone(), None)));
             for candidate in &backends {
                 assert!(
                     matches!(&candidate.replay, Some(Recheck::Refused { code, .. }) if code == "resource_exhausted"),
@@ -407,7 +428,10 @@ mod tests {
                     candidate.replay
                 );
             }
-            assert_eq!(super::super::compare(&mut backends), Settlement::NotCompared);
+            assert_eq!(
+                super::super::compare(&mut backends),
+                Settlement::NotCompared
+            );
         });
     }
 }
