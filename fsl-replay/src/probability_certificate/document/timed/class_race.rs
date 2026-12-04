@@ -86,10 +86,10 @@ impl Race<'_, '_> {
         let mut caps = place_caps(self.run.timed, self.base)?;
         match (self.run.watch, &state.phase) {
             (Watch::Residual { clause, .. }, Phase::Residual(owed)) => {
-                for (mark, cap) in residual::race_clocks(clause, owed)
+                for (age, cap) in residual::race_clocks(clause, owed)
                     .ok_or(ProbabilityDocumentError::Malformed)?
                 {
-                    values.push(rational_units(mark, self.run.scale)?);
+                    values.push(age);
                     caps.push(cap);
                 }
             }
@@ -112,16 +112,39 @@ impl Race<'_, '_> {
         let projected = region
             .without_race_clock()
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let packed = projected
-            .packed(self.subdivisions)
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
         let model = self.run.caps.len();
-        let clocks = packed
-            .get(..model)
-            .ok_or(ProbabilityDocumentError::Malformed)?
-            .iter()
-            .map(|ticks| rational_units(*ticks, self.run.scale))
-            .collect::<Result<Vec<_>, _>>()?;
+        let window = matches!(self.run.watch, Watch::Residual { .. });
+        // A window's clocks take the exact values of the region's
+        // representative, one more part a unit than it has fraction classes;
+        // the others are packed on the grid.
+        let exact = if window {
+            Some(
+                projected
+                    .representative(self.base)
+                    .ok_or(ProbabilityDocumentError::Malformed)?,
+            )
+        } else {
+            None
+        };
+        let packed = if window {
+            Vec::new()
+        } else {
+            projected
+                .packed(self.subdivisions)
+                .ok_or(ProbabilityDocumentError::Unsupported)?
+        };
+        let clocks = match &exact {
+            Some(values) => values
+                .get(..model)
+                .ok_or(ProbabilityDocumentError::Malformed)?
+                .to_vec(),
+            None => packed
+                .get(..model)
+                .ok_or(ProbabilityDocumentError::Malformed)?
+                .iter()
+                .map(|ticks| rational_units(*ticks, self.run.scale))
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         let mut state = RegionState {
             timed: TimedState::new(start.timed.discrete().clone(), ClockValuation::new(clocks)),
             elapsed: start.elapsed,
@@ -129,26 +152,22 @@ impl Race<'_, '_> {
             tail: start.tail,
             tied: Vec::new(),
         };
-        match (self.run.watch, &start.phase) {
-            (Watch::Residual { clause, .. }, Phase::Residual(owed)) => {
+        match (self.run.watch, &start.phase, &exact) {
+            (Watch::Residual { clause, .. }, Phase::Residual(owed), Some(values)) => {
                 let old = residual::race_clocks(clause, owed)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                let marks = packed
+                let ages = values
                     .get(model..)
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                let model_ticks = packed[..model]
-                    .iter()
-                    .copied()
-                    .zip(self.run.caps.iter().copied())
-                    .collect::<Vec<_>>();
                 state.phase = Phase::Residual(
                     residual::at_race_clocks(
                         clause,
                         owed,
                         &old,
-                        marks,
-                        &model_ticks,
-                        self.subdivisions,
+                        ages,
+                        state.timed.clocks().values(),
+                        self.run.caps,
+                        self.base,
                     )
                     .ok_or(ProbabilityDocumentError::Malformed)?,
                 );
@@ -275,6 +294,7 @@ impl Race<'_, '_> {
         region_key(
             self.run.system,
             self.run.timed,
+            self.run.watch.clause(),
             self.run.binding,
             state,
             self.run.caps,
