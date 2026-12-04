@@ -83,7 +83,7 @@ request member that would restate one of them (a `program`, `libraries`,
   recorded model selections.
 - `sources`: optional top-level caller source provisions, admitted only
   beside `package`, as "Caller source provisions" specifies below.
-- Exactly one run member: `call`, `clause`, `items`, `synthesis`,
+- Exactly one run member: `call`, `clause`, `items`, `synthesis`, `model_based_test`,
   `verification_plan` (with its `document`, FSpec FR-824), `export` or
   `tl_lowering`. `tl_lowering` is FR-931's member: an object with exactly the
   members `clause` (required), `correspondence` (optional) and
@@ -275,6 +275,23 @@ none falls back to source:
 | a `models` entry matches no recorded model selection | `invalid-request` | `/request/models/<i>`, naming its identity |
 | the member's target is absent from the package's name rows | the member's own refusal (FR-945, FR-850, FR-1037, FSpec FR-824) | the member's pointer |
 
+### Members a package cannot decide
+
+The package route's target is the source route's outcome for every member.
+Where the admitted package does not carry what a member reads, the run
+refuses typed instead of writing a different outcome: stage `request`,
+`unknown_required_feature`/`unsupported-feature`, exit 21, with a message
+that ends in the reason below. The package is admitted first, so a package
+that does not read refuses as "A package that cannot run" states.
+
+| Member | Locus | Reason | What the package does not carry |
+| --- | --- | --- | --- |
+| a state clause that reads the `reaches` model operation | `/request/clause/selection` | `filament.op.model.reaches` | a projection of that operation |
+| `clause` with a `frame` selection | `/request/clause/selection` | `frame-model-alias` | the alias `M` of `M::T::op`, a source declaration |
+| `model_based_test` | `/request/model_based_test` | `model-based-test-package-core` | a model system the tester can run over |
+| `verification_plan` | `/request/verification_plan` | `verification-plan-package-core` | the plan's claim, consumer and step reads |
+| `items` with a `value_invariants` selection | `/request/items/selections` | `value-invariants-type-invariant-rows` | the type-invariant rows the selection reads |
+
 ### The requirement items of a package call
 
 A `call` carrying `requirements` (FR-960) over a package SHALL settle the
@@ -399,9 +416,9 @@ reader refusal in the table.
 | FR-1039-AC-16 | An `items` request over a package whose `selections` hold a `call`, a `clause` and a `function` selection writes the `items` document the source route writes for the same selections, selection by selection and in selection order, with the source removed; the package is read once for the request. | Test (TC-3019) |
 | FR-1039-AC-17 | A `clause` run over a package of a `temporal` clause over a trace of record samples with no position, and of one over a lasso with no loop position, refuses as the source route refuses the same request (the FR-645 `empty_trace` and `empty_loop` trace refusals, exit 20; the target behaviour: a package holds no source, so its refusal carries the same code, cause, reason and pointer and names the clause but holds no source region), and does not refuse as "not implemented yet". | Test (TC-3019) |
 | FR-1039-AC-18 | A `clause` run over a package of a state clause whose body reads the `reaches` model operation, which the package carries no projection of, refuses `unknown_required_feature`/`unsupported-feature` (exit 21) at `/request/clause/selection`, with a message naming `filament.op.model.reaches`; the same request over the program source runs and settles. | Test (TC-3019) |
-| FR-1039-AC-19 | A `clause` run over a package of a `frame` selection refuses `unknown_required_feature`/`unsupported-feature` (exit 21) at `/request/clause/selection` before any observation file is read, with a message naming the selected operation and `frame-operation-contracts`: the package holds no evaluator of the operation's requires and ensures clauses, which the frame run evaluates after the frame holds. The same request over the program source runs the frame. | Test (TC-3019) |
-| FR-1039-AC-20 | A `model_based_test` or `verification_plan` run over a package refuses `unknown_required_feature`/`unsupported-feature` (exit 21) at `/request/model_based_test` or `/request/verification_plan`, with a message naming `model-based-test-package-core` or `verification-plan-package-core`: neither the tester nor the plan runner has a package form of the reads it makes of the checked clauses. The same request over the program source runs. | Test (TC-3019) |
-| FR-1039-AC-21 | An `items` request over a package with a `value_invariants` selection refuses `unknown_required_feature`/`unsupported-feature` (exit 21) at `/request/items/selections`, with a message naming `value-invariants-type-invariant-rows`: the package holds no type-invariant rows for the selection to read. The same request over the program source runs. | Test (TC-3019) |
+| FR-1039-AC-19 | A `clause` run over a package of a `frame` selection writes the report the source route writes for the same selection. Where the package cannot resolve the operation (it records no alias `M`), the run refuses as "Members a package cannot decide" states, with reason `frame-model-alias` and the operation named in the message, after the package is admitted: a package that does not read refuses exit 20 as every run does, and the same request over the program source runs the frame. | Test (TC-3019) |
+| FR-1039-AC-20 | A `model_based_test` and a `verification_plan` run over a package write the outcome the source route writes. Where the package cannot decide the member, the run refuses as "Members a package cannot decide" states, with reasons `model-based-test-package-core` and `verification-plan-package-core`; the same `model_based_test` request over the program source is read by the tester, not refused as unsupported, and the same `verification_plan` request reaches the plan selection. | Test (TC-3019) |
+| FR-1039-AC-21 | An `items` request over a package whose selections hold a `value_invariants` selection writes the items document the source route writes. Where the package cannot decide it, the request refuses as "Members a package cannot decide" states, with reason `value-invariants-type-invariant-rows`; the same request over the program source runs and writes its items document. | Test (TC-3019) |
 
 ## Dependencies
 

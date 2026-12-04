@@ -91,9 +91,13 @@ pub fn run_package_state_clause(
         .iter()
         .find(|declaration| declaration.name == selection.name)
     else {
-        return Ok(Box::new(undecided_report(ClauseDisposition::MissingName {
+        let mut report = undecided_report(ClauseDisposition::MissingName {
             name: selection.name.clone(),
-        })));
+        });
+        report.binding = Some(Box::new(RunBinding::of_admitted_package(
+            request.package.package(),
+        )));
+        return Ok(Box::new(report));
     };
     let clause = request
         .package

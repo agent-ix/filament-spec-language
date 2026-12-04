@@ -183,6 +183,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 /// FR-1039: a member the package route cannot decide refuses typed as
 /// `unknown_required_feature`/`unsupported-feature` at `pointer`, with the
 /// named `reason` in its message.
+#[implements("FR-1039-AC-19", "FR-1039-AC-20", "FR-1039-AC-21")]
 pub(super) fn unsupported_over_package(pointer: &str, reason: &str, message: &str) -> RunCause {
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::UnknownRequiredFeature,
@@ -295,7 +296,7 @@ fn beneath(member: &str, path: &str) -> Result<String> {
 /// restate the package's records refuses before any selected file is opened;
 /// then the package and the request's domain packages are read and the
 /// strict reader admits the package.
-#[implements("FR-1039-AC-1", "FR-1052-AC-17")]
+#[implements("FR-1039-AC-1", "FR-1052-AC-17", "FR-1039-AC-20")]
 pub(super) fn prepare(
     directory: &Path,
     request: &wire::Request,
@@ -457,22 +458,19 @@ fn prepare_clause(
         .selection
         .into_parts()
         .map_err(|error| invalid(&error.member, error.reason))?;
-    if let ClauseSelectionPartsKind::Frame { operation, .. } = &parts {
-        // FR-1039-AC-19: a package holds no evaluator of the operation's
-        // requires and ensures clauses, so a frame run cannot be decided
-        // over one; it refuses typed and names the operation.
-        return Err(unsupported_over_package(
-            "/request/clause/selection",
-            "frame-operation-contracts",
-            &format!("the package has no evaluator of operation contracts, so the frame of {operation} is not run"),
-        ));
-    }
-    if !matches!(
-        parts,
-        ClauseSelectionPartsKind::Temporal { .. }
-            | ClauseSelectionPartsKind::Clause(_)
-            | ClauseSelectionPartsKind::Function { .. }
-    ) {
+    let frame = match &parts {
+        ClauseSelectionPartsKind::Frame { operation, .. } => Some(operation.clone()),
+        _ => None,
+    };
+    if frame.is_none()
+        && !matches!(
+            parts,
+            ClauseSelectionPartsKind::Temporal { .. }
+                | ClauseSelectionPartsKind::Clause(_)
+                | ClauseSelectionPartsKind::Context { .. }
+                | ClauseSelectionPartsKind::Function { .. }
+        )
+    {
         return Err(not_read("clause.selection"));
     }
     let function = match &parts {
@@ -520,6 +518,19 @@ fn prepare_clause(
         &stage,
         cache,
     )?;
+    if let Some(operation) = frame {
+        // FR-1039-AC-19: the `M` of `M::T::op` is a model alias the source
+        // unit declares and a checked package does not record, so the
+        // operation cannot be resolved over a package. The package is
+        // admitted first, so a damaged one refuses as every run refuses it.
+        return Err(unsupported_over_package(
+            "/request/clause/selection",
+            "frame-model-alias",
+            &format!(
+                "the frame of {operation} is not run over a package: its model alias is not recorded in a checked package"
+            ),
+        ));
+    }
     let mut observations = std::collections::BTreeMap::new();
     for (key, file) in &clause.observations {
         let index = files
@@ -821,7 +832,7 @@ fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm)
     }
 }
 
-#[implements("FR-531-AC-69")]
+#[implements("FR-531-AC-69", "FR-1039-AC-18")]
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
@@ -995,7 +1006,7 @@ fn admit_cached(
 /// [`admit`] reading the observation files `files` beside the package, as the
 /// source route reads the observations of a `clause` request: each file once,
 /// counted against the same selected-file and byte ceilings.
-#[implements("FR-255-AC-51")]
+#[implements("FR-255-AC-51", "FR-1039-AC-16")]
 pub(super) fn admit_files(
     directory: &Path,
     request: &wire::Request,
@@ -1110,6 +1121,7 @@ impl AdmissionCache {
     }
 }
 
+#[cfg(feature = "test-support")]
 thread_local! {
     static ADMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1132,6 +1144,7 @@ fn admit_core<'d>(
     filament_contract_model::NativeJoinBudget,
     super::Intake<'d>,
 )> {
+    #[cfg(feature = "test-support")]
     ADMISSIONS.with(|count| count.set(count.get() + 1));
     // FR-1039: `equality` is a string admitted on the file form only, and
     // refuses before any selected file is opened.

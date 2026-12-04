@@ -1187,6 +1187,7 @@ fn a_state_clause_over_a_package_equals_the_source_report() {
         ("Low", "a", true),
         ("Low", "c", false),
         ("Origin", "c", true),
+        ("Origin", "a", true),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let models = compile_graph(directory.path());
@@ -1382,27 +1383,6 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
     }
 }
 
-/// FR-1039-AC-19: a `frame` run over a package refuses typed and names the
-/// operation; the source route decides it.
-#[test]
-#[trace("TC-3019", "FR-1039-AC-19")]
-fn a_frame_run_over_a_package_refuses_typed() {
-    let directory = tempfile::tempdir().unwrap();
-    let models = compile_graph(directory.path());
-    let clause = json!({"selection": {"frame": {"operation": "M::Node::validate",
-        "invocation": "call"}}, "observations": {"call": "data/current.json"}});
-    let (_, from_package) =
-        from_source_then_package(directory.path(), &models, json!({"clause": clause}));
-    assert_eq!(from_package.0, 21, "{from_package:?}");
-    assert_eq!(
-        from_package.1["code"], "unknown_required_feature",
-        "{from_package:?}"
-    );
-    let message = from_package.1["message"].as_str().unwrap();
-    assert!(message.contains("M::Node::validate"), "{message}");
-    assert!(message.contains("frame-operation-contracts"), "{message}");
-}
-
 /// FR-1039-AC-20: a `model_based_test` run over a package refuses typed at
 /// `/request/model_based_test`; the source route runs it.
 #[test]
@@ -1410,10 +1390,15 @@ fn a_frame_run_over_a_package_refuses_typed() {
 fn a_model_based_test_over_a_package_refuses_typed() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
-    let (_, from_package) = from_source_then_package(
+    let (from_source, from_package) = from_source_then_package(
         directory.path(),
         &models,
-        json!({"model_based_test": {"clause": "Low", "seed": 1, "max_cases": 1}}),
+        json!({"model_based_test": {"clause": "Low", "seed": 1, "max_cases": 1,
+            "max_trace_length": 2, "initial": "data/current.json"}}),
+    );
+    assert_ne!(
+        from_source.1["code"], "unknown_required_feature",
+        "{from_source:?}"
     );
     assert_eq!(from_package.0, 21, "{from_package:?}");
     assert_eq!(
@@ -1437,7 +1422,11 @@ fn a_value_invariants_item_over_a_package_refuses_typed() {
     let items = json!({"items": {"selections": [
         {"value_invariants": {"snapshot": "current"}},
     ], "observations": {"current": "data/current.json"}}});
-    let (_, from_package) = from_source_then_package(directory.path(), &models, items);
+    let (from_source, from_package) = from_source_then_package(directory.path(), &models, items);
+    assert_ne!(
+        from_source.1["code"], "unknown_required_feature",
+        "{from_source:?}"
+    );
     assert_eq!(from_package.0, 21, "{from_package:?}");
     assert_eq!(
         from_package.1["code"], "unknown_required_feature",
@@ -1456,6 +1445,15 @@ fn a_value_invariants_item_over_a_package_refuses_typed() {
 fn a_verification_plan_over_a_package_refuses_typed() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
+    let (source_exit, from_source) = run(
+        directory.path(),
+        json!({"models": models, "program": {"source": source("program.fsl")},
+            "verification_plan": {"universe_snapshot": "data/current.json", "max_trace_length": 8}}),
+    );
+    assert_ne!(
+        from_source["code"], "unknown_required_feature",
+        "{from_source}"
+    );
     let (exit, value) = run(
         directory.path(),
         json!({"models": models, "package": {"directory": "handoff"},
@@ -1597,4 +1595,122 @@ fn a_function_claim_over_a_refused_snapshot_equals_the_source_report() {
         "{from_source:?}"
     );
     assert_eq!(from_package, from_source);
+}
+
+/// The ConfigVersion spine unit (`post VersionAdvances` on `attemptUpdate`,
+/// two invariants) and its documents for `case`, compiled to a package
+/// beside the source.
+fn compile_config_version(
+    directory: &Path,
+    case: crate::config_version_spine::cases::Case,
+) -> Value {
+    use crate::config_version_spine::{cases::Case, spine};
+    spine::write(directory, Case::Healthy).unwrap();
+    spine::write(directory, case).unwrap();
+    std::fs::rename(
+        directory.join("spine-unit.native"),
+        directory.join("program.fsl"),
+    )
+    .unwrap();
+    let models = json!([{"format": "semantic-ir/2.0.0", "source": {
+        "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
+        "identity": "example/config-version", "document": "ConfigVersion",
+        "formal_revision": 1}}]);
+    let request = json!({"format": "native-compile/1", "request": {
+        "models": models, "program": {"source": source("program.fsl")},
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+    let path = directory.join("compile.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fsl_command::command::compile(&path).expect("the ConfigVersion unit compiles");
+    models
+}
+
+/// `selection` run over the ConfigVersion documents of `case`, from the source
+/// and then from the package.
+fn config_version_clause(
+    directory: &Path,
+    case: crate::config_version_spine::cases::Case,
+    selection: Value,
+) -> ((u8, Value), (u8, Value)) {
+    let models = compile_config_version(directory, case);
+    let clause = json!({"selection": selection, "observations": {
+        "current": "spine-snapshot.json", "call": "spine-invocation.json",
+        "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
+    from_source_then_package(directory, &models, json!({"clause": clause}))
+}
+
+/// FR-1039-AC-14: a postcondition over an invocation (plain `Clause`, reading
+/// the pre and the post snapshot) writes the source route's report, for each
+/// verdict the update cases produce.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_postcondition_over_an_invocation_equals_the_source_report() {
+    use crate::config_version_spine::cases::Case;
+    for case in [
+        Case::Unchanged,
+        Case::Advanced,
+        Case::Changed,
+        Case::ForbiddenParent,
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let (from_source, from_package) = config_version_clause(
+            directory.path(),
+            case,
+            json!({"clause": {"name": "VersionAdvances", "observation": "call"}}),
+        );
+        assert_eq!(from_package, from_source, "{case:?}");
+    }
+}
+
+/// FR-1039-AC-14: a `context` selection over an invocation writes the source
+/// route's report (here the missing-name report: the unit declares no
+/// state-machine invariant).
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_context_selection_over_an_invocation_equals_the_source_report() {
+    use crate::config_version_spine::cases::Case;
+    for side in ["pre", "post"] {
+        let directory = tempfile::tempdir().unwrap();
+        let (from_source, from_package) = config_version_clause(
+            directory.path(),
+            Case::Advanced,
+            json!({"context": {"name": "NoSuchInvariant", "invocation": "call", "side": side}}),
+        );
+        assert_eq!(from_package, from_source, "{side}: {from_source:?}");
+    }
+}
+
+/// FR-1039-AC-19: a `frame` run over a package refuses typed once the package
+/// is admitted and names the missing model alias; the source runs the frame.
+/// A package that does not read refuses as every run refuses it.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-19")]
+fn a_frame_run_over_a_package_refuses_typed() {
+    use crate::config_version_spine::cases::Case;
+    let directory = tempfile::tempdir().unwrap();
+    let operation = "Config::ConfigVersion::attemptUpdate";
+    let (from_source, from_package) = config_version_clause(
+        directory.path(),
+        Case::Advanced,
+        json!({"frame": {"operation": operation, "invocation": "call"}}),
+    );
+    assert!(from_source.0 == 0 || from_source.0 == 10, "{from_source:?}");
+    assert_eq!(from_package.0, 21, "{from_package:?}");
+    assert_eq!(
+        from_package.1["code"], "unknown_required_feature",
+        "{from_package:?}"
+    );
+    let message = from_package.1["message"].as_str().unwrap();
+    assert!(message.contains(operation), "{message}");
+    assert!(message.contains("frame-model-alias"), "{message}");
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [], "package": {"directory": "absent"},
+            "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
+                "observations": {"call": "spine-invocation.json"}}}),
+    );
+    assert_ne!(value["code"], "unknown_required_feature", "{value}");
+    assert_eq!(exit, 20, "{value}");
 }
