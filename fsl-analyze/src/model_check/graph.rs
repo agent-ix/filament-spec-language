@@ -862,7 +862,7 @@ where
     S::State: Clone,
     Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
     Poll: FnMut() -> bool,
-    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, quire_canonical::Error>,
+    Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
     let RetainHooks {

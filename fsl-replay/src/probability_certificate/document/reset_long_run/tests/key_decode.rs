@@ -37,8 +37,9 @@ fn prior_decode_key(
                 "values",
             ));
         }
-        let raw = filament_canonical::to_vec(&parts[5], filament_canonical::Limits::new(limits.bytes))
-            .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
+        let raw =
+            filament_canonical::to_vec(&parts[5], filament_canonical::Limits::new(limits.bytes))
+                .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
         let control: WireControl<Value> = serde_json::from_slice(&raw)
             .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
         let endpoint = match control {
