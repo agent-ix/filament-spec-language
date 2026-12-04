@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use crate::support::lift_document::lift_document;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
@@ -25,7 +26,6 @@ use fsl_replay::DependencyInput;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::domain_package::{DomainPackageRecord, PortDirection};
 use fsl_semantics::model::index::ModelIndex;
-use fsl_semantics::model::intake::lift_document;
 use fsl_semantics::model::systems::{
     check_connection, classify, ConnectionCheckOutcome, ConnectionOutcome,
 };
@@ -129,7 +129,8 @@ fn lift(bundle: &Path) -> Vec<u8> {
         "modules/fixture-systems",
     ]
     .map(|root| fixtures.join(root));
-    lift_document(bundle, &modules).expect("the edited bundle lifts")
+    lift_document(bundle, &modules)
+        .unwrap_or_else(|error| panic!("the edited bundle lifts: {error}"))
 }
 
 fn key(artifact: &str) -> DeclarationKey {

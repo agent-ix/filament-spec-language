@@ -33,6 +33,11 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "108d55895709c10ab46bb676f5cbef8f9e551cd2" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "9d37f8205874a70794a140e0185f2b186507e7e0" }
+# filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
+# extraction frontend's lowering and the semantic IR; the integration tests lift
+# fixtures through the frontend (`tests/support/lift_document.rs`).
+agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 
 [package]
 name = "filament-spec-language"
@@ -145,6 +150,7 @@ fsl-inspect = { path = "fsl-inspect" }
 # FR-356-AC-7's shared deep-input generator drives the actual S1-to-S4 path
 # from the allowed root integration-test lane.
 fsl-bench = { path = "fsl-bench" }
+agent-ix-extraction-frontend = { workspace = true }
 tempfile = "3.27.0"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }

@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use crate::support::lift_document::lift_document;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::DependencyInput;
-use fsl_semantics::model::intake::{lift_document, package_input};
+use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "agent-ix/architecture";
@@ -83,7 +84,7 @@ fn lifted_bundle() -> Vec<u8> {
         "modules/fixture-systems",
     ]
     .map(|root| fixtures.join(root));
-    lift_document(dir.path(), &modules).expect("the bundle lifts")
+    lift_document(dir.path(), &modules).unwrap_or_else(|error| panic!("the bundle lifts: {error}"))
 }
 
 #[trace("FR-383-AC-62", "TC-1062")]
