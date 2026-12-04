@@ -42,6 +42,18 @@ fn shipped_sources(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The shipped source of `krate` under `root`; none is a failure, so the scan
+/// cannot pass on an empty file set.
+fn covered_sources(root: &Path, krate: &str) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
+    shipped_sources(&root.join(krate).join("src"), &mut sources);
+    assert!(
+        !sources.is_empty(),
+        "{krate} has no shipped source: the file set is empty"
+    );
+    sources
+}
+
 /// NFR-139-AC-1: no shipped source file of the covered crates names a
 /// process, network or connection API.
 #[trace("TC-2024", "NFR-139-AC-1", "FSpec-TC-1523", "FSpec-FR-182-AC-6")]
@@ -50,10 +62,7 @@ fn evaluation_and_analysis_crates_name_no_process_or_network_api() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut offending = Vec::new();
     for krate in CRATES {
-        let mut sources = Vec::new();
-        shipped_sources(&root.join(krate).join("src"), &mut sources);
-        assert!(!sources.is_empty(), "{krate} has shipped source");
-        for path in sources {
+        for path in covered_sources(root, krate) {
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             for (index, line) in text.lines().enumerate() {
@@ -64,4 +73,12 @@ fn evaluation_and_analysis_crates_name_no_process_or_network_api() {
         }
     }
     assert!(offending.is_empty(), "{offending:#?}");
+}
+
+#[test]
+#[should_panic(expected = "the file set is empty")]
+fn the_scan_fails_on_a_crate_with_no_shipped_source() {
+    let root = tempfile::tempdir().expect("a temporary workspace");
+    fs::create_dir_all(root.path().join("fsl-eval/src")).expect("an empty source directory");
+    covered_sources(root.path(), "fsl-eval");
 }
