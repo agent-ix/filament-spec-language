@@ -1,0 +1,1 @@
+{"action":"refund:RF1","actor":"fixture/operator","identity":"decision:D1","parameters":{"amount":{"type":"integer","value":"1200"}},"result":"result:R1","subject":"order:O1","time_ns":"0"}

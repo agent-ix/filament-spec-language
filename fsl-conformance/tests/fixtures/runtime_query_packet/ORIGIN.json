@@ -1,0 +1,8 @@
+{
+  "authorPacket": "STD-705 independent RUN007 native oracle author",
+  "manifestSha256": "dcb0fed787db6a53bc00ba36fac99181f7c2d4c91cf26fdc5880e6191d45001e",
+  "ownerObservationRevision": "04af8d9b9e62adebc28ec16e5f92fa39aec45e0c",
+  "independence": "Complete raw artifacts and expected native bytes/identity/all7usage analytically authored from normative/source algorithms and hash arithmetic; no product execution, generator output, current actual or unit-literal oracle basis.",
+  "gate": "Current compiled04af ABI/layout confirmation still required; no runtime or whole-corpus qualification PASS asserted. RUN006 full independent positive packet remains separately required.",
+  "filesCopiedWithoutChanges": 181
+}

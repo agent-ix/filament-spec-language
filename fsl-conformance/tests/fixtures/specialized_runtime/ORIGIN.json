@@ -1,0 +1,99 @@
+{
+  "repository": "https://github.com/agent-ix/filament-specification",
+  "publication": "https://github.com/agent-ix/filament-specification/pull/974",
+  "revision": "992c84abbc0d40d7be68d21eab3896f88532eac1",
+  "oracle_origin": "Independently authored complete values; no SUT result was used as an expected value.",
+  "scope": "Dedicated RUN014/RUN017/RUN019 input and oracle assets only; no common corpus, coverage or global declaration.",
+  "files": [
+    {
+      "file": "run-014-model.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014-model.json",
+      "sha256": "83d2889e517ef77723cd3b1b05db2b51a12e94b9880ad7565c6c184613b8b5e6"
+    },
+    {
+      "file": "run-014-positive-expected.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014-positive-expected.json",
+      "sha256": "4cdfbe78430d228efd36067692ad86545cf1f4ce74feaeb3964d3754f8c6e0d8"
+    },
+    {
+      "file": "run-014-positive-run.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014-positive-run.json",
+      "sha256": "d80104d82f9dd33ecb2200c4114764ee1b0fea741da03b5358aa86a31fdfb923"
+    },
+    {
+      "file": "run-014-refusal-expected.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014-refusal-expected.json",
+      "sha256": "6269d47129cb32e2133f95c725e94a7049e03df94d8c9f250ef80849647cc9e0"
+    },
+    {
+      "file": "run-014-refusal-run.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014-refusal-run.json",
+      "sha256": "b8d623a6eac52e7c238f85d11528c1f81e3cff4a8dff98fe545e59030d98ffa1"
+    },
+    {
+      "file": "run-014-start.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014-start.json",
+      "sha256": "f70b2115ec95a69262aa3004c2fabf468fdd37b895b48f236539a547aa09fb70"
+    },
+    {
+      "file": "run-014.native",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-014.native",
+      "sha256": "6a52723727e07586edcfc177e35197282b32fc903ee69f7506eca603f0b3510e"
+    },
+    {
+      "file": "run-017-model.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017-model.json",
+      "sha256": "621786f2b3cdd8384e38d2841df2c2cacf4cccda497ed3a95c26f51fb94c124b"
+    },
+    {
+      "file": "run-017-positive-expected.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017-positive-expected.json",
+      "sha256": "f3c7b8096173fe0d44fba226d3393cea4e4cb22ab011adde6aa2befa5c651651"
+    },
+    {
+      "file": "run-017-positive-run.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017-positive-run.json",
+      "sha256": "082d94b022589f06000357996a29235c4286f1959c92e2d3cd54e202103e683f"
+    },
+    {
+      "file": "run-017-refusal-expected.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017-refusal-expected.json",
+      "sha256": "25e8e7d5dd7e26d4af8637b10188339dc99f772b53df67ab56ff41e416c744f5"
+    },
+    {
+      "file": "run-017-refusal-run.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017-refusal-run.json",
+      "sha256": "fc212921895475594edbd8e796e51dd09fcb4772f25b685b5803736811338659"
+    },
+    {
+      "file": "run-017-start.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017-start.json",
+      "sha256": "a787fd01258ffe196462bb1bd8f535fd8aeedf8607ae9d2d2e316b55c46493df"
+    },
+    {
+      "file": "run-017.native",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-017.native",
+      "sha256": "677726e5a2ff0043a9adbe5c521c7ba76cab4f6f22614b09b842437d259b04e9"
+    },
+    {
+      "file": "run-019-expected.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-019-expected.json",
+      "sha256": "b7c53b67c6e191e2fb1a3cb5cea9f1312b92c801ae32ac4cdd7527dfb0a9b100"
+    },
+    {
+      "file": "run-019-positive-run.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-019-positive-run.json",
+      "sha256": "7e53ec7ec53638ea65beed9471a991349743b538f4306bc0c9ca62b0e709fba3"
+    },
+    {
+      "file": "run-019-refusal-run.json",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-019-refusal-run.json",
+      "sha256": "1c3f0b6a224a47086f16d7fb5366903353bea06db384383d4864dcfa6bdf16fe"
+    },
+    {
+      "file": "run-019.native",
+      "source": "proposals/conformance-corpus-v1/fixtures/inputs/run-019.native",
+      "sha256": "3ea0944b1193270b08a30b5f1c8f71b562ff56118cce50b54d28648881ec69ae"
+    }
+  ]
+}
