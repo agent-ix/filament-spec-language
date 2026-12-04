@@ -111,6 +111,7 @@ impl ObligationIdentity {
     ///
     /// Returns [`ObligationIdentityError::ClaimOrdinalOutOfRange`] when the
     /// occurrence ordinal exceeds `u32::MAX`.
+    #[implements("FR-290-AC-13")]
     pub fn process_provider(
         node: NodeKey,
         origin: &Origin,
