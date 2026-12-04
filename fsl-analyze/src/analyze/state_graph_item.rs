@@ -1812,6 +1812,7 @@ fn evidence_wire(
 }
 
 /// FR-170's replay of an instance's evidence over the same source.
+#[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
 fn replay_instance(
     read: &Run<'_, '_>,
     evidence: GraphEvidence,
@@ -1889,7 +1890,9 @@ fn replay_instance(
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         accounting_limits: read.limits.accounting,
-        stage_limits: read.limits.replay_stage_limits(),
+        stage_limits: read
+            .limits
+            .replay_stage_limits_with_zone_certificate(certificate.is_some()),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
