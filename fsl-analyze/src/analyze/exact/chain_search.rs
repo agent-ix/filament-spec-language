@@ -250,15 +250,18 @@ impl Query<'_, '_, '_> {
         };
         work.charge(usize::try_from(count).unwrap_or(usize::MAX))?;
         let horizon = self.horizon();
+        let overflow = Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, work.limit);
         let mut delays = Vec::new();
         match set {
             Delays::Grid(refinement) => {
-                for tick in 0..=horizon * refinement {
+                let last = horizon.checked_mul(refinement).ok_or(overflow)?;
+                for tick in 0..=last {
                     delays.push(ratio(tick, refinement).ok_or(Stop::Declined)?);
                 }
             }
             Delays::Boundary(offset) => {
-                for half in 0..=horizon * 2 {
+                let last = horizon.checked_mul(2).ok_or(overflow)?;
+                for half in 0..=last {
                     delays.push(ratio(half, 2).ok_or(Stop::Declined)?);
                 }
                 for whole in 1..=horizon {
