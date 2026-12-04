@@ -1433,9 +1433,15 @@ fn replay_model_trace_from_package_with_target(
         &bare,
         envelope.occurrence_key(),
     )?)?;
+    // A timed model-class clause is read only under the original ledger that
+    // admitted the package, so the replay lends it to the input.
     let input =
         fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.spine.model)
-            .map_err(|_| fault("package-route-input"))?;
+            .map_err(|_| fault("package-route-input"))?
+            .with_reference_budget(
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            );
     let payload = envelope.family_payload();
     let (for_deadlock, for_race) = derived_items(payload);
     let invariant_row = input
