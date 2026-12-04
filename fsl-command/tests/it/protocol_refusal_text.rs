@@ -55,9 +55,10 @@ fn a_protocol_slot_refusal_renders_its_declared_subject_and_location() {
     let command::RunCause::Spine(failure) = &error.cause else {
         panic!("a compiler check refusal: {:?}", error.cause);
     };
-    let CompileRefusal::Check { refusals, region } = &failure.refusal else {
+    let CompileRefusal::Check { refusals } = &failure.refusal else {
         panic!("one check refusal: {:?}", failure.refusal);
     };
+    let region = refusals.first_region();
     assert!(
         refusals.iter().any(|refusal| matches!(
             refusal.cause.as_ref(),
@@ -118,9 +119,10 @@ fn a_wrong_observation_refusal_renders_its_decision_and_read_location() {
     let command::RunCause::Spine(failure) = &error.cause else {
         panic!("a compiler check refusal: {:?}", error.cause);
     };
-    let CompileRefusal::Check { refusals, region } = &failure.refusal else {
+    let CompileRefusal::Check { refusals } = &failure.refusal else {
         panic!("a check refusal: {:?}", failure.refusal);
     };
+    let region = refusals.first_region();
     assert!(
         refusals.iter().any(|refusal| matches!(
             refusal.cause.as_ref(),
@@ -159,9 +161,10 @@ fn an_undeclared_owner_refusal_renders_its_name_and_location() {
     let command::RunCause::Spine(failure) = &error.cause else {
         panic!("a compiler check refusal: {:?}", error.cause);
     };
-    let CompileRefusal::Check { refusals, region } = &failure.refusal else {
+    let CompileRefusal::Check { refusals } = &failure.refusal else {
         panic!("a check refusal: {:?}", failure.refusal);
     };
+    let region = refusals.first_region();
     assert!(
         refusals.iter().any(|refusal| matches!(
             refusal.cause.as_ref(),
@@ -236,9 +239,10 @@ fn an_inverted_delivery_interval_refuses_type_mismatch_at_the_interval() {
     let command::RunCause::Spine(failure) = &error.cause else {
         panic!("a compiler check refusal: {:?}", error.cause);
     };
-    let CompileRefusal::Check { refusals, region } = &failure.refusal else {
+    let CompileRefusal::Check { refusals } = &failure.refusal else {
         panic!("a check refusal: {:?}", failure.refusal);
     };
+    let region = refusals.first_region();
     assert!(
         refusals.iter().any(|refusal| matches!(
             refusal.cause.as_ref(),
@@ -316,9 +320,10 @@ fn the_filed_handover_example_with_an_inverted_interval_refuses_type_mismatch() 
     let command::RunCause::Spine(failure) = &error.cause else {
         panic!("a compiler check refusal: {:?}", error.cause);
     };
-    let CompileRefusal::Check { refusals, region } = &failure.refusal else {
+    let CompileRefusal::Check { refusals } = &failure.refusal else {
         panic!("a check refusal: {:?}", failure.refusal);
     };
+    let region = refusals.first_region();
     assert!(
         !refusals.iter().any(|refusal| matches!(
             refusal.cause.as_ref(),

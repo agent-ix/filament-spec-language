@@ -118,7 +118,7 @@ use super::{
     region, CompileRefusal, DependencyInput, ImportRefusal, NestedRefusal, SpineLimits,
     SuppliedLibrary, UnitListRefusal,
 };
-use super::{BuildProvenance, StaticSubject, SubjectUnavailable};
+use super::{BuildProvenance, CheckRefusals, StaticSubject, SubjectUnavailable};
 
 /// What a front-end operation returns when it produces no output: the
 /// stage's refusal, a reached limit, a cancellation or a fault.
@@ -199,38 +199,21 @@ enum ProtocolFailure {
         failure: FormsRefusal,
         region: Option<SourceRegion>,
     },
-    Check {
-        refusals: Vec<SemanticCheckRefusal>,
-        region: Option<SourceRegion>,
-    },
-    CheckDiagnostics {
-        refusals: Vec<SemanticCheckRefusal>,
-        regions: Vec<Option<SourceRegion>>,
-    },
+    Check(CheckRefusals),
 }
 
 impl ProtocolFailure {
-    fn from_refusal(refusal: CompileRefusal) -> Self {
+    /// The protocol failure `refusal` is, or `None` for a refusal no protocol
+    /// check records.
+    fn from_refusal(refusal: CompileRefusal) -> Option<Self> {
         match refusal {
-            CompileRefusal::Source(diagnostic) => Self::Source(*diagnostic),
+            CompileRefusal::Source(diagnostic) => Some(Self::Source(*diagnostic)),
             CompileRefusal::SourceDiagnostics { diagnostics } => {
-                Self::SourceDiagnostics(diagnostics)
+                Some(Self::SourceDiagnostics(diagnostics))
             }
-            CompileRefusal::Forms { failure, region } => Self::Forms { failure, region },
-            CompileRefusal::Check { refusals, region } => Self::Check { refusals, region },
-            CompileRefusal::CheckDiagnostics { refusals, regions } => {
-                Self::CheckDiagnostics { refusals, regions }
-            }
-            other => Self::Check {
-                refusals: Vec::new(),
-                region: match other {
-                    CompileRefusal::Limit(limit) => limit.locus().and_then(|locus| match locus {
-                        Locus::Region(region) => Some(region.clone()),
-                        _ => None,
-                    }),
-                    _ => None,
-                },
-            },
+            CompileRefusal::Forms { failure, region } => Some(Self::Forms { failure, region }),
+            CompileRefusal::Check { refusals } => Some(Self::Check(refusals)),
+            _ => None,
         }
     }
 
@@ -244,13 +227,8 @@ impl ProtocolFailure {
                 failure: failure.clone(),
                 region: region.clone(),
             },
-            Self::Check { refusals, region } => CompileRefusal::Check {
+            Self::Check(refusals) => CompileRefusal::Check {
                 refusals: refusals.clone(),
-                region: region.clone(),
-            },
-            Self::CheckDiagnostics { refusals, regions } => CompileRefusal::CheckDiagnostics {
-                refusals: refusals.clone(),
-                regions: regions.clone(),
             },
         }
     }
@@ -408,35 +386,11 @@ fn limit_of_leaf(
         // them as its `resource_exhausted` refusal (ADR-014 section 1,
         // FR-255 Behavior 1), not a stage limit.
         CompileRefusal::Intake { .. } => None,
-        CompileRefusal::Check { refusals, region } => {
-            if let Some((bound, required)) =
-                refusals
-                    .iter()
-                    .find_map(|refusal| match refusal.cause.unwrapped() {
-                        CheckCause::Identity(IdentityRefusal::InputBytes { bound, required }) => {
-                            Some((*bound, *required))
-                        }
-                        _ => None,
-                    })
-            {
-                return Some(at(identity_limit(bound, required), region.as_ref()));
-            }
-            let cause = refusals
-                .iter()
-                .find_map(|refusal| match refusal.cause.unwrapped() {
-                    CheckCause::ResourceExhausted(cause) => Some(cause),
-                    _ => None,
-                })?;
-            let locus = cause.region.as_ref().or(region.as_ref());
-            Some(at(
-                LimitExceeded::new(cause.kind.setting(), cause.limit, cause.actual),
-                locus,
-            ))
-        }
-        CompileRefusal::CheckDiagnostics { refusals, regions } => {
+        CompileRefusal::Check { refusals } => {
+            let located = &**refusals;
             if let Some((index, bound, required)) =
-                refusals.iter().enumerate().find_map(|(index, refusal)| {
-                    match refusal.cause.unwrapped() {
+                located.iter().enumerate().find_map(|(index, entry)| {
+                    match entry.refusal.cause.unwrapped() {
                         CheckCause::Identity(IdentityRefusal::InputBytes { bound, required }) => {
                             Some((index, *bound, *required))
                         }
@@ -446,19 +400,17 @@ fn limit_of_leaf(
             {
                 return Some(at(
                     identity_limit(bound, required),
-                    regions.get(index).and_then(Option::as_ref),
+                    located[index].region.as_ref(),
                 ));
             }
-            let (index, cause) = refusals.iter().enumerate().find_map(|(index, refusal)| {
-                match refusal.cause.unwrapped() {
-                    CheckCause::ResourceExhausted(cause) => Some((index, cause)),
-                    _ => None,
-                }
-            })?;
-            let locus = cause
-                .region
-                .as_ref()
-                .or_else(|| regions.get(index).and_then(Option::as_ref));
+            let (entry, cause) =
+                located
+                    .iter()
+                    .find_map(|entry| match entry.refusal.cause.unwrapped() {
+                        CheckCause::ResourceExhausted(cause) => Some((entry, cause)),
+                        _ => None,
+                    })?;
+            let locus = cause.region.as_ref().or(entry.region.as_ref());
             Some(at(
                 LimitExceeded::new(cause.kind.setting(), cause.limit, cause.actual),
                 locus,
@@ -516,8 +468,7 @@ fn fault_of(refusal: &CompileRefusal) -> Option<InternalFault> {
 
 fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
     match refusal {
-        CompileRefusal::Check { refusals, .. }
-        | CompileRefusal::CheckDiagnostics { refusals, .. } => {
+        CompileRefusal::Check { refusals } => {
             refusals
                 .iter()
                 .find_map(|refusal| match refusal.cause.unwrapped() {
@@ -1731,10 +1682,10 @@ fn parse_operation(
                     })
                 })
                 .ok_or_else(|| {
-                    Box::new(CompileRefusal::Check {
-                        refusals: Vec::new(),
-                        region: None,
-                    })
+                    Box::new(CompileRefusal::Emit(
+                        fsl_package::EmitRefusal::ProtocolResultInvariant,
+                        None,
+                    ))
                 })?;
             return Err(StageError::with_protocol_results(
                 refusal,
@@ -2896,10 +2847,10 @@ fn package_with_temporal_selections_impl(
                     {
                         let refusal = checked.protocol_failure.as_ref().map_or_else(
                             || {
-                                Box::new(CompileRefusal::Check {
-                                    refusals: Vec::new(),
-                                    region: None,
-                                })
+                                Box::new(CompileRefusal::Emit(
+                                    fsl_package::EmitRefusal::ProtocolResultInvariant,
+                                    None,
+                                ))
                             },
                             |failure| Box::new(failure.to_refusal()),
                         );
@@ -2916,12 +2867,7 @@ fn package_with_temporal_selections_impl(
                 }
                 fsl_package::ProtocolEmissionAggregate::Refused { primary } => {
                     let refusal = checked.protocol_failure.as_ref().map_or_else(
-                        || {
-                            Box::new(CompileRefusal::Check {
-                                refusals: vec![primary.clone()],
-                                region: None,
-                            })
-                        },
+                        || Box::new(check_failure([(primary.clone(), None)])),
                         |failure| Box::new(failure.to_refusal()),
                     );
                     return Err(StageError::with_protocol_results(refusal, results));
@@ -3461,10 +3407,9 @@ fn protocol_check_outcome(
                 .unwrap_or(declaration_span);
                 let subject_region = region(parsed.source().reference(), subject_span);
                 if first_failure.is_none() {
-                    first_failure = Some(CompileRefusal::Check {
-                        region: subject_region.clone(),
-                        refusals: refused.refusals.clone(),
-                    });
+                    first_failure =
+                        CheckRefusals::at_first(refused.refusals.clone(), subject_region.clone())
+                            .map(|refusals| CompileRefusal::Check { refusals });
                 }
                 if let Some(limit) =
                     refused
@@ -3537,19 +3482,15 @@ fn protocol_check_outcome(
         if let Some(first_region) = refusal_regions.first_mut() {
             *first_region = region.clone();
         }
-        first_failure = Some(if refusals.len() > 1 {
-            CompileRefusal::CheckDiagnostics {
-                refusals,
-                regions: refusal_regions,
-            }
-        } else {
-            CompileRefusal::Check { refusals, region }
-        });
+        first_failure = Some(check_failure(refusals.into_iter().zip(refusal_regions)));
     }
     if first_failure.is_none() {
         first_failure = protocol_failure_from_parsed(parsed);
     }
-    (results, first_failure.map(ProtocolFailure::from_refusal))
+    (
+        results,
+        first_failure.and_then(ProtocolFailure::from_refusal),
+    )
 }
 
 fn attach_protocol_results(
@@ -3610,6 +3551,17 @@ fn attach_protocol_results(
     } else {
         StageError::with_protocol_results(refusal, results)
     }
+}
+
+/// The check refusal over `located`, or the emitter's invariant refusal when
+/// the checker named none: a refused check always names a cause.
+fn check_failure(
+    located: impl IntoIterator<Item = (SemanticCheckRefusal, Option<SourceRegion>)>,
+) -> CompileRefusal {
+    CheckRefusals::new(located).map_or(
+        CompileRefusal::Emit(fsl_package::EmitRefusal::ProtocolResultInvariant, None),
+        |refusals| CompileRefusal::Check { refusals },
+    )
 }
 
 fn protocol_failure_from_parsed(parsed: &ParsedUnitSource) -> Option<CompileRefusal> {
@@ -4491,11 +4443,7 @@ impl<'a> Resolution<'a> {
                     }
                 })
                 .collect();
-            Box::new(CompileRefusal::Assembly {
-                region: regions.first().cloned().flatten(),
-                regions,
-                refusal,
-            })
+            Box::new(CompileRefusal::Assembly { regions, refusal })
         })?;
         let mut selected = if frame.raw == self.continuation_source {
             self.integer_division
@@ -4543,22 +4491,11 @@ impl<'a> Resolution<'a> {
         })
         .map_err(|refusals| {
             let regions = declarations.regions();
-            let mut refusal_regions: Vec<_> = refusals
+            let refusal_regions: Vec<_> = refusals
                 .iter()
                 .map(|refusal| regions.refusal_region(refusal))
                 .collect();
-            let region = refusal_regions.first().cloned().flatten();
-            if let Some(first_region) = refusal_regions.first_mut() {
-                *first_region = region.clone();
-            }
-            Box::new(if refusals.len() > 1 {
-                CompileRefusal::CheckDiagnostics {
-                    refusals,
-                    regions: refusal_regions,
-                }
-            } else {
-                CompileRefusal::Check { refusals, region }
-            })
+            Box::new(check_failure(refusals.into_iter().zip(refusal_regions)))
         })?;
         let regions = declarations.regions();
         // FR-640, FR-933: a role clock's `timed` configuration the request's
@@ -4619,14 +4556,7 @@ impl<'a> Resolution<'a> {
             if let Some(first_region) = refusal_regions.first_mut() {
                 *first_region = region.clone();
             }
-            Box::new(if refusals.len() > 1 {
-                CompileRefusal::CheckDiagnostics {
-                    refusals,
-                    regions: refusal_regions,
-                }
-            } else {
-                CompileRefusal::Check { refusals, region }
-            })
+            Box::new(check_failure(refusals.into_iter().zip(refusal_regions)))
         })?;
         // The protocol continuation check keeps a refused state clause on the
         // graph instead of failing: report it the same way (FR-302).
