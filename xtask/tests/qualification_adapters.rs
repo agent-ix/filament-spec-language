@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public compile/run/replay qualification adapters, independent of catalog counts.
 
+#[path = "qualification_adapters/runtime_specialized_block.rs"]
+mod runtime_specialized_block;
+
+#[path = "qualification_adapters/runtime_i11_contract.rs"]
+mod runtime_i11_contract;
+
+#[path = "qualification_adapters/runtime_authority_packet.rs"]
+mod runtime_authority_packet;
+
+#[path = "qualification_adapters/runtime_query_packet.rs"]
+mod runtime_query_packet;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};

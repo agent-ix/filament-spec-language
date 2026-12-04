@@ -29,6 +29,11 @@ mod fault_backend;
 mod matrix;
 mod parity;
 mod run;
+pub mod runtime_authority;
+pub mod runtime_owner_input;
+pub mod specialized_run_input;
+#[cfg(feature = "test-support")]
+pub mod specialized_test_assets;
 
 pub use matrix::{
     AnalyzeInput, ArgumentValue, BackendPlan, Cancellation, CaseInput, EngineItem, ExecuteArgument,

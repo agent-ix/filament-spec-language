@@ -21,8 +21,8 @@ sets in identical order for every item in a fixture item set. Scope:
 FR-075-AC-2, FR-080-AC-1.
 
 The fixed descriptor set is not required to be free of repeats or conflicts
-(FR-075-AC-4, FR-075-AC-7; filament-specification FR-290-AC-9, FR-290-AC-10). A
-multiset that includes an identical repeat of one identity's descriptor, and
+(FR-075-AC-4, FR-075-AC-7; filament-specification FR-290-AC-10). A
+multiset that includes an equal repeat of one identity's descriptor, and
 a second identity with two conflicting descriptors, is built under every
 sampled order; the resulting registries,
 registration-refusal lists (`Registry::refusals`, in reported order) and
@@ -31,8 +31,8 @@ The registry's own definition (a `BTreeMap` of held descriptors plus a
 `BTreeMap` of conflicted identities) is a function of the
 admitted-registration set alone, so this is the same order-independence
 property FR-075-AC-2 already states, applied to a multiset that exercises
-FR-290's idempotent-repeat and conflict rules as well as its plain
-one-registration-per-identity case.
+FR-290-AC-10's refusal of every second registration, equal or
+conflicting, as well as its plain one-registration-per-identity case.
 
 This is the centerpiece non-vacuous test named by the ticket. Catches an
 implementation that stores registrations in an insertion-ordered `Vec` and

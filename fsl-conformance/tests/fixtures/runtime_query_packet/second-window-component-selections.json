@@ -1,0 +1,188 @@
+{
+  "capture": [
+    "trigger:refund-request",
+    {
+      "kind": "timestamp-nanos",
+      "instant": "30"
+    },
+    [
+      [
+        "capture:refund:0",
+        "binding:refund",
+        "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985"
+      ]
+    ]
+  ],
+  "progress": [
+    [
+      "clock:event-time",
+      "1"
+    ],
+    [
+      "source:payments"
+    ],
+    {
+      "clock_family": "timestamped-event",
+      "lower_nanos": "30",
+      "upper_inclusive_nanos": "59",
+      "carrier_end_exclusive_nanos": "60",
+      "watermark_nanos": "60"
+    },
+    "closed",
+    "trigger:refund-request",
+    [
+      "clock:event-time",
+      "1",
+      "70",
+      "ingestion-time-at-or-before",
+      "1"
+    ],
+    "restoration:O1"
+  ],
+  "closure": [
+    "clock:event-time",
+    "1",
+    [
+      "source:payments"
+    ],
+    {
+      "clock_family": "timestamped-event",
+      "lower_nanos": "30",
+      "upper_inclusive_nanos": "59",
+      "carrier_end_exclusive_nanos": "60",
+      "watermark_nanos": "60"
+    },
+    "closed"
+  ],
+  "completeness": [
+    "boundary:O1",
+    {
+      "clock_family": "timestamped-event",
+      "lower_nanos": "30",
+      "upper_inclusive_nanos": "59",
+      "carrier_end_exclusive_nanos": "60",
+      "watermark_nanos": "60"
+    },
+    [
+      [
+        "member:refund:0",
+        "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+        "available"
+      ]
+    ]
+  ],
+  "activation": {
+    "trigger": [
+      "obligation:refund",
+      "binding:refund",
+      "trigger:refund-request",
+      "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985"
+    ],
+    "interval": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "8",
+      "12"
+    ],
+    "captures": [
+      [
+        "capture:refund:0",
+        "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+        "signed-integer",
+        "1",
+        "source:payments"
+      ]
+    ],
+    "deadline": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "30",
+      "59"
+    ],
+    "progress": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "60",
+      "60"
+    ],
+    "event": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "8",
+      "12"
+    ],
+    "cutoff": [
+      "clock:event-time",
+      "1",
+      "USD",
+      "10",
+      "20"
+    ],
+    "proofs": [
+      true,
+      true,
+      true
+    ],
+    "contributions": [
+      null,
+      null
+    ]
+  },
+  "position": [
+    "ledger:query",
+    "clock:event-time",
+    "1",
+    [
+      [
+        0,
+        "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985"
+      ]
+    ]
+  ],
+  "clock": [
+    "clock:event-time",
+    "1"
+  ],
+  "partial": [
+    "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+    [
+      false,
+      true,
+      "known"
+    ],
+    [
+      "clock:event-time",
+      "1",
+      "USD",
+      "8",
+      "12"
+    ],
+    "11"
+  ],
+  "availability": [
+    [
+      "result:query"
+    ],
+    [
+      "result:query"
+    ],
+    "available",
+    "available"
+  ],
+  "observations": [
+    [
+      "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+      [
+        "clock:event-time",
+        "1",
+        "70",
+        "ingestion-time-at-or-before",
+        "1"
+      ]
+    ]
+  ]
+}

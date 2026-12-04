@@ -106,6 +106,8 @@ mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
 #[cfg(feature = "std")]
+mod bare_type_invariant;
+#[cfg(feature = "std")]
 pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 mod bare_terminal;
@@ -194,7 +196,9 @@ pub use bare_term::{
 #[cfg(feature = "std")]
 pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
 #[cfg(feature = "std")]
-pub use bare_world::BareWorld;
+pub use bare_type_invariant::{BareFundingFailure, BareTypeInvariant, BareTypeInvariantFailure};
+#[cfg(feature = "std")]
+pub use bare_world::{BareStateObjectFailure, BareWorld};
 pub use checked::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub use checked::{EmitLimits, EmittedPackage, Import, LinkRefusal};
@@ -553,6 +557,8 @@ mod dependency_artifact;
 #[cfg(feature = "std")]
 mod package_admission;
 #[cfg(feature = "std")]
+mod source_supply;
+#[cfg(feature = "std")]
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
@@ -560,6 +566,8 @@ pub use package_admission::{
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
     PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
+#[cfg(feature = "std")]
+pub use source_supply::{SourceSupply, SourceSupplyRefusal};
 #[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;

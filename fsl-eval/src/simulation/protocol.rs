@@ -4283,10 +4283,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     fn clause_constraints(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
         transitions: &[ProtocolTransition],
         identity: &dyn Fn(&ProtocolTransition) -> Result<Option<Identity>, EncodingRefusal>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
-        let members = self.fairness_set(authored)?;
+        let members = self.fairness_set_with_targets(authored, authored_targets)?;
         Ok(protocol_constraints(&members, transitions, |transition| {
             identity(transition)?.ok_or(ConstraintError::Unnumbered)
         })?

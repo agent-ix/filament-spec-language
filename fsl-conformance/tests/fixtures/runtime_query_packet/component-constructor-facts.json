@@ -1,0 +1,23 @@
+{
+  "basis": "Selected observation tests/authority.rs query_lineage_with_scope_and_conflict immutable constructor coordinates. record references mean independently sealed original records, never queried view reflection.",
+  "capture": {"trigger": "trigger:refund-request", "anchor": "case.capture_anchor", "bindings": "For each original record index N: capture:refund:N, binding:refund, original record N identity"},
+  "progress": {"clock": ["clock:event-time", "1"], "sources": ["source:payments"], "boundary": "case.boundary", "state": "closed", "trigger": "trigger:refund-request", "cutoff": "case.cutoff", "restoration": "restoration:O1"},
+  "closure": {"clock": ["clock:event-time", "1"], "sources": ["source:payments"], "boundary": "case.boundary", "state": "closed"},
+  "completeness": {"boundary_identity": "boundary:O1", "boundary": "case.boundary", "facts": "In original member order: original member identity, original sealed bound record identity, Available"},
+  "activation": {"obligation": "obligation:refund", "binding": "binding:refund", "trigger": "trigger:refund-request", "record_index": 0, "intervals_in_constructor_order": "case.activation_intervals", "interval_clock_revision_unit": ["clock:event-time", "1", "USD"], "captures": "For each original record N: capture:refund:N, sealed record identity, signed-integer, original canonical value, source:payments", "proofs": ["capture", "progress", "closure", "completeness"]},
+  "position": {"ledger": "ledger:query", "clock": ["clock:event-time", "1"], "positions": "Enumerate case.exposure_record_indices, preserving order: u64 position then original record identity"},
+  "population": {"input": "original admitted population"},
+  "clock": ["clock:event-time", "1"],
+  "partial": {"record_index": 0, "possibility_set": [false, true, "known"], "interval": ["clock:event-time", "1", "USD", "8", "12"], "ingestion_time": "11"},
+  "availability": {"results": ["result:query"], "available_results": ["result:query"], "dependency_state": "available", "progress_state": "available"},
+  "observations": {"record_indices": "all original records in original order", "cutoff": "case.cutoff"},
+  "bundle_roles_in_constructor_order": ["population", "position", "clock", "partial", "capture", "progress", "activation", "closure", "completeness", "availability", "observation for each original record"],
+  "replacements": [],
+  "conflicts": [],
+  "direct_children": [],
+  "additional_activation": false,
+  "known_successor": false,
+  "missing_relationship": false,
+  "authority_limits": {"max_input_bytes":8388608,"max_output_bytes":8388608,"max_depth":64,"max_string_bytes":1048576,"max_population_entries":10000,"max_positions":10000,"max_capture_bindings":10000,"max_required_sources":10000,"max_bundle_components":10000,"max_replacements":10000,"max_conflicts":10000,"max_lineage_children":10000,"max_visited_fields":1000000},
+  "query_limits": {"max_input_bytes":8388608,"max_members":100000,"max_arithmetic_steps":100000,"max_work":1000000,"max_state_bytes":8388608,"max_output_bytes":8388608}
+}

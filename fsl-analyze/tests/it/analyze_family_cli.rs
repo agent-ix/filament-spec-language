@@ -1835,3 +1835,173 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
     measured_search_controls(&document, &"56".repeat(32), 2);
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
 }
+
+/// `unit` plus a temporal declaration no item uses, whose clock selection a
+/// request supplies or leaves out.
+fn with_unused_temporal(unit: &str) -> String {
+    let at = unit.find("profile ").expect("a unit with a profile header");
+    let end = at + unit[at..].find('\n').expect("a header line end") + 1;
+    format!(
+        "{}profile unused_ep = \"filament.temporal.event-position.false-extension/v1\";\n{}\n\
+         record Sample {{ ok: Boolean; }}\n\
+         temporal Unused using unused_ep over (s: Sample) clock \"events\" on origin \
+         {{ always[0, 1] holds(s.ok) }}\n",
+        &unit[..end],
+        &unit[end..],
+    )
+}
+
+/// `request` over the unit of `ws` with the unused temporal declaration,
+/// whose clock selection the request supplies only when `with_clock`; the run
+/// and the strict reads it started.
+fn analyze_with_unused_temporal(
+    ws: &Workspace,
+    request: &std::path::Path,
+    with_clock: bool,
+) -> (crate::analyze_cli_support::Run, usize) {
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("the program is written");
+    ws.write("program.fsl", with_unused_temporal(&unit).as_bytes());
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(request).expect("the request is written"))
+            .expect("request JSON");
+    if with_clock {
+        document["request"]["clocks"] =
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    }
+    ws.write("analyze.json", document.to_string().as_bytes());
+    let before = fsl_package::test_support::strict_read_count();
+    let run = analyze(request);
+    (run, fsl_package::test_support::strict_read_count() - before)
+}
+
+/// FR-940-AC-65, FR-940-AC-66: a program request that selects only relation,
+/// refinement and universal hyper claims settles over the one strict read-back
+/// of the program's own emission, through the package settlement a package
+/// selection reaches. The same unit whose emission only its graph survives
+/// settles over the checked source with the same result and starts no strict
+/// read, so no source capability narrows. A hyper clause with a `match` row
+/// has no package form yet: it keeps settling over the checked source.
+#[trace("FR-940-AC-65", "FR-940-AC-66")]
+#[test]
+fn relation_refinement_and_hyper_items_settle_over_the_program_read_back() {
+    use crate::hyper_world::{
+        non_interference, request_files, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
+    };
+    use crate::relation_claims_support::DETERMINISTIC;
+    let mut invocation = crate::analyze_cli_support::function_invocation();
+    invocation["authority"] = json!("test");
+    invocation["identity"] = json!("family-read-back");
+
+    let body = refinement("Same", "self.value", "");
+    let whole = "hyper Whole using inf over behaviours () \
+                 forall trace a of V forall trace b of V { always holds(true) }";
+    let (whole_unit, whole_model, whole_snapshot) =
+        request_files(Vault::Secure, false, (1, 0), whole);
+    let (match_unit, match_model, match_snapshots) = request_files_over_starts(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &non_interference(EQUAL_INPUTS),
+    );
+    let (relation_unit, relation_model, relation_snapshots) =
+        request_files_over_starts(Vault::Secure, false, &STARTS, DETERMINISTIC);
+    type Prepare<'a> = Box<dyn Fn(&Workspace) -> std::path::PathBuf + 'a>;
+    // Each family, whether its admitted forms cover the item, and its request.
+    let families: [(&str, bool, Prepare<'_>); 4] = [
+        (
+            "refinement",
+            true,
+            Box::new(|ws| {
+                refinement_request(
+                    ws,
+                    &body,
+                    json!([{"claim": "Same", "kind": "refinement",
+                        "temporal": {"item_kind": "refinement"}}]),
+                )
+            }),
+        ),
+        (
+            "hyper",
+            true,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &whole_unit,
+                    &whole_model,
+                    std::slice::from_ref(&whole_snapshot),
+                    json!({"items": [{"claim": "Whole"}]}),
+                )
+            }),
+        ),
+        (
+            "hyper-match",
+            false,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &match_unit,
+                    &match_model,
+                    &match_snapshots,
+                    json!({"items": [{"claim": "NonInterference"}], "invocation": invocation}),
+                )
+            }),
+        ),
+        (
+            "relation",
+            true,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &relation_unit,
+                    &relation_model,
+                    &relation_snapshots,
+                    json!({"items": [{"claim": "Det", "temporal": {}}]}),
+                )
+            }),
+        ),
+    ];
+    for (family, admitted, prepare) in &families {
+        let complete_ws = Workspace::new(&format!("family-read-back-{family}-complete"));
+        let request = prepare(&complete_ws);
+        let (complete, complete_reads) = analyze_with_unused_temporal(&complete_ws, &request, true);
+        assert!(
+            !complete.item(0).is_null(),
+            "{family}: {}",
+            complete.document()
+        );
+        assert_eq!(
+            label(&complete.item(0)),
+            "proved",
+            "{family}: {}",
+            complete.document()
+        );
+        if *admitted {
+            assert_eq!(
+                complete_reads, 1,
+                "{family}: one strict read, reused by the settlement"
+            );
+        }
+
+        let graph_ws = Workspace::new(&format!("family-read-back-{family}-graph-only"));
+        let request = prepare(&graph_ws);
+        let (graph_only, graph_only_reads) =
+            analyze_with_unused_temporal(&graph_ws, &request, false);
+        assert!(
+            !graph_only.item(0).is_null(),
+            "{family} (graph-only): {}",
+            graph_only.document()
+        );
+        assert_eq!(
+            graph_only_reads, 0,
+            "{family}: no admitted read, the source graph settles"
+        );
+        for member in ["record", "counterexample", "replay", "certificate"] {
+            assert_eq!(
+                graph_only.item(0)[member],
+                complete.item(0)[member],
+                "{family}: {member}: {}",
+                graph_only.document()
+            );
+        }
+    }
+}

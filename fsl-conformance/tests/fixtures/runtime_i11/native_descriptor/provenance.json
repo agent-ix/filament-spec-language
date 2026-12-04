@@ -1,0 +1,56 @@
+{
+  "source": "/tmp/QSL-4171-independent-native-facade-packet",
+  "scope": "Independent original descriptor and its listed raw input closure only. No expected values imported. Classification/preflight evidence, not owner preparation or execution.",
+  "files": [
+    {
+      "packet_path": "initial-descriptor.json",
+      "tracked_path": "descriptor.json",
+      "sha256": "933dff8702b725cb6ab69eaced421b9e2026e71fe1a8ac991fec58a525ade0ff"
+    },
+    {
+      "packet_path": "initial-listed-inputs.json",
+      "tracked_path": "listed-inputs.json",
+      "sha256": "7d6eddfea50fb110368d8e4a4ab9775f1a9da1c93f20e2f2add7c53a625934e1"
+    },
+    {
+      "packet_path": "inputs/producer.json",
+      "tracked_path": "producer.json",
+      "sha256": "496658395f6644297f6bc10b0660761a1dc93d529a4587eb44aeeb7c6e7c5b90"
+    },
+    {
+      "packet_path": "inputs/initial/now-ns.txt",
+      "tracked_path": "initial/now-ns.txt",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "packet_path": "inputs/initial/transport-receipt.json",
+      "tracked_path": "initial/transport-receipt.json",
+      "sha256": "237472da9679b2e1d7ed85e7bc8b96e3a3a6be379e1d9205d28e683577aaf5b6"
+    },
+    {
+      "packet_path": "inputs/initial/effect-request.json",
+      "tracked_path": "initial/effect-request.json",
+      "sha256": "d682e5f289dce7c8aea49d71c302e094863521771cfc56bee3b81a8dda896d71"
+    },
+    {
+      "packet_path": "inputs/initial/idempotency-key.json",
+      "tracked_path": "initial/idempotency-key.json",
+      "sha256": "04c92b227343f0a1320f28fc7e2f44d4e8127d05afea346c9895bf8bdbed591d"
+    },
+    {
+      "packet_path": "inputs/initial/authority-grant.json",
+      "tracked_path": "initial/authority-grant.json",
+      "sha256": "cae7a010f733d39fbeaca2a7f86e23ea84363ac790b9c0e46dd27ef827cab109"
+    },
+    {
+      "packet_path": "inputs/initial/decision.json",
+      "tracked_path": "initial/decision.json",
+      "sha256": "d290535a9f50710baca0e6e5f7ca8b12444bcdeed954a51c7463b54eb24f1b10"
+    },
+    {
+      "packet_path": "inputs/initial/manifest-selection.txt",
+      "tracked_path": "initial/manifest-selection.txt",
+      "sha256": "7d2de1535fa37fd30594a74dac32ae7f65509b7ff5559991965ae7cf2d221c7f"
+    }
+  ]
+}
