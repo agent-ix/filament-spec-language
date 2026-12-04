@@ -19,6 +19,7 @@ use crate::Outcome;
 #[path = "backend_agreement/driver.rs"]
 mod driver;
 #[path = "backend_agreement/model.rs"]
+mod hybrid;
 mod model;
 
 /// A candidate's negotiated disposition, retained independently of its record.

@@ -229,8 +229,10 @@ fn recheck(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         {
             super::model::recheck_model(item, form, record)
         }
-        // Protocol, undefined-evaluation and hybrid arms plug in here, one
-        // function each.
+        (Capability::TemporalSatisfaction, Some(ItemForm::Hybrid(_))) => {
+            super::hybrid::recheck_hybrid(item, record)
+        }
+        // Protocol and undefined-evaluation arms plug in here, one function each.
         (Capability::TemporalSatisfaction, _) => Recheck::Refused {
             code: "evaluator_unsupported".to_owned(),
             cause: "not-a-value-target".to_owned(),
