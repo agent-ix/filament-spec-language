@@ -1088,7 +1088,8 @@ profile v = \"filament.value.complete/v1\";
 model M = \"example/graph\";
 invariant Low using P on M::Node at current { self.rank < 2 }
 invariant Origin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
-invariant Guarded using P on M::Node at current { self.rank > 5 implies self.rank < 4 }
+invariant Twin using P on M::Node at current { self.rank = 0 implies self.rank < 1 }
+invariant Guarded using P on M::Node at current { self.rank > 5 implies (self.rank = 0 implies self.rank < 1) }
 invariant Forward using P on M::Node at current { exists(n in M::nodes : n.rank = 2 and reaches(self, n, next)) }
 function large using v(x: Int[0, 9]): Boolean pure { x > 4 }
 function high using v(n: M::Node): Boolean pure { deref(n).rank > 1 }
@@ -1189,6 +1190,8 @@ fn a_state_clause_over_a_package_equals_the_source_report() {
         ("Low", "c", false),
         ("Origin", "c", true),
         ("Origin", "a", true),
+        ("Twin", "a", true),
+        ("Twin", "c", true),
         ("Guarded", "a", true),
         ("Guarded", "c", true),
     ] {
