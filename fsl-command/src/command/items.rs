@@ -336,21 +336,6 @@ pub(super) fn run_bytes(
         }
     }
 
-    // FR-1039-AC-21: a value-invariants selection reads the type invariants
-    // of the source; a package carries no rows of them.
-    if request
-        .get("request")
-        .is_some_and(|body| body.get("package").is_some())
-        && expanded
-            .iter()
-            .any(|(_, kind, ..)| kind == "value_invariants")
-    {
-        return Err(super::package_run::unsupported_over_package(
-            "/request/items/selections",
-            "value-invariants-type-invariant-rows",
-            "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
-        ));
-    }
     let mut prepared = Vec::with_capacity(expanded.len());
     // FR-1039-AC-16: a package the selections run over is read once.
     let admission = super::package_run::AdmissionCache::default();
@@ -1030,6 +1015,15 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Admission(failure),
+        )) if package_has_no_type_invariant_rows(&failure) => {
+            Err(super::package_run::unsupported_over_package(
+                "/request/items/selections",
+                "value-invariants-type-invariant-rows",
+                "a value_invariants selection is not run over a package: the package holds no type-invariant rows",
+            ))
+        }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
         }
@@ -1639,4 +1633,18 @@ mod tests {
             .expect("the small-stack thread finishes");
         assert_eq!(found, (1, true));
     }
+}
+
+/// Whether a package value-invariants walk refused because the package
+/// carries no type-invariant table (FR-1039-AC-21).
+fn package_has_no_type_invariant_rows(failure: &filament_eval::CallAdmissionFailure) -> bool {
+    matches!(
+        failure,
+        filament_eval::CallAdmissionFailure::Refused(refused)
+            if refused
+                .record
+                .fields
+                .iter()
+                .any(|(name, value)| *name == "reason" && value == "type-invariants-unavailable")
+    )
 }
