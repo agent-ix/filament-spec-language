@@ -229,8 +229,17 @@ fn recheck(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         {
             super::model::recheck_model(item, form, record)
         }
-        // Protocol, undefined-evaluation and hybrid arms plug in here, one
-        // function each.
+        (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
+            if form.protocol.is_some() =>
+        {
+            super::protocol::recheck_protocol(item, form, record)
+        }
+        (Capability::TemporalSatisfaction, Some(ItemForm::Hybrid(_))) => {
+            super::hybrid::recheck_hybrid(item, record)
+        }
+        // Undefined-evaluation and derived temporal items have no replay arm
+        // yet; refuse them explicitly instead of treating their payload as a
+        // model formula.
         (Capability::TemporalSatisfaction, _) => Recheck::Refused {
             code: "evaluator_unsupported".to_owned(),
             cause: "not-a-value-target".to_owned(),
@@ -892,7 +901,10 @@ mod tests {
             fsl_replay::CertificationPolicy::AdmitAny,
         );
         let (_, found) = fsl_analyze::analyze::split_records(records, checked.package());
-        let wire = found[0].wire.clone().expect("the found counterexample is spelled");
+        let wire = found[0]
+            .wire
+            .clone()
+            .expect("the found counterexample is spelled");
         let item = Item {
             checked: &checked,
             claim: &claim,

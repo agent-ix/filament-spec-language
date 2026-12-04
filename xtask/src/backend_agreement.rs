@@ -18,8 +18,12 @@ use crate::Outcome;
 
 #[path = "backend_agreement/driver.rs"]
 mod driver;
+#[path = "backend_agreement/hybrid.rs"]
+mod hybrid;
 #[path = "backend_agreement/model.rs"]
 mod model;
+#[path = "backend_agreement/protocol.rs"]
+mod protocol;
 
 /// A candidate's negotiated disposition, retained independently of its record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
