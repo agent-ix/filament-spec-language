@@ -845,6 +845,27 @@ fn a_nonproved_acyclic_singleton_stops_later_scc_groups() {
     assert_eq!(groups[0]["rounds"].as_array().unwrap().len(), 1);
 }
 
+#[trace("TC-1330", "FR-530-AC-13")]
+#[test]
+fn cancellation_in_an_acyclic_singleton_keeps_its_typed_incomplete_result() {
+    let (_fixture, declaration) = selected_acyclic_prefix();
+    let SlotKey::Item(first) = &declaration.slots[0].key else {
+        panic!("acyclic guarantee has an item key");
+    };
+    let request =
+        selected_cycle_request(&declaration, vec![incomplete_cycle_candidate(first, 700)]);
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Incomplete);
+    assert!(matches!(
+        result.cause,
+        Some(PlannerCause::Incomplete { .. })
+    ));
+    let wire = result.to_wire().expect("planner result");
+    assert_eq!(wire["cause"]["kind"], "cancelled");
+    assert_eq!(wire["discharge"]["iterations"].as_array().unwrap().len(), 1);
+    assert_eq!(wire["discharge"]["iterations"][0]["kind"], "acyclic");
+}
+
 #[trace("TC-1330", "FR-530-AC-12")]
 #[test]
 fn selected_composition_records_dependency_first_scc_groups_and_external_peers() {
