@@ -875,7 +875,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[test]
 #[trace("TC-2864", "FR-1014-AC-1")]
 #[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
-#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
+#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2", "TC-1418", "FR-120-AC-43")]
 #[trace("FSpec-TC-1962", "FSpec-FR-810-AC-3")]
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
@@ -5489,14 +5489,14 @@ fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
     }
 }
 
-/// FSpec FR-810-AC-2 and FR-120 "Directly solved assignments": an operation
+/// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation
 /// that assigns a decimal field (`self.soc = pre(self.soc) + 0.25`) has its
 /// successor under plan search, so O2 plans `charge, idle, discharge,
 /// discharge` at exactly 0.30 instead of idling through every hour; no plan state
 /// holds `soc` above 1, the field's own type bound, because a charge past it
 /// has no successor.
 #[test]
-#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2")]
+#[trace("FSpec-TC-1961", "FSpec-FR-810-AC-2", "TC-1418", "FR-120-AC-43")]
 fn plan_search_solves_a_decimal_assignment_to_a_field() {
     let (exit, value) = fixture("o2-battery-dispatch", &|unit| unit, json!({}));
     assert_eq!(exit, 0, "{value}");

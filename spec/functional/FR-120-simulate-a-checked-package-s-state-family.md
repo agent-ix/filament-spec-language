@@ -866,11 +866,16 @@ keep every result the enumeration would give:
   application ineligible. An operation whose clauses name
   `result` makes the application ineligible; it is enumerated as before. A field no clause assigns keeps its enumerated
   domain.
-- *Value.* The generator evaluates `e` once per application, with a fresh
-  meter, through `evaluate_clause`. Only `Completed(v)` solves the
-  assignment. Any other outcome (`Undefined`, `Refused`, `Incomplete`) falls
-  back to enumeration for that application, so its findings and stops are the
-  enumeration's. A candidate is kept exactly when FSL `=` holds between its
+- *Value.* The generator evaluates `e` once per application through
+  `evaluate_clause`, on the model's evaluation meter when the request shares
+  one across the plan (the evaluation's work is charged to it, exactly as an
+  enumerated clause's is) and on a fresh meter otherwise. Only `Completed(v)`
+  solves the assignment. A `Refused` decimal-out-of-domain outcome (`e`'s value
+  cannot be formed in a decimal field's type) means no value of `f`'s domain
+  equals `e`: the application has no successor and no finding, as for an
+  integer `v` outside the domain. Any other outcome (`Undefined`, another
+  `Refused`, `Incomplete`) falls back to enumeration for that application, so
+  its findings and stops are the enumeration's. A candidate is kept exactly when FSL `=` holds between its
   `f` and `v`. When no value of `f`'s domain equals `v` the solved
   candidate set is empty, which is also what the enumeration yields, since
   its postcondition is false on every candidate: the application has no
@@ -1060,6 +1065,7 @@ identity text of operation `op`.
 | FR-120-AC-40 | Every writer of a written transition—temporal counterexample steps, task transitions, certificate edges and verdicts, cause identities, the reference codec's transition encoder and a simulation item's trace steps—writes the `node` URI of `test/counters/Counter/increment` as `operation`; the name identity `"tick"` (quotes included) is written `tick`. The temporal counterexample reader, the task-product reader and the codec's transition restore, each holding the checked package, resolve the URI back to the same declaration identity text and refuse an `ix://` string that names no operation of the checked subject; the certificate source-transition reader and the native run result's model arm hold no package and read the URI as a name, and the two spellings of one operation compare equal by wire spelling; `tick` reads back as `"tick"` with its quotes. The name identity `"Cell::set"` is written `Cell::set` and reads back as itself, and a name identity whose content is itself an identity text, `"{}"`, is written as the identity text. The certificate source-transition reader reads `true`, `false`, `null`, `1` and `[1]` as names and refuses an object, boolean, number or array member. | Test (TC-471) |
 | FR-120-AC-41 | Each scheduled identity in a probabilistic counterexample's witness scheduler writes `operation` as one string by the same rule: the node URI of its operation declaration, and the name identity `"tick"` as `tick`. | Test (TC-471) |
 | FR-120-AC-42 | Over original source and strict-package states, temporary and emitted key entries produce identical original key bytes. Only final emitted chunks invoke the actual caller result callback, before growth and spare-capacity append; temporary sort keys and restoration comparison invoke none. The existing General/probability working-capacity quota still applies to temporary output, while ordinary no-quota physical permission consumes no result units. Preconsumed work and integer representation policy survive restoration on the same meter. A latched caller denial/cancellation or genuine native allocator failure preserves its original typed cause and admitted prefix before later cancellation, publishes no partial key, and retains the allocator request separately from malformed input. Malformed, limit, latched unsupported and other non-admission outcomes, as well as success, retain their original post-action cancellation precedence. | Test |
+| FR-120-AC-43 | Over a `Battery` with a `Decimal` field `soc` of type `Decimal[0, 1, scale 2]` and an operation `charge()` whose frame is `modifies soc` and whose clause is `post A { self.soc = pre(self.soc) + 0.25 }`, from `soc` 0.50 the application has one successor (`soc` 0.75); from `soc` 0.90 the value 1.15 cannot be formed in the field's type, so the application has no successor and no finding, and the expansion does not stop. With the request sharing one evaluation meter, the solver's evaluation adds its work to that meter. The o2 plan of FR-810-AC-2 is unchanged. | Test (TC-1418) |
 
 ## Dependencies
 
