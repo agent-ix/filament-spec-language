@@ -5,7 +5,7 @@
 //! settlement of its outcomes.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
@@ -759,28 +759,40 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     let mut protocol_subject = case.subject("Fill");
     protocol_subject.roles.clear();
     let system = sc_system(&protocol_subject);
-    let state = system
-        .try_initial()
-        .expect("the same-model aliases admit")
-        .into_iter()
-        .next()
-        .expect("an initial state");
-    let (bytes, _) = system.state_key(&state).expect("the key encodes");
-    let key = json_of(&bytes);
-    let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
-        .as_array()
-        .expect("the role entries")
-        .iter()
-        .map(|entry| {
-            (
-                entry["key"]["role"].as_str().expect("role name"),
-                entry["value"].clone(),
-            )
-        })
-        .collect();
     let expected = json!({"type": "model-binding", "selection": "test/fill"});
-    assert_eq!(roles["w"], expected);
-    assert_eq!(roles["u"], expected);
+    let mut queue = VecDeque::from(system.try_initial().expect("the same-model aliases admit"));
+    let mut seen = BTreeSet::new();
+    let mut reached = 0;
+    while let Some(state) = queue.pop_front() {
+        let (bytes, _) = system.state_key(&state).expect("the key encodes");
+        if !seen.insert(bytes.clone()) {
+            continue;
+        }
+        reached += 1;
+        let key = json_of(&bytes);
+        let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
+            .as_array()
+            .expect("the role entries")
+            .iter()
+            .map(|entry| {
+                (
+                    entry["key"]["role"].as_str().expect("role name"),
+                    entry["value"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(roles.get("w"), Some(&expected), "role w in state {key}");
+        assert_eq!(roles.get("u"), Some(&expected), "role u in state {key}");
+        queue.extend(
+            system
+                .successors(&state)
+                .expect("the protocol expands")
+                .successors
+                .into_iter()
+                .map(|(_, next)| next),
+        );
+    }
+    assert!(reached >= 3, "both role-owned attempts were reached");
 }
 
 /// Part of FR-205-AC-1 (TC-650): the `Fill` subject builds; naming an

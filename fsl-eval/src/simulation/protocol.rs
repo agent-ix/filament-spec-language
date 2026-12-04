@@ -3298,6 +3298,26 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 ));
             }
         }
+        // Static whole-model role selections belong to the checked protocol
+        // subject, not to a live instance. Keep their typed identities in a
+        // terminal state's key after the last instance has been removed.
+        if state.instances.is_empty() {
+            for (role, model) in &self.roles {
+                roles.push((
+                    Enc::tagged(
+                        "role",
+                        vec![
+                            ("instance", Enc::text("0")),
+                            ("role", Enc::text(role.clone())),
+                        ],
+                    ),
+                    Enc::tagged(
+                        "model-binding",
+                        vec![("selection", Enc::text(model.clone()))],
+                    ),
+                ));
+            }
+        }
         vec![
             ("type", Enc::text("simulation-state")),
             ("semantic", self.model.semantic_enc(&state.model)),
