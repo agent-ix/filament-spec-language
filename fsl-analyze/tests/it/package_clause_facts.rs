@@ -783,3 +783,49 @@ fn finite_aggregate_keeps_the_callers_zero_work_allowance() {
         "original zero-work report"
     );
 }
+
+#[test]
+fn probe_sliced_probabilistic_pending_forms() {
+    const UNIT: &str =
+        include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    const MODEL: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+    const START: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    let ev = "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =";
+    let cases: Vec<(&str, bool, String)> = vec![
+        ("until-bounded", true, "probabilistic Claim using ev on M over (m: M::Msg) under every scheduler on origin { probability >= rational(9,10) [ holds(m.attempts <= 2) until[0,2] holds(m.delivered) ] }".into()),
+        ("each-always", false, "probabilistic Claim using inf on M under Even on each (m: M::Msg) { probability >= rational(9,10) [ always holds(m.attempts <= 2) ] }".into()),
+        ("each-until", false, "probabilistic Claim using inf on M under every scheduler on each (m: M::Msg) { probability >= rational(9,10) [ holds(m.attempts <= 2) until holds(m.delivered) ] }".into()),
+        ("each-reward", false, "probabilistic Claim using inf on M under Even on each (m: M::Msg) { expected accumulate cost until holds(m.delivered) <= rational(6, 5) }".into()),
+        ("origin-always", false, "probabilistic Claim using inf on M over (m: M::Msg) under Even on origin { probability >= rational(9,10) [ always holds(m.attempts <= 2) ] }".into()),
+        ("origin-until", false, "probabilistic Claim using inf on M over (m: M::Msg) under every scheduler on origin { probability >= rational(9,10) [ holds(m.attempts <= 2) until holds(m.delivered) ] }".into()),
+        ("origin-reward", false, "probabilistic Claim using inf on M over (m: M::Msg) under Even on origin { expected accumulate cost until holds(m.delivered) <= rational(6, 5) }".into()),
+        ("confidence-eventual", false, "probabilistic Claim using inf on M over (m: M::Msg) under Even on origin with alpha 0.01, beta 0.01, indifference 0.01 { probability >= rational(9,10) [ eventually holds(m.delivered) ] }".into()),
+    ];
+    for (name, bounded, claim) in cases {
+        for evidence in ["exact", "statistical"] {
+            let ws = Workspace::new(&format!("probe-{name}-{evidence}"));
+            let base = if bounded { UNIT.replace("model M =", ev) } else { UNIT.to_string() };
+            let unit = format!("{base}\n{claim}");
+            let path = request_over(
+                &ws,
+                &unit,
+                MODEL,
+                &[START.to_vec()],
+                json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": evidence}}]}),
+            );
+            let source = analyze(&path);
+            let package = package_run(&ws, &path);
+            eprintln!(
+                "PROBE {name}/{evidence}: source={} {} {} || package={} {} {}",
+                source.exit,
+                source.document()["items"][0]["record"]["result"],
+                source.document()["items"][0]["record"]["diagnostic"],
+                package.exit,
+                package.document()["items"][0]["record"]["result"],
+                package.document()["items"][0]["record"]["diagnostic"]
+            );
+        }
+    }
+}
