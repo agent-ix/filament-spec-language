@@ -164,7 +164,21 @@ fn package_walk(
     mut meter: Meter,
 ) -> Result<Walk, CallFailure> {
     let observations = package_selection(documents, bare);
-    let evaluation = bare.evaluate_value_invariant_selection(&observations, &mut meter)?;
+    // The unfunded trait entry refuses; the walk pays the caller's own ledger.
+    let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let evaluation = fsl_eval::value::evaluate_bare_value_invariant_selection(
+        bare,
+        &observations,
+        &mut meter,
+        &mut ledger,
+        &Cancel::new(),
+    )
+    .map_err(|failure| match failure {
+        fsl_eval::value::BareValueInvariantFailure::Call(failure) => failure,
+        fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
+            panic!("an unbounded ledger funds the table read: {failure}")
+        }
+    })?;
     Ok((
         rows(&evaluation),
         crate::support::admitted_charge_points(&meter),

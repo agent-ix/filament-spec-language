@@ -8546,23 +8546,18 @@ pub fn emit_timed_models(
     };
     // The base's genuine invariant table keeps its absence or completeness:
     // no invariant node is a timed node, so its rows name the same nodes here.
-    let type_invariant_forms = {
-        let cancel = Cancel::new();
-        let mut ledger = filament_contract_model::NativeJoinBudget::new(
-            limits.use_location_work_units,
-            limits.use_location_storage,
-        );
-        let mut budget =
-            filament_contract_model::CheckedNativeTraversalBudget::new(&mut ledger, &cancel);
-        base.type_invariant_forms_with_budget(&mut budget)
-            .map_err(|failure| EmitRefusal::TypeInvariantCarry(failure.to_string()))?
+    let type_invariant_forms = use_budget.traversal(|budget| {
+        base.type_invariant_forms_with_budget(budget)
+            .map_err(|failure| EmitRefusal::TypeInvariantCarry(failure.to_string()))
             .map(|forms| {
-                forms
-                    .into_iter()
-                    .map(|form| form.row.clone())
-                    .collect::<Vec<_>>()
+                forms.map(|forms| {
+                    forms
+                        .into_iter()
+                        .map(|form| form.row.clone())
+                        .collect::<Vec<_>>()
+                })
             })
-    };
+    })?;
     let capability_report = base.capability_report().to_vec();
     let diagnostics = base.diagnostics().clone();
     let operation_effects = base.operation_effects().map(|rows| {

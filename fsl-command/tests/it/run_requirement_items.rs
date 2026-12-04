@@ -1923,3 +1923,81 @@ fn a_held_claim_naming_no_item_of_the_call_is_an_unknown_claim() {
     assert_eq!(envelope["details"]["claim"], claim, "{envelope}");
     assert_eq!(exit, 20);
 }
+
+/// `sq` plus a temporal declaration no item uses, whose clock selection the
+/// request supplies only when `with_clock` (FR-940-AC-61).
+fn unused_temporal_request(directory: &Path, with_clock: bool) -> PathBuf {
+    let path = sq(directory, Some(json!({})));
+    let unit = SQ.replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.value.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+    ) + "\nrecord Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+    std::fs::write(directory.join("unit.native"), unit).unwrap();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    if with_clock {
+        request["request"]["clocks"] =
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    }
+    std::fs::write(&path, request.to_string()).unwrap();
+    path
+}
+
+/// FR-940-AC-66, FR-621-AC-31: a program call whose package emits completely
+/// is strictly read back once and settled over that read-back; a call whose
+/// emission survives as its graph alone settles on the checked source graph
+/// and starts no strict read. The branch is observed by the strict reads each
+/// run starts, and both give the item the same result.
+#[trace("FR-940-AC-66", "FR-621-AC-31")]
+#[test]
+fn a_program_call_settles_over_its_read_back_and_a_graph_only_one_over_the_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let reads = || fsl_package::test_support::strict_read_count();
+
+    let path = unused_temporal_request(directory.path(), true);
+    let before = reads();
+    let complete = command::run(&path, &Fr290).expect("a complete emission settles");
+    let complete_reads = reads() - before;
+    let expected = entries(&documents(&complete).0);
+
+    let path = unused_temporal_request(directory.path(), false);
+    let before = reads();
+    let graph_only = command::run(&path, &Fr290).expect("a graph-only emission settles");
+    let graph_only_reads = reads() - before;
+
+    assert_eq!(
+        complete_reads, 1,
+        "one strict read, reused by the settlement"
+    );
+    assert_eq!(
+        graph_only_reads, 0,
+        "no admitted read: the source graph settles"
+    );
+    assert_eq!(entries(&documents(&graph_only).0), expected);
+}
+
+/// FR-940-AC-66: a genuine refusal of the program's own emission stops the
+/// whole request at its stage with the original code and no items, on the
+/// call route as on the other routes.
+#[trace("FR-940-AC-66")]
+#[test]
+fn a_refused_emission_stops_a_program_call_with_its_original_code_and_no_items() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({})));
+    let bounds = std::collections::BTreeMap::from([(fsl_foundation::Setting::EmitOutputBytes, 1)]);
+    let overrides = command::RequestOverrides {
+        limits: Some(&bounds),
+        ..Default::default()
+    };
+    let error = command::run_with_overrides(&path, &overrides, &Fr290)
+        .expect_err("a one-byte emission bound refuses");
+    let envelope = error.value().expect("a refusal envelope").clone();
+    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
+    assert!(
+        envelope.get("requirements").is_none() && envelope.get("items").is_none(),
+        "no item runs: {envelope}"
+    );
+    assert!(
+        envelope.to_string().contains("emit.output_bytes"),
+        "{envelope}"
+    );
+}

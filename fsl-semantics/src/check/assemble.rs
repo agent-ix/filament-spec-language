@@ -5269,7 +5269,12 @@ impl PackageDeclarations {
                             span: selection.span,
                         }),
                     }
-                    match type_invariant_declarations(&selection.alias, selection.span, model, &handles) {
+                    match type_invariant_declarations(
+                        &selection.alias,
+                        selection.span,
+                        model,
+                        &handles,
+                    ) {
                         Ok(resolved) => type_invariants.extend(resolved),
                         Err(cause) => errors.push(AssemblyError {
                             cause,

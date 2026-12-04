@@ -133,7 +133,9 @@ fn resolve<'s, 'd>(
         // names one span, at its root only.
         Origin::TypeDeclaration { name } => match sites.get(name) {
             Some(spans) => span_at(spans, location)?,
-            None if location.depth() == 0 || super::lowering::is_type_invariant_expression_site(name) => {
+            None if location.depth() == 0
+                || super::lowering::is_type_invariant_expression_site(name) =>
+            {
                 *types.get(name)?
             }
             None => return None,

@@ -256,12 +256,22 @@ fn a_taxed_money_value_keeps_the_inherited_invariant_on_the_package_route() {
     );
 }
 
-/// Run the package route's `value_invariants` item with the caller's
-/// `work_units` allowance, or under `cancel`, returning the exit code and the
-/// items document.
+/// The allowances a package-route run states beside its request.
+#[derive(Default)]
+struct Allowances {
+    /// The semantic `work_units` allowance of the walk.
+    work_units: Option<u64>,
+    /// The native `i2.work_units` allowance the admission and the funded
+    /// invariant-table read share.
+    native_work: Option<u64>,
+}
+
+/// Run the package route's `value_invariants` item under `allowances` and
+/// `cancel`, returning the exit code and the items document, or the refusal
+/// envelope the request stops with.
 fn run_package_items(
     directory: &Path,
-    work_units: Option<u64>,
+    allowances: &Allowances,
     cancel: &filament_exact::Cancel,
 ) -> Result<(i32, Value), Value> {
     let request_path = directory.join("package-request.json");
@@ -275,11 +285,15 @@ fn run_package_items(
         .unwrap(),
     )
     .unwrap();
-    let accounting = work_units.map(|bound| {
+    let accounting = allowances.work_units.map(|bound| {
         std::collections::BTreeMap::from([(fsl_foundation::AccountingSetting::WorkUnits, bound)])
+    });
+    let limits = allowances.native_work.map(|bound| {
+        std::collections::BTreeMap::from([(fsl_foundation::Setting::I2WorkUnits, bound)])
     });
     let overrides = fsl_command::command::RequestOverrides {
         accounting: accounting.as_ref(),
+        limits: limits.as_ref(),
         ..Default::default()
     };
     let result = fsl_command::command::run_with_providers_and_limits_and_overrides(
@@ -291,66 +305,156 @@ fn run_package_items(
         &fsl_analyze::provider::ProviderOptions::default(),
         cancel,
     )
-    .map_err(|error| error.value().expect("a refusal envelope"))?;
+    .map_err(|error| error.value().expect("a refusal envelope").clone())?;
     Ok((
         i32::from(result.exit_code),
         serde_json::from_str(&result.value.to_string()).unwrap(),
     ))
 }
 
-/// FR-940-AC-65: the walk pays the caller's own semantic allowance and the
-/// request's cancel handle reaches it. The exact allowance walks both paths;
-/// one unit short refuses at the first unpaid charge with no success at
-/// either path; a cancelled handle reports cancellation, never a result.
-#[trace("FR-940-AC-65", "FR-940-AC-68")]
-#[test]
-fn the_package_walk_pays_the_callers_allowance_and_honours_cancellation() {
-    let directory = tempfile::tempdir().unwrap();
-    write_inputs(directory.path(), 7);
-    compile(directory.path());
-    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
-    let live = filament_exact::Cancel::new();
-    let walks_both_paths = |work: Option<u64>| {
-        let (exit, document) =
-            run_package_items(directory.path(), work, &live).expect("the live run answers");
-        let outcomes = invariant_outcomes(&document);
-        let walked = outcomes.len() == 2
-            && outcomes
-                .iter()
-                .all(|outcome| outcome["disposition"]["category"] == "success");
-        (exit == 0 && walked, document)
-    };
-    assert!(walks_both_paths(None).0, "the default allowance suffices");
+/// Whether the package walk ran both paths to success under `allowances`.
+fn walks_both_paths(directory: &Path, allowances: &Allowances) -> (bool, Result<Value, Value>) {
+    match run_package_items(directory, allowances, &filament_exact::Cancel::new()) {
+        Ok((exit, document)) => {
+            let outcomes = invariant_outcomes(&document);
+            let walked = exit == 0
+                && outcomes.len() == 2
+                && outcomes
+                    .iter()
+                    .all(|outcome| outcome["disposition"]["category"] == "success");
+            (walked, Ok(document))
+        }
+        Err(refusal) => (false, Err(refusal)),
+    }
+}
 
-    let (mut low, mut high) = (0_u64, 1_u64 << 40);
-    assert!(walks_both_paths(Some(high)).0);
+/// The smallest bound in `1..=ceiling` for which `succeeds` holds, which the
+/// bound's monotone effect on one allowance makes a bisection.
+fn smallest_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
+    assert!(succeeds(ceiling), "the ceiling suffices");
+    let (mut low, mut high) = (0_u64, ceiling);
     while high - low > 1 {
         let middle = low + (high - low) / 2;
-        if walks_both_paths(Some(middle)).0 {
+        if succeeds(middle) {
             high = middle;
         } else {
             low = middle;
         }
     }
-    let (exact_ok, _) = walks_both_paths(Some(high));
-    assert!(exact_ok, "the exact allowance {high} walks both paths");
-    let (short_ok, short) = walks_both_paths(Some(high - 1));
-    assert!(
-        !short_ok,
-        "one unit short must not walk both paths: {short}"
-    );
-    assert_eq!(
-        short["category"], "incomplete",
-        "the first unpaid charge stops the walk: {short}"
-    );
-    assert!(
-        invariant_outcomes(&short).len() < 2,
-        "the unpaid path has no result: {short}"
-    );
+    high
+}
 
-    let cancelled = filament_exact::Cancel::new();
-    cancelled.cancel(filament_exact::CancelCause::Requested);
-    let refusal = run_package_items(directory.path(), None, &cancelled)
-        .expect_err("a cancelled request stops with its own refusal, never an item result");
+fn compiled_package_without_source(amount: i64) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    write_inputs(directory.path(), amount);
+    compile(directory.path());
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    directory
+}
+
+/// FR-940-AC-65: the walk pays the caller's own semantic allowance. The exact
+/// allowance walks both paths; one unit short stops at the first unpaid
+/// charge, so the unpaid path has no result.
+#[trace("FR-940-AC-65", "FR-940-AC-68")]
+#[test]
+fn the_package_walk_pays_the_callers_semantic_allowance() {
+    let directory = compiled_package_without_source(7);
+    let path = directory.path();
+    assert!(walks_both_paths(path, &Allowances::default()).0);
+    let exact = smallest_sufficient(1 << 40, |bound| {
+        walks_both_paths(
+            path,
+            &Allowances {
+                work_units: Some(bound),
+                ..Allowances::default()
+            },
+        )
+        .0
+    });
+    let (_, short) = walks_both_paths(
+        path,
+        &Allowances {
+            work_units: Some(exact - 1),
+            ..Allowances::default()
+        },
+    );
+    let short = short.expect("a short semantic allowance is an item result");
+    assert_eq!(short["category"], "incomplete", "{short}");
+    assert!(invariant_outcomes(&short).len() < 2, "{short}");
+}
+
+/// FR-940-AC-65: the funded read of the invariant table pays the request's
+/// native `i2.work_units` allowance through the command route. The exact
+/// allowance walks both paths; one unit short is the typed stage-limit
+/// refusal of that setting at the table read, never an invalid request.
+#[trace("FR-940-AC-65")]
+#[test]
+fn the_package_table_read_pays_the_callers_native_allowance() {
+    let directory = compiled_package_without_source(7);
+    let path = directory.path();
+    let native = |bound: u64| Allowances {
+        native_work: Some(bound),
+        ..Allowances::default()
+    };
+    let exact = smallest_sufficient(1 << 40, |bound| walks_both_paths(path, &native(bound)).0);
+    let (_, short) = walks_both_paths(path, &native(exact - 1));
+    let short = short.expect("a short native allowance is an item result");
+    let result = &short["items"][0]["result"];
+    assert_eq!(result["code"], "stage_limit_exceeded", "{short}");
+    let text = result["message"].as_str().unwrap_or_default();
+    assert!(text.contains("i2.work_units"), "{short}");
+    assert!(text.contains("type invariant table read"), "{short}");
+}
+
+/// A live handle that counts the charges made under it and trips itself at
+/// the `trip_at`th, so a request is cancelled in the middle of a read.
+fn counting_cancel(
+    trip_at: Option<usize>,
+) -> (
+    filament_exact::Cancel,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    let polls = Arc::new(AtomicUsize::new(0));
+    let handle: Arc<Mutex<Option<filament_exact::Cancel>>> = Arc::new(Mutex::new(None));
+    let cancel = {
+        let (polls, handle) = (Arc::clone(&polls), Arc::clone(&handle));
+        filament_exact::Cancel::observing(move || {
+            let seen = polls.fetch_add(1, Ordering::SeqCst) + 1;
+            if trip_at == Some(seen) {
+                if let Some(cancel) = handle.lock().unwrap().as_ref() {
+                    cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+            }
+        })
+    };
+    *handle.lock().unwrap() = Some(cancel.clone());
+    (cancel, polls)
+}
+
+/// FR-940-AC-65: the request's Cancel reaches the package walk. A handle
+/// tripped at a charge in the middle of the funded table read stops the
+/// request with its cancellation, after fewer charges than a complete walk.
+#[trace("FR-940-AC-65", "FR-940-AC-68")]
+#[test]
+fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
+    use std::sync::atomic::Ordering;
+    let directory = compiled_package_without_source(7);
+    let path = directory.path();
+    let (live, polls) = counting_cancel(None);
+    let (exit, _) = run_package_items(path, &Allowances::default(), &live).expect("a live run");
+    assert_eq!(exit, 0);
+    let complete = polls.load(Ordering::SeqCst);
+    assert!(complete > 2, "the walk charges the request's Cancel");
+
+    let middle = complete / 2;
+    let (tripping, polls) = counting_cancel(Some(middle));
+    let refusal = run_package_items(path, &Allowances::default(), &tripping)
+        .expect_err("a handle tripped mid-walk stops the request");
     assert!(refusal.to_string().contains("cancel"), "{refusal}");
+    assert!(
+        polls.load(Ordering::SeqCst) < complete,
+        "the walk stopped at its tripped charge"
+    );
 }

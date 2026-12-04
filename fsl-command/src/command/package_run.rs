@@ -1503,7 +1503,6 @@ pub(super) struct PreparedValueInvariants {
 /// The ordinary package admission and observation refusals; a selection that
 /// names no observation key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-940-AC-65", "FR-940-AC-68")]
 pub(super) fn prepare_value_invariants(
     directory: &Path,
     request: &wire::Request,
@@ -1626,7 +1625,6 @@ pub(super) fn prepare_value_invariants(
 /// # Errors
 ///
 /// A package whose model input or identity supply did not read.
-#[implements("FR-940-AC-65", "FR-940-AC-68")]
 pub(super) fn execute_value_invariants(
     prepared: PreparedValueInvariants,
     cancel: &filament_exact::Cancel,
@@ -1662,47 +1660,14 @@ pub(super) fn execute_value_invariants(
                 .map_err(fsl_package::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
-    let model = fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, model_limits)
-        .map_err(|refusal| invalid("value_invariants", refusal.to_string()))?;
-    let input = model.input();
-    let result = fsl_replay::spine::run_value_invariants(
-        input.model_inputs(),
-        input.types,
-        input.operations,
+    let result = fsl_replay::spine::run_bare_value_invariants(
+        &bare,
         &packages,
         model_limits,
         request,
-        |observations, meter| {
-            fsl_eval::value::evaluate_bare_value_invariant_selection(
-                &bare,
-                observations,
-                meter,
-                &mut budget,
-                cancel,
-            )
-            .map_err(|failure| match failure {
-                fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
-                    fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)
-                }
-                fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
-                    fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)
-                }
-            })
-        },
+        &mut budget,
+        cancel,
     );
-    // A denial the cancel handle caused is the request's cancellation, never
-    // an item refusal (FR-940-AC-65).
-    if matches!(
-        result,
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(_)
-            | fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(_))
-    ) {
-        if let Some(cause) = cancel.tripped() {
-            return Err(RunCause::SpineRun(Box::new(
-                fsl_replay::spine::RunRefusal::Cancelled(cause),
-            )));
-        }
-    }
     let identity = filament_contract_model::ContractSourceV1 {
         name: package.name().into(),
         lock: package.lock().clone(),

@@ -28,7 +28,7 @@ struct CallOutput {
     requirements: Option<super::requirements::Requirements>,
     certification_override: Option<fsl_replay::CertificationPolicy>,
     packages: fsl_semantics::model::intake::PackageInput,
-    extension_catalog: Option<fsl_semantics::library::bundle::DefinitionCatalog>,
+    extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
 pub(super) struct ValueInvariantInput<'a> {
@@ -451,10 +451,10 @@ pub(super) fn run_bytes(
                         call_output: None,
                     }
                 }
-                Ok(super::PreparedRun::Function(prepared_function)) => {
+                Ok(super::PreparedRun::Function(mut prepared_function)) => {
                     let requirements = prepared_function.requirements().cloned();
                     let certification_override = prepared_function.certification_override();
-                    let extension_catalog = prepared_function.extension_catalog().cloned();
+                    let extension_catalog = prepared_function.take_extension_catalog();
                     let mut input = prepared_function.into_input();
                     if let (Some(parameter), Some(object)) =
                         (population_parameters.get(&index), object.as_ref())
@@ -623,7 +623,7 @@ pub(super) fn run_bytes(
                                     &requirements,
                                     &selection,
                                     &call_output.packages,
-                                    call_output.extension_catalog.as_ref(),
+                                    &call_output.extension_catalog,
                                     *call_output.item_limits,
                                     settle,
                                     super::analyze::certification_for_profile(
@@ -1006,12 +1006,58 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),
         )) => Err(RunCause::ItemsFault),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Cancelled(cause),
+        )) => Err(cancelled_cause(cause)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
-            Err(refused("evaluation", failure.to_string()))
+            Err(funding_cause(&failure))
         }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
+            Err(super::settle::supply_cause(refusal))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Join(refusal)) => {
+            Err(super::analyze::dependency_join_cause(refusal))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => {
+            Err(super::settle::pending_form_cause(&refusal, "/items/selections"))
+        }
+    }
+}
+
+/// A cancelled request stops with its own refusal, never an item result.
+fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
+    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+}
+
+/// The typed outcome of a denied or cancelled funded read of the invariant
+/// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
+/// with the first unpaid charge, a cancel is the request's cancellation.
+fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
+    use filament_contract_model::{CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget, NativeJoinChargeKind};
+    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::StageLimitExceeded,
+        cause: None,
+        pointer: None,
+        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
+    };
+    match failure {
+        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
+        Traversal::Budget(Budget::Exhausted { denied, .. }) => stage_limit(match denied.kind {
+            NativeJoinChargeKind::Work => fsl_foundation::Setting::I2WorkUnits,
+            NativeJoinChargeKind::Storage => fsl_foundation::Setting::I2NativeJoinStorage,
+        }),
+        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
+            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
+        }
+        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::ResourceExhausted,
+            cause: None,
+            pointer: None,
+            message: format!("resource_exhausted: type invariant table read: {failure}"),
+        },
     }
 }
 

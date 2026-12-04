@@ -228,25 +228,8 @@ pub fn evaluate_bare_source_operation_clause(
         .map_err(|fault| BareSourceOperationEvaluationFailure::Call(CallFailure::Fault(fault)))
 }
 
-/// The package's invariants for an entry that carries no native ledger: read
-/// under a ledger that grants everything, which the funded companion replaces
-/// with the caller's own.
-fn read_unfunded_invariants(
-    package: &BarePackage<'_>,
-) -> Result<Vec<fsl_package::BareTypeInvariant>, CallFailure> {
-    use fsl_package::BareTypeInvariantFailure as Read;
-    let mut ledger = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
-    package
-        .type_invariants(&mut ledger, &filament_exact::Cancel::new())
-        .map_err(|failure| match failure {
-            Read::Funding(_) => CallFailure::Fault(InternalFault::new(
-                "FR-366",
-                "type-invariant-table-exceeds-an-unbounded-ledger",
-            )),
-            Read::Unavailable => unmet(package, "type-invariants-unavailable"),
-            Read::Selection(failure) => refusal(package, failure),
-        })
-}
+/// Why the ledger-less value-invariant entries of the evaluation trait refuse.
+const UNFUNDED_INVARIANTS: &str = "type-invariants-need-the-callers-native-ledger";
 
 /// Why the package form of a value-invariant selection stopped. The caller's
 /// original native allowance and cancellation stay distinct from evaluator
@@ -2050,46 +2033,32 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         super::clause_set::evaluate(self, clauses, limits, world.types())
     }
 
+    // The three value-invariant entries below carry no native ledger or
+    // Cancel. A package reads its invariant table only under the caller's own
+    // ledger and handle, through `evaluate_bare_value_invariant_selection`, so
+    // these refuse rather than invent an allowance.
     fn evaluate_value_invariants(
         &self,
-        observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
+        _observations: &fsl_semantics::model::observation::AdmittedObservations,
+        _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        let invariants = read_unfunded_invariants(self)?;
-        super::value_invariants::evaluate_over_package(self, &invariants, observations, meter)
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn evaluate_current_value_invariants(
         &self,
-        current: &fsl_semantics::model::observation::Observation,
-        meter: &mut Meter,
+        _current: &fsl_semantics::model::observation::Observation,
+        _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        let invariants = read_unfunded_invariants(self)?;
-        super::value_invariants::evaluate_current_over_package(self, &invariants, current, meter)
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn evaluate_value_invariant_selection(
         &self,
-        observations: &fsl_semantics::model::observation::ValueInvariantObservations,
-        meter: &mut Meter,
+        _observations: &fsl_semantics::model::observation::ValueInvariantObservations,
+        _meter: &mut Meter,
     ) -> Result<ValueInvariantEvaluation, CallFailure> {
-        // This entry carries no native ledger; the funded companion
-        // `evaluate_bare_value_invariant_selection` takes the caller's own.
-        let mut ledger = fsl_package::NativeJoinBudget::new(u64::MAX, u64::MAX);
-        evaluate_bare_value_invariant_selection(
-            self,
-            observations,
-            meter,
-            &mut ledger,
-            &filament_exact::Cancel::new(),
-        )
-        .map_err(|failure| match failure {
-            BareValueInvariantFailure::Call(failure) => failure,
-            BareValueInvariantFailure::Funding(_) => CallFailure::Fault(InternalFault::new(
-                "FR-366",
-                "type-invariant-table-exceeds-an-unbounded-ledger",
-            )),
-        })
+        Err(unmet(self, UNFUNDED_INVARIANTS))
     }
 
     fn check_separation(

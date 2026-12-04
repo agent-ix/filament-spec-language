@@ -2638,6 +2638,14 @@ pub enum ValueInvariantsBatchFailure {
     /// The package route's funded read of its invariant table was denied or
     /// cancelled by the caller's original native ledger.
     Funding(fsl_package::BareFundingFailure),
+    /// The program's own emission supplied no complete witness, or its
+    /// native allowance denied one: the original typed cause.
+    Supply(fsl_package::SourceSupplyRefusal),
+    /// The supplied witnesses did not join the admitted package.
+    Join(fsl_package::DependencyJoinRefusal),
+    /// The admitted package holds a model form the package route does not
+    /// read yet.
+    ModelInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
 }
 
 /// Why the mixed item batch could not use one common program compilation.
@@ -2653,6 +2661,9 @@ struct CompiledProgramContext {
     program: CompiledClauseProgram,
     packages: fsl_semantics::model::intake::PackageInput,
     model_limits: ModelNormalizationLimits,
+    /// The strict reader's ceilings, which the value-invariant read-back runs under.
+    read: fsl_package::V2ReadLimits,
+    emit: fsl_package::EmitLimits,
 }
 
 /// Compile the common program once, then independently evaluate each
@@ -2744,6 +2755,8 @@ fn compile_program_context(
         program,
         packages: request.packages.clone(),
         model_limits: request.limits.model,
+        read: request.limits.imports,
+        emit: request.limits.package.emit(),
     })
 }
 
@@ -2866,6 +2879,11 @@ fn clause_matches_compilation(
         && request.clocks == compilation.clocks
 }
 
+/// FR-940-AC-65: the program route runs a value-invariant item over the
+/// strict read-back of its own emission, through the evaluator the package
+/// route uses. Only a program with no complete read-back (the AC-61/66
+/// fallback, whose source item stays available) evaluates over the checked
+/// graph.
 fn run_compiled_value_invariants(
     compiled: &CompiledProgramContext,
     request: ValueInvariantsBatchRequest,
@@ -2873,6 +2891,36 @@ fn run_compiled_value_invariants(
     use fsl_eval::value::CheckedPackageEvaluation;
 
     let package = compiled.program.checked.package();
+    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name()).ok();
+    let read = identity.and_then(|identity| {
+        fsl_package::read_evaluation_emission(
+            package,
+            compiled.program.emitted.emission(),
+            identity,
+            &compiled.packages,
+            compiled.read,
+            compiled.emit,
+            fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.emission()),
+        )
+        .ok()
+    });
+    if let Some(read) = read {
+        let mut budget = compiled.read.native_join_budget();
+        let supply = read
+            .source_supply(&mut budget)
+            .map_err(ValueInvariantsBatchFailure::Supply)?;
+        let bare = supply
+            .bare(&read, &mut budget)
+            .map_err(ValueInvariantsBatchFailure::Join)?;
+        return run_bare_value_invariants(
+            &bare,
+            &compiled.packages,
+            compiled.model_limits,
+            request,
+            &mut budget,
+            &Cancel::new(),
+        );
+    }
     let graph = package.graph();
     run_value_invariants(
         graph.model_inputs(),
@@ -2885,6 +2933,55 @@ fn run_compiled_value_invariants(
             package
                 .evaluate_value_invariant_selection(observations, meter)
                 .map_err(ValueInvariantsBatchFailure::Evaluation)
+        },
+    )
+}
+
+/// FR-652, FR-940: run a value-invariant selection over a package's admitted
+/// facts. The admission and accounting are [`run_value_invariants`]'s; only
+/// the invariant bodies' evaluator is the package's, and the funded read of
+/// its invariant table continues `budget`, the caller's one native ledger,
+/// under `cancel`.
+///
+/// # Errors
+///
+/// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
+/// route does not read; otherwise as [`run_value_invariants`].
+#[implements("FR-940-AC-68")]
+pub fn run_bare_value_invariants(
+    bare: &fsl_package::BarePackage<'_>,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: ModelNormalizationLimits,
+    request: ValueInvariantsBatchRequest,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    cancel: &Cancel,
+) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
+    let model = fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
+        .map_err(|refusal| ValueInvariantsBatchFailure::ModelInput(Box::new(refusal)))?;
+    let input = model.input();
+    run_value_invariants(
+        input.model_inputs(),
+        input.types,
+        input.operations,
+        packages,
+        model_limits,
+        request,
+        |observations, meter| {
+            fsl_eval::value::evaluate_bare_value_invariant_selection(
+                bare,
+                observations,
+                meter,
+                budget,
+                cancel,
+            )
+            .map_err(|failure| match failure {
+                fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
+                    ValueInvariantsBatchFailure::Funding(failure)
+                }
+                fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
+                    ValueInvariantsBatchFailure::Evaluation(failure)
+                }
+            })
         },
     )
 }
