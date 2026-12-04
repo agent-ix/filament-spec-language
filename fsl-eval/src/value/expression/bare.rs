@@ -1136,7 +1136,7 @@ pub(crate) fn post_targets(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut dyn FnMut() -> Meter,
+    meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use fsl_semantics::model::clause_observation::Observation;
     let clause = state_clause(package, name, observations)?;
@@ -1165,18 +1165,23 @@ pub(crate) fn post_targets(
         ReaderNode::root(clause.projection()),
         binds_result,
         |node| {
-            let mut meter = meter();
-            Machine::with_world(
-                World::Bytes(&world),
-                binding.current,
-                binding.pre,
-                Some(&reads),
-                &mut meter,
-                &[],
-            )
-            .run_frame(node, frame.clone())
-            .map(|evaluation| evaluation.outcome)
-            .map_err(CallFailure::Fault)
+            let mut outcome = None;
+            meter(&mut |meter: &mut Meter| {
+                outcome = Some(
+                    Machine::with_world(
+                        World::Bytes(&world),
+                        binding.current,
+                        binding.pre,
+                        Some(&reads),
+                        meter,
+                        &[],
+                    )
+                    .run_frame(node, frame.clone())
+                    .map(|evaluation| evaluation.outcome)
+                    .map_err(CallFailure::Fault),
+                );
+            });
+            outcome.expect("the meter lease runs its evaluation")
         },
     )
 }

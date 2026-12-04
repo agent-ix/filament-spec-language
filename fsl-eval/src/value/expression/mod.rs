@@ -4205,7 +4205,7 @@ pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    meter: &mut dyn FnMut() -> Meter,
+    meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations)?;
     let graph = package.graph();
@@ -4221,20 +4221,25 @@ pub(crate) fn source_post_targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),
         |node| {
-            let mut meter = meter();
-            Machine::with_pre(
-                graph.evaluator_scope(),
-                graph,
-                setup.current,
-                setup.pre,
-                Some(&reads),
-                &mut meter,
-                graph.evaluator_dispatch_tables(),
-            )
-            .with_reference_origins(setup.reference_origins.clone())
-            .run_frame(node, frame.clone())
-            .map(|evaluation| evaluation.outcome)
-            .map_err(CallFailure::Fault)
+            let mut outcome = None;
+            meter(&mut |meter: &mut Meter| {
+                outcome = Some(
+                    Machine::with_pre(
+                        graph.evaluator_scope(),
+                        graph,
+                        setup.current,
+                        setup.pre,
+                        Some(&reads),
+                        meter,
+                        graph.evaluator_dispatch_tables(),
+                    )
+                    .with_reference_origins(setup.reference_origins.clone())
+                    .run_frame(node, frame.clone())
+                    .map(|evaluation| evaluation.outcome)
+                    .map_err(CallFailure::Fault),
+                );
+            });
+            outcome.expect("the meter lease runs its evaluation")
         },
     )
 }

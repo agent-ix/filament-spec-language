@@ -2195,7 +2195,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
         TemporalClockProfileMismatch,
         ProtocolResultInvariant,
         ProtocolResultsRequired,
-        NativeLiteralNotEmitted(&'static str),
         RequirementNotEmitted(&'static str, &'static str),
     }
     fn classify(result: Result<Emission, EmitRefusal>) -> Seen {
@@ -2261,9 +2260,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             }
             Err(EmitRefusal::ProtocolResultInvariant) => Seen::ProtocolResultInvariant,
             Err(EmitRefusal::ProtocolResultsRequired) => Seen::ProtocolResultsRequired,
-            Err(EmitRefusal::NativeLiteralNotEmitted { construct }) => {
-                Seen::NativeLiteralNotEmitted(construct)
-            }
             Err(EmitRefusal::RequirementNotEmitted { kind, shape }) => {
                 Seen::RequirementNotEmitted(kind, shape)
             }

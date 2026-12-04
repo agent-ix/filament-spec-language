@@ -67,7 +67,8 @@ use super::state_clause::{
 use super::state_graph_claim::StateGraphDeclaration;
 use super::terminal::{TerminalClauseDeclaration, TerminalClauseKind};
 use super::type_form::{
-    native_scalar_named, parse_rounding_mode, resolve_form, TypeFormError, TypeFormFault, TypeNames,
+    is_native_scalar_name, parse_rounding_mode, resolve_form, TypeFormError, TypeFormFault,
+    TypeNames,
 };
 use super::type_invariant::{TypeInvariantDeclaration, TypeSlot};
 use crate::library::{ImportView, LibraryName};
@@ -1344,6 +1345,13 @@ impl TypeNames for UnitNames<'_> {
         id: filament_exact::UnitId,
     ) -> Option<filament_semantic_value::quantity::QuantityUnit> {
         self.names.unit_table.borrow().get(id).cloned()
+    }
+
+    fn nominal_unit_node(
+        &self,
+        key: &NodeKey,
+    ) -> Option<filament_semantic_value::unit::NominalUnitNode> {
+        self.names.unit_table.borrow().nominal_node(key).cloned()
     }
 
     fn retain_unit(
@@ -3476,6 +3484,7 @@ fn expression_type_forms<'e>(roots: impl IntoIterator<Item = &'e Expression>) ->
 /// one object, record or event type of an admitted domain package. A
 /// `Reference<Q>` target must name an object type, and a floating type's
 /// rounding mode must be spellable (FR-091-OQ-4: floating types are admitted).
+#[implements("FR-091-AC-79")]
 fn check_names(
     unit: &Unit,
     names: &Names,
@@ -3561,7 +3570,7 @@ fn check_names(
             TypeFormHead::Name(name) => match unit.declared.get(&name.name).map(Vec::len) {
                 // FR-091: a native spelling is a candidate beside the unit's
                 // own forms, so it resolves only when the unit declares none.
-                None | Some(0) if native_scalar_named(&name.name).is_some() => {}
+                None | Some(0) if is_native_scalar_name(&name.name) => {}
                 None | Some(0) if spellings.declares(source, &name.name) => {}
                 None | Some(0)
                     if name
@@ -3582,12 +3591,12 @@ fn check_names(
                     },
                     span: form.span,
                 }),
-                Some(1) if native_scalar_named(&name.name).is_none() => {}
+                Some(1) if !is_native_scalar_name(&name.name) => {}
                 Some(_) => errors.push(AssemblyError {
                     cause: AssemblyCause::AmbiguousTypeName {
                         name: name.name.clone(),
                         candidates: unit.candidates(&name.name),
-                        native: native_scalar_named(&name.name).is_some(),
+                        native: is_native_scalar_name(&name.name),
                     },
                     span: form.span,
                 }),
@@ -3627,6 +3636,7 @@ fn named_aliases(unit: &Unit, form: &TypeForm) -> Vec<usize> {
 
 /// A resolution error as an assembler error.
 #[implements("FR-091-AC-44")]
+#[implements("FR-091-AC-79")]
 fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
     let cause = match error.fault {
         TypeFormFault::MissingName(name) => AssemblyCause::UnresolvedTypeName { name },
@@ -3643,7 +3653,7 @@ fn resolution_error(unit: &Unit, error: TypeFormError) -> AssemblyError {
         },
         TypeFormFault::AmbiguousName(name) => AssemblyCause::AmbiguousTypeName {
             candidates: unit.candidates(&name),
-            native: native_scalar_named(&name).is_some(),
+            native: is_native_scalar_name(&name),
             name,
         },
         fault @ (TypeFormFault::Malformed
@@ -6482,8 +6492,12 @@ impl PackageDeclarations {
                                 .map(|(part, _)| TemporalSite::Aggregate(id.index(), part)),
                         );
                     }
-                    fsl_forms::TemporalNodeForm::Constant { .. }
-                    | fsl_forms::TemporalNodeForm::Operator(_) => {}
+                    fsl_forms::TemporalNodeForm::Operator(operator) => {
+                        if operator.interval.is_some() {
+                            temporal_sites.push(TemporalSite::Interval(id.index()));
+                        }
+                    }
+                    fsl_forms::TemporalNodeForm::Constant { .. } => {}
                 }
             }
             temporal_sites.extend((0..form.fairness.len()).map(TemporalSite::Fairness));
@@ -6531,7 +6545,15 @@ impl PackageDeclarations {
                         );
                         *span
                     }
-                    fsl_forms::TemporalNodeForm::Operator(operator) => operator.span,
+                    fsl_forms::TemporalNodeForm::Operator(operator) => {
+                        if let Some(interval) = &operator.interval {
+                            declared_type_spans.insert(
+                                temporal_site(index, TemporalSite::Interval(id.index())),
+                                interval.span(),
+                            );
+                        }
+                        operator.span
+                    }
                     fsl_forms::TemporalNodeForm::AggregateAtom(atom) => {
                         for (part, expression) in aggregate_parts(atom) {
                             declared_site_spans.insert(
@@ -6573,7 +6595,15 @@ impl PackageDeclarations {
                         );
                         *span
                     }
-                    fsl_forms::TemporalNodeForm::Operator(operator) => operator.span,
+                    fsl_forms::TemporalNodeForm::Operator(operator) => {
+                        if let Some(interval) = &operator.interval {
+                            declared_type_spans.insert(
+                                hyper_site(behaviours, Site::Interval(id.index())),
+                                interval.span(),
+                            );
+                        }
+                        operator.span
+                    }
                     fsl_forms::TemporalNodeForm::AggregateAtom(atom) => atom.span,
                 };
                 declared_type_spans.insert(hyper_site(behaviours, Site::Node(id.index())), span);
@@ -6617,6 +6647,20 @@ impl PackageDeclarations {
             let form = &declaration.form;
             declared_type_spans.insert(hybrid_site(HybridSite::Claim(claim)), form.name.span);
             declared_type_spans.insert(hybrid_site(HybridSite::Over(claim)), form.over.name.span);
+            for (id, node) in form.formula.iter() {
+                if let fsl_forms::TemporalNodeForm::Operator(operator) = node {
+                    if let Some(interval) = &operator.interval {
+                        declared_type_spans.insert(
+                            hybrid_site(HybridSite::Operator(claim, id.index())),
+                            operator.span,
+                        );
+                        declared_type_spans.insert(
+                            hybrid_site(HybridSite::Interval(claim, id.index())),
+                            interval.span(),
+                        );
+                    }
+                }
+            }
         }
         // FR-410: a state-graph claim's nodes are located at its declared
         // name, its `over` parameter's name and each predicate's expression

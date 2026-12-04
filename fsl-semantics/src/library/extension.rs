@@ -416,22 +416,21 @@ impl DefinitionCatalog {
                         input_pointer: missing.input_pointer,
                     }
                 })?;
-            let checked = strict_definition(definition).map_err(|(error, input_pointer)| {
-                let message = error.to_string();
-                // `deny_unknown_fields` is the one failure that is not a
-                // lacking member.
-                if message.starts_with("unknown field") {
+            let checked = strict_definition(definition).map_err(|failure| match failure {
+                StrictDefinitionError::UnknownMember { detail } => {
                     ExtensionRefusal::UnknownMember {
                         definition: definition.exact().clone(),
-                        detail: message,
-                    }
-                } else {
-                    ExtensionRefusal::MissingMember {
-                        definition: Box::new(definition.exact().clone()),
-                        member: MissingMember::SchemaShape(message),
-                        input_pointer,
+                        detail,
                     }
                 }
+                StrictDefinitionError::Shape {
+                    message,
+                    input_pointer,
+                } => ExtensionRefusal::MissingMember {
+                    definition: Box::new(definition.exact().clone()),
+                    member: MissingMember::SchemaShape(message),
+                    input_pointer,
+                },
             })?;
             held.push(HeldExtension {
                 definition: definition.exact().clone(),
@@ -643,19 +642,155 @@ fn check_collisions(held: &[HeldExtension], core: &CoreVocabulary) -> Result<(),
     Ok(())
 }
 
+/// Why [`strict_definition`] refused a definition. The kind is decided from
+/// the document's member names, never from the deserializer's wording.
+/// An unknown member anywhere wins over a shape failure, so the kind does not
+/// depend on the order the deserializer reads the document in.
+enum StrictDefinitionError {
+    /// A member the typed definition does not have.
+    UnknownMember { detail: String },
+    /// Any other shape failure: a lacking or ill-typed member.
+    Shape {
+        message: String,
+        input_pointer: String,
+    },
+}
+
+/// A node of the known-member table of a checked extension definition: the
+/// member names of one object and, for each member that holds objects, the
+/// table of those objects (an array's elements share one table).
+struct KnownMembers {
+    names: &'static [(&'static str, Option<Nested>)],
+}
+
+/// The table of the objects a member holds, and whether they sit in an array.
+#[derive(Clone, Copy)]
+struct Nested {
+    table: &'static KnownMembers,
+    array: bool,
+}
+
+const CLAUSE_MEMBERS: KnownMembers = KnownMembers {
+    names: &[("name", None), ("type", None)],
+};
+const NODE_MEMBERS: KnownMembers = KnownMembers {
+    names: &[
+        ("keyword", None),
+        ("node_kind", None),
+        (
+            "clauses",
+            Some(Nested {
+                table: &CLAUSE_MEMBERS,
+                array: true,
+            }),
+        ),
+    ],
+};
+const PRODUCTION_MEMBERS: KnownMembers = KnownMembers {
+    names: &[("keyword", None), ("clauses", None)],
+};
+const GRAMMAR_MEMBERS: KnownMembers = KnownMembers {
+    names: &[(
+        "productions",
+        Some(Nested {
+            table: &PRODUCTION_MEMBERS,
+            array: true,
+        }),
+    )],
+};
+const TYPED_NODE_MEMBERS: KnownMembers = KnownMembers {
+    names: &[(
+        "nodes",
+        Some(Nested {
+            table: &NODE_MEMBERS,
+            array: true,
+        }),
+    )],
+};
+const DEFINITION_MEMBERS: KnownMembers = KnownMembers {
+    names: &[
+        (
+            "grammar_schema",
+            Some(Nested {
+                table: &GRAMMAR_MEMBERS,
+                array: false,
+            }),
+        ),
+        (
+            "typed_node_schema",
+            Some(Nested {
+                table: &TYPED_NODE_MEMBERS,
+                array: false,
+            }),
+        ),
+    ],
+};
+
+/// The JSON pointer of the first member `value` carries that `known` does
+/// not name, if any.
+fn first_unknown_member(value: &Value, known: &KnownMembers, pointer: &str) -> Option<String> {
+    let Value::Object(members) = value else {
+        return None;
+    };
+    for (name, member) in members {
+        let member_pointer = format!("{pointer}/{}", name.replace('~', "~0").replace('/', "~1"));
+        let Some((_, nested)) = known.names.iter().find(|(known, _)| known == name) else {
+            return Some(member_pointer);
+        };
+        let Some(nested) = nested else {
+            continue;
+        };
+        let found = match (member, nested.array) {
+            (Value::Array(elements), true) => {
+                elements.iter().enumerate().find_map(|(index, element)| {
+                    first_unknown_member(
+                        element,
+                        nested.table,
+                        &format!("{member_pointer}/{index}"),
+                    )
+                })
+            }
+            (Value::Object(_), false) => {
+                first_unknown_member(member, nested.table, &member_pointer)
+            }
+            // A member of the wrong shape is a shape failure, not an unknown one.
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// The pointer of the first member of a serialized checked definition the
+/// known-member table does not name.
+#[cfg(test)]
+pub(super) fn first_unknown_definition_member(value: &Value) -> Option<String> {
+    first_unknown_member(value, &DEFINITION_MEMBERS, "")
+}
+
 /// The two exact FR-467 members of `definition`'s bytes, deserialized with
 /// unknown members refused.
 fn strict_definition(
     definition: &Definition,
-) -> Result<CheckedExtensionDefinition, (serde_json::Error, String)> {
+) -> Result<CheckedExtensionDefinition, StrictDefinitionError> {
     let root = root(definition).unwrap_or(Value::Null);
     let members = serde_json::json!({
         "grammar_schema": root.get("grammar_schema"),
         "typed_node_schema": root.get("typed_node_schema"),
     });
-    serde_path_to_error::deserialize(members).map_err(|error| {
-        let input_pointer = serde_path_pointer(&error.path().to_string());
-        (error.into_inner(), input_pointer)
+    // `deny_unknown_fields` makes a success free of unknown members, so the
+    // name check runs on the failure path only.
+    let unknown = first_unknown_member(&members, &DEFINITION_MEMBERS, "");
+    serde_path_to_error::deserialize(members).map_err(|error| match unknown {
+        Some(pointer) => StrictDefinitionError::UnknownMember {
+            detail: format!("unknown member at {pointer}"),
+        },
+        None => StrictDefinitionError::Shape {
+            input_pointer: serde_path_pointer(&error.path().to_string()),
+            message: error.into_inner().to_string(),
+        },
     })
 }
 

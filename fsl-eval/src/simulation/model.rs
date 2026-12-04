@@ -1565,6 +1565,33 @@ impl ModelSystem<'_> {
             })
     }
 
+    /// Run one narrowing evaluation (FR-120 "Directly solved assignments")
+    /// against the meter its accounting owns: the request's shared session
+    /// when plan accounting is shared, so the evaluation is charged to it, and
+    /// otherwise a fresh meter.
+    pub(crate) fn with_narrowing_meter(
+        &self,
+        cancel: Option<&filament_exact::Cancel>,
+        evaluate: &mut dyn FnMut(&mut filament_exact::Meter),
+    ) {
+        if self.shares_evaluation_meter() {
+            let mut meter = self
+                .shared_meter
+                .lock()
+                .expect("evaluation meter lock")
+                .clone();
+            evaluate(&mut meter);
+            *self.shared_meter.lock().expect("evaluation meter lock") = meter;
+            return;
+        }
+        let meter = self.fresh_meter();
+        let mut meter = match cancel {
+            Some(cancel) => meter.with_cancel(cancel.clone()),
+            None => meter,
+        };
+        evaluate(&mut meter);
+    }
+
     /// A fresh evaluation meter, sharing the diagnostic owner's work when
     /// installed, otherwise the probability item's work when applicable.
     #[implements("FR-226-AC-13")]

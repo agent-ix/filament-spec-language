@@ -131,6 +131,12 @@ pub enum CheckCause {
     MalformedUuidLiteral {
         argument: String,
     },
+    MalformedBytesLiteral {
+        argument: String,
+    },
+    MalformedJsonObjectLiteral {
+        argument: String,
+    },
     TextLiteralOutsideBounds {
         argument: String,
         min: u64,
@@ -362,6 +368,14 @@ impl From<&native::CheckCause> for CheckCause {
             native::CheckCause::MalformedUuidLiteral { argument } => Self::MalformedUuidLiteral {
                 argument: argument.clone(),
             },
+            native::CheckCause::MalformedBytesLiteral { argument } => Self::MalformedBytesLiteral {
+                argument: argument.clone(),
+            },
+            native::CheckCause::MalformedJsonObjectLiteral { argument } => {
+                Self::MalformedJsonObjectLiteral {
+                    argument: argument.clone(),
+                }
+            }
             native::CheckCause::TextLiteralOutsideBounds {
                 argument,
                 min,
@@ -388,6 +402,7 @@ impl From<&native::CheckCause> for CheckCause {
                 Self::IdentityObservingForm(f0.clone())
             }
             native::CheckCause::NonBooleanRoot => Self::NonBooleanRoot,
+            native::CheckCause::DuplicateMapKey => Self::DuplicateMapKey,
             native::CheckCause::UnitMismatch => Self::UnitMismatch,
             native::CheckCause::UnanchoredResult { clause, operation } => Self::UnanchoredResult {
                 clause: *clause,

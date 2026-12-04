@@ -34,6 +34,7 @@ struct Evidence {
 #[implements("FR-203-AC-32")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-621-AC-37")]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -48,6 +49,7 @@ pub(super) fn refute(
     subject: SubjectLimits<'_>,
     budget: &mut CandidateBudget<'_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    accounting: &mut accounting::Capture,
 ) -> EngineReport {
     let work = budget.work_scope().clone();
     record_work_checkpoint(ExactWorkPhase::WitnessProduction, &work, false);
@@ -388,7 +390,13 @@ pub(super) fn refute(
     record_work_checkpoint(ExactWorkPhase::WitnessProduction, &work, true);
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, &work, false);
     let report = finish_replay(
-        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(&work)),
+        checker.replay_witness_with_work_scope(
+            &item,
+            &witness,
+            accounting::replay(accounting, limits),
+            cancel,
+            Some(&work),
+        ),
         claim,
         system,
         ReplayWitness {

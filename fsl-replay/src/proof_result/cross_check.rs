@@ -75,6 +75,9 @@ pub enum CrossCheckRun {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "code", deny_unknown_fields)]
 pub enum RecordedWarning {
+    /// An actual replay hint about a stronger, unauthored fairness premise.
+    #[serde(rename = "fairness.strong-would-exclude")]
+    StrongFairnessWouldExclude(crate::StrongFairnessHint),
     /// A relaxed load followed by a store to another shared location under RA.
     #[serde(rename = "memory.load-buffering-shape")]
     LoadBufferingShape {
@@ -98,6 +101,35 @@ impl RecordedWarning {
     pub(super) fn measured_bytes(&self) -> u128 {
         let fixed = u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX);
         match self {
+            Self::StrongFairnessWouldExclude(hint) => {
+                let operation = hint.suggested.operation();
+                let declaring_type = operation.declaring_type();
+                let constraint = declaring_type.owner_chain().iter().fold(
+                    u128::try_from(operation.name().len()).unwrap_or(u128::MAX),
+                    |bytes, key| {
+                        bytes.saturating_add(
+                            u128::try_from(std::mem::size_of::<
+                                filament_exact::OriginalDeclarationKey,
+                            >())
+                            .unwrap_or(u128::MAX)
+                            .saturating_add(
+                                u128::try_from(key.package().len()).unwrap_or(u128::MAX),
+                            )
+                            .saturating_add(u128::try_from(key.node().len()).unwrap_or(u128::MAX)),
+                        )
+                    },
+                );
+                let identity = hint
+                    .identity
+                    .as_ref()
+                    .map(crate::shared_wire::TransitionIdentity::borrowed);
+                fixed
+                    .saturating_add(constraint)
+                    .saturating_add(identity.as_ref().map_or(
+                        0,
+                        crate::shared_wire::TransitionIdentity::retained_payload_bytes,
+                    ))
+            }
             Self::LoadBufferingShape { load, store } => fixed
                 .saturating_add(load.retained_payload_bytes())
                 .saturating_add(store.retained_payload_bytes()),

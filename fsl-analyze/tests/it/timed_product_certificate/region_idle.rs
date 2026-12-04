@@ -364,3 +364,23 @@ fn a_tail_step_that_does_not_reach_the_idle_entry_key_is_refused() {
         outcome(&record)
     );
 }
+
+/// A window that starts at 0 and has an open end is a window formula, not a
+/// plain deadline (FR-204 "Form shapes"), on the checker as on the producer.
+/// Hand rows over the unforced subject, whose `step` runs strictly between 0
+/// and 1 ms or never: `step` at 1/2 ms sets `late` at a position inside
+/// `[0, 1)` and inside `(0, 1)`, so the maximum is 1; never taking `step`
+/// leaves `late` false at every position, so the minimum is 0. Before the
+/// checker read the closed ends of a plain window it settled these claims
+/// without a certificate.
+#[trace("FR-204-AC-21")]
+#[test]
+fn an_open_window_starting_at_zero_is_decided_over_the_window_monitor() {
+    assert_extrema(
+        UNFORCED,
+        &[
+            dense("eventually[0 ms, 1 ms) holds(c.late)", 0, 1),
+            dense("eventually(0 ms, 1 ms) holds(c.late)", 0, 1),
+        ],
+    );
+}

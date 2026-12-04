@@ -15,10 +15,10 @@ use fsl_semantics::model::observation::{
     admit_value_invariant_selection, ValueInvariantObservations,
 };
 
-/// K2 with `Money/NonNegative`, without the guarded state machine and the
-/// process: a strict read-back refuses the guard the semantic-IR schema spells
-/// as a clause id string (the checked package reads a `{clauseId, language}`
-/// object), so the emitted package of the K2 lifecycle is not readable yet.
+/// K2 with `Money/NonNegative`, without the state machine and the process: the
+/// package route's model world holds no state-machine or process object type
+/// its snapshot admission needs (`state-object-type-has-no-checked-attributes`),
+/// and nothing here depends on either.
 fn package_fixture(extra: impl FnOnce(&mut Value)) -> Value {
     mutate_k2(|document| {
         set_clauses(

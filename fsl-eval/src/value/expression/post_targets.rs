@@ -34,6 +34,13 @@ pub enum PostTarget {
         /// The value of `e`.
         value: Option<Value>,
     },
+    /// `self.field = e` where `e` is a decimal whose exact value lies outside
+    /// the decimal type it is read at, which is the field's own type: no value
+    /// of the field's domain equals it, so the solved candidate set is empty.
+    OutsideDomain {
+        /// The field's declared name.
+        field: String,
+    },
     /// `self.field operator e`, the field on the left: `value` is `e`'s
     /// value, `None` when its evaluation was not `Completed`.
     Bound {
@@ -70,9 +77,19 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
             targets: Vec::new(),
         });
     }
+    // Set when the last `completed` call was refused as a decimal outside its
+    // own target type (`PostTarget::OutsideDomain`).
+    let out_of_domain = std::cell::Cell::new(false);
     let mut completed = |node: N| -> Result<Option<Value>, CallFailure> {
+        out_of_domain.set(false);
         Ok(match evaluate(node)? {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Some(value),
+            FamilyOutcome::Evaluated(Outcome::Refused(
+                filament_exact::Refusal::DecimalOutOfDomain { .. },
+            )) => {
+                out_of_domain.set(true);
+                None
+            }
             _ => None,
         })
     };
@@ -99,10 +116,14 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
             }
             NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
                 match oriented(conjunct.at(*left), conjunct.at(*right)) {
-                    Some((field, e)) => Some(PostTarget::Equation {
-                        field,
-                        value: completed(e)?,
-                    }),
+                    Some((field, e)) => {
+                        let value = completed(e)?;
+                        Some(if value.is_none() && out_of_domain.get() {
+                            PostTarget::OutsideDomain { field }
+                        } else {
+                            PostTarget::Equation { field, value }
+                        })
+                    }
                     None => None,
                 }
             }
@@ -270,6 +291,11 @@ fn pre_only<'a, N: NodeSource<'a>>(node: N) -> bool {
         | NodeKind::Not(_)
         | NodeKind::Arithmetic(..)
         | NodeKind::IntegerDivision { .. }
+        | NodeKind::Divide { .. }
+        | NodeKind::Rational { .. }
+        | NodeKind::RationalNegate(..)
+        | NodeKind::Decimal { .. }
+        | NodeKind::DecimalNegate(..)
         | NodeKind::Order(..)
         | NodeKind::Equality(..)
         | NodeKind::Connective(..)

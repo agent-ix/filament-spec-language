@@ -261,6 +261,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             envelope,
             &evidence,
             model_limits,
+            request.stage_limits(),
             cancel,
         )?,
         None => None,
@@ -459,6 +460,7 @@ pub fn replay_model_graph_from_package(
         envelope,
         &evidence,
         model_limits,
+        request.stage_limits(),
         &cancel,
     )?;
     Ok(crate::result::ReplayResult::ModelGraph(replay_evidence(
@@ -491,6 +493,7 @@ fn open_graph_timing<'s, 'a>(
     reason = "graph truth binds the checked subject, certificate, typed evidence, limits, and cancellation"
 )]
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+#[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
 fn state_graph_truth<S>(
     system: &ModelSystem<'_>,
     simulation: ModelSimulationRequest<'_>,
@@ -499,8 +502,9 @@ fn state_graph_truth<S>(
     envelope: &GraphEvidenceEnvelope,
     evidence: &GraphEvidence<S>,
     model_limits: crate::ModelCheckLimits,
+    stage_limits: &crate::StageLimits,
     cancel: &Cancel,
-) -> Result<Option<bool>, ReplayRefusal> {
+) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
     Ok(if let Some(certificate) = envelope.zone_certificate() {
         let reading =
             timing
@@ -525,21 +529,29 @@ fn state_graph_truth<S>(
             },
             &certificate.obligation,
             certificate,
-            crate::CertificateCheckLimits::default(),
+            certificate_check_limits(stage_limits),
             cancel,
         )
         .map_err(|_| ReplayRefusal::ModelGraphMismatch {
             member: "zone_certificate",
         })?;
         match (verdict, decision) {
-            (_, Some(StateGraphCertificateDecision::Holds)) => Some(true),
-            (_, Some(StateGraphCertificateDecision::Violated)) => Some(false),
+            (_, Some(StateGraphCertificateDecision::Holds)) => Some(Ok(true)),
+            (_, Some(StateGraphCertificateDecision::Violated)) => Some(Ok(false)),
             (ZoneCertificateVerdict::Rejected(rejection), None)
                 if rejection.rule == crate::CertificateRule::PredicateUndefined
                     && matches!(evidence, GraphEvidence::Undefined { .. }) =>
             {
                 None
             }
+            (
+                ZoneCertificateVerdict::Stopped(crate::IncompleteCause::LimitReached {
+                    limit,
+                    value,
+                    ..
+                }),
+                _,
+            ) => Some(Err(ReachedLimit { limit, value })),
             _ => {
                 return Err(ReplayRefusal::ModelGraphMismatch {
                     member: "zone_certificate",
@@ -551,7 +563,7 @@ fn state_graph_truth<S>(
             if matches!(evidence, GraphEvidence::Undefined { .. }) {
                 None
             } else {
-                Some(digital_state_graph_truth(
+                Some(Ok(digital_state_graph_truth(
                     system,
                     timed,
                     claim,
@@ -559,7 +571,7 @@ fn state_graph_truth<S>(
                     u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
                     u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
                     cancel,
-                )?)
+                )?))
             }
         } else {
             None
@@ -567,6 +579,25 @@ fn state_graph_truth<S>(
     } else {
         None
     })
+}
+
+#[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
+fn certificate_check_limits(stage_limits: &crate::StageLimits) -> crate::CertificateCheckLimits {
+    let mut limits = crate::CertificateCheckLimits::default();
+    if let Some(bound) =
+        stage_limits.bound(fsl_foundation::Setting::CertificateCheckMaxCertificateEdges)
+    {
+        limits.max_certificate_edges = bound;
+    }
+    if let Some(bound) =
+        stage_limits.bound(fsl_foundation::Setting::CertificateCheckMaxCertificateBytes)
+    {
+        limits.max_certificate_bytes = bound;
+    }
+    if let Some(bound) = stage_limits.bound(fsl_foundation::Setting::ZoneCheckMaxCheckWork) {
+        limits.max_check_work = bound;
+    }
+    limits
 }
 
 /// The subject a state-graph claim's evidence document is read against.
@@ -703,10 +734,11 @@ struct GraphPathReplay {
     clippy::too_many_arguments,
     reason = "replay binds the subject, evidence, cancellation, and independent state and transition bounds"
 )]
+#[implements("FSpec-FR-461-AC-16")]
 pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     timed: Option<&TimedSystem<'_, '_>>,
-    state_graph_truth: Option<bool>,
+    state_graph_truth: Option<Result<bool, ReachedLimit>>,
     loci: Loci<'_>,
     claim: &CheckedStateGraphClaim,
     evidence: &GraphEvidence<S>,
@@ -714,10 +746,19 @@ pub(super) fn replay_evidence<S>(
     max_transitions: usize,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     let unique_path = matches!(claim.form(), StateGraphForm::UniquePath { .. });
+    if let Some(Err(reached)) = state_graph_truth {
+        return Ok(GraphReplayResult {
+            settlement: GraphReplaySettlement::Stopped(reached),
+            evaluated_predicates: Vec::new(),
+            closure_nodes: None,
+            first_target: None,
+            unique_path,
+        });
+    }
     replay_claim_evidence(
         system,
         timed,
-        state_graph_truth,
+        state_graph_truth.and_then(Result::ok),
         loci,
         claim,
         evidence,

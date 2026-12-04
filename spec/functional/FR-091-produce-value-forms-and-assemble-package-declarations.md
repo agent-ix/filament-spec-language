@@ -1243,10 +1243,24 @@ every checker of the language.
 | FR-091-CON-1 | The `Value` family form builder and the assembler are the only producers of a `PackageDeclarations` value from complete-V1 source. The assembler's parsed-form input is S2 output. Its other E3 inputs are those ADR-011 §2.1's E3 row admits (admitted domain packages) and the unit's `SourceOwner`. | Design | Inspection |
 | FR-091-CON-2 | The dispatch table, the `Value` production's expression match and the assembler's type-form resolution match have no `_` or catch-all arm (ADR-012 §5.1). | Design | Test (TC-398) |
 
+### Source Duration
+
+The checker SHALL resolve the unqualified native type `Duration` to the
+compilation unit's `Quantity<s>`, following FSpec FR-322's **Model-owned
+members** row `ix://filament/native/Duration`. The unit `s` SHALL belong to
+that compilation unit's base dimension `Time` and have composed scale 1
+and offset 0 to its root. A selected package's own `s` is distinct and does
+not make this source spelling ambiguous. A missing source `s` refuses
+`missing_declaration`/`missing-name`; an ineligible dimension, scale or offset
+refuses `ill_typed`/`operator-ineligible`. Ordinary declaration ambiguity still
+applies to a type declared as `Duration`. This introduces no new value type
+or literal form.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
+| FR-091-AC-79 | With base dimension `Time`, root unit `s` of scale 1 and `ms` of scale `1/1000`, a `Duration` parameter and result have the same checked type as `Quantity<s>`; a value of `3/2 s` compares equal to `rational(3, 2) s` and to an explicit conversion of `1500 ms`, and unequal to `2 s`. With no source `s`, Duration refuses `missing_declaration`/`missing-name`. With `s` on `Length`, on a derived dimension named `Time`, with composed scale 2 or with nonzero offset, it refuses `ill_typed`/`operator-ineligible`. A source declaration named `Duration` makes the native type use ambiguous. A selected package's `s` does not change the source type's resolution. | Test |
 | FR-091-AC-1 | S2 returns a parsed unit with exactly four forms, in the order alias, function, record and tuple, for an admissible S1 output whose header records edition `1-draft` and which holds one profile selection with alias `v` and then, in order, one `type`, one `function`, one `record` and one `tuple` declaration. Each form's span equals the span of its `Declaration` CST node, and the unit's edition reads `1-draft`. The unit's selections hold exactly one profile selection, with alias `v`, the definition reference as written and the span of its `Profile` CST node, and no import or model selection. | Test (TC-392) |
 | FR-091-AC-2 | The `forms` `FunctionDeclaration` that S2 builds from `function inc using v(x: Int[0, 9], y: Digit): Int[0, 10] pure decreases(x) { x + 1 }` reads: name `inc`; `using` field alias `v`, with the span of that `v`; parameter `x`, a type form with head `Int` and bounds spelled `0` and `9`; parameter `y`, a type form with qualified-name head `Digit`; result, a type form with head `Int` and bounds `0` and `10`; measure `Name("x")`; body `Binary{Add, Name("x"), Integer(1)}`. No field of `FunctionDeclaration` or of the type form, and no accessor return type on either, is `ValueType` or `NodeKey`. | Test (TC-393) |
 | FR-091-AC-3 | For each row of the expression-mapping table, a function body that holds that construct maps to the listed `Expression` variant, with operands in source order. `a or b and c` maps to `Or(a, And(b, c))`. `a - b - c` maps to `Subtract(Subtract(a, b), c)`. `a implies b implies c` maps to `Implies(a, Implies(b, c))`. `(a + b) * c` maps to `Multiply(Add(a, b), c)`. `map(x in c: x)` and `collect(x in c: x)` both map to `Query` with `BinderQuery::Map`. `allInstances<M::T>(p)` maps to `AllInstances` whose target is a type form with qualified-name head `M::T`. | Test (TC-394) |

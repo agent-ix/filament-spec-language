@@ -11,13 +11,10 @@ fn models() -> Value {
 }
 
 /// The `value_invariants_run` model without its state machine and process.
-/// A strict read-back of a guarded state machine is refused today (the
-/// checked-package reader admits a transition guard only as a
-/// `{clauseId, language}` object, which model intake does not yet produce),
-/// and the package route's model world holds no state-machine or process
-/// object type its snapshot admission would need. Nothing here depends on
-/// either; `Money`'s invariant and the `Order` objects are the original
-/// model's.
+/// The package route's model world holds no state-machine or process object
+/// type its snapshot admission would need, so neither is carried here. Nothing
+/// here depends on either; `Money`'s invariant and the `Order` objects are the
+/// original model's.
 fn package_model() -> Value {
     let mut document = model();
     document["types"]

@@ -980,7 +980,7 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
         emit: limits.package.emit(),
     };
     let system = ModelSystem::new(simulation.clone()).unwrap();
-    let initial = system.initial().remove(0);
+    let initial = system.try_initial().expect("initial states").remove(0);
     let ordinary = system.actions(&initial).unwrap().unwrap();
     assert_eq!(ordinary.len(), 1);
     assert_eq!(ordinary[0].draws.len(), 2);

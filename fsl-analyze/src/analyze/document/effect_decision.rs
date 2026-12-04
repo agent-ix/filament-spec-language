@@ -605,7 +605,7 @@ impl SettledRun {
     /// Malformed selectors or canonical documents refuse the request; an internal
     /// projection fault is reported separately from a binding refusal.
     #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
-    #[implements("FR-621-AC-36")]
+    #[implements("FR-621-AC-37", "FR-621-AC-36")]
     pub fn bind_effect_decisions(
         &mut self,
         items: &[ItemSelection],
@@ -747,6 +747,10 @@ impl SettledRun {
             *item = super::item_document(
                 written,
                 super::ItemMembers {
+                    accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(
+                        record,
+                    )
+                    .map_err(|_| super::AnalyzeDocumentError::Fault)?,
                     claim_name,
                     request: Some(request),
                     identity: None,
@@ -758,7 +762,7 @@ impl SettledRun {
                     disposed: true,
                     smt_cross_check_disagreement: None,
                 },
-            );
+            )?;
         }
         self.document["items"] = Value::Array(self.items.clone());
         let diagnostics = self.document["diagnostics"]

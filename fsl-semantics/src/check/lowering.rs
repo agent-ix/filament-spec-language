@@ -2663,6 +2663,7 @@ impl<'a> Lowering<'a> {
             children,
             parts,
             follow_children,
+            interval: None,
         });
         Ok(at)
     }

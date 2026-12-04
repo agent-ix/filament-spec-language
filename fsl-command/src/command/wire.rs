@@ -724,6 +724,31 @@ impl RequestKind for AnalyzeRequest {
     }
 }
 
+/// The members of `native-analyze/1`'s request, in the order of the reader
+/// below (FSpec FR-520 "Document members" and FSL FR-640, FR-660). The one
+/// list `native-generate/1` takes its shared members from (FSpec FR-834: the
+/// analyze members plus `kani`); a test pins it to the reader's own fields.
+pub(super) const ANALYZE_REQUEST_MEMBERS: &[&str] = &[
+    "invocation",
+    "boundary",
+    "diagnostics",
+    "program",
+    "package",
+    "models",
+    "clocks",
+    "libraries",
+    "extensions",
+    "refinement_internals",
+    "integer_division",
+    "require_certified",
+    "documents",
+    "memory",
+    "subject",
+    "items",
+    "limits",
+    "deadline_ms",
+];
+
 /// FR-620's closed `native-analyze/1` request (FSpec FR-520 "Document
 /// members").
 #[derive(Deserialize)]
@@ -791,6 +816,9 @@ pub(super) struct GenerateRequestWire {
     pub package: Option<serde_json::Value>,
     #[serde(default)]
     pub models: Vec<serde_json::Value>,
+    /// FR-640: read by analyze's reader at admission.
+    #[serde(default)]
+    pub clocks: Option<serde_json::Value>,
     #[serde(default)]
     pub libraries: Vec<serde_json::Value>,
     #[serde(default)]

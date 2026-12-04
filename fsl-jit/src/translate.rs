@@ -664,6 +664,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     /// Translate the function at `index` (once) after the functions it calls.
     #[implements("FR-1056-AC-2")]
+    #[implements("FR-560-AC-2")]
     fn function(&mut self, index: usize) -> Result<(FuncId, Ty), Failure> {
         match self.state.get(&index) {
             Some(State::Declared(id, ty)) | Some(State::Done(id, ty)) => {
@@ -724,7 +725,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     frame.body,
                     recursive,
                 ) {
-                    Ok(result_ty) if result_ty == frame.result_ty => {
+                    // A function outside a recursive group is built after its
+                    // callees and called only once built, so the type its body
+                    // emitted is the one callers see. A recursive-group member
+                    // is called while still declared, so its body must emit
+                    // exactly the declared type.
+                    Ok(result_ty) if !recursive || result_ty == frame.result_ty => {
                         self.state
                             .insert(frame.index, State::Done(frame.id, result_ty));
                     }
@@ -1226,7 +1232,8 @@ impl Emitter<'_, '_, '_> {
             if !frame.prepared.contains(&child) {
                 frame.prepared.push(child);
             }
-        }    }
+        }
+    }
 
     #[implements("FR-1056-AC-2")]
     fn is_recursive_call(&self, function: usize) -> bool {
@@ -4753,14 +4760,9 @@ impl Emitter<'_, '_, '_> {
                 let result = self.builder.inst_results(call)[0];
                 self.leave_on_failure();
                 let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
-                Ok((
-                    result,
-                    if matches!(result_ty, Ty::Int(..)) {
-                        Ty::Opaque
-                    } else {
-                        result_ty
-                    },
-                ))
+                // The callee returns its body register in the representation of
+                // its recorded result type, so the call keeps that type.
+                Ok((result, result_ty))
             }
             _ => Err(self.unsupported(node)),
         }

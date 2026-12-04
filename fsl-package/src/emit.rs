@@ -509,15 +509,6 @@ pub enum EmitRefusal {
         /// The exact checked application key retained by FSL lowering.
         application: NodeKey,
     },
-    /// The pinned checked-package/v2 literal vocabulary has no form for this
-    /// native construct yet (QSL-2242).
-    #[error(
-        "{construct} literals are not supported by the pinned checked-package/v2 contract IR yet (QSL-2242)"
-    )]
-    NativeLiteralNotEmitted {
-        /// The native construct without a checked-package/v2 literal form.
-        construct: &'static str,
-    },
     /// A checked requirement names a fact without an emitted package form.
     #[error("requirement kind {kind} has unsupported package shape {shape}")]
     RequirementNotEmitted {
@@ -871,9 +862,7 @@ impl EmitRefusal {
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
             }
-            Self::NativeLiteralNotEmitted { .. } | Self::RequirementNotEmitted { .. } => {
-                Code::UnsupportedConstruct
-            }
+            Self::RequirementNotEmitted { .. } => Code::UnsupportedConstruct,
             Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
             Self::MonitorBaseRefused(read) => read.code(),
             Self::ClockSelection(_) => Code::InvalidRequest,
@@ -940,9 +929,7 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => None,
-            Self::NativeLiteralNotEmitted { .. } | Self::RequirementNotEmitted { .. } => {
-                Some("not-yet-implemented")
-            }
+            Self::RequirementNotEmitted { .. } => Some("not-yet-implemented"),
             Self::MissingTemporalClockSelection { .. } => Some("missing-selection"),
             Self::SurplusTemporalClockSelection { .. }
             | Self::DuplicateTemporalClockSelection { .. }
@@ -2882,17 +2869,10 @@ fn extension_term(
     })
 }
 
+#[implements("FR-093-AC-19")]
 fn leaf_term(ids: &StructuralIds, leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
     Ok(match leaf {
-        LeafTerm::Literal { ty, value } => {
-            let (value_kind, value) = literal_value(value)?;
-            let value = checked_literal_json(&value)?;
-            CheckedTerm::Literal {
-                type_id: admitted_id(ids, ty)?,
-                value_kind,
-                value,
-            }
-        }
+        LeafTerm::Literal { ty, value } => literal_value(admitted_id(ids, ty)?, value)?,
         LeafTerm::Reference { target } => CheckedTerm::Reference {
             target: admitted_id(ids, target)?,
         },
@@ -3028,7 +3008,8 @@ fn member_term(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, 
     )
 }
 
-fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value), EmitRefusal> {
+#[implements("FR-093-AC-19")]
+fn literal_value(type_id: CheckedNodeId, value: &LiteralValue) -> Result<CheckedTerm, EmitRefusal> {
     use serde_json::json;
     fn rational(value: &filament_exact::Rational) -> String {
         if value.is_integer() {
@@ -3037,7 +3018,7 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
             format!("{}/{}", value.numerator(), value.denominator())
         }
     }
-    let value = match value {
+    let (value_kind, value) = match value {
         LiteralValue::Boolean(value) => (LiteralKind::Boolean, json!(value)),
         LiteralValue::Integer(value) => (LiteralKind::Integer, json!(value.to_string())),
         LiteralValue::Count(value) => (LiteralKind::Integer, json!(value)),
@@ -3056,18 +3037,20 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
         LiteralValue::Uuid(value) => (LiteralKind::Uuid, json!(value.to_string())),
         LiteralValue::Timestamp(value) => (LiteralKind::Timestamp, json!(value.to_string())),
-        LiteralValue::Bytes(_) => {
-            return Err(EmitRefusal::NativeLiteralNotEmitted { construct: "Bytes" });
+        LiteralValue::Bytes(value) => {
+            return Ok(CheckedTerm::literal_bytes(type_id, value.as_str()));
         }
-        LiteralValue::JsonObject(_) => {
-            return Err(EmitRefusal::NativeLiteralNotEmitted {
-                construct: "JsonObject",
-            });
+        LiteralValue::JsonObject(value) => {
+            return Ok(CheckedTerm::literal_json_object(type_id, value.as_str()));
         }
         LiteralValue::None => (LiteralKind::None, serde_json::Value::Null),
         LiteralValue::Enum(value) => (LiteralKind::Enum, json!(value)),
     };
-    Ok(value)
+    Ok(CheckedTerm::Literal {
+        type_id,
+        value_kind,
+        value: checked_literal_json(&value)?,
+    })
 }
 
 fn application_operator(operator: Operator) -> ApplicationOperator {
@@ -6160,6 +6143,7 @@ fn equality_unit_identity_for_type<'a>(
 /// its regions name.
 #[implements("FSpec-FR-322-AC-137")]
 fn source_map(
+    graph: &CheckedGraph,
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<(Vec<CheckedSourceMapEntry>, BTreeSet<CheckedSourceRef>), EmitRefusal> {
@@ -6186,15 +6170,45 @@ fn source_map(
             })?;
             let source = source_artifact(region.source());
             sources.insert(source.clone());
+            let operator_region = CheckedSourceRegion {
+                source,
+                start: region.start(),
+                end: region.end(),
+            };
+            // FSpec FR-322 "Authored temporal interval members": the written
+            // interval site of this operator occurrence, captured at lowering.
+            let temporal_intervals = match location {
+                RecordedLocation::Expression(operator) => graph
+                    .authored_temporal_interval(operator)
+                    .map(|(site, source_ordinal)| {
+                        let interval = regions(site)
+                            .filter(|interval| interval.start() < interval.end())
+                            .ok_or_else(|| EmitRefusal::UnlocatedOccurrence {
+                                node: candidate.node.key(),
+                                role: occurrence.role.clone(),
+                                ordinal: occurrence.ordinal,
+                            })?;
+                        Ok::<_, EmitRefusal>(vec![
+                            filament_contract_model::CheckedTemporalIntervalSource {
+                                operator_region: operator_region.clone(),
+                                region: CheckedSourceRegion {
+                                    source: source_artifact(interval.source()),
+                                    start: interval.start(),
+                                    end: interval.end(),
+                                },
+                                source_ordinal,
+                            },
+                        ])
+                    })
+                    .transpose()?,
+                _ => None,
+            };
             entries.push(CheckedSourceMapEntry {
                 node_id: candidate.id.clone(),
                 role: occurrence.role.clone(),
                 ordinal: occurrence.ordinal,
-                regions: vec![CheckedSourceRegion {
-                    source,
-                    start: region.start(),
-                    end: region.end(),
-                }],
+                regions: vec![operator_region],
+                temporal_intervals,
             });
         }
     }
@@ -6346,6 +6360,7 @@ fn refinement_node(
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![region.clone()],
+            temporal_intervals: None,
         })
         .collect();
     Ok((
@@ -7078,6 +7093,7 @@ fn append_schedulability_claims(
                 start: region.start(),
                 end: region.end(),
             }],
+            temporal_intervals: None,
         });
         let body = nominal
             .nominal_payload()
@@ -7180,6 +7196,7 @@ fn append_schedulability_claims(
                     start: region.start(),
                     end: region.end(),
                 }],
+                temporal_intervals: None,
             });
             rows.push(filament_contract_model::CheckedSchedulabilityClaimRow {
                 declaration: id.clone(),
@@ -7635,6 +7652,7 @@ fn push_scalar_type_unchecked(
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
         regions: vec![region.clone()],
+        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,
@@ -8222,6 +8240,7 @@ fn append_model_roots<'a>(
                 start: region.start(),
                 end: region.end(),
             }],
+            temporal_intervals: None,
         });
         nodes.push(root);
     }
@@ -8344,6 +8363,7 @@ fn normalize_model_declaration_occurrences(
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
                 regions,
+                temporal_intervals: None,
             });
         }
     }
@@ -9437,7 +9457,7 @@ fn emit_package_nodes(
             )
         })
         .collect();
-    let (mut source_map, mut sources) = source_map(&order, &regions)?;
+    let (mut source_map, mut sources) = source_map(graph, &order, &regions)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
         order
@@ -9799,6 +9819,7 @@ fn emit_package_nodes(
                             start,
                             end,
                         }],
+                        temporal_intervals: None,
                     });
                 }
                 existing_node_ids.insert(node.node_id.clone());
@@ -11938,6 +11959,7 @@ fn write_time_nominal(
             start: region.start(),
             end: region.end(),
         }],
+        temporal_intervals: None,
     });
     nodes.push(CheckedSemanticNodeV2 {
         owner_model: None,

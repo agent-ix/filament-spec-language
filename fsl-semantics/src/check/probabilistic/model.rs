@@ -629,6 +629,11 @@ pub(super) enum Site {
     Exact(usize),
     /// The operator at this arena index of a claim's temporal event.
     Operator(usize),
+    /// The whole application of the interval-bearing operator at this arena
+    /// index of a claim's temporal event.
+    Application(usize),
+    /// The written interval of the operator at this arena index.
+    Interval(usize),
     /// A random declaration's parameter name.
     Parameter,
 }
@@ -647,6 +652,8 @@ fn site_name(declaration: usize, site: Site) -> String {
         }
         Site::Exact(position) => format!("probabilistic {declaration} exact {position}"),
         Site::Operator(node) => format!("probabilistic {declaration} operator {node}"),
+        Site::Application(node) => format!("probabilistic {declaration} application {node}"),
+        Site::Interval(node) => format!("probabilistic {declaration} interval {node}"),
         Site::Parameter => format!("probabilistic {declaration} parameter"),
     }
 }
@@ -712,6 +719,16 @@ pub(crate) fn site_spans(
                     {
                         for (id, node) in formula.iter() {
                             if let fsl_forms::TemporalNodeForm::Operator(operator) = node {
+                                if let Some(interval) = &operator.interval {
+                                    sites.push((
+                                        Site::Application(id.index()),
+                                        spanned(operator.span),
+                                    ));
+                                    sites.push((
+                                        Site::Interval(id.index()),
+                                        spanned(interval.span()),
+                                    ));
+                                }
                                 sites.push((
                                     Site::Operator(id.index()),
                                     spanned(operator.operator_span),

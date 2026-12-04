@@ -62,6 +62,10 @@ pub struct TimedTrace {
     pub(super) through: Option<Rational>,
     /// The loop a timed lasso repeats forever; none for a finite prefix.
     pub(super) looping: Option<TimedLoop>,
+    /// The stamp at which a time-lock stops time (FR-416), and whether the
+    /// run reaches it: a strict bound is approached, never reached. Only a
+    /// measure that completes a window reads it ([`Self::locked_at`]).
+    pub(super) locked: Option<(Rational, bool)>,
 }
 
 /// The loop of a timed lasso (ADR-026 CT-2): the position its end re-enters
@@ -96,7 +100,30 @@ impl TimedTrace {
             stamps,
             through: None,
             looping: None,
+            locked: None,
         })
+    }
+
+    /// The finite trace that ends in a time-lock at `stamp` (FR-416): time
+    /// stops there, so no position is stamped after it. `reached` is false
+    /// where the admissible delay is bounded strictly and the bound is only
+    /// approached. A window that closes after the lock reads as the lock
+    /// leaves it (FR-407 "Time windows"), not as an unfinished recording.
+    ///
+    /// # Errors
+    ///
+    /// [`TemporalRefusal::LockBeforeLastStamp`] where `stamp` precedes the
+    /// last position, and [`TemporalRefusal::LockedLasso`] for a
+    /// lasso, whose time diverges.
+    pub fn locked_at(mut self, stamp: Rational, reached: bool) -> Result<Self, TemporalRefusal> {
+        if self.looping.is_some() {
+            return Err(TemporalRefusal::LockedLasso);
+        }
+        if self.stamps.last().is_some_and(|last| &stamp < last) {
+            return Err(TemporalRefusal::LockBeforeLastStamp);
+        }
+        self.locked = Some((stamp, reached));
+        Ok(self)
     }
 
     /// The finite trace whose recording is complete through `through`.

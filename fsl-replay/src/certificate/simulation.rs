@@ -308,7 +308,7 @@ impl FailedStep {
 
     /// The verdict as the locus writes it (FR-149 "Wire form").
     #[implements("FR-149-AC-8")]
-    fn wire(&self) -> Result<serde_json::Value, String> {
+    fn wire(&self) -> Result<serde_json::Value, VerdictWireError> {
         use serde_json::json;
         let decimal = |value: u64| value.to_string();
         Ok(match self {
@@ -337,9 +337,7 @@ impl FailedStep {
                 },
             }),
             Self::Fails(RefinementFailure::NoAbstractMatch { .. }) => {
-                return Err(
-                    "an unmatched abstract step must name its concrete transition".to_owned(),
-                );
+                return Err(VerdictWireError::UnmatchedStep);
             }
             Self::NoAbstractMatch {
                 position,
@@ -377,7 +375,7 @@ impl FailedStep {
                 | RefinementFailure::HiddenUnfair { .. }
                 | RefinementFailure::RefusalNotPermitted { .. }
                 | RefinementFailure::TerminalSuccessMismatch { .. },
-            ) => return Err("a step check fails with a safety kind".to_owned()),
+            ) => return Err(VerdictWireError::NotSafetyKind),
             Self::Undefined(evaluation) => json!({
                 "kind": "UndefinedEvaluation",
                 "where": {
@@ -407,6 +405,23 @@ impl FailedStep {
     }
 }
 
+/// Why a refinement verdict has no wire form.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum VerdictWireError {
+    /// An unmatched abstract step carries no concrete transition.
+    #[error("an unmatched abstract step must name its concrete transition")]
+    UnmatchedStep,
+    /// A step check failed with a kind other than a safety kind.
+    #[error("a step check fails with a safety kind")]
+    NotSafetyKind,
+    /// A probabilistic locus in a refinement verdict.
+    #[error("fraction-value belongs to probabilistic evidence")]
+    FractionValueLocus,
+    /// The transition identity does not spell.
+    #[error("{0}")]
+    Transition(crate::CounterexampleWireError),
+}
+
 impl Serialize for FailedStep {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.wire()
@@ -418,15 +433,15 @@ impl Serialize for FailedStep {
 /// FSpec FR-364's encoding of a transition identity, written as FR-120 writes
 /// every transition.
 #[implements("FR-120-AC-40")]
-fn transition_wire(transition: &ModelTransition) -> Result<serde_json::Value, String> {
-    crate::task_source_transition_wire(transition).map_err(|error| error.to_string())
+fn transition_wire(transition: &ModelTransition) -> Result<serde_json::Value, VerdictWireError> {
+    crate::task_source_transition_wire(transition).map_err(VerdictWireError::Transition)
 }
 
 /// The kind of expression an undefined evaluation names.
-fn locus_kind(locus: &UndefinedLocus) -> Result<&'static str, String> {
+fn locus_kind(locus: &UndefinedLocus) -> Result<&'static str, VerdictWireError> {
     Ok(match locus {
         UndefinedLocus::FractionValue => {
-            return Err("fraction-value belongs to probabilistic evidence".to_owned());
+            return Err(VerdictWireError::FractionValueLocus);
         }
         UndefinedLocus::Atom(_) => "atom",
         UndefinedLocus::Activation => "activation",
@@ -956,7 +971,8 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 mod written_verdict_tests {
-    use super::FailedStep;
+    use super::{locus_kind, FailedStep, VerdictWireError};
+    use crate::model_check::counterexample::UndefinedLocus;
     use filament_semantic_value::model_transition::ModelTransition;
     use ix_trace_rs::trace;
 
@@ -980,5 +996,15 @@ mod written_verdict_tests {
             let wire = serde_json::to_value(&verdict).expect("a verdict spells");
             assert_eq!(wire["transition"]["operation"], written, "{identity}");
         }
+    }
+
+    /// FR-149-AC-8: a probabilistic locus has no refinement wire form.
+    #[trace("FR-149-AC-8")]
+    #[test]
+    fn a_fraction_value_locus_is_the_typed_wire_refusal() {
+        assert!(matches!(
+            locus_kind(&UndefinedLocus::FractionValue),
+            Err(VerdictWireError::FractionValueLocus)
+        ));
     }
 }

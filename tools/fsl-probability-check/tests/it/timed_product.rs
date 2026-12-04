@@ -206,17 +206,21 @@ fn unreachable_elapsed_quantile_vacuity_passes_the_separate_checker() {
 /// FR-198-AC-6: fair timed expected-elapsed extrema are accepted by fresh
 /// `fsl-probability-check` processes, one process for each emitted document.
 #[trace("TC-633", "FR-198-AC-6")]
+#[trace("TC-633", "FR-921-AC-36")]
 #[test]
-#[ignore = "QSL-4042: a fairness set on the region route is not built"]
 fn fair_expected_elapsed_documents_pass_the_separate_checker() {
-    for (form, optimization) in [
+    // By hand: a send in [1,2] ms is lost with probability 1/10 and resets x, so a
+    // constant delay d has value d + V/10 = 10d/9: 10/9 at d = 1, 20/9 at d = 2.
+    for (form, optimization, numerator) in [
         (
             "expected elapsed until holds(m.delivered) >= 1 ms",
             "minimum",
+            "10",
         ),
         (
             "expected elapsed until holds(m.delivered) <= 3 ms",
             "maximum",
+            "20",
         ),
     ] {
         let source = retx(">= 1 ms", NO_TOGGLE, form)
@@ -247,6 +251,35 @@ fn fair_expected_elapsed_documents_pass_the_separate_checker() {
         assert_eq!(
             status, 0,
             "the separate checker accepts {optimization}: {checked}"
+        );
+        assert_eq!(
+            checked["value"],
+            json!({"numerator": numerator, "denominator": "9"}),
+            "the accepted {optimization} is the hand value"
+        );
+        // FR-921-AC-36: a removed fairness record is not the claim's objective.
+        let without = mutate(&request, |doc| doc["objective"]["fairness"] = json!([]));
+        let (status, rejected) = run(&without);
+        assert_ne!(
+            status, 0,
+            "a document without its fairness record is rejected: {rejected}"
+        );
+        // A record of another kind or granularity is not the claim's either.
+        for (field, value) in [("fairness_kind", "weak"), ("granularity", "each")] {
+            let changed = mutate(&request, |doc| {
+                doc["objective"]["fairness"][0][field] = json!(value);
+            });
+            let (status, rejected) = run(&changed);
+            assert_ne!(status, 0, "a changed {field} is rejected: {rejected}");
+        }
+        // A record for another operation is not the claim's objective either.
+        let other = mutate(&request, |doc| {
+            doc["objective"]["fairness"][0]["target"]["name"] = json!("send_b");
+        });
+        let (status, rejected) = run(&other);
+        assert_ne!(
+            status, 0,
+            "a different fairness target is rejected: {rejected}"
         );
     }
 }

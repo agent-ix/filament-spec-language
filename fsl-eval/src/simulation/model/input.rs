@@ -248,6 +248,14 @@ pub enum ProtocolDefinition<'a> {
 }
 
 impl<'a> ModelCheckInput<'a> {
+    /// The original checked identity of a selectable current-state constraint.
+    pub fn constraint_node(&self, name: &str) -> Option<NodeKey> {
+        self.state_clauses
+            .iter()
+            .find(|clause| clause.name == name && !clause.invariant && clause.operation.is_none())
+            .map(|clause| clause.identity.clone())
+    }
+
     /// Carry the invocation's original native-join ledger and identity ceiling
     /// to every runtime cloned from this input. Resource metadata grants no
     /// declaration or evaluator authority.
@@ -1826,7 +1834,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut() -> Meter,
+        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
     ) -> Result<PostTargets, CallFailure>;
 
     /// FR-487 "Evaluating an atom".
@@ -2775,7 +2783,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut() -> Meter,
+        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
     ) -> Result<PostTargets, CallFailure> {
         crate::value::source_post_targets(self, clause, observations, meter)
     }
@@ -3568,7 +3576,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        meter: &mut dyn FnMut() -> Meter,
+        meter: &mut dyn FnMut(&mut dyn FnMut(&mut Meter)),
     ) -> Result<PostTargets, CallFailure> {
         crate::value::bare_post_targets(self, clause, observations, meter)
     }

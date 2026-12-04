@@ -1571,7 +1571,7 @@ impl fsl_analyze::provider::ExternalProvider for Silent {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         panic!("monitor sent the provider {} items", request.items().len())
     }
 }
@@ -2099,7 +2099,7 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2108,8 +2108,22 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        vec![self.verdict.clone(); request.items().len()]
+        provider_answers(request, &self.verdict)
     }
+}
+
+fn provider_answers(
+    request: &fsl_analyze::provider::ProviderRequest<'_>,
+    verdict: &fsl_analyze::provider::ProviderVerdict,
+) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+    request
+        .items()
+        .iter()
+        .map(|item| {
+            fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                .expect("a routed fixture index is an FR-331-safe count")
+        })
+        .collect()
 }
 
 /// The recording provider FR-644-AC-8 names.
@@ -2248,7 +2262,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2266,7 +2280,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        vec![self.verdict.clone(); request.items().len()]
+        provider_answers(request, &self.verdict)
     }
 }
 

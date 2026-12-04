@@ -23,6 +23,7 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
+pub mod accounting;
 mod counterexample;
 pub(crate) use counterexample::{binding_wire, model_clause_wire};
 pub mod hint;
@@ -61,9 +62,9 @@ use crate::model_check::settle::ResultLabel;
 use crate::model_check::state_graph::WitnessSource;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
-    InstanceBound, ProofBasis, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    StaleIdentity, SymmetryBrokenCause, TerminalRecord, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
+    InstanceBound, ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
+    SymmetryBrokenCause, TerminalRecord, TerminalValue, UnavailabilityCause, WeakAccessFailure,
+    PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::{StateLocus, TransitionIdentity};
@@ -1279,10 +1280,8 @@ pub struct OutcomeItem {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    /// The warnings the item's terminal record keeps (FSpec FR-331
-    /// `warnings`): model-check warnings and FR-290's absent cross-check.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    warnings: Vec<RecordedWarning>,
+    #[serde(flatten)]
+    accounting: accounting::FlatAccounting,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1293,26 +1292,7 @@ pub struct OutcomeItem {
     /// FR-621 "Item notes".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<ItemNote>,
-    /// The state-graph settlement method, when this item came from FR-391.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    method: Option<&'static str>,
-    /// The state-graph search horizon, a method parameter.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_depth: Option<Option<u64>>,
-    /// The state-graph phase-0 seed actually used, written as FSpec FR-331's
-    /// `U64String` (a decimal string), so every `u64` seed stays exact under
-    /// RFC 8785 (FR-286 "Numbers").
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "serialize_u64_string"
-    )]
-    seed: Option<u64>,
-    /// The number of state-graph witness walks per initial state.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    witness_samples: Option<u64>,
-    /// The effective state-graph limits used by the run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limits: Option<BTreeMap<&'static str, u64>>,
+
     /// The state-graph limit reached, when the run stopped at one.
     #[serde(skip_serializing_if = "Option::is_none")]
     limit_reached: Option<ReachedLimitWire>,
@@ -1553,6 +1533,18 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 }
 
 impl OutcomeItem {
+    /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
+    /// FR-331 does not list at its locus.
+    fn has_unlisted_rejection_pair(&self) -> bool {
+        let ItemCauseMember::Present { cause: Some(cause) } = &self.cause else {
+            return false;
+        };
+        match (&cause.rule, &cause.certificate_at) {
+            (Some(rule), Some(at)) => !rule.listed_at(at),
+            _ => false,
+        }
+    }
+
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
@@ -1853,15 +1845,10 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            warnings: record.warnings().collect(),
+            accounting: accounting::FlatAccounting::from_terminal(record),
             measured,
             verdict,
             notes,
-            method: None,
-            max_depth: None,
-            seed: None,
-            witness_samples: None,
-            limits: None,
             limit_reached: None,
             position: None,
             counterexample: None,
@@ -1921,17 +1908,7 @@ impl OutcomeItem {
     pub fn from_state_graph(request_index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
         let terminal = TerminalRecord::from_value(request_index, record.value.clone());
         let mut item = Self::from_terminal(&terminal);
-        item.method = Some(record.method);
-        item.max_depth = Some(record.max_depth);
-        item.seed = Some(record.seed);
-        item.witness_samples = Some(record.witness_samples);
-        item.limits = Some(
-            record
-                .limits
-                .iter()
-                .map(|(limit, value)| (limit.as_str(), *value))
-                .collect(),
-        );
+        item.accounting = accounting::FlatAccounting::from_graph(request_index, record);
         item.limit_reached = record.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
@@ -2010,15 +1987,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            warnings: Vec::new(),
+            accounting: accounting::FlatAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            method: None,
-            max_depth: None,
-            seed: None,
-            witness_samples: None,
-            limits: None,
             limit_reached: None,
             position: None,
             counterexample: None,
@@ -2093,15 +2065,10 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            warnings: Vec::new(),
+            accounting: accounting::FlatAccounting::empty(),
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            method: None,
-            max_depth: None,
-            seed: None,
-            witness_samples: None,
-            limits: None,
             limit_reached: None,
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
@@ -2912,15 +2879,6 @@ pub struct OutcomeDiagnostic {
     text: Option<String>,
 }
 
-/// FSpec FR-331's `U64String`: an unsigned 64-bit integer as its canonical
-/// decimal string.
-fn serialize_u64_string<S>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    value.map(|value| value.to_string()).serialize(serializer)
-}
-
 fn serialize_source_label<S>(label: &Option<SourceLabel>, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -3397,6 +3355,8 @@ pub struct OutcomeDocumentRead {
     registry: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aggregate: Option<serde_json::Value>,
+    #[serde(skip)]
+    accounting: Vec<Option<accounting::ItemAccounting>>,
 }
 
 /// The terminal result of one `native-generate/1` request item (FR-286-AC-44).
@@ -3667,6 +3627,51 @@ struct GenerateGap {
 }
 
 impl OutcomeDocumentRead {
+    /// Borrow an item's admitted accounting core, absent for non-analysis items.
+    pub fn accounting(&self, position: usize) -> Option<&accounting::ItemAccounting> {
+        self.accounting.get(position).and_then(Option::as_ref)
+    }
+
+    /// Resolve accounting references in the request's own or named dependency graph.
+    ///
+    /// # Errors
+    /// Returns the exact item scope/reference refusal; a node's package does not select a graph.
+    #[implements("FR-621-AC-38")]
+    pub fn validate_accounting_references(
+        &self,
+        own: &fsl_semantics::check::wire_id::WireGraph,
+        dependencies: &BTreeMap<String, fsl_semantics::check::wire_id::WireGraph>,
+    ) -> Result<(), OutcomeReadError> {
+        for (position, accounting) in self.accounting.iter().enumerate() {
+            let Some(accounting) = accounting else {
+                continue;
+            };
+            let item = &self.items[position];
+            let graph =
+                match item.get("package") {
+                    Some(serde_json::Value::String(package)) => dependencies
+                        .get(package)
+                        .ok_or_else(|| OutcomeReadError::Schema {
+                            pointer: format!("/items/{position}/package"),
+                            message: "accounting names an unknown dependency graph".to_owned(),
+                        })?,
+                    Some(_) => {
+                        return Err(OutcomeReadError::Schema {
+                            pointer: format!("/items/{position}/package"),
+                            message: "an item package names a dependency".to_owned(),
+                        })
+                    }
+                    None => own,
+                };
+            accounting
+                .validate_references_in(graph)
+                .map_err(|error| OutcomeReadError::Schema {
+                    pointer: format!("/items/{position}/accounting"),
+                    message: error.to_string(),
+                })?;
+        }
+        Ok(())
+    }
     /// Build and validate a settled `prove` document through the published
     /// outcome schema. Source and package settlement share this constructor.
     #[implements("FSpec-FR-833-AC-20")]
@@ -3785,6 +3790,7 @@ pub enum OutcomeReadError {
 /// pointer, or a typed member decoding error. No partial document is returned.
 #[implements("FR-267-AC-33")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-38")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical = quire_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =
@@ -3805,10 +3811,55 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
         });
     }
 
-    serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
-        path: error.path().to_string(),
-        source: error.into_inner(),
-    })
+    let mut document: OutcomeDocumentRead =
+        serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
+            path: error.path().to_string(),
+            source: error.into_inner(),
+        })?;
+    document.accounting = document
+        .items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            if !matches!(
+                document.operation,
+                Operation::Analyze | Operation::Prove | Operation::Execute
+            ) || item.get("kind").and_then(serde_json::Value::as_str) == Some("simulation")
+            {
+                return Ok(None);
+            }
+            let pointer = format!("/items/{position}/accounting");
+            let failure = |message| OutcomeReadError::Schema {
+                pointer: pointer.clone(),
+                message,
+            };
+            let value = item
+                .get("accounting")
+                .cloned()
+                .ok_or_else(|| failure("analysis item has no accounting".to_owned()))?;
+            let accounting = accounting::ItemAccounting::read_native(value)
+                .map_err(|error| failure(error.to_string()))?;
+            let index = item
+                .get("request_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(|| failure("analysis item has no exact request index".to_owned()))?;
+            let settlement = match item
+                .get("record")
+                .and_then(|record| record.get("settled_by"))
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("result") => accounting::AccountingSettlement::Result,
+                Some("disposition") => accounting::AccountingSettlement::Disposition,
+                _ => return Err(failure("analysis item has no settlement owner".to_owned())),
+            };
+            accounting
+                .validate_identity(RequestIndex::new(index), settlement)
+                .map_err(|error| failure(error.to_string()))?;
+            Ok(Some(accounting))
+        })
+        .collect::<Result<_, OutcomeReadError>>()?;
+    Ok(document)
 }
 
 /// The published outcome schema, compiled for one read: the reader keeps no
@@ -4158,8 +4209,21 @@ impl OutcomeDocument {
     }
 
     /// This document with one entry per requested item, in request order.
+    ///
+    /// An item whose `certificate-rejected` cause pairs a rule with a locus
+    /// that FSpec FR-331 does not list is FSL's own fault: the document is
+    /// the internal-failure document of that invariant
+    /// (`certificate-rejection-pair`) and holds no item.
     #[must_use]
+    #[implements("FR-338-AC-13")]
     pub fn with_items(mut self, items: Vec<OutcomeItem>) -> Self {
+        if items.iter().any(OutcomeItem::has_unlisted_rejection_pair) {
+            let fault = filament_semantic_value::catalog::InternalFault::new(
+                "outcome",
+                "certificate-rejection-pair",
+            );
+            return Self::faulted(self.operation, &fault);
+        }
         #[cfg(feature = "filament-extraction")]
         {
             self.native_fences = None;
@@ -5012,6 +5076,73 @@ mod tests {
     use super::*;
     use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
+
+    /// FR-621-AC-38: an item that names a dependency package resolves its
+    /// accounting references in that dependency's graph, not the request's own.
+    #[test]
+    #[trace("FR-621-AC-38")]
+    fn accounting_references_resolve_in_the_named_dependency_graph() {
+        use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
+        use fsl_semantics::check::wire_id::WireGraph;
+
+        let constraint = CheckedNodeId {
+            package: "dep".into(),
+            path: vec![
+                CheckedNodePathSegment::Name("claim".into()),
+                CheckedNodePathSegment::Index(0),
+            ],
+            ordinal: 0,
+        };
+        let mut accounting = accounting::ItemAccounting::new(
+            RequestIndex::new(0),
+            accounting::AccountingSettlement::Result,
+        )
+        .expect("accounting");
+        accounting
+            .set_constraint(constraint.clone())
+            .expect("a result item keeps its constraint");
+        let document = |item: Value| {
+            let mut document: OutcomeDocumentRead = serde_json::from_value(json!({
+                "format": "filament-outcome/1",
+                "operation": "analyze",
+                "last_stage": null,
+                "category": "ok",
+                "items": [item],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": null
+            }))
+            .expect("a shape-only document");
+            document.accounting = vec![Some(accounting.clone())];
+            document
+        };
+        let own = WireGraph::new(std::iter::empty()).expect("an empty own graph");
+        let held = CheckedNodeId {
+            package: "dep".into(),
+            path: vec![CheckedNodePathSegment::Name("held".into())],
+            ordinal: 0,
+        };
+        let dependency = WireGraph::new([&held]).expect("a dependency graph");
+        let dependencies = BTreeMap::from([("dep".to_owned(), dependency)]);
+
+        document(json!({"request_index": 0, "package": "dep"}))
+            .validate_accounting_references(&own, &dependencies)
+            .expect("the reference resolves in the named dependency graph");
+        let own_scope = document(json!({"request_index": 0}))
+            .validate_accounting_references(&own, &dependencies)
+            .expect_err("the own graph has no node at the held index");
+        assert!(matches!(
+            own_scope,
+            OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/accounting"
+        ));
+        let unknown = document(json!({"request_index": 0, "package": "elsewhere"}))
+            .validate_accounting_references(&own, &dependencies)
+            .expect_err("an unnamed dependency graph is refused");
+        assert!(matches!(
+            unknown,
+            OutcomeReadError::Schema { ref pointer, .. } if pointer == "/items/0/package"
+        ));
+    }
 
     #[test]
     #[trace("FR-286-AC-44")]
@@ -6333,6 +6464,15 @@ mod tests {
                 )])])
             .with_empty_analyze_members();
         let bytes = document.to_bytes().expect("outcome writes");
+        // The analyze item writer owns `record` and the shared accounting
+        // owner builds its accounting; add both as the real item carries them.
+        let mut wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
+        wire["items"][0]["record"] = json!({"settled_by": if terminal.settled_by_disposition() { "disposition" } else { "result" }});
+        wire["items"][0]["accounting"] = serde_json::to_value(
+            accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
+        )
+        .expect("accounting writes");
+        let bytes = serde_json::to_vec(&wire).expect("outcome encodes");
         let read = read_outcome_document(&bytes).expect("schema accepts the item diagnostic");
         assert_eq!(
             read.items()[0]["diagnostics"].as_array().map(Vec::len),
@@ -6346,6 +6486,66 @@ mod tests {
             read.items()[0]["diagnostics"][0]["locus"]["pointer"],
             "/traces/0/states/0/record/fields/value"
         );
+    }
+
+    /// FR-621-AC-18 / FSpec FR-520-AC-15: an analyze item diagnostic with code
+    /// `invalid_result` keeps its separate `{code, cause, reason}` spelling
+    /// under the published schema; the same shape with an extra member, a
+    /// wrong cause, an unknown or missing reason is refused, and a general
+    /// diagnostic still validates beside it.
+    #[trace("FR-621-AC-18", "FSpec-FR-520-AC-15")]
+    #[test]
+    fn invalid_result_item_diagnostic_keeps_its_code_cause_reason_shape() {
+        let terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            BackendId::new("fsl-analyze"),
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        );
+        let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
+            .with_items(vec![OutcomeItem::from_terminal(&terminal)])
+            .with_empty_analyze_members();
+        let mut base: Value = serde_json::from_slice(&document.to_bytes().expect("outcome writes"))
+            .expect("outcome is JSON");
+        base["items"][0]["record"] = json!({"settled_by": "disposition"});
+        base["items"][0]["accounting"] = serde_json::to_value(
+            accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
+        )
+        .expect("accounting writes");
+
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        let valid_with = |diagnostics: Value| {
+            let mut wire = base.clone();
+            wire["items"][0]["diagnostics"] = diagnostics;
+            schema.is_valid(&wire)
+        };
+
+        let reason = "package-graph-unreadable";
+        assert!(valid_with(json!([
+            {"code": "invalid_result", "cause": "invalid-value", "reason": reason}
+        ])));
+        assert!(valid_with(json!([{
+            "code": "invalid_runtime_input",
+            "cause": "invalid-value",
+            "details": null,
+            "locus": null,
+            "message": "admission refused",
+        }])));
+        for refused in [
+            json!([]),
+            json!([{"code": "invalid_result", "cause": "invalid-value", "reason": reason,
+                    "message": "extra"}]),
+            json!([{"code": "invalid_result", "cause": "missing-name", "reason": reason}]),
+            json!([{"code": "invalid_result", "cause": "invalid-value", "reason": "invented"}]),
+            json!([{"code": "invalid_result", "cause": "invalid-value"}]),
+        ] {
+            assert!(!valid_with(refused.clone()), "{refused}");
+        }
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
@@ -6926,6 +7126,109 @@ mod tests {
             // FR-331 names the writer's `kind` member `type`.
             let wire = json!({"type": cause["kind"], "rule": cause["rule"], "at": cause["at"]});
             assert!(rejected.is_valid(&wire), "{wire}");
+        }
+    }
+
+    /// An item settled `CertificateRejected` with `rule` at `at`.
+    fn rejected(rule: CertificateRule, at: CertificateLocus) -> OutcomeItem {
+        record(
+            0,
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+        )
+    }
+
+    /// FR-338-AC-13: a rule at a locus FSpec FR-331 does not list is FSL's
+    /// internal fault; the document is the `runtime_invariant` failure of the
+    /// `certificate-rejection-pair` invariant and holds no item.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn an_unlisted_rejection_pair_is_an_internal_fault_and_is_not_written() {
+        let model_state =
+            fsl_eval::simulation::StateKey::from_canonical_bytes(b"model state".to_vec());
+        for (rule, at) in [
+            (
+                CertificateRule::BadState,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Base,
+                },
+            ),
+            (
+                CertificateRule::QueryMismatch,
+                CertificateLocus::ProofStep {
+                    part: crate::QueryPart::Unrolling,
+                    index: 0,
+                },
+            ),
+            (
+                CertificateRule::ProofStepInvalid,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Step { row: None },
+                },
+            ),
+            (
+                CertificateRule::WitnessFails,
+                CertificateLocus::ModelState(model_state),
+            ),
+        ] {
+            let document = OutcomeDocument::settled(
+                Operation::Analyze,
+                Some(OutcomeStage::S6c),
+                vec![rejected(rule, at)],
+            );
+            let written: Value =
+                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
+                    .expect("the outcome is JSON");
+            assert_eq!(written["category"], "internal-failure", "{rule:?}");
+            assert_eq!(written["items"], json!([]), "{rule:?}");
+            assert_eq!(written["diagnostics"][0]["code"], "runtime_invariant");
+            assert!(
+                written["diagnostics"][0]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("certificate-rejection-pair")),
+                "{written}"
+            );
+            assert!(!written.to_string().contains("certificate-rejected"));
+        }
+    }
+
+    /// FR-338-AC-13: the listed neighbours of the unlisted pairs are written.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn a_listed_rejection_pair_is_written() {
+        for (rule, at, spelled) in [
+            (
+                CertificateRule::NotRefutation,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Base,
+                },
+                "not-refutation",
+            ),
+            (
+                CertificateRule::NotRefutation,
+                CertificateLocus::ProofStep {
+                    part: crate::QueryPart::Base,
+                    index: 2,
+                },
+                "not-refutation",
+            ),
+            (
+                CertificateRule::Malformed,
+                CertificateLocus::Query {
+                    part: crate::QueryPart::Unrolling,
+                },
+                "malformed",
+            ),
+        ] {
+            let document = OutcomeDocument::settled(
+                Operation::Analyze,
+                Some(OutcomeStage::S6c),
+                vec![rejected(rule, at)],
+            );
+            let written: Value =
+                serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
+                    .expect("the outcome is JSON");
+            assert_eq!(written["items"][0]["cause"]["kind"], "certificate-rejected");
+            assert_eq!(written["items"][0]["cause"]["rule"], spelled);
         }
     }
 

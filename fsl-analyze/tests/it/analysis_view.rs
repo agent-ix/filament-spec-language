@@ -205,8 +205,12 @@ fn value_record_views_and_native_charges_equal_the_source() {
         );
         let source_target =
             fsl_replay::value_check::ValueTarget::select(&source, "Guarded", &claim).unwrap();
-        let package_target =
-            fsl_replay::value_check::ValueTarget::select_package(&bare, "Guarded", &claim).unwrap();
+        let package_target = fsl_replay::value_check::ValueTarget::select_package(
+            &bare,
+            &bare.value_function("Guarded").unwrap(),
+            &claim,
+        )
+        .unwrap();
         assert_eq!(
             package_target.form(),
             fsl_replay::value_check::ClaimForm::ScalarOperation
@@ -225,7 +229,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
     let fsl_replay::value_check::ParameterDomain::Values(ref enums) =
         fsl_replay::value_check::ValueTarget::select_package(
             &bare,
-            "Ready",
+            &bare.value_function("Ready").unwrap(),
             bare.function_body("Ready")
                 .unwrap()
                 .unwrap()

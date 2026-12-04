@@ -79,14 +79,11 @@ pub(super) fn value_call_items(
     requirements: &Requirements,
     original: &Requirements,
 ) -> Result<ValueCallItems> {
-    let declarations = view.declared_names();
-    let owners = declarations
-        .iter()
-        .filter(|(name, _)| name == function)
-        .collect::<Vec<_>>();
-    let [(_, owner)] = owners.as_slice() else {
-        return Err(RunCause::AnalyzeFault);
-    };
+    let owner = view
+        .value_function(function)
+        .ok_or(RunCause::AnalyzeFault)?
+        .node;
+    let owner = &owner;
     let mut items = Vec::new();
     let mut selections = Vec::new();
     let mut claims = Vec::new();
@@ -578,7 +575,7 @@ pub(super) fn resolve_held_claims_in<'a>(
                         || at.clone(),
                         |(segment, _)| format!("{at}/path/{segment}/node"),
                     ),
-                    reason: message,
+                    reason: message.to_string(),
                 }
             })?;
         entry.claim["node"] = node;

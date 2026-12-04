@@ -48,7 +48,7 @@ pub use protocol::{
 };
 mod temporal;
 pub(crate) use temporal::undefined_cause;
-pub(crate) use temporal::{replay_locus_wire, replay_outcome_wire};
+pub(crate) use temporal::{fairness_wire, replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
@@ -931,18 +931,22 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             }
         }
         (Stage::Compile | Stage::Select | Stage::Admit, _) => {
-            if value.refusal.is_none()
-                || value.internal_fault.is_some()
-                || value.outcome.is_some()
-                || value.truth.is_some()
-            {
-                return Err(invalid(
-                    "disposition.refusal",
-                    "pre-evaluation result needs one refusal record",
-                ));
-            }
+            let refusal = match value.refusal.as_ref() {
+                Some(refusal)
+                    if value.internal_fault.is_none()
+                        && value.outcome.is_none()
+                        && value.truth.is_none() =>
+                {
+                    refusal
+                }
+                _ => {
+                    return Err(invalid(
+                        "disposition.refusal",
+                        "pre-evaluation result needs one refusal record",
+                    ));
+                }
+            };
             if matches!(value.stage, Stage::Select) {
-                let refusal = value.refusal.as_ref().expect("checked above");
                 if refusal.cause.is_none() {
                     return Err(invalid(
                         "disposition.refusal.cause",
@@ -971,20 +975,15 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }
             }
             if matches!(value.stage, Stage::Compile) {
-                validate_compile_limit(value.refusal.as_ref().expect("checked above"))?;
+                validate_compile_limit(refusal)?;
             }
-            let refusal = value.refusal.as_ref().expect("checked above");
             if catalog_category(&refusal.code) != Some(value.category.as_str()) {
                 return Err(invalid(
                     "disposition.category",
                     "category disagrees with refusal catalog code",
                 ));
             }
-            if value
-                .refusal
-                .as_ref()
-                .is_some_and(|refusal| refusal.frame_witness.is_some())
-            {
+            if refusal.frame_witness.is_some() {
                 return Err(invalid(
                     "disposition.refusal.frame_witness",
                     "only an evaluated Frame violation has a frame witness",
@@ -1016,23 +1015,27 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 }) => Some(*value),
                 _ => None,
             };
-            let is_frame = matches!(value.category, Category::Violation)
-                && value.refusal.is_some()
-                && value.outcome.is_none();
-            if is_frame {
-                let refusal = value.refusal.as_ref().expect("checked above");
-                if refusal.code != "frame_violation"
-                    || refusal.cause.as_deref() != Some("unauthorized-change")
-                    || refusal.frame_witness.is_none()
-                    || refusal.fields.is_some()
-                    || refusal.locus.is_some()
-                {
-                    return Err(invalid(
-                        "disposition.refusal.frame_witness",
-                        "Frame violation needs its complete catalog witness",
-                    ));
-                }
-                let witness = refusal.frame_witness.as_ref().expect("checked above");
+            let frame_refusal = value.refusal.as_ref().filter(|_| {
+                matches!(value.category, Category::Violation) && value.outcome.is_none()
+            });
+            let is_frame = frame_refusal.is_some();
+            if let Some(refusal) = frame_refusal {
+                let witness = match refusal.frame_witness.as_ref() {
+                    Some(witness)
+                        if refusal.code == "frame_violation"
+                            && refusal.cause.as_deref() == Some("unauthorized-change")
+                            && refusal.fields.is_none()
+                            && refusal.locus.is_none() =>
+                    {
+                        witness
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "disposition.refusal.frame_witness",
+                            "Frame violation needs its complete catalog witness",
+                        ));
+                    }
+                };
                 if witness.code != refusal.code
                     || witness.cause != refusal.cause.as_deref().unwrap()
                 {
@@ -1095,18 +1098,23 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             if trace_refusal {
                 return Ok(());
             }
-            if !matches!(value.outcome.as_ref(), Some(Outcome::Refused { .. }))
-                || value.internal_fault.is_some()
-                || value.refusal.is_some()
-                || value.truth.is_some()
-            {
-                return Err(invalid(
-                    "disposition.outcome",
-                    "refusal needs its FR-100 record",
-                ));
-            }
-            validate_refused_outcome(value.outcome.as_ref().expect("checked above"))?;
-            if let Some(Outcome::Refused { code, .. }) = value.outcome.as_ref() {
+            let outcome = match value.outcome.as_ref() {
+                Some(outcome @ Outcome::Refused { .. })
+                    if value.internal_fault.is_none()
+                        && value.refusal.is_none()
+                        && value.truth.is_none() =>
+                {
+                    outcome
+                }
+                _ => {
+                    return Err(invalid(
+                        "disposition.outcome",
+                        "refusal needs its FR-100 record",
+                    ));
+                }
+            };
+            validate_refused_outcome(outcome)?;
+            if let Outcome::Refused { code, .. } = outcome {
                 if catalog_category(code) != Some(value.category.as_str()) {
                     return Err(invalid(
                         "disposition.category",
@@ -2496,6 +2504,54 @@ mod family_incomplete_call_wire_tests {
     }
 
     #[test]
+    #[trace("FR-644-AC-7")]
+    fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
+        use crate::spine::TemporalTraceRefusal;
+        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::LimitExceeded;
+        let refused = |bound, actual| {
+            report(ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    bound,
+                    actual,
+                ))),
+            ))
+        };
+        let before = refused(9, 10);
+        let mut usage_only = refused(9, 10);
+        usage_only.usage.trace_positions = 3;
+        usage_only.usage.evaluation_admissions = 7;
+        assert!(
+            super::same_clause_run_disposition(&before, &usage_only, None)
+                .expect("valid public reports")
+        );
+        let changed = refused(10, 11);
+        assert!(!super::same_clause_run_disposition(&before, &changed, None)
+            .expect("valid public refusal fields"));
+        let before_wire: serde_json::Value = serde_json::from_slice(
+            &write_clause_run_result(&before).expect("public before report"),
+        )
+        .expect("native JSON");
+        let after_wire: serde_json::Value = serde_json::from_slice(
+            &write_clause_run_result(&changed).expect("public after report"),
+        )
+        .expect("native JSON");
+        assert_eq!(
+            before_wire["disposition"]["outcome"]["fields"]["bound"],
+            "9"
+        );
+        assert_eq!(
+            after_wire["disposition"]["outcome"]["fields"]["bound"],
+            "10"
+        );
+        assert_eq!(
+            before_wire["disposition"]["category"],
+            after_wire["disposition"]["category"]
+        );
+    }
+
+    #[test]
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
         use crate::spine::TemporalTraceRefusal;
@@ -3585,6 +3641,33 @@ pub fn item_run_result_value(
         evidence_ledger: None,
     };
     Ok(serde_json::to_value(&document)?)
+}
+
+/// Compare the published disposition and basis of two reports through the native writer.
+/// Usage and unpublished retained state do not determine whether the public disposition changed.
+///
+/// # Errors
+/// Returns the same report/selection and projection errors as the native clause writer.
+#[implements("FR-644-AC-7")]
+pub fn same_clause_run_disposition(
+    before: &ClauseRunReport,
+    after: &ClauseRunReport,
+    selection: Option<&super::ClauseRunSelection>,
+) -> Result<bool, NativeRunResultError> {
+    check_report(before, selection)?;
+    check_report(after, selection)?;
+    Ok(before.basis == after.basis
+        && Disposition::of(
+            &before.disposition,
+            before.counterexample.as_ref(),
+            selection,
+            before.refused_at,
+        )? == Disposition::of(
+            &after.disposition,
+            after.counterexample.as_ref(),
+            selection,
+            after.refused_at,
+        )?)
 }
 
 /// Serialize one FR-109 report as RFC 8785 `native-run-result/2` bytes.
