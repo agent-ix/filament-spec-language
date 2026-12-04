@@ -1144,3 +1144,63 @@ fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
 fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
     component_checker_accepts_proof_under("fair weak each Chatter::Done;");
 }
+
+/// QSL-4214 part A, source route: `clause_constraints` resolves the clause's
+/// authored protocol-node targets. `fair weak whole Chatter::Both::s` adds
+/// one constraint over the reachable transitions; with `&[]` (the former
+/// `fairness_set(authored)` behaviour) that constraint is missing.
+#[trace("FR-212-AC-3")]
+#[test]
+fn clause_constraints_include_the_authored_protocol_target() {
+    use fsl_eval::fairness::Identity;
+    use fsl_eval::simulation::SubjectSystem;
+
+    let chatter = Chatter::new(
+        "",
+        &eventually_with("fair weak whole Chatter::Both::s;"),
+        &IS_ONE,
+    );
+    let subject = chatter.subject();
+    let system = sc_system(&subject);
+    let mut transitions: Vec<ProtocolTransition> = Vec::new();
+    for state in reachable(&system) {
+        for (transition, _) in &state.steps {
+            if !transitions.contains(transition) {
+                transitions.push(transition.clone());
+            }
+        }
+    }
+    let evaluator = chatter.clause().evaluator_view();
+    let targets = evaluator.protocol_fairness().to_vec();
+    assert_eq!(targets.len(), 1);
+    let numbering = |transition: &ProtocolTransition| {
+        Ok(transitions
+            .iter()
+            .position(|candidate| candidate == transition)
+            .map(|index| Identity::new(index as u64)))
+    };
+    let authored = chatter.clause().fairness();
+
+    let with = system
+        .clause_constraints(authored, &targets, &transitions, &numbering)
+        .expect("the constraints resolve");
+    let without = system
+        .clause_constraints(authored, &[], &transitions, &numbering)
+        .expect("the constraints resolve");
+    let old = fsl_eval::simulation::protocol::protocol_constraints(
+        &system.fairness_set(authored).expect("the former set builds"),
+        &transitions,
+        |transition| numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered),
+    )
+    .expect("the former constraints resolve");
+    let expected = fsl_eval::simulation::protocol::protocol_constraints(
+        &chatter.fairness(),
+        &transitions,
+        |transition| numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered),
+    )
+    .expect("the producer constraints resolve");
+
+    assert_eq!(without.len(), old.len(), "`&[]` is the former behaviour");
+    assert_eq!(with.len(), without.len() + 1, "the authored target adds one");
+    assert_eq!(with.len(), expected.len(), "the producer's numbering");
+}
