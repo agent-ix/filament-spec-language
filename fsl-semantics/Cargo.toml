@@ -103,7 +103,7 @@ required-features = ["allocation-counter-tests"]
 [[test]]
 name = "it_borrowed_owner"
 path = "tests/it/borrowed_owner.rs"
-required-features = ["allocation-counter-tests"]
+required-features = ["allocation-counter-tests", "test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"
