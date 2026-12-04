@@ -218,7 +218,7 @@ fn read_instance<T>(
                 .into_iter()
                 .find(|instance| &instance.key == key)
                 .ok_or_else(|| {
-                    shape_error("instance key is outside its checked parameter population")
+                    shape_error("binds a parameter to a key that is not one of its instances")
                 })?;
             Ok(ParameterBinding {
                 parameter: name.clone(),
