@@ -651,6 +651,7 @@ fn reordering_frames_remaps_every_record_citation() {
             node_id: node.node_id.clone(),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
+            temporal_intervals: None,
             regions: Vec::new(),
         })
         .collect::<Vec<_>>();
@@ -1327,6 +1328,7 @@ fn rename_moved_records_updates_the_node_body_and_source_map() {
         node_id: id("old"),
         role: CheckedOccurrenceRole::Generated,
         ordinal: 0,
+        temporal_intervals: None,
         regions: Vec::new(),
     }];
     let moved = [super::MovedRecord {

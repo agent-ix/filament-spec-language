@@ -355,6 +355,7 @@ fn consuming_native_corpus_covers_all_eleven_slots_with_original_source_oracles(
             S::AggregateValue { .. } => "value",
             S::AggregateFilter { .. } => "filter",
             S::AggregateThreshold { .. } => "threshold",
+            S::TemporalInterval { .. } => "interval",
         })
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
