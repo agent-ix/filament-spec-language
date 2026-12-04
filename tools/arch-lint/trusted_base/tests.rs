@@ -2000,6 +2000,46 @@ fn the_repository_passes_with_its_recorded_sharings() {
     assert!(outcome.passed(), "{}", outcome.report());
 }
 
+/// Failing first on 48d7e6c6, where the closure checker names `ZeroProgress`,
+/// replay names the producer's identity and undefined-finding functions and
+/// the zone producers name `Zone::from_matrix` and `Zone::zero`: with the
+/// recorded rows S-10, S-13, S-14 and P-13 taken out, the check reports no
+/// sharing of those items.
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-10")]
+#[test]
+fn the_removed_rows_leave_no_sharing_of_their_items() {
+    const REMOVED: [&str; 4] = ["S-10", "S-13", "S-14", "P-13"];
+    let exceptions: Vec<ExceptionRow> = data::FSL
+        .exceptions
+        .iter()
+        .filter(|row| !REMOVED.contains(&row.id))
+        .copied()
+        .collect();
+    let entries: Vec<Entry> = data::FSL
+        .entries
+        .iter()
+        .filter(|entry| !REMOVED.contains(&entry.row))
+        .copied()
+        .collect();
+    let policy = Policy {
+        exceptions: Box::leak(exceptions.into_boxed_slice()),
+        entries: Box::leak(entries.into_boxed_slice()),
+        ..data::FSL
+    };
+    let report = check(repository(), &policy).unwrap().report();
+    for item in [
+        "progress::ZeroProgress",
+        "counterexample::undefined_finding",
+        "ClauseIdentity::of_admitted",
+        "HyperIdentity::resolve",
+        "StateGraphIdentity::resolve",
+        "zone::Zone::from_matrix",
+        "zone::Zone::zero",
+    ] {
+        assert!(!report.contains(item), "{item} is still shared:\n{report}");
+    }
+}
+
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
@@ -2181,10 +2221,7 @@ fn a_changed_table_is_named() {
             "`fsl_eval::model_subject` | module |",
             "`fsl_eval::model_reading` | module |",
         )
-        .replace(
-            "| `product_action.rs` |",
-            "| `product_actions.rs` |",
-        )
+        .replace("| `product_action.rs` |", "| `product_actions.rs` |")
         .replace("| S-11 | Shared semantics |", "| S-99 | Shared semantics |");
     let differences = spec::differences(&changed, &data::FSL);
     for expected in [

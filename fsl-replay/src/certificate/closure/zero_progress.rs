@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
-use ix_trace_rs::implements;
 
 use fsl_eval::fairness::{EdgeLabel, FairnessError, Identity, Vertex};
 use fsl_eval::simulation::{ConstraintError, EncodingRefusal, SubjectSystem};
@@ -100,7 +99,6 @@ impl<S: SubjectSystem> ZeroGraph<S> {
     /// The state numbers of every component of the graph that holds a cycle
     /// fair under the subject's scheduler constraints and the `authored`
     /// ones (ADR-019 FS-6); empty when no cycle is fair.
-    #[implements("FR-338-AC-6")]
     pub(super) fn fair_states(
         self,
         system: &S,
