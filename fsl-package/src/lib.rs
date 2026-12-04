@@ -237,6 +237,7 @@ pub use emit::{
     ProtocolEmissionResult, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow, SourceObjectMemberFacts, SourceObjectOperationFacts,
     TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, TimedOrderFault,
+    UseEmissionBudget,
 };
 #[cfg(feature = "std")]
 pub use equality_file::{

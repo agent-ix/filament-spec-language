@@ -8,8 +8,8 @@
 //! `temporal-aggregate-vectors.json`, read in place from `$pinned FSpec fixture view`.
 
 use super::temporal_clause::{
-    check_graph, clause_node, compile, document, formula_root, node_key, parameter_named, reaches,
-    target, unit, EVENT,
+    clause_node, compile, document, formula_root, node_key, parameter_named, prepared_graph,
+    reaches, target, unit, EVENT,
 };
 use super::*;
 use filament_semantic_value::checking::CheckMode;
@@ -281,9 +281,12 @@ fn repeated_window_operands_keep_identity_when_reordered() {
 #[trace("TC-1267", "FR-337-AC-15")]
 #[test]
 fn a_duration_window_outside_the_clock_unit_node_refuses() {
-    let graph = check_graph(&timestamped(
-        "always[0,3] (quantile 0.5 of e over past[0 ms, 300 s] <= 5 ms)",
-    ));
+    let (graph, owner) = prepared_graph(
+        &timestamped("always[0,3] (quantile 0.5 of e over past[0 ms, 300 s] <= 5 ms)"),
+        EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("source preparation is admitted");
     let selections: Vec<_> = graph
         .temporal_clauses()
         .iter()
@@ -296,7 +299,7 @@ fn a_duration_window_outside_the_clock_unit_node_refuses() {
         })
         .collect();
     let refusal = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+        &CheckedPackage::link_prepared(graph, owner).expect("source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )
@@ -399,23 +402,34 @@ fn emit_with_clock(
         panic!("one clause");
     };
     let span = temporal.clause().span();
-    let graph = assembled()
-        .with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
+    let declarations =
+        assembled().with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
             declaration_span: span,
             clock: clock_in(timestamp_unit),
-        }])
-        .check(
+        }]);
+    let mut owner =
+        crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
+    let graph = owner
+        .check_source(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )?;
+            false,
+        )
+        .map_err(|refusal| match refusal {
+            fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("fixture source preparation is funded: {refusal:?}")
+            }
+        })?;
     let selections = [crate::emit::TemporalClockSelection::new(
         graph.source().clone(),
         span,
         clock_in(timestamp_unit),
     )];
     Ok(crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+        &CheckedPackage::link_prepared(graph, owner).expect("source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )

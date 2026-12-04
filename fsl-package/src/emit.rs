@@ -235,6 +235,15 @@ pub enum EmitRefusal {
     /// API may expose the successful protocol nodes.
     #[error("per-protocol refusals require emit_checked_with_protocol_results")]
     ProtocolResultsRequired,
+    /// Interval-bearing source emission requires its original prepared owner.
+    #[error("source emission requires its original prepared source-use owner")]
+    SourceUseOwnerRequired,
+    /// A later call changed the original native allowance or cancel identity.
+    #[error("source emission changed its original work/storage allowance or cancellation owner")]
+    SourceUseContextChanged,
+    /// A failed writer poisoned the retained original operation owner.
+    #[error("the original source-use operation owner is poisoned")]
+    SourceUseOwnerPoisoned,
     /// The caller's region conversion places no region, or an empty one,
     /// for one occurrence.
     #[error("occurrence {role:?}/{ordinal} of node {node} has no source region")]
@@ -862,7 +871,10 @@ impl EmitRefusal {
             | Self::UseLocationEntryAllocation { .. }
             | Self::UseLocationKeyAllocation { .. }
             | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
-            Self::UseLocationInvariant { .. } => Code::RuntimeInvariant,
+            Self::UseLocationInvariant { .. }
+            | Self::SourceUseOwnerRequired
+            | Self::SourceUseContextChanged
+            | Self::SourceUseOwnerPoisoned => Code::RuntimeInvariant,
             Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
             Self::ProbabilisticModelNotEmitted { .. } | Self::TimedModelNotEmitted { .. } => {
                 Code::UnsupportedConstruct
@@ -953,7 +965,10 @@ impl EmitRefusal {
             | Self::UseLocationEntryAllocation { .. }
             | Self::UseLocationKeyAllocation { .. } => Some("allocation-failed"),
             Self::UseLocationSizeOverflow { .. } => Some("size-overflow"),
-            Self::UseLocationInvariant { .. } => None,
+            Self::UseLocationInvariant { .. }
+            | Self::SourceUseOwnerRequired
+            | Self::SourceUseContextChanged
+            | Self::SourceUseOwnerPoisoned => None,
         }
     }
 }
@@ -5200,7 +5215,7 @@ fn project_clock_union_resets(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     order: &[&Candidate<'_>],
-    budget: &mut UseEmissionBudget<'_>,
+    budget: &mut UseEmissionBudget,
 ) -> Result<ClockUnionResetProjection, EmitRefusal> {
     let mut reset_regions = BTreeSet::new();
     for source in graph.time_sources() {
@@ -5700,7 +5715,7 @@ fn checked_dispatch_tables(
 fn original_omitted_use_keys<'a>(
     candidates: &'a Candidates<'_>,
     dropped: &HashSet<usize>,
-    budget: &mut UseEmissionBudget<'_>,
+    budget: &mut UseEmissionBudget,
 ) -> Result<Vec<&'a NodeKey>, EmitRefusal> {
     use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
     let locus = SourceUseLocus::Root(0);
@@ -6148,9 +6163,12 @@ fn equality_unit_identity_for_type<'a>(
 /// The source map of the written nodes, in graph order, and the raw sources
 /// its regions name.
 #[implements("FSpec-FR-322-AC-137")]
+#[implements("FSpec-FR-322-AC-662", "FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
 fn source_map(
+    graph: &CheckedGraph,
     order: &[&Candidate<'_>],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
+    budget: &mut UseEmissionBudget,
 ) -> Result<(Vec<CheckedSourceMapEntry>, BTreeSet<CheckedSourceRef>), EmitRefusal> {
     let mut entries = Vec::new();
     let mut sources = BTreeSet::new();
@@ -6175,6 +6193,64 @@ fn source_map(
             })?;
             let source = source_artifact(region.source());
             sources.insert(source.clone());
+            let temporal_intervals = match location {
+                RecordedLocation::Expression(location) => {
+                    let locus = fsl_semantics::check::SourceUseLocus::SourceMap(entries.len());
+                    candidate
+                        .source_graph
+                        .unwrap_or(graph)
+                        .temporal_interval_source(location, budget)
+                        .map_err(source_use_refusal)?
+                        .map(|(operator, interval, source_ordinal)| {
+                            budget.metadata_items(1, locus)?;
+                            use use_locations::UseProducerBudget;
+                            if region.start() != operator.start()
+                                || region.end() != operator.end()
+                                || !fsl_semantics::check::source_use_text_order(
+                                    region.source().authority(),
+                                    operator.source().authority(),
+                                    budget,
+                                    locus,
+                                )
+                                .map_err(source_use_refusal)?
+                                .is_eq()
+                                || !fsl_semantics::check::source_use_text_order(
+                                    region.source().identity(),
+                                    operator.source().identity(),
+                                    budget,
+                                    locus,
+                                )
+                                .map_err(source_use_refusal)?
+                                .is_eq()
+                            {
+                                return Err(EmitRefusal::UseLocationInvariant {
+                                    locus: Some(locus),
+                                });
+                            }
+                            for reference in [region.source(), interval.source()] {
+                                budget.text_copy(reference.authority(), locus)?;
+                                budget.text_copy(reference.identity(), locus)?;
+                            }
+                            Ok(vec![
+                                filament_contract_model::CheckedTemporalIntervalSource {
+                                    operator_region: CheckedSourceRegion {
+                                        source: source.clone(),
+                                        start: region.start(),
+                                        end: region.end(),
+                                    },
+                                    region: CheckedSourceRegion {
+                                        source: source_artifact(interval.source()),
+                                        start: interval.start(),
+                                        end: interval.end(),
+                                    },
+                                    source_ordinal,
+                                },
+                            ])
+                        })
+                        .transpose()?
+                }
+                _ => None,
+            };
             entries.push(CheckedSourceMapEntry {
                 node_id: candidate.id.clone(),
                 role: occurrence.role.clone(),
@@ -6184,6 +6260,7 @@ fn source_map(
                     start: region.start(),
                     end: region.end(),
                 }],
+                temporal_intervals,
             });
         }
     }
@@ -6197,7 +6274,7 @@ fn inspection_source_map(
     entries: &[CheckedSourceMapEntry],
     mut use_source_keys: Option<&mut Vec<NodeKey>>,
     original_roots: Option<&original_roots::OriginalRoots<'_>>,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
 ) -> Result<PackageSourceMap, EmitRefusal> {
     let mut mapped = Vec::with_capacity(entries.len());
     // Known candidate roots retain their original native allocations. One
@@ -6331,6 +6408,7 @@ fn refinement_node(
     let source_entries = occurrences
         .iter()
         .map(|(occurrence, region)| CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
@@ -6488,6 +6566,25 @@ fn require_protocol_results_for_refusals(package: &CheckedPackage) -> Result<(),
     }
 }
 
+fn source_emission_cancel(
+    package: &CheckedPackage,
+    limits: EmitLimits,
+) -> Result<Cancel, EmitRefusal> {
+    match package.source_use_owner() {
+        Some(owner) => {
+            let owner = owner
+                .lock()
+                .map_err(|_| EmitRefusal::SourceUseOwnerPoisoned)?;
+            let cancel = owner.cancel();
+            if !owner.matches_context(limits, &cancel) {
+                return Err(EmitRefusal::SourceUseContextChanged);
+            }
+            Ok(cancel)
+        }
+        None => Ok(Cancel::new()),
+    }
+}
+
 /// Emit `package` as `filament.checked-package/v2` bytes (FR-322), placing each
 /// occurrence at the region of the checked unit its location names
 /// (`CheckedGraph::region`, FR-096).
@@ -6503,10 +6600,11 @@ fn require_protocol_results_for_refusals(package: &CheckedPackage) -> Result<(),
 /// with [`EmitRefusal::OutputLimit`] in place of being returned.
 pub fn emit_checked(package: &CheckedPackage, limits: EmitLimits) -> Result<Emission, EmitRefusal> {
     require_protocol_results_for_refusals(package)?;
+    let cancel = source_emission_cancel(package, limits)?;
     if let Some(emission) = package.remembered_emission() {
         return remembered_within(&emission, limits, package.graph());
     }
-    emit_checked_with_cancel(package, &Cancel::new(), limits)
+    emit_checked_with_cancel(package, &cancel, limits)
 }
 
 /// The emission of the library `identity` that `package` linked
@@ -6570,7 +6668,7 @@ pub fn emit_checked_with_protocol_results(
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
         package,
         &[],
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         limits,
     )
 }
@@ -6743,7 +6841,12 @@ pub fn emit_checked_with_temporal_selections(
     selections: &[TemporalClockSelection],
     limits: EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    emit_checked_with_temporal_selections_and_cancel(package, selections, &Cancel::new(), limits)
+    emit_checked_with_temporal_selections_and_cancel(
+        package,
+        selections,
+        &source_emission_cancel(package, limits)?,
+        limits,
+    )
 }
 
 /// Emit with exact temporal selections while polling the caller's cancellation
@@ -6777,7 +6880,10 @@ pub fn emit_checked_for_analysis(
     selections: &[TemporalClockSelection],
     limits: EmitLimits,
 ) -> crate::AnalysisEmission {
-    emit_checked_for_analysis_with_cancel(package, selections, &Cancel::new(), limits)
+    match source_emission_cancel(package, limits) {
+        Ok(cancel) => emit_checked_for_analysis_with_cancel(package, selections, &cancel, limits),
+        Err(refusal) => crate::AnalysisEmission::Refused(refusal),
+    }
 }
 
 /// The analysis emission under the caller's cancellation handle.
@@ -7059,6 +7165,7 @@ fn append_schedulability_claims(
             ordinal: 0,
         };
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
@@ -7161,6 +7268,7 @@ fn append_schedulability_claims(
             )
             .map_err(encoding)?;
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: id.clone(),
                 role: CheckedOccurrenceRole::Claim,
                 ordinal: *ordinal,
@@ -7620,6 +7728,7 @@ fn push_scalar_type_unchecked(
         ordinal: 0,
     };
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
@@ -7651,7 +7760,7 @@ fn push_scalar_type_unchecked(
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget>,
 ) -> Result<(), EmitRefusal> {
     if let Some(budget) = use_budget {
         use fsl_semantics::check::SourceUseBudget;
@@ -7789,7 +7898,7 @@ fn rekey_timed_model_nodes(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
-    use_budget: &mut UseEmissionBudget<'_>,
+    use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut substitutions = Vec::new();
     let mut keys = ids.key_reader();
@@ -7841,7 +7950,7 @@ fn apply_renames(
     source_map: &mut [CheckedSourceMapEntry],
     term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
     substitutions: &mut Vec<(NodeKey, NodeKey)>,
-    use_budget: Option<&mut UseEmissionBudget<'_>>,
+    use_budget: Option<&mut UseEmissionBudget>,
 ) -> Result<(), EmitRefusal> {
     // Several changed operands may meet at one node (for example, a slot
     // domain and its presence predicate). Rebuild each target from its
@@ -8203,6 +8312,7 @@ fn append_model_roots<'a>(
         let root = model_root_node(ids, selection, key);
         let region = region.ok_or(EmitRefusal::SourceMapInvariant)?;
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: root.node_id.clone(),
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
@@ -8329,6 +8439,7 @@ fn normalize_model_declaration_occurrences(
         });
         if !inserted {
             source_map.push(CheckedSourceMapEntry {
+                temporal_intervals: None,
                 node_id: node.node_id.clone(),
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
@@ -8648,7 +8759,7 @@ pub fn emit_checked_with_probe(
         package,
         |location| graph.region(location),
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         EmitPackagePlan {
             decodes: &ir_decodes,
             temporal_selections: &[],
@@ -8674,7 +8785,7 @@ pub fn emit_package(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         &[],
         limits,
@@ -8697,7 +8808,7 @@ pub fn emit_package_with_temporal_selections(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         selections,
         limits,
@@ -8727,7 +8838,7 @@ fn emit_package_with_fault(
         package,
         regions,
         fault,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         &[],
         limits,
@@ -8750,7 +8861,7 @@ fn emit_package_decoding(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         decodes,
         &[],
         limits,
@@ -9181,7 +9292,7 @@ pub(crate) fn emitted_document_nodes(
         package,
         regions,
         |_| None,
-        &Cancel::new(),
+        &source_emission_cancel(package, limits)?,
         &ir_decodes,
         &[],
         limits,
@@ -9226,7 +9337,23 @@ fn emit_package_nodes(
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
-    let mut use_budget = UseEmissionBudget::new(limits, cancel);
+    let mut local_budget;
+    let mut original_budget;
+    let mut use_budget = if let Some(owner) = package.source_use_owner() {
+        original_budget = owner
+            .lock()
+            .map_err(|_| EmitRefusal::SourceUseOwnerPoisoned)?;
+        if !original_budget.matches_context(limits, cancel) {
+            return Err(EmitRefusal::SourceUseContextChanged);
+        }
+        &mut *original_budget
+    } else {
+        if !package.graph().temporal_clauses().is_empty() {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
+        local_budget = UseEmissionBudget::new(limits, cancel);
+        &mut local_budget
+    };
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
     let ids_table = StructuralIds::default();
     let ids = &ids_table;
@@ -9410,7 +9537,7 @@ fn emit_package_nodes(
             )
         })
         .collect();
-    let (mut source_map, mut sources) = source_map(&order, &regions)?;
+    let (mut source_map, mut sources) = source_map(graph, &order, &regions, &mut use_budget)?;
     sources.extend(graph.sources().into_iter().map(source_artifact));
     let wire_nodes =
         order
@@ -9764,6 +9891,7 @@ fn emit_package_nodes(
                         .copied()
                         .unwrap_or((source_region.start(), source_region.end()));
                     source_map.push(CheckedSourceMapEntry {
+                        temporal_intervals: None,
                         node_id: node.node_id.clone(),
                         role: occurrence.role.clone(),
                         ordinal: occurrence.ordinal,
@@ -11884,6 +12012,7 @@ fn write_time_nominal(
         None => generated.clone(),
     };
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role.clone(),
         ordinal: occurrence.ordinal,
@@ -13684,10 +13813,7 @@ fn component_target_packages(
 fn write_index_segments(
     input: IndexSegmentInput<'_>,
     probe: &mut dyn EmitProbe,
-    mut original_roots: Option<(
-        &original_roots::OriginalRoots<'_>,
-        &mut UseEmissionBudget<'_>,
-    )>,
+    mut original_roots: Option<(&original_roots::OriginalRoots<'_>, &mut UseEmissionBudget)>,
 ) -> Result<(HashMap<NodeKey, CheckedNodeId>, Vec<NodeKey>), EmitRefusal> {
     let IndexSegmentInput {
         ids,
@@ -14120,7 +14246,8 @@ mod location_paths;
 mod original_roots;
 mod use_budget;
 mod use_locations;
-use use_budget::{source_use_refusal, UseEmissionBudget};
+use use_budget::source_use_refusal;
+pub use use_budget::UseEmissionBudget;
 pub(crate) use use_locations::{
     heap_order as order_metadata, reserve_slot as reserve_metadata_slot, UseProducerBudget,
 };

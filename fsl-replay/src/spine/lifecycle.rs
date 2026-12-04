@@ -4411,6 +4411,7 @@ impl<'a> Resolution<'a> {
     }
 
     /// One unit through S3 and S4 once its imports are resolved.
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
     fn finish_unit(
         &mut self,
         frame: &mut Frame,
@@ -4568,24 +4569,23 @@ impl<'a> Resolution<'a> {
         let by_name_clocks = self
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
+        let mut source_use = pkg::UseEmissionBudget::new(limits.package.emit(), cancel);
         let graph = charged(cancel, &mut self.work.s3, || {
-            if frame.raw == self.continuation_source {
-                declarations.check_with_protocol_continuation_and_cancel(
-                    self.check_mode,
-                    limits.checking,
-                    &S6aRewardEvaluator,
-                    cancel,
-                )
-            } else {
-                declarations.check_with_cancel(
-                    self.check_mode,
-                    limits.checking,
-                    &S6aRewardEvaluator,
-                    cancel,
-                )
-            }
+            source_use.check_source(
+                declarations,
+                self.check_mode,
+                limits.checking,
+                &S6aRewardEvaluator,
+                frame.raw == self.continuation_source,
+            )
         })
-        .map_err(|refusals| {
+        .map_err(|failure| {
+            let refusals = match failure {
+                fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+                fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                    return emit_refusal(pkg::UseEmissionBudget::source_refusal(refusal))
+                }
+            };
             let refusals = pending.report(refusals);
             if let Some(clocks) = by_name_clocks {
                 if let Some(refusal) = refusals.iter().find_map(|refusal| {
@@ -4641,8 +4641,13 @@ impl<'a> Resolution<'a> {
             graph.with_unit_refusals(refusals, region)
         };
         charged(cancel, &mut self.work.s4, || {
-            pkg::CheckedPackage::link_with(graph, links, self.limits.package.emit())
-                .map_err(Box::new)
+            pkg::CheckedPackage::link_with_prepared(
+                graph,
+                links,
+                self.limits.package.emit(),
+                source_use,
+            )
+            .map_err(Box::new)
         })
         .map_err(|refusal| Box::new(CompileRefusal::Link(*refusal)))
     }

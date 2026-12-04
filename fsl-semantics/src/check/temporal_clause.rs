@@ -3002,6 +3002,9 @@ pub struct PackageClauseForm {
     pub captures: Vec<(String, ValueType)>,
     /// The formula's nodes in arena order; the root is the first.
     pub formula: Vec<PackageFormulaNode>,
+    /// Exact authored interval members, indexed by the admitted Formula visit.
+    /// The shared pair retains its original source-arena ordinal separately.
+    pub temporal_intervals: Vec<Option<filament_contract_model::CheckedTemporalIntervalSource>>,
     /// The admitted model-operation fairness constraints, in first-occurrence
     /// order, with their authenticated effective declaring identities.
     pub fairness: Vec<FairnessConstraint>,
@@ -3027,15 +3030,12 @@ pub enum PackageClauseRefusal {
     /// The parameter types do not classify within the position limit.
     #[error("the clause's parameter domains do not classify: {0:?}")]
     Domains(crate::family::ClassifyFailure),
-    /// The package form's predicates do not fit its state-graph form.
+    /// The package form's predicates or admitted source facts do not fit its clause.
     #[error("the package state-graph predicates do not fit the claim form")]
     Shape,
     /// The clause's clock binding key is not a node key.
     #[error("the clause's clock binding is not keyed")]
     ClockBinding,
-    /// The package carries a punctual interval but no exact interval source span.
-    #[error("the package form has no source span for its punctual interval")]
-    PunctualSource,
 }
 
 /// Why the facts-only package property classification stopped.
@@ -3396,7 +3396,7 @@ impl CheckedTemporalClause {
     /// # Errors
     /// Returns the ordinary package-form refusal for malformed facts, a
     /// mismatched profile or clock, or an unavailable punctual source span.
-    #[implements("FR-234-AC-1", "FR-940-AC-6")]
+    #[implements("FR-234-AC-1", "FR-234-AC-3", "FR-940-AC-6", "FSpec-FR-322-AC-664")]
     pub fn of_package_model_time_form(
         form: PackageClauseForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -3409,13 +3409,41 @@ impl CheckedTemporalClause {
         if form.clock != timed::MODEL_TIME || !matches!(form.over.1, ValueType::Reference(_)) {
             return Err(PackageClauseRefusal::ClockBinding);
         }
+        let mut first_punctual = None;
+        for (position, node) in form.formula.iter().enumerate() {
+            let interval = match node {
+                PackageFormulaNode::Unary { interval, .. }
+                | PackageFormulaNode::Binary { interval, .. } => interval.as_ref(),
+                _ => None,
+            };
+            if matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
+            {
+                let source = form
+                    .temporal_intervals
+                    .get(position)
+                    .and_then(Option::as_ref)
+                    .ok_or(PackageClauseRefusal::Shape)?;
+                if first_punctual
+                    .as_ref()
+                    .is_none_or(|(ordinal, _)| source.source_ordinal < *ordinal)
+                {
+                    let span = Span {
+                        start: usize::try_from(source.region.start)
+                            .map_err(|_| PackageClauseRefusal::Shape)?,
+                        end: usize::try_from(source.region.end)
+                            .map_err(|_| PackageClauseRefusal::Shape)?,
+                    };
+                    first_punctual = Some((source.source_ordinal, span));
+                }
+            }
+        }
         let mut clause = Self::of_package_run_form(form, types, position_limit)?;
         let property = timed::property_form(&clause.formula, clause.activation);
         let punctual = clause.operators.iter().any(|operator| {
             matches!(&operator.interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
         });
         if punctual && !matches!(property, TimedPropertyForm::BoundedWindow { .. }) {
-            return Err(PackageClauseRefusal::PunctualSource);
+            clause.claim.punctual = first_punctual.map(|(_, span)| span);
         }
         clause.clock_binding = clock_binding(
             clause.clock_binding.package(),
@@ -3575,6 +3603,7 @@ mod package_property_budget_tests {
             trigger: None,
             captures: vec![],
             formula,
+            temporal_intervals: vec![],
             fairness: vec![],
             populations: vec![],
         }

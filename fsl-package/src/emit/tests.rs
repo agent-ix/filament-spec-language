@@ -175,6 +175,7 @@ mod state_transition;
 mod step_relation;
 mod temporal_aggregate;
 mod temporal_clause;
+mod temporal_interval_sources;
 mod temporal_package_route;
 mod terminal;
 mod timed_clauses;

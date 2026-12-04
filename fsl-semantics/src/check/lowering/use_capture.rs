@@ -40,6 +40,19 @@ pub trait SourceUseBudget {
     ) -> Result<(), Self::Error>;
 }
 
+impl<B: SourceUseBudget + ?Sized> SourceUseBudget for &mut B {
+    type Error = B::Error;
+    #[implements("FSpec-FR-322-AC-666")]
+    fn charge(
+        &mut self,
+        kind: NativeJoinChargeKind,
+        amount: u128,
+        locus: SourceUseLocus,
+    ) -> Result<(), Self::Error> {
+        (**self).charge(kind, amount, locus)
+    }
+}
+
 /// Stable conditions for reading original source-use captures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceUseRefusalCode {
@@ -241,6 +254,7 @@ pub(crate) struct Captures {
     pub(super) records: Vec<Record>,
     pub(super) edges: Vec<Edge>,
     pub(super) owners: Vec<Owner>,
+    pub(crate) temporal_intervals: Vec<super::super::temporal_source::IntervalCapture>,
 }
 
 /// A semantic leaf together with the original edges that produced it.
@@ -347,7 +361,7 @@ fn charge<B: SourceUseBudget>(
         .map_err(SourceUseRefusal::Budget)
 }
 
-fn push<T, B: SourceUseBudget>(
+pub(crate) fn push<T, B: SourceUseBudget>(
     values: &mut Vec<T>,
     value: T,
     locus: SourceUseLocus,
@@ -728,6 +742,7 @@ mod tests {
                 records,
                 edges,
                 owners,
+                temporal_intervals: Vec::new(),
             },
             occurrences,
         )

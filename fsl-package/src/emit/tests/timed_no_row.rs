@@ -63,6 +63,25 @@ fn checked(
         )
 }
 
+fn prepared(unit: &str) -> (fsl_semantics::CheckedGraph, crate::UseEmissionBudget) {
+    let document = document();
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let declarations =
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
+    let mut owner =
+        crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
+    let graph = owner
+        .check_source(
+            declarations,
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            false,
+        )
+        .unwrap_or_else(|refusal| panic!("the original source preparation checks: {refusal:?}"));
+    (graph, owner)
+}
+
 fn evidence_for(wire: &Value) -> CheckedPackageEvidence {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -93,8 +112,9 @@ fn member<'n>(node: &'n Value, name: &str) -> &'n Value {
 
 /// The emission of the Timed unit with no clock selection supplied.
 fn emitted(unit: &str) -> (Emission, Value) {
-    let graph = checked(unit).unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    let (graph, owner) = prepared(unit);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
+    let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted, []);
     let wire = wire(&emission);
     (emission, wire)
@@ -210,13 +230,13 @@ fn a_timed_clause_over_a_model_without_a_time_source_refuses() {
 fn a_clock_selection_supplied_for_a_timed_clause_is_refused() {
     use filament_contract_model::ClockConfiguration as Clock;
     let unit = unit(TIMED, SOURCE);
-    let graph = checked(&unit).expect("the unit checks");
+    let (graph, owner) = prepared(&unit);
     let [temporal] = graph.temporal_clauses() else {
         panic!("one temporal clause");
     };
     let span = temporal.clause().span();
     let source = graph.source().clone();
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
     for clock in [
         Clock::EventPosition {
             sequence_authority: "test-order-events".into(),
@@ -302,7 +322,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
     // binding channel is required by the reader.
     let source = unit("filament.temporal.event-position.false-extension/v1", "")
         .replace(BODY, "eventually[0,1] holds(true)");
-    let graph = checked(&source).expect("the clocked clause checks");
+    let (graph, owner) = prepared(&source);
     let [temporal] = graph.temporal_clauses() else {
         panic!("one temporal clause");
     };
@@ -313,7 +333,7 @@ fn a_required_temporal_binding_channel_cannot_be_omitted() {
             sequence_authority: "ac52-order".into(),
         },
     );
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
     let emission = crate::emit::emit_checked_with_temporal_selections(
         &package,
         &[selection],

@@ -443,6 +443,46 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
     );
 }
 
+/// Unsupported punctual clauses retain the complete public source locus.
+#[trace("FR-234-AC-3", "FR-940-AC-6", "FSpec-FR-322-AC-664")]
+#[test]
+fn punctual_model_time_clause_preserves_public_locus_from_bytes() {
+    let formula = "always (holds(c.phase = 0) implies eventually[2 ms, 2 ms] holds(c.phase = 1))";
+    let ws = Workspace::new("dense-timed-punctual-source");
+    let world = crate::timed_world::world(&crate::timed_world::document(&["x"], &[]), "", DENSE);
+    let path = request_over(
+        &ws,
+        &unit(formula),
+        &world.document,
+        &world.snapshots.values().cloned().collect::<Vec<_>>(),
+        json!({"items": [{"claim": "Claim", "kind": "temporal-satisfaction"}]}),
+    );
+    let source = analyze(&path);
+    assert_eq!(
+        label(&source.item(0)),
+        "unsupported",
+        "{}",
+        source.document()
+    );
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let (members, _) = package_selection_named(&ws, &request["request"], "analyze-unit");
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    assert_eq!(package.exit, source.exit);
+    assert_eq!(
+        package.stdout, source.stdout,
+        "whole public unsupported locus and diagnostics"
+    );
+}
+
 /// Every admitted atom charge stays in its original order on the package route.
 #[trace("FR-940-AC-6", "FR-850-AC-2")]
 #[test]

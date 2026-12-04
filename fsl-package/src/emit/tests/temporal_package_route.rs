@@ -10,7 +10,8 @@ use filament_contract_model::{
 };
 
 use super::temporal_clause::{
-    check_graph, compile, compile_with, declared, declared_on, evidence, fixture_clock, unit, EVENT,
+    compile, compile_with, declared, declared_on, evidence, fixture_clock, prepared_graph, unit,
+    EVENT,
 };
 use super::*;
 use crate::checked_views::{instance_bound_atoms, temporal_subject};
@@ -64,7 +65,9 @@ fn native_use_slot_corpus(
 ) -> std::collections::BTreeSet<filament_contract_model::CheckedUseLocationSlot> {
     use filament_contract_model::{CheckedTerm, CheckedUseLocationSlot as Slot, NativeJoinBudget};
     use fsl_semantics::check::BodyTerm;
-    let graph = check_graph(text);
+    let (graph, owner) =
+        prepared_graph(text, EmitLimits::fixture(), &filament_exact::Cancel::new())
+            .expect("source preparation is admitted");
     let mut selections = graph
         .temporal_clauses()
         .iter()
@@ -93,7 +96,7 @@ fn native_use_slot_corpus(
             clock,
         ))
     }));
-    let checked = CheckedPackage::link(graph);
+    let checked = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
     let emission = crate::emit::emit_checked_with_temporal_selections(
         &checked,
         &selections,
@@ -946,7 +949,8 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
     let text = unit(EVENT, &declarations);
     let run = |limits: EmitLimits, probe: &mut Spend| {
         // A new owner bypasses complete-emission reuse on every boundary.
-        let graph = check_graph(&text);
+        let cancel = filament_exact::Cancel::new();
+        let (graph, owner) = prepared_graph(&text, limits, &cancel)?;
         let selections = graph
             .temporal_clauses()
             .iter()
@@ -958,13 +962,13 @@ fn consuming_producer_has_one_exact_caller_allowance_for_all_roots() {
                 )
             })
             .collect::<Vec<_>>();
-        let package = CheckedPackage::link(graph);
+        let package = CheckedPackage::link_prepared(graph, owner)?;
         let graph = package.graph();
         emit_package_nodes(
             &package,
             |location| graph.region(location),
             |_| None,
-            &filament_exact::Cancel::new(),
+            &cancel,
             &ir_decodes,
             &selections,
             limits,

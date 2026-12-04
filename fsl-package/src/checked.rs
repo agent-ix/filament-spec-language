@@ -228,6 +228,8 @@ use crate::emit::{emit_checked, Emission, EmitRefusal};
 /// filament:canonical
 pub struct CheckedPackage {
     graph: Arc<CheckedGraph>,
+    #[cfg(feature = "std")]
+    source_use_owner: Option<std::sync::Mutex<crate::UseEmissionBudget>>,
     /// E4's checked dependency closure: each directly imported package's
     /// own checked package, compiled from its source, by library name
     /// ([`Self::link_with`]). Shared: one
@@ -357,6 +359,9 @@ pub struct Import {
 #[cfg(feature = "std")]
 #[derive(Debug, thiserror::Error)]
 pub enum LinkRefusal {
+    /// The supplied preparation belongs to another original source check.
+    #[error("source linking requires its original prepared source-use owner")]
+    SourceUseOwnerRequired,
     /// An import names a different library than the emitted package declares.
     #[error("import {expected} resolves to package {actual}")]
     IdentityMismatch {
@@ -395,6 +400,7 @@ impl LinkRefusal {
     /// The catalog code.
     pub fn code(&self) -> Code {
         match self {
+            Self::SourceUseOwnerRequired => Code::RuntimeInvariant,
             Self::ConflictingDefinition { .. } | Self::IdentityMismatch { .. } => {
                 Code::InvalidPackage
             }
@@ -409,6 +415,7 @@ impl LinkRefusal {
     /// The catalog cause, where the catalog names one.
     pub fn cause(&self) -> Option<&'static str> {
         match self {
+            Self::SourceUseOwnerRequired => None,
             Self::ConflictingDefinition { .. } => Some("conflicting-definition"),
             Self::IdentityMismatch { .. } => None,
             Self::DependencyEmission { .. } => None,
@@ -432,6 +439,8 @@ impl DebugWith for CheckedPackage {
             direct_imports,
             #[cfg(feature = "std")]
             emission,
+            #[cfg(feature = "std")]
+                source_use_owner: _,
         } = self;
         let dependencies: BTreeMap<_, _> = dependencies
             .iter()
@@ -592,6 +601,8 @@ impl CheckedPackage {
     pub fn link(graph: CheckedGraph) -> Self {
         Self {
             graph: Arc::new(graph),
+            #[cfg(feature = "std")]
+            source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             #[cfg(feature = "std")]
@@ -601,6 +612,33 @@ impl CheckedPackage {
             #[cfg(feature = "std")]
             emission: RwLock::new(None),
         }
+    }
+
+    /// Link a source graph with the exact owner that paid its interval captures.
+    /// Source checking without this preparation remains valid for evaluation.
+    /// Later emissions retain this owner's paid prefix, native work/storage
+    /// limits and cancellation identity. They do not reconstruct its allowance.
+    ///
+    /// # Errors
+    /// Refuses an owner from another original source check.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn link_prepared(
+        graph: CheckedGraph,
+        owner: crate::UseEmissionBudget,
+    ) -> Result<Self, EmitRefusal> {
+        if !owner.prepared_for(&graph) {
+            return Err(EmitRefusal::SourceUseOwnerRequired);
+        }
+        let mut package = Self::link(graph);
+        package.source_use_owner = Some(std::sync::Mutex::new(owner));
+        Ok(package)
+    }
+
+    /// The retained original owner, borrowed without rebuilding its allowance.
+    #[cfg(feature = "std")]
+    pub(crate) fn source_use_owner(&self) -> Option<&std::sync::Mutex<crate::UseEmissionBudget>> {
+        self.source_use_owner.as_ref()
     }
 
     /// The E4 link step with a dependency closure (ADR-011 §2.1 E4, §4
@@ -668,12 +706,33 @@ impl CheckedPackage {
         }
         Ok(Self {
             graph: Arc::new(graph),
+            source_use_owner: None,
             dependencies,
             selections,
             dependency_emissions,
             direct_imports,
             emission: RwLock::new(None),
         })
+    }
+
+    /// Link imports and retain the owner of this original prepared source check.
+    ///
+    /// # Errors
+    /// Preserves ordinary linking failures. A caller must prepare this exact graph.
+    #[cfg(feature = "std")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    pub fn link_with_prepared(
+        graph: CheckedGraph,
+        imports: Vec<Import>,
+        emit: EmitLimits,
+        owner: crate::UseEmissionBudget,
+    ) -> Result<Self, LinkRefusal> {
+        if !owner.prepared_for(&graph) {
+            return Err(LinkRefusal::SourceUseOwnerRequired);
+        }
+        let mut package = Self::link_with(graph, imports, emit)?;
+        package.source_use_owner = Some(std::sync::Mutex::new(owner));
+        Ok(package)
     }
 
     /// FR-304: gives this package the abstraction relation `bindings` check

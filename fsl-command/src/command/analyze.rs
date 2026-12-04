@@ -731,6 +731,7 @@ fn package_input_refusal(
 
 /// A selected clause is distinct from an absent claim name, including when
 /// its checked form reaches a stage limit.
+#[implements("FR-940-AC-6")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::check::PackageClauseRefusal,
@@ -738,7 +739,7 @@ fn package_clause_refusal(
     use fsl_semantics::check::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
-        PackageClauseRefusal::Profile(_) | PackageClauseRefusal::PunctualSource => {
+        PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
                 detail: format!(": {message}"),
@@ -913,6 +914,7 @@ mod package_intake_tests {
             populations: Vec::new(),
             fairness: Vec::new(),
             formula: vec![fsl_semantics::check::PackageFormulaNode::Constant(true)],
+            temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
         assert!(

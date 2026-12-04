@@ -56,11 +56,17 @@ fn with_routes<R>(
         Vec::new(),
     )
     .expect("the unit assembles");
-    let graph = declarations
-        .check(
+    let mut owner = fsl_package::UseEmissionBudget::new(
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    );
+    let graph = owner
+        .check_source(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            false,
         )
         .expect("the aggregate clause checks");
     let selection = graph
@@ -76,7 +82,7 @@ fn with_routes<R>(
             )
         })
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("original source owner links");
     let emission = emit_checked_with_temporal_selections(
         &package,
         &selection,

@@ -1594,6 +1594,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FSpec-FR-322-AC-663", "FSpec-FR-322-AC-666")]
     fn temporal_clause_forms_for_use(
         &self,
         rows: &[&filament_contract_model::TemporalClauseName],
@@ -1631,7 +1632,7 @@ impl<'p> BarePackage<'p> {
             };
             let formula_rows =
                 crate::occurrence_source::admitted_use_rows(self.package(), &root, work.budget)?;
-            forms.push(self.finish_temporal_clause_form(
+            let mut form = self.finish_temporal_clause_form(
                 row,
                 node,
                 FormParts {
@@ -1663,7 +1664,93 @@ impl<'p> BarePackage<'p> {
                         },
                     work: &mut work,
                 },
-            )?);
+            )?;
+            work.items(body.formula.len())?;
+            form.temporal_intervals = Vec::with_capacity(body.formula.len());
+            for (position, entry) in body.formula.iter().enumerate() {
+                work.visit()?;
+                let formula_ordinal = u64::try_from(position)
+                    .map_err(|_| crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
+                let interval_root = filament_contract_model::CheckedUseLocationRoot {
+                    declaration: row.declaration.clone(),
+                    occurrence: row.occurrence,
+                    slot: filament_contract_model::CheckedUseLocationSlot::TemporalInterval {
+                        formula_ordinal,
+                    },
+                };
+                let copied = {
+                    let cursor = self
+                        .package()
+                        .use_locations_with_budget(&interval_root, work.budget);
+                    match cursor {
+                        Err(error)
+                            if error.error
+                                == filament_contract_model::CheckedUseLocationReadError::MissingRoot
+                                && entry.interval.is_none() =>
+                        {
+                            None
+                        }
+                        Err(error) => {
+                            return Err(crate::occurrence_source::UseSourceRefusal::Source(
+                                crate::occurrence_source::OccurrenceSourceRefusal::Use(error.error),
+                            )
+                            .into())
+                        }
+                        Ok(mut cursor) => {
+                            let selected = cursor.next_location().map_err(|error|
+                                crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(error)))?
+                                .ok_or(crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(
+                                        filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;
+                            let pair = selected.temporal_interval.ok_or(
+                                crate::occurrence_source::UseSourceRefusal::Source(
+                                    crate::occurrence_source::OccurrenceSourceRefusal::Use(
+                                        filament_contract_model::CheckedUseLocationReadError::MissingRow)))?;
+                            Some((
+                                pair.operator_region.start,
+                                pair.operator_region.end,
+                                pair.region.start,
+                                pair.region.end,
+                                pair.source_ordinal,
+                            ))
+                        }
+                    }
+                };
+                let pair = if let Some((operator_start, operator_end, start, end, source_ordinal)) =
+                    copied
+                {
+                    // The native cursor independently admitted the shared pair.
+                    // Its source equals this same Formula visit's source; copy
+                    // only after releasing the cursor's borrow of our ledger.
+                    let selected = formula_rows
+                        .rows()
+                        .get(position)
+                        .ok_or(crate::occurrence_source::UseSourceRefusal::SizeOverflow)?;
+                    work.items(1)?;
+                    for _ in 0..2 {
+                        work.text(&selected.region.source.authority)?;
+                        work.text(&selected.region.source.identity)?;
+                    }
+                    Some(filament_contract_model::CheckedTemporalIntervalSource {
+                        operator_region: filament_contract_model::CheckedSourceRegion {
+                            source: selected.region.source.clone(),
+                            start: operator_start,
+                            end: operator_end,
+                        },
+                        region: filament_contract_model::CheckedSourceRegion {
+                            source: selected.region.source.clone(),
+                            start,
+                            end,
+                        },
+                        source_ordinal,
+                    })
+                } else {
+                    None
+                };
+                form.temporal_intervals.push(pair);
+            }
+            forms.push(form);
         }
         Ok(forms)
     }
@@ -2065,6 +2152,7 @@ impl<'p> BarePackage<'p> {
             trigger,
             captures,
             formula,
+            temporal_intervals: Vec::new(),
             fairness,
             populations: Vec::new(),
         })

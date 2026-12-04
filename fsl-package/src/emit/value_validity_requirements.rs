@@ -539,6 +539,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     };
     nodes.push(node);
     source_map.push(CheckedSourceMapEntry {
+        temporal_intervals: None,
         node_id: id.clone(),
         role: occurrence.role,
         ordinal: occurrence.ordinal,
@@ -866,6 +867,7 @@ pub(super) fn append(
             body,
         });
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: id.clone(),
             role: occurrence.role,
             ordinal: occurrence.ordinal,

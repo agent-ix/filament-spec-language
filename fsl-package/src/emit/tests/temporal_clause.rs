@@ -106,7 +106,12 @@ pub(super) fn compile_with(
         &fsl_semantics::check::CheckedTemporalClause,
     ) -> Option<filament_contract_model::ClockConfiguration>,
 ) -> Compiled {
-    let graph = check_graph(unit);
+    let (graph, owner) = prepared_graph(
+        unit,
+        crate::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the source preparation is admitted");
     let mut selections: Vec<_> = graph
         .temporal_clauses()
         .iter()
@@ -127,7 +132,7 @@ pub(super) fn compile_with(
     });
     let clauses = graph.temporal_clauses().to_vec();
     let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+        &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )
@@ -250,18 +255,70 @@ pub(super) fn check_graph(unit: &str) -> fsl_semantics::CheckedGraph {
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
 
+pub(super) fn prepared_graph(
+    unit: &str,
+    limits: EmitLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<(fsl_semantics::CheckedGraph, crate::UseEmissionBudget), EmitRefusal> {
+    let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
+    let declarations =
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
+    let mut owner = crate::UseEmissionBudget::new(limits, cancel);
+    let graph = owner
+        .check_source(
+            declarations,
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            false,
+        )
+        .map_err(|refusal| match refusal {
+            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                crate::UseEmissionBudget::source_refusal(refusal)
+            }
+            fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => {
+                panic!("the package checks: {refusals:?}")
+            }
+        })?;
+    Ok((graph, owner))
+}
+
+fn prepared_package(
+    unit: &str,
+    limits: EmitLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<CheckedPackage, EmitRefusal> {
+    let (graph, owner) = prepared_graph(unit, limits, cancel)?;
+    CheckedPackage::link_prepared(graph, owner)
+}
+
 fn check_graph_with_s3_input_limit(
     unit: &str,
     input_bytes: u64,
-) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<
+    (fsl_semantics::CheckedGraph, crate::UseEmissionBudget),
+    Vec<fsl_semantics::check::SemanticCheckRefusal>,
+> {
     let packages = fsl_semantics::model::intake::package_input([document()]).unwrap();
-    assemble_with_models(unit.as_bytes(), &packages)
-        .expect("the unit assembles")
-        .check(
+    let declarations =
+        assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
+    let mut owner =
+        crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
+    let graph = owner
+        .check_source(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default().with_input_bytes(input_bytes),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            false,
         )
+        .map_err(|refusal| match refusal {
+            fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+            fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("the fixture source capture is funded: {refusal:?}")
+            }
+        })?;
+    Ok((graph, owner))
 }
 
 /// FR-322-AC-294: the emitter joins each explicit clock selection to one
@@ -439,7 +496,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
     );
 
     let mut exact = 0;
-    let graph = loop {
+    let (graph, owner) = loop {
         match check_graph_with_s3_input_limit(&source, exact) {
             Ok(graph) => break graph,
             Err(refusals) => {
@@ -463,7 +520,8 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
     };
     assert!(exact > 0);
     let refusals = check_graph_with_s3_input_limit(&source, exact - 1)
-        .expect_err("one byte below the measured S3 limit refuses");
+        .err()
+        .expect("one byte below the measured S3 limit refuses");
     assert!(refusals.iter().any(|refusal| {
         matches!(
             refusal.cause.as_ref(),
@@ -485,7 +543,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
         })
         .collect();
     let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+        &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )
@@ -504,7 +562,9 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
         &declared("Bound", "eventually[0,1] holds(c.versionNumber = 2)"),
     );
     let source_len = source_text.len() as u64;
-    let graph = check_graph(&source_text);
+    let cancel = filament_exact::Cancel::new();
+    let (graph, owner) = prepared_graph(&source_text, EmitLimits::fixture(), &cancel)
+        .expect("the source preparation is admitted");
     let temporal = graph
         .temporal_clauses()
         .first()
@@ -512,7 +572,8 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     let source_ref = graph.source();
     let source_label = format!("{}/{}", source_ref.authority(), source_ref.identity());
     let span = temporal.clause().span();
-    let package = CheckedPackage::link(graph);
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let refusal = emit_checked(&package)
         .expect_err("configured temporal clauses require explicit clock selection");
     assert!(matches!(
@@ -529,12 +590,9 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
         )),
         "{message}"
     );
-    let refusal = crate::emit::emit_checked_with_cancel(
-        &package,
-        &filament_exact::Cancel::new(),
-        crate::EmitLimits::fixture(),
-    )
-    .expect_err("the cancelable default also refuses to invent a clock configuration");
+    let refusal =
+        crate::emit::emit_checked_with_cancel(&package, &cancel, crate::EmitLimits::fixture())
+            .expect_err("the cancelable default also refuses to invent a clock configuration");
     assert!(matches!(
         refusal,
         crate::emit::EmitRefusal::MissingTemporalClockSelection { .. }
@@ -578,7 +636,9 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         ),
     )
     .replace("model Config =", "profile u = \"filament.temporal.infinite-trace/v1\";\nmodel Config =");
-    let graph = check_graph(&source_text);
+    let cancel = filament_exact::Cancel::new();
+    let (graph, owner) = prepared_graph(&source_text, EmitLimits::fixture(), &cancel)
+        .expect("the source preparation is admitted");
     let declarations: Vec<_> = graph
         .temporal_clauses()
         .iter()
@@ -596,7 +656,8 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             ))
         })
         .collect();
-    let package = CheckedPackage::link(graph);
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let ordinary_refusal =
         crate::emit_checked_with_temporal_selections(&package, &[], crate::EmitLimits::fixture())
             .expect_err("ordinary emission still requires every configured clock selection");
@@ -695,13 +756,15 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
             .unwrap()
             .is_some());
     }
-    let cancel = filament_exact::Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled = filament_exact::Cancel::new();
+    let cancelled_package = prepared_package(&source_text, EmitLimits::fixture(), &cancelled)
+        .expect("the source preparation is admitted before cancellation");
+    cancelled.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         crate::emit_checked_for_analysis_with_cancel(
-            &package,
+            &cancelled_package,
             &[],
-            &cancel,
+            &cancelled,
             crate::EmitLimits::fixture()
         ),
         crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled {
@@ -712,7 +775,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::new(1)),
         crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))
     ));
-    assert_graph_only_identity_budget(&package, &source_text, &partial);
+    assert_graph_only_identity_budget(&source_text, &partial);
 }
 
 /// FR-322-AC-294: configuration shape is checked against the selected law,
@@ -727,17 +790,23 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
 )]
 #[test]
 fn temporal_clock_selections_are_unique_locus_bound_and_profile_typed() {
-    let graph = check_graph(&unit(
-        EVENT,
-        &declared("Bound", "eventually[0,1] holds(c.versionNumber = 2)"),
-    ));
+    let (graph, owner) = prepared_graph(
+        &unit(
+            EVENT,
+            &declared("Bound", "eventually[0,1] holds(c.versionNumber = 2)"),
+        ),
+        EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("source preparation");
     let temporal = &graph.temporal_clauses()[0];
     let event_selection = crate::emit::TemporalClockSelection::new(
         graph.source().clone(),
         temporal.clause().span(),
         fixture_clock(temporal.clause().profile()).expect("event profile selection"),
     );
-    let package = CheckedPackage::link(graph);
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
 
     let duplicate = [event_selection.clone(), event_selection.clone()];
     assert!(matches!(
@@ -843,7 +912,12 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
         ),
     ];
     for (profile, body, law) in cases {
-        let graph = check_graph(&unit(profile, &declared("Bound", body)));
+        let (graph, owner) = prepared_graph(
+            &unit(profile, &declared("Bound", body)),
+            EmitLimits::fixture(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("source preparation");
         let temporal = &graph.temporal_clauses()[0];
         let span = temporal.clause().span();
         let clock = fixture_clock(temporal.clause().profile()).expect("clock profile");
@@ -856,7 +930,8 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
             },
             "the constructor names the definition the clock alternative selects"
         );
-        let package = CheckedPackage::link(graph);
+        let package =
+            CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
         let emission = crate::emit::emit_checked_with_temporal_selections(
             &package,
             std::slice::from_ref(&selected),
@@ -933,7 +1008,12 @@ fn temporal_clock_bindings_follow_node_reference_order() {
             declared("Zeta", "eventually[0,1] holds(c.versionNumber = 3)")
         ),
     );
-    let graph = check_graph(&source);
+    let (graph, owner) = prepared_graph(
+        &source,
+        EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("source preparation");
     let mut selections: Vec<_> = graph
         .temporal_clauses()
         .iter()
@@ -955,7 +1035,8 @@ fn temporal_clock_bindings_follow_node_reference_order() {
         .rev()
         .map(|(_, selection)| selection)
         .collect();
-    let package = CheckedPackage::link(graph);
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let emission = crate::emit::emit_checked_with_temporal_selections(
         &package,
         &reversed,
@@ -1002,17 +1083,23 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
         assert_eq!(refusal.cause(), Some("invalid-value"));
     }
 
-    let event_graph = check_graph(&unit(
-        EVENT,
-        &declared("Bound", "eventually[0,1] holds(c.versionNumber = 2)"),
-    ));
+    let (event_graph, event_owner) = prepared_graph(
+        &unit(
+            EVENT,
+            &declared("Bound", "eventually[0,1] holds(c.versionNumber = 2)"),
+        ),
+        EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("source preparation");
     let event_selection = selection(
         &event_graph,
         C::EventPosition {
             sequence_authority: "valid-authority".into(),
         },
     );
-    let event_package = CheckedPackage::link(event_graph);
+    let event_package =
+        CheckedPackage::link_prepared(event_graph, event_owner).expect("source owner links");
     for authority in [
         String::new(),
         "a".repeat(filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES + 1),
@@ -1024,10 +1111,15 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
         refuses_field(&event_package, &selected, "sequence_authority");
     }
 
-    let fixed_graph = check_graph(&unit(
-        "filament.temporal.fixed-sample.false-extension/v1",
-        &declared("Bound", "eventually[0,5] holds(c.versionNumber = 2)"),
-    ));
+    let (fixed_graph, fixed_owner) = prepared_graph(
+        &unit(
+            "filament.temporal.fixed-sample.false-extension/v1",
+            &declared("Bound", "eventually[0,5] holds(c.versionNumber = 2)"),
+        ),
+        EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("source preparation");
     let fixed = |epoch: N, period: N, unit: String| C::FixedSample {
         epoch,
         period,
@@ -1044,7 +1136,8 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
         &fixed_graph,
         fixed(integer("0"), rational("1", "10"), "test-ms".into()),
     );
-    let fixed_package = CheckedPackage::link(fixed_graph);
+    let fixed_package =
+        CheckedPackage::link_prepared(fixed_graph, fixed_owner).expect("source owner links");
     for (clock, field) in [
         (
             fixed(rational("2", "2"), rational("1", "10"), "test-ms".into()),
@@ -1088,17 +1181,23 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
         refuses_field(&fixed_package, &selected, field);
     }
 
-    let timestamp_graph = check_graph(&unit(
-        "filament.temporal.timestamped-event.finite-window/v1",
-        &declared("Bound", "always[1,9] holds(c.versionNumber >= 1)"),
-    ));
+    let (timestamp_graph, timestamp_owner) = prepared_graph(
+        &unit(
+            "filament.temporal.timestamped-event.finite-window/v1",
+            &declared("Bound", "always[1,9] holds(c.versionNumber >= 1)"),
+        ),
+        EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("source preparation");
     let timestamp_selection = selection(
         &timestamp_graph,
         C::TimestampedEvent {
             timestamp_unit: "test-rfc3339".into(),
         },
     );
-    let timestamp_package = CheckedPackage::link(timestamp_graph);
+    let timestamp_package = CheckedPackage::link_prepared(timestamp_graph, timestamp_owner)
+        .expect("source owner links");
     for timestamp_unit in [
         String::new(),
         "t".repeat(filament_semantic_value::selection::MAX_SELECTION_IDENTITY_BYTES + 1),
@@ -1129,14 +1228,16 @@ fn malformed_temporal_clock_values_refuse_emission_at_the_field() {
             "temporal Bound",
             "record Rec { versionNumber: Int[0, 9]; }\ntemporal Bound",
         );
-        let graph = check_graph(&text);
+        let (graph, owner) =
+            prepared_graph(&text, EmitLimits::fixture(), &filament_exact::Cancel::new())
+                .expect("source preparation");
         let selected = selection(
             &graph,
             C::EventPosition {
                 sequence_authority: "test-order-events".into(),
             },
         );
-        let package = CheckedPackage::link(graph);
+        let package = CheckedPackage::link_prepared(graph, owner).expect("source owner links");
         refuses_field(&package, &selected, "clock_name");
     }
 }
@@ -2596,17 +2697,22 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
     for declaring in ["a", "b"] {
         let text = |name: &str| unit(EVENT, if name == declaring { &clause } else { "" });
         let (a, b) = (text("a"), text("b"));
-        let graph = super::clock_places::assemble_units_with_models(
+        let declarations = super::clock_places::assemble_units_with_models(
             &[("a", a.as_str()), ("b", b.as_str())],
             &[document()],
         )
-        .expect("the units assemble")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
+        .expect("the units assemble");
+        let mut owner =
+            crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
+        let graph = owner
+            .check_source(
+                declarations,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+                false,
+            )
+            .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
         let selections = graph
             .temporal_clauses()
             .iter()
@@ -2625,7 +2731,7 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
             })
             .collect::<Vec<_>>();
         let emission = crate::emit::emit_checked_with_temporal_selections(
-            &CheckedPackage::link(graph),
+            &CheckedPackage::link_prepared(graph, owner).expect("source owner links"),
             &selections,
             crate::EmitLimits::fixture(),
         )
@@ -2667,11 +2773,7 @@ fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text(
     );
 }
 
-fn assert_graph_only_identity_budget(
-    package: &CheckedPackage,
-    source_text: &str,
-    expected: &crate::EmissionGraph,
-) {
+fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::EmissionGraph) {
     use fsl_foundation::Setting;
     #[derive(Default)]
     struct Spend {
@@ -2690,26 +2792,29 @@ fn assert_graph_only_identity_budget(
         }
     }
     let cancel = filament_exact::Cancel::new();
-    let run =
-        |package: &CheckedPackage, limits, spend: &mut Spend, cancel: &filament_exact::Cancel| {
-            let mut retained = AnalysisGraphCapture::default();
-            let graph = package.graph();
-            let result = emit_package_nodes(
-                package,
-                |location| graph.region(location),
-                |_| None,
-                cancel,
-                &ir_decodes,
-                &[],
-                limits,
-                false,
-                Some(&mut retained),
-                spend,
-            );
-            (result, retained)
+    let run = |source: &str, limits, spend: &mut Spend, cancel: &filament_exact::Cancel| {
+        let mut retained = AnalysisGraphCapture::default();
+        let package = match prepared_package(source, limits, cancel) {
+            Ok(package) => package,
+            Err(refusal) => return (Err(refusal), retained, None),
         };
+        let graph = package.graph();
+        let result = emit_package_nodes(
+            &package,
+            |location| graph.region(location),
+            |_| None,
+            cancel,
+            &ir_decodes,
+            &[],
+            limits,
+            false,
+            Some(&mut retained),
+            spend,
+        );
+        (result, retained, Some(package))
+    };
     let mut measured = Spend::default();
-    let (result, retained) = run(package, EmitLimits::fixture(), &mut measured, &cancel);
+    let (result, retained, _) = run(source_text, EmitLimits::fixture(), &mut measured, &cancel);
     assert!(matches!(
         result,
         Err(EmitRefusal::MissingTemporalClockSelection { .. })
@@ -2727,7 +2832,7 @@ fn assert_graph_only_identity_budget(
     );
     let exact = EmitLimits::fixture().with_use_location_limits(total.0, total.1);
     let mut exact_spend = Spend::default();
-    let (result, retained) = run(package, exact, &mut exact_spend, &cancel);
+    let (result, retained, _) = run(source_text, exact, &mut exact_spend, &cancel);
     assert!(matches!(
         result,
         Err(EmitRefusal::MissingTemporalClockSelection { .. })
@@ -2765,7 +2870,7 @@ fn assert_graph_only_identity_budget(
     ] {
         let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
         let mut spend = Spend::default();
-        let (result, retained) = run(package, limits, &mut spend, &cancel);
+        let (result, retained, package) = run(source_text, limits, &mut spend, &cancel);
         let refusal = result.expect_err("combined producer/index limit refuses");
         let diagnostic = refusal.limit().expect("original typed resource cause");
         assert_eq!(diagnostic.setting(), setting);
@@ -2785,28 +2890,26 @@ fn assert_graph_only_identity_budget(
                 ..
             }
         ));
+        let package = package.expect("the denial occurs after original source preparation");
         assert!(
-            matches!(crate::emit_checked_for_analysis(package, &[], limits),
+            matches!(crate::emit_checked_for_analysis(&package, &[], limits),
             crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
                 if limit.setting() == setting && limit.configured_bound() == bound)
         );
     }
     for (work, storage) in [(0, total.1), (total.0, 0)] {
+        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
         assert!(matches!(
-            crate::emit_checked_for_analysis(
-                package,
-                &[],
-                EmitLimits::fixture().with_use_location_limits(work, storage)
-            ),
-            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { .. })
+            prepared_package(source_text, limits, &cancel),
+            Err(EmitRefusal::UseLocationLimit { .. })
         ));
     }
-    let extra = CheckedPackage::link(check_graph(&format!(
+    let extra = format!(
         "{source_text}\n{}",
         declared("Third", "always[0,1] holds(c.versionNumber = 1)")
-    )));
+    );
     let mut extra_spend = Spend::default();
-    let (_, retained) = run(&extra, EmitLimits::fixture(), &mut extra_spend, &cancel);
+    let (_, retained, _) = run(&extra, EmitLimits::fixture(), &mut extra_spend, &cancel);
     assert!(retained.graph.is_some());
     let extra_delta = (
         extra_spend.checkpoints[1].0 - extra_spend.checkpoints[0].0,
@@ -2821,7 +2924,12 @@ fn assert_graph_only_identity_budget(
         cancel_on_producer: Some(cancellation.clone()),
         ..Spend::default()
     };
-    let (result, retained) = run(package, EmitLimits::fixture(), &mut spent, &cancellation);
+    let (result, retained, _) = run(
+        source_text,
+        EmitLimits::fixture(),
+        &mut spent,
+        &cancellation,
+    );
     assert!(matches!(
         result,
         Err(EmitRefusal::Cancelled {

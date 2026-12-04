@@ -1233,11 +1233,17 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         Vec::new(),
     )
     .expect("the package assembles");
-    let graph = declarations
-        .check(
+    let mut owner = fsl_package::UseEmissionBudget::new(
+        fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
+    );
+    let graph = owner
+        .check_source(
+            declarations,
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            false,
         )
         .expect("the twin clauses check");
     let selections = graph
@@ -1258,7 +1264,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             )
         })
         .collect::<Vec<_>>();
-    let package = CheckedPackage::link(graph);
+    let package = CheckedPackage::link_prepared(graph, owner).expect("original source owner links");
     let emission = emit_checked_with_temporal_selections(
         &package,
         &selections,

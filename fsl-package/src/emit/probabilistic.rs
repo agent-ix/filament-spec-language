@@ -72,6 +72,7 @@ pub(super) fn append_probabilistic_nodes(
     pending.sort_by(|left, right| left.node.node_id.cmp(&right.node.node_id));
     for Pending { node, region } in pending {
         source_map.push(CheckedSourceMapEntry {
+            temporal_intervals: None,
             node_id: node.node_id.clone(),
             role: CheckedOccurrenceRole::Declaration,
             ordinal: 0,

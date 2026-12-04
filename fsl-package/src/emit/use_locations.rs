@@ -26,6 +26,19 @@ pub(crate) trait UseProducerBudget: SourceUseBudget<Error = EmitRefusal> {
     fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal>;
 }
 
+impl<B: UseProducerBudget + ?Sized> UseProducerBudget for &mut B {
+    fn node_copy(
+        &mut self,
+        node: &CheckedNodeId,
+        locus: SourceUseLocus,
+    ) -> Result<(), EmitRefusal> {
+        (**self).node_copy(node, locus)
+    }
+    fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal> {
+        (**self).text_copy(text, locus)
+    }
+}
+
 struct SourceEntry {
     key: usize,
     original: usize,
@@ -51,6 +64,7 @@ pub(super) struct UseGraph<'a> {
     "FR-940-AC-29"
 )]
 #[implements("FR-062-AC-9")]
+#[implements("FSpec-FR-322-AC-662", "FSpec-FR-322-AC-663", "FSpec-FR-322-AC-666")]
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
     graph_rows: UseGraph<'_>,
@@ -262,8 +276,6 @@ pub(super) fn checked_use_locations(
                 ordinals.next(source_entry.key, occurrence.ordinal, budget, locus)?;
             budget.node_copy(declaration, locus)?;
             budget.node_copy(application, locus)?;
-            reserve_slot(&mut rows, budget, locus)?;
-            reserve_slot(&mut structural_roots, budget, locus)?;
             let row = CheckedUseSemanticLocation {
                 root: CheckedUseLocationRoot {
                     declaration: declaration.clone(),
@@ -280,6 +292,48 @@ pub(super) fn checked_use_locations(
             // The canonical row's bytes are admitted before the output vector
             // owns it. The complete canonical graph is retained unchanged.
             output.charge(std::slice::from_ref(&row))?;
+            if root.slot == filament_contract_model::CheckedUseLocationSlot::Formula {
+                for pair in source_map[source_entry.original]
+                    .temporal_intervals
+                    .iter()
+                    .flatten()
+                {
+                    budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+                    if pair.operator_region != row.region {
+                        continue;
+                    }
+                    budget.node_copy(declaration, locus)?;
+                    budget.node_copy(application, locus)?;
+                    budget.text_copy(&pair.region.source.authority, locus)?;
+                    budget.text_copy(&pair.region.source.identity, locus)?;
+                    reserve_slot(&mut rows, budget, locus)?;
+                    reserve_slot(&mut structural_roots, budget, locus)?;
+                    let interval = CheckedUseSemanticLocation {
+                        root: CheckedUseLocationRoot {
+                            declaration: declaration.clone(),
+                            occurrence: claim.ordinal,
+                            slot:
+                                filament_contract_model::CheckedUseLocationSlot::TemporalInterval {
+                                    formula_ordinal: visit,
+                                },
+                        },
+                        visit: 0,
+                        application: application.clone(),
+                        occurrence: row.occurrence.clone(),
+                        term_ordinal: 0,
+                        region: pair.region.clone(),
+                        location: CheckedUseLocation {
+                            up: 0,
+                            down: Vec::new(),
+                        },
+                    };
+                    output.charge(std::slice::from_ref(&interval))?;
+                    rows.push(interval);
+                    structural_roots.push((root_key, locus));
+                }
+            }
+            reserve_slot(&mut rows, budget, locus)?;
+            reserve_slot(&mut structural_roots, budget, locus)?;
             rows.push(row);
             structural_roots.push((root_key, locus));
             visit = visit.saturating_add(1);

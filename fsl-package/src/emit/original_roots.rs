@@ -28,7 +28,7 @@ impl<'a> OriginalRoots<'a> {
     #[implements("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     pub(super) fn new<'g>(
         order: &[&'a Candidate<'g>],
-        budget: &mut UseEmissionBudget<'_>,
+        budget: &mut UseEmissionBudget,
     ) -> Result<Self, EmitRefusal> {
         Self::build(
             order.len(),
@@ -48,7 +48,7 @@ impl<'a> OriginalRoots<'a> {
     fn build(
         count: usize,
         mut seed: impl FnMut(usize) -> RootSeed<'a>,
-        budget: &mut UseEmissionBudget<'_>,
+        budget: &mut UseEmissionBudget,
     ) -> Result<Self, EmitRefusal> {
         let locus = SourceUseLocus::Root(0);
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
@@ -87,7 +87,7 @@ impl<'a> OriginalRoots<'a> {
     pub(super) fn key(
         &self,
         id: &CheckedNodeId,
-        budget: &mut UseEmissionBudget<'_>,
+        budget: &mut UseEmissionBudget,
         locus: SourceUseLocus,
     ) -> Result<Option<NodeKey>, EmitRefusal> {
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
@@ -106,7 +106,7 @@ impl<'a> OriginalRoots<'a> {
     fn same_header(
         original: &CheckedNodeId,
         current: &CheckedNodeId,
-        budget: &mut UseEmissionBudget<'_>,
+        budget: &mut UseEmissionBudget,
         locus: SourceUseLocus,
     ) -> Result<bool, EmitRefusal> {
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
