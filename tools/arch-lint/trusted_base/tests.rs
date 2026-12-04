@@ -2127,18 +2127,14 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
         }
     }
     let source = repository().join("fsl-replay/src");
-    let mut checker = vec![
-        source.join("model_check/replay.rs"),
-        source.join("model_check/refinement_replay.rs"),
-        source.join("refinement.rs"),
-    ];
-    for directory in ["certificate", "refinement", "model_check/replay"] {
-        let root = source.join(directory);
-        if root.is_dir() {
-            files(&root, &mut checker);
-        }
-    }
-    const CALLS: [&str; 6] = [
+    let mut checker = Vec::new();
+    files(&source, &mut checker);
+    const CALLS: [&str; 11] = [
+        "::class_of(",
+        "::clause_constraints(",
+        "::fairness_set(",
+        "::fairness_set_with_targets(",
+        "::package_fairness_set(",
         ".class_of(",
         ".clause_constraints(",
         "visibility_constraints(",
@@ -2155,7 +2151,8 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
         for call in CALLS {
             for (number, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or_default();
-                if code.contains(call) {
+                let model_route = code.contains("SubjectSystem::clause_constraints(");
+                if code.contains(call) && !model_route {
                     found.push(format!("{}:{}: {call}", path.display(), number + 1));
                 }
             }

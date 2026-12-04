@@ -517,6 +517,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source_key", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::control", "C-3"),
     ("fsl_replay::certificate::product::product_state_key", "C-1"),
+    ("fsl_eval::simulation::protocol::fairness::ProtocolFairness::encode_into", "C-1"),
     ("fsl_replay::probability_certificate::document::activation::read_general_activation_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::activation::write_general_activation_probability_certificate", "C-1"),
     ("fsl_replay::model_check::item::CheckItemData::into_owned", "C-2"),

@@ -44,7 +44,7 @@ fn is_ra_visibility(member: &ProtocolFairness) -> bool {
 
 /// The class `transition` belongs to under `member` (ADR-027 PA-1, PA-2);
 /// `None` when it belongs to none.
-#[implements("FR-217-AC-4", "FR-217-AC-7")]
+#[implements("FR-212-AC-3", "FR-217-AC-4", "FR-217-AC-7")]
 pub(crate) fn class_of(
     member: &ProtocolFairness,
     transition: &ProtocolTransition,
@@ -352,11 +352,7 @@ pub(crate) fn fairness_set<M: MemoryModel>(
             source_branches(protocol, &governing)
         }
         ProtocolDefinition::Package(view) => {
-            if let Some(target) = targets.first() {
-                return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                    name: target.protocol().to_owned(),
-                });
-            }
+            refuse_package_targets(targets.iter().map(CheckedProtocolFairness::protocol))?;
             operations(&mut members)?;
             members.extend(package_scheduler(view, input.admitted_package())?);
             let governing = inputs
@@ -374,6 +370,19 @@ pub(crate) fn fairness_set<M: MemoryModel>(
         keyed.entry(bytes).or_insert(member);
     }
     Ok(keyed.into_values().collect())
+}
+
+/// The package route refuses an authored protocol target: the source target's
+/// checked node identity names no package control (QSL-4214).
+fn refuse_package_targets<'t>(
+    mut protocols: impl Iterator<Item = &'t str>,
+) -> Result<(), ProtocolFairnessError> {
+    match protocols.next() {
+        Some(name) => Err(ProtocolFairnessError::UnknownProtocolTarget {
+            name: name.to_owned(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// The target an authored protocol constraint names, as `protocol` resolves it.
@@ -603,5 +612,23 @@ impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
         .into_iter()
         .map(|(_, constraint)| constraint)
         .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The package route refuses an authored protocol target as the typed
+    /// `UnknownProtocolTarget`, naming the target's protocol, and accepts none.
+    #[test]
+    fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
+        assert_eq!(
+            refuse_package_targets(["Chatter"].into_iter()),
+            Err(ProtocolFairnessError::UnknownProtocolTarget {
+                name: "Chatter".to_owned()
+            })
+        );
+        assert_eq!(refuse_package_targets(std::iter::empty()), Ok(()));
     }
 }
