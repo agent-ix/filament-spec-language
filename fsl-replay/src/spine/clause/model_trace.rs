@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::temporal::{decisive_over, observed_disposition, refused, OverObject, TraceInput};
-use super::trace_engine::evaluate_model_trace;
+use crate::model_check::trace_engine::evaluate_model_trace;
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use crate::execute::ReplayRefusal;
@@ -461,7 +461,7 @@ pub(super) fn run_behaviours(
         Err(_) => return crate::fault::model_trace("model-clause-has-letters").disposition,
     };
     let evaluator_clause = clause.evaluator_view();
-    match super::trace_engine::behaviour_valuations(
+    match crate::model_check::trace_engine::behaviour_valuations(
         &system,
         &evaluator_clause,
         &letters,
@@ -566,7 +566,7 @@ pub fn run_package_behaviours(
         ));
     };
     let evaluator_clause = clause.evaluator_view();
-    super::trace_engine::behaviour_valuations(
+    crate::model_check::trace_engine::behaviour_valuations(
         &system,
         &evaluator_clause,
         &letters,

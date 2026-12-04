@@ -471,7 +471,7 @@ pub use monitor_plan::{
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
 };
-pub use spine::clause::trace_engine::{
+pub use model_check::trace_engine::{
     behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
 };
 

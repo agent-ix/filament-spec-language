@@ -42,7 +42,6 @@ pub(crate) mod model_trace;
 mod package_authentication;
 mod progress;
 mod temporal;
-pub mod trace_engine;
 mod trace_refusal;
 mod trace_subject;
 pub use clause_state::{

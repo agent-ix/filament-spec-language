@@ -31,7 +31,7 @@ use ix_trace_rs::implements;
 use super::super::model_trace::{
     behaviour_payload, claim_instances, expansion_stop, replay_refusal, universes,
 };
-use super::super::trace_engine::evaluate_model_trace;
+use crate::model_check::trace_engine::evaluate_model_trace;
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
 use super::{refused, resolve_over_in, with_counterexample, OverObject, TraceInput};
