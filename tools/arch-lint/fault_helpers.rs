@@ -9,7 +9,7 @@ use std::{
 };
 
 use arch_lint::error::{Code, Error, Result};
-use syn::{Attribute, Item, ItemFn, ItemMod};
+use syn::{punctuated::Punctuated, Attribute, Item, ItemFn, ItemMod, Meta, Token};
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Helper {
@@ -20,7 +20,22 @@ struct Helper {
 }
 
 fn designated_module(module: &[String]) -> bool {
-    module.last().is_some_and(|part| part == "fault")
+    module.len() == 1 && module[0] == "fault"
+}
+
+fn cfg_implies_test(predicate: &Meta) -> bool {
+    match predicate {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|predicates| predicates.iter().any(cfg_implies_test)),
+        Meta::List(list) if list.path.is_ident("any") => list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .is_ok_and(|predicates| {
+                !predicates.is_empty() && predicates.iter().all(cfg_implies_test)
+            }),
+        _ => false,
+    }
 }
 
 fn is_test_only(attributes: &[Attribute]) -> bool {
@@ -28,10 +43,8 @@ fn is_test_only(attributes: &[Attribute]) -> bool {
         attribute.path().is_ident("test")
             || (attribute.path().is_ident("cfg")
                 && attribute
-                    .meta
-                    .to_token_stream()
-                    .to_string()
-                    .contains("test"))
+                    .parse_args::<Meta>()
+                    .is_ok_and(|predicate| cfg_implies_test(&predicate)))
     })
 }
 
@@ -157,7 +170,7 @@ fn helper_module(crate_name: &str, helper: &Helper) -> Option<(String, String)> 
 }
 
 fn has_one_designated_module(modules: &BTreeSet<String>) -> bool {
-    modules.len() <= 1
+    modules.len() <= 1 && modules.iter().all(|module| module == "fault")
 }
 
 /// Checks only Rust files changed from `base`, comparing new helper definitions
@@ -267,12 +280,28 @@ mod tests {
     fn an_inline_fault_module_keeps_its_crate_module_path() {
         let helpers = parse_helpers(
             "mod fault { fn malformed() {} }",
-            Path::new("fsl-package/src/bare.rs"),
+            Path::new("fsl-package/src/lib.rs"),
         )
         .unwrap();
         assert_eq!(helpers.len(), 1);
         let module = helper_module("fsl-package", &helpers[0]).unwrap();
-        assert_eq!(module, ("fsl-package".to_owned(), "bare::fault".to_owned()));
+        assert_eq!(module, ("fsl-package".to_owned(), "fault".to_owned()));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn nested_fault_modules_are_not_designated() {
+        let helpers = parse_helpers(
+            "mod nested { mod fault { fn malformed() {} } }",
+            Path::new("fsl-package/src/lib.rs"),
+        )
+        .unwrap();
+        assert_eq!(helpers.len(), 1);
+        assert!(!designated_module(&helpers[0].module));
+        assert!(helper_module("fsl-package", &helpers[0]).is_none());
+        assert!(!has_one_designated_module(
+            &[helpers[0].module.join("::")].into_iter().collect()
+        ));
     }
 
     #[test]
@@ -295,6 +324,24 @@ mod tests {
         assert!(!has_one_designated_module(&modules));
         assert!(modules.contains("bare::fault"));
         assert!(modules.contains("protocol_view::fault"));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-16")]
+    fn cfg_predicates_exclude_only_items_that_require_test() {
+        let helpers = parse_helpers(
+            r#"
+                #[cfg(not(test))] fn fault() {}
+                #[cfg(any(test, feature = "diagnostics"))] fn malformed() {}
+                #[cfg(all(test, feature = "diagnostics"))] fn fault() {}
+            "#,
+            Path::new("fixture.rs"),
+        )
+        .unwrap();
+
+        assert_eq!(helpers.len(), 2);
+        assert_eq!(helpers[0].name, "fault");
+        assert_eq!(helpers[1].name, "malformed");
     }
 
     #[test]
