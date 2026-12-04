@@ -18,8 +18,10 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 pub use crate::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
-pub use crate::shared_wire::{BoundComparison, Decision, SampledUndefined, UndecidedCause};
 use crate::proof_result::SymmetryRefusal;
+pub use crate::shared_wire::bound::verdict::{
+    BoundComparison, Decision, SampledUndefined, UndecidedCause,
+};
 use crate::{ProbabilityDocumentError, UndefinedEvaluation};
 
 mod result_reader;

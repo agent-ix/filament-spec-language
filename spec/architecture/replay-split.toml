@@ -19,10 +19,10 @@
 version = 1
 
 [ratchet]
-upward = 96
+upward = 94
 sideways = 0
 scc_modules = 36
-items_upward = 211
+items_upward = 213
 items_sideways = 0
 
 [[crates]]

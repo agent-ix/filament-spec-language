@@ -29,8 +29,8 @@ use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::model_check::limits::{ExactProbLimits, ModelCheckLimits};
 use crate::spine::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use crate::statistical::TimedSampling;
-use statistical_limits::StatisticalLimits;
 use crate::SmtEncodingLimits;
+use statistical_limits::StatisticalLimits;
 
 /// The call's accounting limits (`filament.value.accounting/v1`): each of the
 /// ten counters is an [`AccountingSetting`] named `accounting.<counter>` (FR-255's

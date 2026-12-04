@@ -128,7 +128,9 @@ fn scan_set(root: &Path) -> Vec<PathBuf> {
         }
     }
     assert!(
-        files.iter().any(|path| path.extension().is_some_and(|ext| ext == "rs")),
+        files
+            .iter()
+            .any(|path| path.extension().is_some_and(|ext| ext == "rs")),
         "no Rust file under {}: the file set is empty",
         root.display()
     );

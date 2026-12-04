@@ -129,9 +129,126 @@ struct Reference {
     line: usize,
 }
 
+/// Resolve `segments` (as written in `module`) to an absolute path from the crate
+/// root, or `None` when they do not start with `crate`, `self` or `super`.
+fn resolve_in(module: &[String], segments: &[String]) -> Option<Vec<String>> {
+    let first = segments.first()?;
+    let (mut base, rest): (Vec<String>, &[String]) = match first.as_str() {
+        "crate" => (Vec::new(), &segments[1..]),
+        "self" => (module.to_vec(), &segments[1..]),
+        "super" => (module.to_vec(), segments),
+        _ => return None,
+    };
+    let mut index = 0;
+    while rest.get(index).is_some_and(|segment| segment == "super") {
+        base.pop()?;
+        index += 1;
+    }
+    base.extend(rest[index..].iter().cloned());
+    Some(base)
+}
+
 struct Collector<'a> {
     module: &'a [String],
     found: Vec<Reference>,
+    /// Names a `use` binds to a crate path, so `alias::Item` resolves.
+    aliases: BTreeMap<String, Vec<String>>,
+    /// `use` leaves by bound name; one whose name is then used as a module
+    /// prefix is an import of the module, not of an item.
+    uses: Vec<(String, Reference)>,
+    prefixed: BTreeSet<String>,
+}
+
+/// One name a `use` binds: the bound name, the path as written, whether the
+/// leaf is `self` (a module import) and its line.
+struct Binding {
+    name: String,
+    segments: Vec<String>,
+    is_self: bool,
+    line: usize,
+}
+
+fn use_bindings(item: &syn::ItemUse) -> (Vec<Binding>, Vec<(Vec<String>, usize)>) {
+    let mut bindings = Vec::new();
+    let mut globs = Vec::new();
+    for leaf in walk::use_leaves(&item.tree) {
+        let mut segments: Vec<String> = leaf.prefix.iter().map(|ident| ident.to_string()).collect();
+        match &leaf.kind {
+            walk::UseLeafKind::Name(name) => {
+                let is_self = name.ident == "self";
+                if !is_self {
+                    segments.push(name.ident.to_string());
+                }
+                if let Some(bound) = segments.last().cloned() {
+                    bindings.push(Binding {
+                        name: bound,
+                        segments,
+                        is_self,
+                        line: name.ident.span().start().line,
+                    });
+                }
+            }
+            walk::UseLeafKind::Rename(rename) => {
+                segments.push(rename.ident.to_string());
+                bindings.push(Binding {
+                    name: rename.rename.to_string(),
+                    segments,
+                    is_self: false,
+                    line: rename.ident.span().start().line,
+                });
+            }
+            walk::UseLeafKind::Glob(glob) => {
+                globs.push((segments, glob.star_token.spans[0].start().line))
+            }
+        }
+    }
+    (bindings, globs)
+}
+
+/// Binds the names of every `use` in a file before the paths are read.
+struct AliasScan<'c, 'a>(&'c mut Collector<'a>);
+
+impl<'ast> Visit<'ast> for AliasScan<'_, '_> {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let (bindings, _) = use_bindings(item);
+        for binding in bindings {
+            if let Some(path) = self.0.resolve(&binding.segments) {
+                self.0.aliases.insert(binding.name, path);
+            }
+        }
+    }
+}
+
+impl<'a> Collector<'a> {
+    fn new(module: &'a [String]) -> Self {
+        Self {
+            module,
+            found: Vec::new(),
+            aliases: BTreeMap::new(),
+            uses: Vec::new(),
+            prefixed: BTreeSet::new(),
+        }
+    }
+
+    /// Read a file: the aliases first, then every path. A name that a `use`
+    /// binds and the file then uses as `name::Item` yields `Item`, not the
+    /// module.
+    fn read(mut self, file: &syn::File) -> Vec<Reference> {
+        AliasScan(&mut self).visit_file(file);
+        self.visit_file(file);
+        let Collector {
+            mut found,
+            uses,
+            prefixed,
+            ..
+        } = self;
+        found.extend(
+            uses.into_iter()
+                .filter(|(name, _)| !prefixed.contains(name))
+                .map(|(_, reference)| reference),
+        );
+        found
+    }
 }
 
 impl Collector<'_> {
@@ -139,20 +256,7 @@ impl Collector<'_> {
     /// root, or `None` when they do not start with `crate`, `self` or `super`
     /// or with a name the caller resolves itself.
     fn resolve(&self, segments: &[String]) -> Option<Vec<String>> {
-        let first = segments.first()?;
-        let (mut base, rest): (Vec<String>, &[String]) = match first.as_str() {
-            "crate" => (Vec::new(), &segments[1..]),
-            "self" => (self.module.to_vec(), &segments[1..]),
-            "super" => (self.module.to_vec(), segments),
-            _ => return None,
-        };
-        let mut index = 0;
-        while rest.get(index).is_some_and(|segment| segment == "super") {
-            base.pop()?;
-            index += 1;
-        }
-        base.extend(rest[index..].iter().cloned());
-        Some(base)
+        resolve_in(self.module, segments)
     }
 
     fn add(&mut self, segments: &[String], line: usize) {
@@ -164,28 +268,31 @@ impl Collector<'_> {
 
 impl<'ast> Visit<'ast> for Collector<'_> {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        for leaf in walk::use_leaves(&item.tree) {
-            let mut segments: Vec<String> =
-                leaf.prefix.iter().map(|ident| ident.to_string()).collect();
-            let line = match &leaf.kind {
-                walk::UseLeafKind::Name(name) => {
-                    if name.ident != "self" {
-                        segments.push(name.ident.to_string());
-                    }
-                    name.ident.span().start().line
-                }
-                walk::UseLeafKind::Rename(rename) => {
-                    segments.push(rename.ident.to_string());
-                    rename.ident.span().start().line
-                }
-                walk::UseLeafKind::Glob(glob) => glob.star_token.spans[0].start().line,
-            };
+        let (bindings, globs) = use_bindings(item);
+        for binding in bindings {
+            if binding.is_self {
+                continue;
+            }
+            if let Some(path) = self.resolve(&binding.segments) {
+                self.uses.push((
+                    binding.name,
+                    Reference {
+                        path,
+                        line: binding.line,
+                    },
+                ));
+            }
+        }
+        for (segments, line) in globs {
             self.add(&segments, line);
         }
     }
 
+    /// `pub(super)` and `pub(in path)` name a scope, not an item.
+    fn visit_vis_restricted(&mut self, _: &'ast syn::VisRestricted) {}
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        let segments: Vec<String> = path
+        let mut segments: Vec<String> = path
             .segments
             .iter()
             .map(|segment| segment.ident.to_string())
@@ -194,6 +301,19 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .segments
             .first()
             .map_or(0, |segment| segment.ident.span().start().line);
+        if segments.len() >= 2 {
+            if let Some(base) = segments.first().and_then(|first| self.aliases.get(first)) {
+                self.prefixed.insert(segments[0].clone());
+                let mut expanded = base.clone();
+                expanded.extend(segments.drain(1..));
+                self.found.push(Reference {
+                    path: expanded,
+                    line,
+                });
+                syn::visit::visit_path(self, path);
+                return;
+            }
+        }
         self.add(&segments, line);
         syn::visit::visit_path(self, path);
     }
@@ -267,10 +387,7 @@ fn root_exports(lib: &Source) -> Result<BTreeMap<String, Vec<String>>> {
     let parsed =
         syn::parse_file(&lib.text).map_err(|source| Error::source_parse(&lib.relative, source))?;
     let mut exports = BTreeMap::new();
-    let collector = Collector {
-        module: &[],
-        found: Vec::new(),
-    };
+    let collector = Collector::new(&[]);
     for item in &parsed.items {
         let syn::Item::Use(item_use) = item else {
             continue;
@@ -344,6 +461,7 @@ struct CrossItem {
     item: String,
     sideways: bool,
     files: BTreeSet<String>,
+    derived: Option<Derived>,
 }
 
 /// The item a path names: the path up to and including its first type-like
@@ -361,6 +479,204 @@ fn item_of(path: &[String]) -> String {
         }
     }
     kept.join("::")
+}
+
+/// A struct, enum, union or type alias of the crate: its module, its name, the
+/// `use` bindings of its file and the paths its fields mention.
+struct Def {
+    name: String,
+    module: Vec<String>,
+    imports: std::rc::Rc<BTreeMap<String, Vec<String>>>,
+    deps: BTreeSet<Vec<String>>,
+}
+
+/// Every path in a type, as written.
+#[derive(Default)]
+struct TypePaths(BTreeSet<Vec<String>>);
+
+impl<'ast> Visit<'ast> for TypePaths {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        self.0
+            .insert(path.segments.iter().map(|s| s.ident.to_string()).collect());
+        syn::visit::visit_path(self, path);
+    }
+}
+
+struct DefCollector<'a> {
+    module: &'a [String],
+    excluded: &'a BTreeSet<usize>,
+    imports: std::rc::Rc<BTreeMap<String, Vec<String>>>,
+    defs: Vec<Def>,
+}
+
+impl DefCollector<'_> {
+    fn push(&mut self, ident: &syn::Ident, types: &[&syn::Type]) {
+        if self.excluded.contains(&ident.span().start().line) {
+            return;
+        }
+        let mut paths = TypePaths::default();
+        for ty in types {
+            paths.visit_type(ty);
+        }
+        self.defs.push(Def {
+            name: ident.to_string(),
+            module: self.module.to_vec(),
+            imports: self.imports.clone(),
+            deps: paths.0,
+        });
+    }
+}
+
+impl<'ast> Visit<'ast> for DefCollector<'_> {
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        let types: Vec<&syn::Type> = item.fields.iter().map(|field| &field.ty).collect();
+        self.push(&item.ident, &types);
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        let types: Vec<&syn::Type> = item
+            .variants
+            .iter()
+            .flat_map(|variant| variant.fields.iter().map(|field| &field.ty))
+            .collect();
+        self.push(&item.ident, &types);
+    }
+
+    fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
+        let types: Vec<&syn::Type> = item.fields.named.iter().map(|field| &field.ty).collect();
+        self.push(&item.ident, &types);
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        self.push(&item.ident, &[&*item.ty]);
+    }
+}
+
+/// A type that carries more than this many field types of its own crate with
+/// it is reported as an inversion: moving it down would drag a part of the
+/// higher crate along.
+const CARRY_LIMIT: usize = 20;
+
+/// What a type's fields need, read from its definition and the definitions of
+/// its field types: the ones in a crate above the item's own crate, which
+/// make the item an inversion, and the ones above the referencing crate,
+/// which must move with it. Field paths resolve through the file's `use`
+/// bindings or the same module; a name that neither gives (a prelude or
+/// external type, or a glob import) is not followed.
+#[derive(Debug, Clone, Default)]
+struct Derived {
+    carries: Vec<String>,
+    pulls_up: Vec<String>,
+}
+
+impl Derived {
+    fn class(&self) -> &'static str {
+        if self.pulls_up.is_empty() && self.carries.len() <= CARRY_LIMIT {
+            "move-down"
+        } else {
+            "invert"
+        }
+    }
+}
+
+type ByName<'d> = BTreeMap<&'d str, Vec<usize>>;
+
+/// The definitions an absolute path names: those called its last segment whose
+/// module starts with the rest (a re-export names a module above the
+/// definition), the shallowest first.
+fn lookup<'d>(defs: &'d [Def], by_name: &ByName<'_>, path: &[String]) -> Vec<&'d Def> {
+    let Some((name, module)) = path.split_last() else {
+        return Vec::new();
+    };
+    let Some(found) = by_name.get(name.as_str()) else {
+        return Vec::new();
+    };
+    let matching: Vec<&Def> = found
+        .iter()
+        .map(|&index| &defs[index])
+        .filter(|def| def.module.starts_with(module))
+        .collect();
+    let shallowest = matching.iter().map(|def| def.module.len()).min();
+    matching
+        .into_iter()
+        .filter(|def| Some(def.module.len()) == shallowest)
+        .collect()
+}
+
+/// Where the path `written`, as a field type of `def`, points.
+fn follow<'d>(
+    defs: &'d [Def],
+    by_name: &ByName<'_>,
+    def: &Def,
+    written: &[String],
+) -> Vec<&'d Def> {
+    let Some(first) = written.first() else {
+        return Vec::new();
+    };
+    let absolute = match resolve_in(&def.module, written) {
+        Some(path) => path,
+        None => match def.imports.get(first) {
+            Some(base) => {
+                let mut path = base.clone();
+                path.extend(written[1..].iter().cloned());
+                path
+            }
+            None if written.len() == 1 => {
+                let mut path = def.module.clone();
+                path.push(first.clone());
+                path
+            }
+            None => return Vec::new(),
+        },
+    };
+    lookup(defs, by_name, &absolute)
+}
+
+fn derive(
+    item: &str,
+    defs: &[Def],
+    by_name: &ByName<'_>,
+    map: &Map<'_>,
+    from_rank: u8,
+) -> Option<Derived> {
+    let path: Vec<String> = item.split("::").map(str::to_owned).collect();
+    let start = lookup(defs, by_name, &path);
+    if start.is_empty() {
+        return None;
+    }
+    let rank_of = |def: &Def| {
+        map.owner(&def.module)
+            .map_or(0, |(_, krate)| map.crates[krate].rank)
+    };
+    let own_rank = start.iter().map(|def| rank_of(def)).max().unwrap_or(0);
+    let own: BTreeSet<(Vec<String>, String)> = start
+        .iter()
+        .map(|def| (def.module.clone(), def.name.clone()))
+        .collect();
+    let mut seen: BTreeSet<(Vec<String>, String)> = BTreeSet::new();
+    let mut pending: Vec<&Def> = start;
+    let mut derived = Derived::default();
+    while let Some(def) = pending.pop() {
+        let key = (def.module.clone(), def.name.clone());
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if !own.contains(&key) {
+            let label = format!("{}::{}", def.module.join("::"), def.name);
+            let rank = rank_of(def);
+            if rank > own_rank {
+                derived.pulls_up.push(label);
+            } else if rank > from_rank {
+                derived.carries.push(label);
+            }
+        }
+        for dep in &def.deps {
+            pending.extend(follow(defs, by_name, def, dep));
+        }
+    }
+    derived.carries.sort();
+    derived.pulls_up.sort();
+    Some(derived)
 }
 
 struct Counts {
@@ -411,6 +727,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
     let mut pairs: BTreeMap<(String, String), (usize, usize, usize, String)> = BTreeMap::new();
     let mut module_edges: BTreeSet<(String, String)> = BTreeSet::new();
     let mut crossing: BTreeMap<(usize, usize, String), BTreeSet<String>> = BTreeMap::new();
+    let mut all_defs: Vec<Def> = Vec::new();
     for source in sources.iter().filter(|source| !source.module.is_empty()) {
         if is_test_file(&source.relative) {
             continue;
@@ -421,12 +738,17 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         let parsed = syn::parse_file(&source.text)
             .map_err(|error| Error::source_parse(&source.relative, error))?;
         let excluded = cfg_test_lines(&parsed);
-        let mut collector = Collector {
+        let mut scan = Collector::new(&source.module);
+        AliasScan(&mut scan).visit_file(&parsed);
+        let mut defs = DefCollector {
             module: &source.module,
-            found: Vec::new(),
+            excluded: &excluded,
+            imports: std::rc::Rc::new(scan.aliases),
+            defs: Vec::new(),
         };
-        collector.visit_file(&parsed);
-        for reference in collector.found {
+        defs.visit_file(&parsed);
+        all_defs.extend(defs.defs);
+        for reference in Collector::new(&source.module).read(&parsed) {
             if excluded.contains(&reference.line) {
                 continue;
             }
@@ -463,8 +785,13 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         }
     }
 
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, def) in all_defs.iter().enumerate() {
+        by_name.entry(def.name.as_str()).or_default().push(index);
+    }
     let mut items = Vec::new();
     for ((from, to, item), files) in crossing {
+        let derived = derive(&item, &all_defs, &by_name, &map, map.crates[from].rank);
         let (from_crate, to_crate) = (&map.crates[from], &map.crates[to]);
         if to_crate.rank >= from_crate.rank {
             items.push(CrossItem {
@@ -473,6 +800,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
                 item,
                 sideways: to_crate.rank == from_crate.rank,
                 files,
+                derived,
             });
         }
     }
@@ -616,7 +944,34 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
             .or_default()
             .push(item);
         match classes.get(item.item.as_str()) {
-            Some(entry) => *by_class.entry(entry.class.as_str()).or_default() += 1,
+            Some(entry) => {
+                *by_class.entry(entry.class.as_str()).or_default() += 1;
+                if let Some(derived) = &item.derived {
+                    let fields = derived.class();
+                    let every = items
+                        .iter()
+                        .filter(|other| other.item == item.item)
+                        .filter_map(|other| other.derived.as_ref())
+                        .map(Derived::class);
+                    // move-down needs every crossing to be data; invert needs one
+                    // crossing whose fields require it.
+                    let wrong = match entry.class.as_str() {
+                        "move-down" => fields == "invert",
+                        "invert" => every.clone().all(|class| class == "move-down"),
+                        _ => false,
+                    };
+                    if wrong {
+                        *passed = false;
+                        report.push_str(&format!(
+                            "  FAIL {ITEMS}: {} is {} but its fields say {fields} (above: {:?}; carries {})\n",
+                            item.item,
+                            entry.class,
+                            derived.pulls_up,
+                            derived.carries.len()
+                        ));
+                    }
+                }
+            }
             None => {
                 *passed = false;
                 report.push_str(&format!(
@@ -655,8 +1010,16 @@ fn item_report(items: &[CrossItem], table: &Table, ratchet: &Ratchet, passed: &m
                     format!(" held by {}", e.held_by.join(" "))
                 });
             let files: Vec<&str> = item.files.iter().map(String::as_str).collect();
+            let fields = item.derived.as_ref().map_or(String::new(), |d| {
+                format!(
+                    " fields:{}+{}{{{}}}",
+                    d.class(),
+                    d.carries.len(),
+                    d.carries.join(",")
+                )
+            });
             report.push_str(&format!(
-                "      {} [{class}]{held} <- {}\n",
+                "      {} [{class}]{held}{fields} <- {}\n",
                 item.item,
                 files.join(", ")
             ));
@@ -774,6 +1137,11 @@ paths = ["high", "split::up"]
 name = "side"
 rank = 1
 paths = ["side"]
+
+[[crates]]
+name = "peak"
+rank = 2
+paths = ["top"]
 "#;
 
     fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -787,6 +1155,7 @@ paths = ["side"]
         write(dir.path(), "fsl-replay/src/low.rs", "pub struct Item;\n");
         write(dir.path(), "fsl-replay/src/high.rs", "pub struct Top;\n");
         write(dir.path(), "fsl-replay/src/side.rs", "pub struct Side;\n");
+        write(dir.path(), "fsl-replay/src/top.rs", "pub struct Peak;\n");
         write(dir.path(), "fsl-replay/src/split.rs", "");
         write(dir.path(), "fsl-replay/src/split/down.rs", "");
         write(dir.path(), "fsl-replay/src/split/up.rs", "");
@@ -886,7 +1255,7 @@ paths = ["side"]
         write(
             dir.path(),
             ITEMS,
-            "[[item]]\nitem = \"high::Top\"\nclass = \"invert\"\n",
+            "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
         );
         let (report, passed) = run(dir.path(), false).unwrap();
         assert!(passed, "{report}");
@@ -898,6 +1267,132 @@ paths = ["side"]
         let (report, passed) = run(dir.path(), false).unwrap();
         assert!(
             !passed && report.contains("unknown class bogus"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn items_named_through_an_imported_module_are_counted_and_the_module_is_not() {
+        let dir = fixture(&[
+            (
+                "low.rs",
+                "use crate::high::{self};\nfn f(x: high::Top) -> &'static str {\n    match x {\n        high::Top::A => \"a\",\n        high::Top::B => \"b\",\n    }\n}\npub struct Item;\n",
+            ),
+            (
+                "split/down.rs",
+                "use crate::high;\nfn g() -> high::Made { high::make() }\n",
+            ),
+        ]);
+        let found = counts(&dir);
+        let names: Vec<&str> = found.items.iter().map(|item| item.item.as_str()).collect();
+        assert_eq!(
+            names,
+            ["high::Made", "high::Top", "high::make"],
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn a_visibility_scope_is_not_a_reference() {
+        let dir = fixture(&[(
+            "low.rs",
+            "pub(super) fn f() {}\npub(in crate::high) fn g() {}\npub struct Item;\n",
+        )]);
+        assert!(counts(&dir).items.is_empty());
+    }
+
+    #[test]
+    fn a_type_is_data_when_its_fields_stay_at_or_below_its_crate() {
+        // `Top` (high, rank 1) is used by `low`; its field `Inner` is also in
+        // high and moves with it; `Side` (rank 1) is not above `Top`.
+        let dir = fixture(&[
+            ("low.rs", "use crate::high::Top;\npub struct Item;\n"),
+            (
+                "high.rs",
+                "use crate::side::Side;\npub struct Top { a: Inner, b: Side, c: Vec<u8> }\npub struct Inner(u8);\n",
+            ),
+        ]);
+        let found = counts(&dir);
+        let top = found.items.iter().find(|i| i.item == "high::Top").unwrap();
+        let derived = top.derived.as_ref().expect("a definition is found");
+        assert_eq!(derived.class(), "move-down");
+        assert!(derived.pulls_up.is_empty());
+        assert_eq!(
+            derived.carries,
+            ["high::Inner", "side::Side"],
+            "{derived:?}"
+        );
+    }
+
+    #[test]
+    fn a_field_in_a_higher_crate_makes_the_type_an_inversion() {
+        let dir = fixture(&[
+            ("low.rs", "use crate::side::Side;\npub struct Item;\n"),
+            ("side.rs", "use crate::top::Peak;\npub struct Side(Peak);\n"),
+        ]);
+        let found = counts(&dir);
+        let side = found.items.iter().find(|i| i.item == "side::Side").unwrap();
+        let derived = side.derived.as_ref().unwrap();
+        assert_eq!(derived.class(), "invert");
+        assert_eq!(derived.pulls_up, ["top::Peak"]);
+
+        let mut data = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        data = data.replace("upward = 0", "upward = 1");
+        write(dir.path(), DATA, &data);
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"side::Side\"\nclass = \"move-down\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed && report.contains("is move-down but its fields say invert"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn a_table_class_the_fields_contradict_fails_the_run() {
+        let dir = fixture(&[
+            ("low.rs", "use crate::high::Top;\npub struct Item;\n"),
+            ("high.rs", "pub struct Top(u8);\n"),
+        ]);
+        let mut data = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        data = data.replace("upward = 0", "upward = 1\nitems_upward = 1");
+        write(dir.path(), DATA, &data);
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"high::Top\"\nclass = \"invert\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed && report.contains("is invert but its fields say move-down"),
+            "{report}"
+        );
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(passed, "{report}");
+    }
+
+    #[test]
+    fn an_item_count_above_the_item_ratchet_fails_the_run() {
+        let dir = fixture(&[("low.rs", "use crate::high::Top;\npub struct Item;\n")]);
+        let mut data = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        data = data.replace("upward = 0", "upward = 1\nitems_upward = 0");
+        write(dir.path(), DATA, &data);
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
+        );
+        let (report, passed) = run(dir.path(), false).unwrap();
+        assert!(
+            !passed && report.contains("FAIL item upward: 1 above ratchet 0"),
             "{report}"
         );
     }
