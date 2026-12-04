@@ -5,8 +5,9 @@
 //! symbolic in `[-8, 8]` or `∞`, applies one operation, and proves the
 //! operation free of overflow and panics and in agreement with the
 //! [`reference`](super::reference): pointwise for `close`, `constrain`,
-//! `reset`, `up` and `extrapolate`, where a symbolic point is in the result exactly when
-//! it is in the reference set; entry by entry for `includes` and the aLU
+//! `reset`, `up`, `extrapolate` and `preimage_clocks`, where a symbolic point is in
+//! the result exactly when it is in the reference set; `from_matrix` and
+//! `bound` by their decoded cells and typed errors; entry by entry for `includes` and the aLU
 //! test, against their plain-bound transcriptions.
 //!
 //! The harnesses run the checker's matrix code over `i64`, where Kani checks
@@ -14,7 +15,7 @@
 //! code over `filament_exact::Integer`. Bounds come from the harness inputs
 //! only; the loop unwinding is a Kani setting, not a limit of the checker.
 
-use super::reference::{self, RawZone, RefBound};
+use super::reference::{self, RawZone, RefBound, Update};
 use super::Zone;
 
 /// Bound magnitudes the harnesses cover.
@@ -204,6 +205,83 @@ fn extrapolate_agrees_with_the_reference(dim: usize) {
     assert_eq!(closed, zone);
 }
 
+/// `preimage_clocks` agrees with the reference preimage: each clock keeps its
+/// value, takes another clock's pre-state value or is set to a constant, and
+/// the result holds exactly the points whose assigned point is in the zone.
+/// The update of each clock is chosen on its own path, so every clock index
+/// the operation sees is a constant.
+fn preimage_agrees_with_the_reference(dim: usize) {
+    let mut updates = Vec::with_capacity(dim);
+    choose_updates(dim, &mut updates);
+}
+
+fn choose_updates(dim: usize, updates: &mut Vec<Update>) {
+    if updates.len() + 1 == dim {
+        return check_preimage(dim, updates);
+    }
+    let choice = usize::from(kani::any::<u8>()) % (dim + 2);
+    let update = if choice == 0 {
+        Update::Keep
+    } else if choice <= dim {
+        Update::Carry(choice - 1)
+    } else {
+        Update::Reset(kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v)))
+    };
+    updates.push(update);
+    choose_updates(dim, updates);
+    updates.pop();
+}
+
+fn check_preimage(dim: usize, updates: &[Update]) {
+    let (_, zone) = any_closed(dim);
+    let mut carries = Vec::with_capacity(dim);
+    let mut resets = Vec::with_capacity(dim);
+    for (index, update) in updates.iter().enumerate() {
+        match *update {
+            Update::Keep => {}
+            Update::Carry(source) => carries.push((index + 1, source)),
+            Update::Reset(value) => resets.push((index + 1, value)),
+        }
+    }
+    let point = any_point(dim);
+    let result = zone.preimage_clocks(&carries, &resets);
+    assert!(reference::preimage_agrees(
+        &zone, updates, &result, &point, SCALE
+    ));
+}
+
+/// `from_matrix` refuses a matrix of the wrong cell count with the typed
+/// error and otherwise returns the canonical zone of its bounds. Each cell
+/// count is its own call, so every allocation has a fixed size.
+fn from_matrix_agrees_with_the_reference(dim: usize) {
+    match kani::any::<u8>() % 3 {
+        0 => from_matrix_with_cells(dim, dim * dim),
+        1 => from_matrix_with_cells(dim, dim * dim + 1),
+        _ => from_matrix_with_cells(dim, dim * dim - 1),
+    }
+}
+
+fn from_matrix_with_cells(dim: usize, cells: usize) {
+    let mut matrix = Vec::with_capacity(cells);
+    for _ in 0..cells {
+        matrix.push(kani::any::<bool>().then(|| (any_constant(), kani::any::<bool>())));
+    }
+    let point = any_point(dim);
+    let result = Zone::<i64>::from_matrix(dim, matrix.iter().copied());
+    assert!(reference::from_matrix_agrees(
+        dim, &matrix, &result, &point, SCALE
+    ));
+}
+
+/// `bound` names the first clock outside the zone, and otherwise decodes the
+/// cell, for every index pair up to two past the dimension.
+fn bound_agrees_with_the_reference(dim: usize) {
+    let (_, zone) = any_closed(dim);
+    let i = kani::any_where(|i: &usize| *i < dim + 2);
+    let j = kani::any_where(|j: &usize| *j < dim + 2);
+    assert!(reference::bound_agrees(&zone, i, j, &zone.bound(i, j)));
+}
+
 /// One harness per operation and dimension (and reset clock), so each runs
 /// over a matrix of fixed shape. A dimension of at most 3 is the harness input FR-245-AC-4
 /// names, not a limit of the checker.
@@ -244,4 +322,13 @@ harnesses! {
     extrapolate_dim_1 => extrapolate_agrees_with_the_reference(1);
     extrapolate_dim_2 => extrapolate_agrees_with_the_reference(2);
     extrapolate_dim_3 => extrapolate_agrees_with_the_reference(3);
+    preimage_dim_1 => preimage_agrees_with_the_reference(1);
+    preimage_dim_2 => preimage_agrees_with_the_reference(2);
+    preimage_dim_3 => preimage_agrees_with_the_reference(3);
+    from_matrix_dim_1 => from_matrix_agrees_with_the_reference(1);
+    from_matrix_dim_2 => from_matrix_agrees_with_the_reference(2);
+    from_matrix_dim_3 => from_matrix_agrees_with_the_reference(3);
+    bound_dim_1 => bound_agrees_with_the_reference(1);
+    bound_dim_2 => bound_agrees_with_the_reference(2);
+    bound_dim_3 => bound_agrees_with_the_reference(3);
 }
