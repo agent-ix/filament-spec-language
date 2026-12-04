@@ -18,7 +18,9 @@ use filament_exact::{
     CollectionValue, Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval,
     LimitKind, Meter, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueArc, ValueType,
 };
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
 /// Why a collection operation did not produce a value.
@@ -34,6 +36,10 @@ pub enum Halt {
         /// How many elements the source holds.
         found: u64,
     },
+    /// FSpec FR-145 "Unavailable occurrences": the operation met a sequence
+    /// occurrence the caller supplied as unavailable, so its result is
+    /// incomplete at that index.
+    Unavailable(UnavailableObservation),
     /// A broken invariant, by identifier.
     Fault(&'static str),
 }
@@ -97,17 +103,23 @@ pub fn size(collection: &CollectionValue, meter: &mut Meter) -> Result<Value, St
 
 /// `contains(collection, item)`: a bag compares its distinct members only.
 ///
+/// A member that is the unavailable occurrence is met in order, before any
+/// comparison: the scan stops incomplete there unless an earlier member
+/// matched (FSpec FR-145-AC-13).
+///
 /// # Errors
-/// The kernel's stop.
+/// The kernel's stop, or [`Halt::Unavailable`].
+#[implements("FSpec-FR-145-AC-13")]
 pub fn contains(
     item: &Value,
     collection: &CollectionValue,
     meter: &mut Meter,
-) -> Result<Value, Stop> {
+) -> Result<Value, Halt> {
     let bag = collection.collection_type().kind() == CollectionKind::Bag;
     let mut found = false;
     let mut previous: Option<&Value> = None;
-    for member in collection.elements() {
+    for (index, member) in collection.elements().iter().enumerate() {
+        meet_unavailable(member, index)?;
         let repeated = bag
             && previous
                 .is_some_and(|previous| compare_keys(previous, member) == Some(Ordering::Equal));
@@ -120,7 +132,57 @@ pub fn contains(
             break;
         }
     }
-    retain_scalar(Value::Boolean(found), meter)
+    Ok(retain_scalar(Value::Boolean(found), meter)?)
+}
+
+/// The one place an unavailable occurrence is met: `element` at `index` is
+/// the marker the caller supplied for an occurrence it could not observe, so
+/// the operation is incomplete there (FSpec FR-145-AC-14).
+///
+/// # Errors
+/// [`Halt::Unavailable`] when `element` is the marker.
+#[implements("FSpec-FR-145-AC-14")]
+pub fn meet_unavailable(element: &Value, index: usize) -> Result<(), Halt> {
+    if matches!(element, Value::UnavailableSequenceOccurrence) {
+        Err(Halt::Unavailable(UnavailableObservation::new(index)))
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a sequence holds an unavailable occurrence at its top level.
+#[must_use]
+pub fn holds_unavailable(collection: &CollectionValue) -> bool {
+    collection
+        .elements()
+        .iter()
+        .any(|element| matches!(element, Value::UnavailableSequenceOccurrence))
+}
+
+/// Equality of two sequences, at least one holding an unavailable occurrence
+/// (FSpec FR-144-AC-30): unequal counts are a completed `false`; otherwise the
+/// pairs are met in order, and the first unavailable occurrence on either side
+/// is incomplete unless an earlier pair already differs.
+///
+/// # Errors
+/// The kernel's stop, or [`Halt::Unavailable`].
+#[implements("FSpec-FR-144-AC-30")]
+pub fn sequence_equality(
+    left: &CollectionValue,
+    right: &CollectionValue,
+    meter: &mut Meter,
+) -> Result<bool, Halt> {
+    if left.elements().len() != right.elements().len() {
+        return Ok(false);
+    }
+    for (index, (l, r)) in left.elements().iter().zip(right.elements()).enumerate() {
+        meet_unavailable(l, index)?;
+        meet_unavailable(r, index)?;
+        if !outcome_into_stop(member_equal(l, r, meter))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// `flatten(outer)` into the collection type `result_type`.
@@ -430,6 +492,7 @@ impl Iteration {
                 .cloned()
                 .ok_or(Stop::Undefined(Undefined::EmptyReduction))?;
             charge_visit(meter)?;
+            meet_unavailable(&first, 0)?;
             iteration.accumulator = Some(first);
             iteration.next = 1;
         }
@@ -515,6 +578,9 @@ impl Iteration {
         if !spec.only_over_filter {
             charge_visit(meter)?;
         }
+        // FSpec FR-145-AC-15: the unavailable occurrence's visit is charged
+        // and nothing after it: no body and no retain.
+        meet_unavailable(&element, self.next)?;
         self.next = self.next.saturating_add(1);
         self.awaiting = true;
         Ok(Flow::Visit {

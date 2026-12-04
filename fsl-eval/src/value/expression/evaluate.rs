@@ -239,6 +239,9 @@ fn lift(halt: collections::Halt) -> Halt {
     match halt {
         collections::Halt::Stop(stop) => Halt::from(stop),
         collections::Halt::Fault(identifier) => invariant(identifier),
+        collections::Halt::Unavailable(cause) => {
+            Halt::Family(FamilyResult::Incomplete(Box::new(cause)))
+        }
         collections::Halt::SumSeedOutOfDomain | collections::Halt::OnlyNotOne { .. } => {
             invariant("collection-halt-unhandled")
         }
@@ -4095,6 +4098,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         && self.reads_witnessed(node.at(id))
                 };
                 let result = match (&left, &right) {
+                    // FSpec FR-144-AC-30: a sequence holding an unavailable
+                    // occurrence is compared in order by the shared meeting.
+                    (Value::Collection(l), Value::Collection(r))
+                        if collections::holds_unavailable(l) || collections::holds_unavailable(r) =>
+                    {
+                        collections::sequence_equality(l, r, self.meter)?
+                            == (*operator == EqualityOperator::Equal)
+                    }
                     (Value::Integer(l), Value::Integer(r))
                         if self.plan_equality_literal(node.at(*left_node)).is_some()
                             || self.plan_equality_literal(node.at(*right_node)).is_some()
