@@ -1813,6 +1813,19 @@ impl TerminalValue {
         )
     }
 
+    /// Whether this value is a `certificate-rejected` settlement whose rule
+    /// FSpec FR-331's Certification table does not list at its locus. The
+    /// analyze/prove writer must fault the route rather than publish this
+    /// inconsistent terminal record.
+    #[implements("FR-338-AC-13")]
+    pub fn is_unlisted_certificate_rejection(&self) -> bool {
+        matches!(
+            self,
+            Self::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+                if !rule.listed_at(at)
+        )
+    }
+
     /// Map this value to its ADR-013 O-16 category. Exhaustive with no `_`
     /// arm; a further `TerminalValue` variant fails this match to compile
     /// rather than silently falling into an existing row (FR-069's

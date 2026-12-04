@@ -121,19 +121,17 @@ fn an_unreached_closure_state_without_components_is_accepted() {
     );
 }
 
-/// No state is reached, so any component fails to partition the reached
-/// states: at its listed state, or at the `components` member when it lists
-/// none.
+/// No state is reached, so a component that lists a state fails to partition
+/// the reached states at that state; a component that lists none is a
+/// malformed `components` member, the pair FSpec FR-331 lists there.
 #[trace("TC-526", "FR-339-AC-2")]
+#[trace("TC-1197", "FR-338-AC-13")]
 #[test]
 fn a_component_over_no_reached_state_is_not_a_partition() {
     let unreached = required_initial_state(&one_object(2));
     let one_object = one_object(1);
-    let rejected = |at| {
-        TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection {
-            rule: CertificateRule::NotPartition,
-            at,
-        })
+    let rejected = |rule, at| {
+        TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection { rule, at })
     };
     for closure in [Vec::new(), vec![unreached.clone()]] {
         assert_eq!(
@@ -142,7 +140,10 @@ fn a_component_over_no_reached_state_is_not_a_partition() {
                 holds_initially,
                 &certificate(closure.clone(), vec![trivial(vec![unreached.clone()])])
             ),
-            rejected(CertificateLocus::ProductState(unreached.clone()))
+            rejected(
+                CertificateRule::NotPartition,
+                CertificateLocus::ProductState(unreached.clone())
+            )
         );
         assert_eq!(
             checked(
@@ -150,9 +151,10 @@ fn a_component_over_no_reached_state_is_not_a_partition() {
                 holds_initially,
                 &certificate(closure, vec![trivial(Vec::new())])
             ),
-            rejected(CertificateLocus::CertificateMember(
-                CertificateMember::Components
-            ))
+            rejected(
+                CertificateRule::Malformed,
+                CertificateLocus::CertificateMember(CertificateMember::Components)
+            )
         );
     }
 }

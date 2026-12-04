@@ -5850,6 +5850,7 @@ struct SettledParts {
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 #[implements("FSpec-FR-833-AC-1")]
+#[implements("FR-338-AC-13")]
 #[allow(
     clippy::too_many_arguments,
     reason = "The single owning writer receives the existing settled, evidence and route contexts directly."
@@ -5868,6 +5869,16 @@ fn write_run(
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    // The base FR-621 writer turns an unlisted certificate-rejection pair
+    // into an internal-failure document. Do not then overlay the original
+    // inconclusive item or derive its exit code and aggregate from that stale
+    // record: propagate the route fault before publishing any of them.
+    if records
+        .iter()
+        .any(|record| record.value().is_unlisted_certificate_rejection())
+    {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     let entered_stage = records
         .iter()
         .map(|record| {
@@ -6760,6 +6771,74 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
         item.insert("diagnostics".to_owned(), diagnostics);
     }
     Ok(Value::Object(item))
+}
+
+#[cfg(test)]
+mod unlisted_rejection_route_tests {
+    use super::*;
+    use fsl_replay::{CertificateLocus, CertificateRule, InconclusiveCause, QueryPart};
+    use ix_trace_rs::trace;
+
+    fn run_with_rejection(
+        operation: fsl_replay::Operation,
+        rule: CertificateRule,
+        at: CertificateLocus,
+    ) -> Result<SettledRun, AnalyzeDocumentError> {
+        let record = TerminalRecord::inconclusive(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("backend"),
+            InconclusiveCause::CertificateRejected { rule, at },
+        );
+        write_run(
+            SettledParts {
+                records: vec![record],
+                counterexamples: Vec::new(),
+                details: Vec::new(),
+                item_diagnostics: BTreeMap::new(),
+                protocol_conformance: BTreeMap::new(),
+                graphs: super::super::DocumentGraphs::default(),
+            },
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[],
+            &Engines::default(),
+            operation,
+        )
+    }
+
+    /// FR-338-AC-13: the analyze and prove FR-621 route must fault before it
+    /// exposes an unlisted rejection's record, inconclusive exit code, or
+    /// incomplete aggregate. A listed neighbor remains an ordinary
+    /// inconclusive item, with matching record, exit code and aggregate.
+    #[trace("TC-1197", "FR-338-AC-13")]
+    #[test]
+    fn analyze_and_prove_fault_instead_of_publishing_unlisted_rejection() {
+        let query_base = CertificateLocus::Query {
+            part: QueryPart::Base,
+        };
+        for operation in [fsl_replay::Operation::Analyze, fsl_replay::Operation::Prove] {
+            let fault =
+                run_with_rejection(operation, CertificateRule::BadState, query_base.clone());
+            assert!(
+                matches!(fault, Err(AnalyzeDocumentError::Fault)),
+                "{operation:?} must propagate the internal fault before producing an FR-621 record, exit code or aggregate"
+            );
+
+            let listed = run_with_rejection(
+                operation,
+                CertificateRule::NotRefutation,
+                query_base.clone(),
+            )
+            .expect("the listed neighbor remains a result");
+            assert_eq!(listed.category, Category::Inconclusive);
+            assert_eq!(listed.exit_code, Category::Inconclusive.exit_code());
+            assert_eq!(listed.document["category"], "inconclusive");
+            assert_eq!(listed.items[0]["record"]["result"], "inconclusive");
+            assert_eq!(listed.document["aggregate"]["status"], "incomplete");
+        }
+    }
 }
 
 #[cfg(test)]
