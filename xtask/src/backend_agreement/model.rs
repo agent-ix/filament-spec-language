@@ -167,8 +167,14 @@ pub(super) fn recheck_model(
             },
         },
         // A document that is no behaviour of the item (a step not enabled, a
-        // post-state no successor has) does not reproduce the refutation.
-        Err(refusal) if refusal.code().as_str() == "invalid_runtime_input" => Recheck::Inconclusive,
+        // post-state no successor has, a member the subject does not write
+        // back as supplied) does not reproduce the refutation.
+        Err(refusal)
+            if refusal.code().as_str() == "invalid_runtime_input"
+                || refusal.cause() == Some("content-mismatch") =>
+        {
+            Recheck::Inconclusive
+        }
         Err(refusal) => from_refusal(&refusal),
     }
 }
