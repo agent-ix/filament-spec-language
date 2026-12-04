@@ -4591,6 +4591,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let Value::Option(option) = value else {
                     return Err(invariant("option-value-expected"));
                 };
+                // Not the FR-063 seam: the inner match is over `Value` (every
+                // non-integer payload is copied as is), not `NodeKind`.
+                #[allow(clippy::wildcard_enum_match_arm)]
                 let payload = option
                     .payload()
                     .map(|payload| match payload {
