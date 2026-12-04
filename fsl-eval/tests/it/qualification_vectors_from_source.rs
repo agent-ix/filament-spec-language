@@ -5314,19 +5314,17 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc192,
         "DIV-07",
-        Status::Elsewhere(&[
-            evidence!(
-                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                backend_division_rows_match_div07_and_div14
-            ),
-            evidence!(
-                "tests/it/request_builder.rs":
-                requires_bound_division_items_route_to_no_target_in_both_runs
-            ),
-            // `missing_division_bound_is_negotiated_and_skips_value_evaluation`
-            // in fsl-analyze is compiled out (`#[cfg(any())]`) until QSL-4148
-            // restores the Codegen edge; credit it again when it runs.
-        ]),
+        // Restore `Status::Elsewhere` with three credits when QSL-4148 returns
+        // the held test: backend_division_rows_match_div07_and_div14 in
+        // fsl-eval/tests/it/qualification_vectors_from_packages.rs,
+        // requires_bound_division_items_route_to_no_target_in_both_runs in
+        // tests/it/request_builder.rs, and
+        // missing_division_bound_is_negotiated_and_skips_value_evaluation in
+        // fsl-analyze/tests/it/value_validity.rs.
+        Status::NotRun {
+            reason: "the only test that ran negotiate_item to requires-bound and checked that evaluation is not invoked is compiled out (#[cfg(any())] in fsl-analyze/tests/it/value_validity.rs)",
+            owner: "QSL-4148",
+        },
     ),
     (
         TestCase::Tc192,
