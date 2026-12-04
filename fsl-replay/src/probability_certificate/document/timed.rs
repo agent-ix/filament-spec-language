@@ -8820,6 +8820,7 @@ fn admit_region_state(
     limits: ProbabilityDocumentLimits,
     storage: &mut u64,
 ) -> Result<(), ProbabilityDocumentError> {
+    if reached.len() % 500 == 0 { eprintln!("MEASURE checker reached {}", reached.len()); }
     if reached.contains_key(&key) {
         return Ok(());
     }

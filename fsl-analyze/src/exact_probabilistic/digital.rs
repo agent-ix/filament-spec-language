@@ -5697,6 +5697,7 @@ impl<'c> Builder<'_, '_, 'c> {
         })? {
             return Ok(*known);
         }
+        if self.nodes.len() % 500 == 0 { eprintln!("MEASURE producer nodes {}", self.nodes.len()); }
         if self.nodes.len() >= self.max_states {
             return Err(Self::stopped(
                 ModelCheckLimit::ExactProbMaxStates,

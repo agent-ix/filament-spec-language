@@ -850,7 +850,8 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
 #[trace("TC-2491", "FR-922-AC-10")]
 #[test]
 fn a_window_claim_over_many_clocks_settles_with_its_value() {
-    for count in [9, 10, 12] {
+    let counts: Vec<usize> = match std::env::var("CHAIN_N") { Ok(t) => vec![t.parse().unwrap()], Err(_) => vec![9, 10, 12] };
+    for count in counts {
         let record = settle_chain(count);
         assert_eq!(proved_value(&record), ratio(0, 1), "{count} clocks: {record:#?}");
     }

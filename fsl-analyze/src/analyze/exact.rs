@@ -1008,6 +1008,7 @@ fn working_bytes_limit(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,
 ) -> EngineReport {
+    eprintln!("MEASURE working_bytes_limit {}", std::backtrace::Backtrace::force_capture());
     settled(
         &ExactProbBuildIssue::Limit {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes,
