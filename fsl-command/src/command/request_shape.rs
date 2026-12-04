@@ -1173,6 +1173,12 @@ mod tests {
         let path = directory.path().join("request.json");
         std::fs::write(&path, &text).unwrap();
 
+        assert!(
+            ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"]
+                .iter()
+                .all(|name| std::env::var_os(name).is_none()),
+            "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
+        );
         let result = super::super::export_with_limits_and_overrides(
             &path,
             ExportSelection::Evidence,

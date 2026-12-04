@@ -6458,9 +6458,9 @@ mod tests {
     use ix_trace_rs::trace;
 
     /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
-    /// FR-255-AC-51 and FR-286-AC-42 keep package-run, export and package
-    /// synthesis on the catalog's `stage_limit_exceeded` category (exit 22).
-    #[trace("FR-255-AC-51", "FR-286-AC-42", "FSpec-FR-805-AC-13")]
+    /// package-run, export and package synthesis keep the catalog's
+    /// `stage_limit_exceeded` category (exit 22).
+    #[trace("FSpec-FR-805-AC-13")]
     #[test]
     fn a_reader_limit_refuses_only_for_a_plan_request() {
         let cause = |plan_request| RunCause::PackageReadLimit {

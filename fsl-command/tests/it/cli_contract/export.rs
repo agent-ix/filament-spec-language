@@ -164,6 +164,12 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
         "artifact": "not-read-until-settlement-is-implemented.cfg"
     });
     let path = case.json("evidence.json", &input);
+    assert!(
+        ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none()),
+        "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
+    );
     let result = export_with_limits_and_overrides(
         &path,
         ExportSelection::Evidence,
@@ -172,6 +178,7 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
     )
     .unwrap();
     assert_eq!(result.exit_code, 21);
+    assert!(result.outcome.is_none(), "no outcome document");
     let document = &result.value.as_value()["export_evidence"];
     assert_eq!(document["value"], "unsupported", "{document}");
     assert_eq!(document["tool"], "tlc", "{document}");

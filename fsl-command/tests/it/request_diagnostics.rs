@@ -672,6 +672,12 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 );
             }
             (_, Some(ExportSelection::Evidence)) => {
+                assert!(
+                    ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"]
+                        .iter()
+                        .all(|name| std::env::var_os(name).is_none()),
+                    "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
+                );
                 let result = command::export_with_limits_and_overrides(
                     &path,
                     ExportSelection::Evidence,
