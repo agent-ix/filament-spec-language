@@ -66,7 +66,6 @@ fn predicate(expression: &str) -> String {
 /// entry with another member is refused.
 #[trace("FSpec-TC-1482", "FSpec-FR-144-AC-29")]
 #[test]
-#[ignore = "STD-652: the unavailable sequence occurrence wire entry is not implemented yet"]
 fn an_unavailable_occurrence_is_admitted_at_its_position() {
     // `size(s) = 9` is false over the two-occurrence sequence.
     assert_eq!(
@@ -82,7 +81,6 @@ fn an_unavailable_occurrence_is_admitted_at_its_position() {
 /// incomplete otherwise.
 #[trace("FSpec-TC-1482", "FSpec-FR-144-AC-30")]
 #[test]
-#[ignore = "STD-652: sequence equality over an unavailable occurrence is not implemented yet"]
 fn sequence_equality_meets_an_unavailable_occurrence_in_order() {
     let body = format!("function p using v(s: {SEQ}, t: {SEQ}): Boolean pure {{ s = t }}\n");
     let pair = |s: &[Option<i64>], t: &[Option<i64>]| category(&body, &[sequence(s), sequence(t)]);
@@ -109,7 +107,6 @@ fn sequence_equality_meets_an_unavailable_occurrence_in_order() {
 /// the unavailable one comes first.
 #[trace("FSpec-TC-1483", "FSpec-FR-145-AC-13")]
 #[test]
-#[ignore = "STD-652: short-circuiting queries over an unavailable occurrence are not implemented yet"]
 fn short_circuiting_queries_stop_before_or_at_the_unavailable_occurrence() {
     for expression in [
         "not contains(s, 1)",
@@ -140,7 +137,6 @@ fn short_circuiting_queries_stop_before_or_at_the_unavailable_occurrence() {
 /// occurrence; `removeOne` before it, `dropFirst` and `size` complete.
 #[trace("FSpec-TC-1483", "FSpec-FR-145-AC-14")]
 #[test]
-#[ignore = "STD-652: whole-source collection forms over an unavailable occurrence are not implemented yet"]
 fn whole_source_forms_are_incomplete_and_value_free_forms_complete() {
     for expression in [
         "size(filter(x in s: x > 0)) = 9",
@@ -182,7 +178,6 @@ fn whole_source_forms_are_incomplete_and_value_free_forms_complete() {
 /// unavailable occurrence and nothing after it.
 #[trace("FSpec-TC-1483", "FSpec-FR-145-AC-15")]
 #[test]
-#[ignore = "STD-652: the unavailable-occurrence incomplete outcome and its charges are not implemented yet"]
 fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
     let early = replay_witness(
         &predicate("forall(x in s: x = 2)"),
