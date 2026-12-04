@@ -138,13 +138,14 @@ a separate command requiring the other repositories' checkouts.
 
 The `arch-lint fault-helpers --fsl <path> --base <revision>` check SHALL parse
 changed FSL Rust source with the Rust AST and reject a newly added free
-`fault` or `malformed` helper outside the crate-root `fault` module. A nested
-module whose name is `fault` is not designated. The check SHALL exclude
+`fault` or `malformed` helper outside the crate's one designated `fault`
+module. This module may be nested; a second distinct
+`fault` module path in the crate is rejected. The check SHALL exclude
 `#[test]` items and `cfg` predicates that require the `test` predicate, but
 SHALL NOT exclude `cfg(not(test))` or a predicate that can also be enabled
 without `test`. Methods and unchanged baseline helpers do not count as
-additions. New shared fault-helper definitions are centralized in the one
-crate-root `fault` module.
+additions. New shared fault-helper definitions are centralized in one
+designated `fault` module path per crate.
 
 ## Acceptance Criteria
 
@@ -164,7 +165,7 @@ crate-root `fault` module.
 | FR-059-AC-13 | The layering command rejects a missing policy, unknown fields or version, duplicate package rules or edges, and unknown allow-list targets with a diagnostic rather than accepting an empty or partial policy. | Test |
 | FR-059-AC-14 | Every workspace package has exactly one policy rule; removing a rule, adding an unclassified member, or naming a nonexistent workspace package fails with that package's name. | Test |
 | FR-059-AC-15 | Forbidden optional, target-specific, renamed, normal and build dependencies fail naming the depending package, dependency package and kind; an allowed dev-only dependency passes as dev and fails as normal or build. | Test |
-| FR-059-AC-16 | The AST-based `fault-helpers` check passes new free `fault` or `malformed` helpers only in the sole crate-root `fault` module; excludes `#[test]` and `cfg` predicates that require `test`, but counts `cfg(not(test))` and predicates that can be enabled without `test`; ignores methods and unchanged baseline helpers; and fails nested `fault` modules, second helper modules, and new local free helpers elsewhere. | Test |
+| FR-059-AC-16 | The AST-based `fault-helpers` check passes new free `fault` or `malformed` helpers in one designated `fault` module path per crate, including a nested path; excludes `#[test]` and `cfg` predicates that require `test`, but counts `cfg(not(test))` and predicates that can be enabled without `test`; ignores methods and unchanged baseline helpers; and fails a second distinct helper module path and new local free helpers elsewhere. | Test |
 
 ## Dependencies
 

@@ -2,7 +2,7 @@
 //! FR-059: keep shared fault and malformed helpers in the designated module.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -20,7 +20,7 @@ struct Helper {
 }
 
 fn designated_module(module: &[String]) -> bool {
-    module.len() == 1 && module[0] == "fault"
+    module.last().is_some_and(|part| part == "fault")
 }
 
 fn cfg_implies_test(predicate: &Meta) -> bool {
@@ -152,6 +152,27 @@ fn base_source(root: &Path, base: &str, path: &str) -> Result<Option<String>> {
         .map_err(|error| Error::new(Code::Io, format!("git output was not UTF-8: {error}")))
 }
 
+fn current_designated_modules(root: &Path, crate_name: &str) -> Result<BTreeSet<String>> {
+    let source = format!("{crate_name}/src");
+    let files = git(root, &["ls-files", "--", &source])?;
+    let mut modules = BTreeSet::new();
+    for relative in files.lines().filter(|path| is_rust_source(path)) {
+        let path = PathBuf::from(relative);
+        let current_path = root.join(&path);
+        if !current_path.is_file() {
+            continue;
+        }
+        let current =
+            fs::read_to_string(&current_path).map_err(|error| Error::io(&current_path, error))?;
+        for helper in parse_helpers(&current, &path)? {
+            if let Some((_, module)) = helper_module(crate_name, &helper) {
+                modules.insert(module);
+            }
+        }
+    }
+    Ok(modules)
+}
+
 fn is_rust_source(path: &str) -> bool {
     path.ends_with(".rs")
 }
@@ -170,7 +191,7 @@ fn helper_module(crate_name: &str, helper: &Helper) -> Option<(String, String)> 
 }
 
 fn has_one_designated_module(modules: &BTreeSet<String>) -> bool {
-    modules.len() <= 1 && modules.iter().all(|module| module == "fault")
+    modules.len() <= 1
 }
 
 /// Checks only Rust files changed from `base`, comparing new helper definitions
@@ -178,7 +199,7 @@ fn has_one_designated_module(modules: &BTreeSet<String>) -> bool {
 pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
     let changed = git(root, &["diff", "--name-only", base, "--"])?;
     let mut findings = Vec::new();
-    let mut helper_modules = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut crates_with_new_helpers = BTreeSet::new();
     for relative in changed.lines().filter(|path| is_rust_source(path)) {
         let path = PathBuf::from(relative);
         let current_path = root.join(&path);
@@ -196,15 +217,16 @@ pub(crate) fn run(root: &Path, base: &str) -> Result<(String, bool)> {
         for helper in parse_helpers(&current, &path)? {
             if is_new(&helper, &old) {
                 let crate_name = relative.split('/').next().unwrap_or(relative);
-                if let Some((crate_name, module)) = helper_module(crate_name, &helper) {
-                    helper_modules.entry(crate_name).or_default().insert(module);
+                if helper_module(crate_name, &helper).is_some() {
+                    crates_with_new_helpers.insert(crate_name);
                 } else {
                     findings.push((relative.to_owned(), helper));
                 }
             }
         }
     }
-    for (crate_name, modules) in helper_modules {
+    for crate_name in crates_with_new_helpers {
+        let modules = current_designated_modules(root, &crate_name)?;
         if !has_one_designated_module(&modules) {
             findings.push((
                 crate_name.clone(),
@@ -277,36 +299,43 @@ mod tests {
 
     #[test]
     #[trace("FR-059-AC-16")]
-    fn an_inline_fault_module_keeps_its_crate_module_path() {
+    fn one_nested_fault_module_is_designated() {
         let helpers = parse_helpers(
             "mod fault { fn malformed() {} }",
-            Path::new("fsl-package/src/lib.rs"),
+            Path::new("fsl-package/src/bare.rs"),
         )
         .unwrap();
         assert_eq!(helpers.len(), 1);
         let module = helper_module("fsl-package", &helpers[0]).unwrap();
-        assert_eq!(module, ("fsl-package".to_owned(), "fault".to_owned()));
+        assert_eq!(module, ("fsl-package".to_owned(), "bare::fault".to_owned()));
     }
 
     #[test]
     #[trace("FR-059-AC-16")]
-    fn nested_fault_modules_are_not_designated() {
+    fn second_fault_module_path_is_rejected() {
         let helpers = parse_helpers(
-            "mod nested { mod fault { fn malformed() {} } }",
+            "mod fault { fn fault() {} }",
             Path::new("fsl-package/src/lib.rs"),
         )
         .unwrap();
+        let nested = parse_helpers(
+            "mod fault { fn malformed() {} }",
+            Path::new("fsl-package/src/bare.rs"),
+        )
+        .unwrap();
         assert_eq!(helpers.len(), 1);
-        assert!(!designated_module(&helpers[0].module));
-        assert!(helper_module("fsl-package", &helpers[0]).is_none());
-        assert!(!has_one_designated_module(
-            &[helpers[0].module.join("::")].into_iter().collect()
-        ));
+        assert_eq!(nested.len(), 1);
+        assert!(designated_module(&helpers[0].module));
+        assert!(designated_module(&nested[0].module));
+        let modules = [helpers[0].module.join("::"), nested[0].module.join("::")]
+            .into_iter()
+            .collect();
+        assert!(!has_one_designated_module(&modules));
     }
 
     #[test]
     #[trace("FR-059-AC-16")]
-    fn multiple_new_fault_modules_are_distinct_crate_helpers() {
+    fn multiple_nested_fault_modules_are_distinct_crate_helpers() {
         let first = parse_helpers(
             "mod fault { fn fault() {} }",
             Path::new("fsl-package/src/bare.rs"),
