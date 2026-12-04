@@ -659,9 +659,7 @@ item a row already records raises the count and fails the check (AC-23).
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | Protocol fairness constraints and loop proof, used by counterexample replay, the closure checker, refinement and `fsl-analyze` | QSL-4067 (2026-12-02) |
-| S-11 | Shared semantics | `model_check/digital_state_graph.rs` | Digital state-graph exploration, called by `fsl-analyze` state-graph analysis and by graph replay | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
-| P-9 | Producer call into checker | `certificate/task_product.rs`, `certificate/task_product/**` | Task-product key order, transition identity, queue bounds and closure method, derived by checker functions for `fsl-analyze` task search | QSL-4068 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code; their public binding and cancellation qualification remain open as recorded above | QSL-4068 (2026-12-02) |
 
 ### Routes
@@ -699,7 +697,12 @@ exception. The closure checker owns its zero-progress search (graph numbering,
 fair-component traversal), the replay checkers own their identity reads and
 their choice of the first undefined site, and the zone producers close their
 own DBMs and reach the core zone through a data constructor that refuses a
-matrix that is not canonical (S-10, S-13, S-14 and P-13 are removed).
+matrix that is not canonical (S-10, S-13, S-14 and P-13 are removed). Graph replay explores its own
+integer-clock graph from the timed port and `timed::model_constants`, so the
+producer's digital state-graph exploration is no longer shared (S-11 is removed); the
+native-result reader reads a source transition through the shared transition
+identity, and the crate root no longer re-exports `same_source_transition` (P-9 is
+removed).
 
 ### Rejection evidence by mutation
 
@@ -976,7 +979,7 @@ and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
 key encoding and decoding entries and S-15's entries. EN-5's S-1
 monitor group is removed (QSL-3896); S-1 retains 16 entries for the other
 checkers, with their reduced counts. The
-restructuring that removes S-1, S-3 to S-9, S-11, S-12, P-6 to P-12, P-14 and O-2 to O-6
+restructuring that removes S-1, S-3 to S-9, S-12, P-6 to P-8, P-10 to P-12, P-14 and O-2 to O-6
 (QSL-3501, in row groups; see "Removal order and call-site counts")
 is not yet built; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the

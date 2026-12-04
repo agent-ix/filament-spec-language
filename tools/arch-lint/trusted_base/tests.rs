@@ -2259,7 +2259,7 @@ fn a_changed_table_is_named() {
             "`fsl_eval::model_reading` | module |",
         )
         .replace("| `product_action.rs` |", "| `product_actions.rs` |")
-        .replace("| S-11 | Shared semantics |", "| S-99 | Shared semantics |");
+        .replace("| S-9 | Shared semantics |", "| S-99 | Shared semantics |");
     let differences = spec::differences(&changed, &data::FSL);
     for expected in [
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
@@ -2276,7 +2276,7 @@ fn a_changed_table_is_named() {
         "exception row S-12: FR-1051 has product_actions.rs, the data does not",
         "exception row S-12: the data has product_action.rs, FR-1051 does not",
         "exception row S-99: not in the data",
-        "exception row S-11: not in FR-1051",
+        "exception row S-9: not in FR-1051",
     ] {
         assert!(has(&differences, expected), "{expected}\n{differences:#?}");
     }

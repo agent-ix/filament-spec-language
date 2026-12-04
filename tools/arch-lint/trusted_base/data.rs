@@ -510,31 +510,9 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-11",
-        Rule::SharedSemantics,
-        &[(
-            "model_check/digital_state_graph.rs",
-            &["fsl-replay/src/model_check/digital_state_graph.rs"],
-        )],
-    ),
-    row(
         "S-12",
         Rule::SharedSemantics,
         &[("product_action.rs", &["fsl-replay/src/product_action.rs"])],
-    ),
-    row(
-        "P-9",
-        Rule::ProducerCall,
-        &[
-            (
-                "certificate/task_product.rs",
-                &["fsl-replay/src/certificate/task_product.rs"],
-            ),
-            (
-                "certificate/task_product/**",
-                &["fsl-replay/src/certificate/task_product/**"],
-            ),
-        ],
     ),
     row(
         "P-11",

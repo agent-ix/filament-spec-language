@@ -125,8 +125,8 @@ impl<'de> Deserialize<'de> for ModelTransitionRead {
                 .map(|task| Self::Task(Box::new(task)))
                 .map_err(serde::de::Error::custom);
         }
-        crate::certificate::task_product::source_transition(&value, "")
-            .map(Self::Transition)
+        TransitionIdentity::read_within(&value, quire_canonical::Limits::new(1 << 20))
+            .map(|identity| Self::Transition(identity.into_model()))
             .map_err(serde::de::Error::custom)
     }
 }

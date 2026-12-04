@@ -161,16 +161,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         8,
     ),
     shared(
-        "S-11",
-        "fsl_replay::model_check::digital_state_graph::DigitalStateGraph",
-        1,
-    ),
-    shared(
-        "S-11",
-        "fsl_replay::model_check::digital_state_graph::explore_digital_state_graph",
-        1,
-    ),
-    shared(
         "S-12",
         "fsl_replay::product_action::ProductAction::free_delays",
         1,
@@ -190,16 +180,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "S-12",
         "fsl_replay::product_action::Schedule::read_transition",
         3,
-    ),
-    call(
-        "P-9",
-        "fsl_replay::certificate::task_product::wire::same_source_transition",
-        1,
-    ),
-    call(
-        "P-9",
-        "fsl_replay::certificate::task_product::wire::source_transition",
-        1,
     ),
     call("P-11", "fsl_replay::hybrid_replay::trace::admit", 6),
     call(
