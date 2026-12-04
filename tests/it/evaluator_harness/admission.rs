@@ -182,7 +182,9 @@ pub(crate) fn boolean_argument(value: bool) -> serde_json::Value {
 }
 
 fn wire(value: &WitnessValue) -> serde_json::Value {
-    let text = value.to_value_text().expect("an integer or boolean encodes");
+    let text = value
+        .to_value_text()
+        .expect("an integer or boolean encodes");
     serde_json::from_str(&text).expect("the witness text is JSON")
 }
 

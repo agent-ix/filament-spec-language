@@ -48,7 +48,10 @@ fn checked_in_bundle_is_the_authored_fixed_cases() {
     let authored = bundle_bytes(&fixed_records());
     write_checked_in_when_asked(&authored);
     let on_disk = fs::read(checked_in_dir().join("cases.jsonl")).expect("the checked-in bundle");
-    assert_eq!(on_disk, authored, "regenerate with EVALUATOR_CORPUS_WRITE=1");
+    assert_eq!(
+        on_disk, authored,
+        "regenerate with EVALUATOR_CORPUS_WRITE=1"
+    );
     let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
     assert_eq!(bundle.cases.len(), 22);
     AdmittedSet::admit(&[bundle]).expect("every checked-in case admits");
@@ -61,7 +64,9 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
     let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
     let admitted = AdmittedSet::admit(std::slice::from_ref(&bundle)).expect("admits");
     let std_side = StdSide::new(&admitted);
-    let no_std_side = NoStdSide { admitted: &admitted };
+    let no_std_side = NoStdSide {
+        admitted: &admitted,
+    };
     let authored = fixed::cases();
     for (case, (spec, expected)) in bundle.cases.iter().zip(&authored) {
         assert_eq!(case.case_id(), spec.case_id);
@@ -85,14 +90,26 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
                 Expected::WorkUnitsIncomplete => {
                     let outcome = &value["result"]["outcome"];
                     assert_eq!(outcome["arm"], "incomplete", "{side} {}", spec.case_id);
-                    assert_eq!(outcome["limit_kind"], "work_units", "{side} {}", spec.case_id);
+                    assert_eq!(
+                        outcome["limit_kind"], "work_units",
+                        "{side} {}",
+                        spec.case_id
+                    );
                 }
                 Expected::WrongValueKind => {
                     let result = &value["result"];
                     assert_eq!(result["kind"], "call_failure", "{side} {}", spec.case_id);
                     assert_eq!(result["arm"], "input", "{side} {}", spec.case_id);
-                    assert_eq!(result["code"], "invalid_runtime_input", "{side} {}", spec.case_id);
-                    assert_eq!(result["cause"], "wrong-value-kind", "{side} {}", spec.case_id);
+                    assert_eq!(
+                        result["code"], "invalid_runtime_input",
+                        "{side} {}",
+                        spec.case_id
+                    );
+                    assert_eq!(
+                        result["cause"], "wrong-value-kind",
+                        "{side} {}",
+                        spec.case_id
+                    );
                 }
             }
         }
@@ -109,7 +126,9 @@ fn fixed_case_limits() {
     let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
     let admitted = AdmittedSet::admit(std::slice::from_ref(&bundle)).expect("admits");
     let std_side = StdSide::new(&admitted);
-    let no_std_side = NoStdSide { admitted: &admitted };
+    let no_std_side = NoStdSide {
+        admitted: &admitted,
+    };
     let consumed = |id: &str, evaluator: &dyn CaseEvaluator| -> String {
         let case = bundle
             .cases
@@ -138,7 +157,9 @@ fn fixed_case_limits() {
             "1200006"
         );
         // `-short` spends everything below the denied charge and keeps it.
-        let short = consumed("fr402/count-3-short", evaluator).parse::<u64>().unwrap();
+        let short = consumed("fr402/count-3-short", evaluator)
+            .parse::<u64>()
+            .unwrap();
         assert!(short <= 41, "{short}");
     }
 }
@@ -165,13 +186,22 @@ fn corpus_cases_give_equal_outcome_and_charge_log() {
         case_id: "fr402/count-3",
     };
     for record in [
-        StdSide::new(&admitted).evaluate(key, case).expect("std record"),
-        NoStdSide { admitted: &admitted }
+        StdSide::new(&admitted)
             .evaluate(key, case)
-            .expect("no_std record"),
+            .expect("std record"),
+        NoStdSide {
+            admitted: &admitted,
+        }
+        .evaluate(key, case)
+        .expect("no_std record"),
     ] {
-        let charges = record.as_value()["charges"].as_array().expect("a charge log");
-        let calls = charges.iter().filter(|c| c["point"] == "function.call").count();
+        let charges = record.as_value()["charges"]
+            .as_array()
+            .expect("a charge log");
+        let calls = charges
+            .iter()
+            .filter(|c| c["point"] == "function.call")
+            .count();
         assert_eq!(calls, 4, "count(3) applies count four times");
     }
 }
@@ -184,7 +214,12 @@ fn every_generated_unit_compiles() {
         .iter()
         .filter_map(|spec| spec.try_record().err())
         .collect();
-    assert!(refused.is_empty(), "{} refused:\n{}", refused.len(), refused.join("\n"));
+    assert!(
+        refused.is_empty(),
+        "{} refused:\n{}",
+        refused.len(),
+        refused.join("\n")
+    );
 }
 
 /// The 256 generated cases: the same seed yields the same bytes, every unit
@@ -234,7 +269,10 @@ fn wrong_no_std<'a>(admitted: &'a AdmittedSet) -> Box<dyn CaseEvaluator + 'a> {
 fn wrong_evaluator_stub_names_the_first_differing_case() {
     let report = run_bundles(&[("checked-in", checked_in_dir().as_path())], &wrong_no_std)
         .expect("the checked-in bundle loads and admits");
-    assert_eq!(report.cases_run, 22, "no case is skipped after a divergence");
+    assert_eq!(
+        report.cases_run, 22,
+        "no case is skipped after a divergence"
+    );
     assert!(!report.passed());
     let first = report.first_divergence().expect("a divergence");
     // `count-100000`, `-short` and `-exact` carry no charge log (it truncates

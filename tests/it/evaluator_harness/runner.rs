@@ -107,7 +107,10 @@ fn on_small_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, NoRecor
     })
 }
 
-fn record(run: &Result<Evaluation, CallFailure>, meter: &Meter) -> Result<ComparedRecord, NoRecord> {
+fn record(
+    run: &Result<Evaluation, CallFailure>,
+    meter: &Meter,
+) -> Result<ComparedRecord, NoRecord> {
     ComparedRecord::build(run, meter).map_err(|unencodable| NoRecord {
         reason: format!("unencodable_value: {unencodable}"),
     })
@@ -164,7 +167,12 @@ fn unit_views(root: &CheckedPackage) -> Vec<UnitView<'_>> {
             scope: graph.evaluator_scope(),
             dispatch: graph.evaluator_dispatch_tables(),
         });
-        pending.extend(package.dependencies().values().map(|dependency| &**dependency));
+        pending.extend(
+            package
+                .dependencies()
+                .values()
+                .map(|dependency| &**dependency),
+        );
     }
     views
 }
@@ -298,4 +306,3 @@ pub(crate) fn completed_integer(record: &ComparedRecord) -> Option<String> {
     }
     Some(outcome.get("value")?.get("integer")?.as_str()?.to_owned())
 }
-

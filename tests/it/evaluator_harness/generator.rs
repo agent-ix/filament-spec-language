@@ -104,7 +104,7 @@ impl Body<'_> {
     /// A call to a higher-numbered function: each argument is a parameter of
     /// the parameter's own type or a literal in its domain.
     fn call(&mut self, callee: usize) -> String {
-        let kinds = self.signatures[callee].parameters.iter().copied().collect::<Vec<_>>();
+        let kinds = self.signatures[callee].parameters.clone();
         let arguments: Vec<String> = kinds.into_iter().map(|kind| self.argument(kind)).collect();
         format!("f{callee}({})", arguments.join(", "))
     }
@@ -251,7 +251,7 @@ pub(crate) fn case(i: u64) -> CaseSpec {
             Kind::Bool => boolean_argument(rng.below(2) == 0),
         })
         .collect();
-    let limits = if i % 2 == 0 {
+    let limits = if i.is_multiple_of(2) {
         BTreeMap::new()
     } else {
         BTreeMap::from([(LimitKind::WorkUnits, rng.below(2001))])

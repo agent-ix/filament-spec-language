@@ -7,7 +7,9 @@ use std::fs;
 use filament_eval::interp::clause::Regime;
 use filament_eval_corpus::{Bundle, CaseEvaluator, LoadCode};
 
-use super::evaluator_harness::runner::{run_bundles, run_entry, AdmittedSet, Entry, NoStdSide, RunFailure};
+use super::evaluator_harness::runner::{
+    run_bundles, run_entry, AdmittedSet, Entry, NoStdSide, RunFailure,
+};
 use super::evaluator_harness::{bundle_bytes, checked_in_dir, generated_records};
 
 fn no_std<'a>(admitted: &'a AdmittedSet) -> Box<dyn CaseEvaluator + 'a> {

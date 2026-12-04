@@ -81,7 +81,10 @@ pub(crate) fn bundle_bytes(records: &[CaseRecord]) -> Vec<u8> {
 
 /// The 22 fixed cases' records, in `case_id` order.
 pub(crate) fn fixed_records() -> Vec<CaseRecord> {
-    fixed::cases().iter().map(|(spec, _)| spec.record()).collect()
+    fixed::cases()
+        .iter()
+        .map(|(spec, _)| spec.record())
+        .collect()
 }
 
 /// The 256 generated cases' records, in `case_id` order.
