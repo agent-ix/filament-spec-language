@@ -2028,7 +2028,7 @@ impl<'p> BarePackage<'p> {
                 }
                 FormulaOperation::Aggregate => {
                     let atom_span = atom_span(position, entry, work)?;
-                    let aggregate = aggregate::read(entry, work)?;
+                    let aggregate = aggregate::read(self, entry, work)?;
                     work.items(1)?;
                     PackageFormulaNode::Aggregate {
                         span: atom_span,
