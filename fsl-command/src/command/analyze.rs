@@ -2143,7 +2143,8 @@ fn selects_only_admitted_families(
 /// decides a claim with no stated evidence exactly only when the claim admits
 /// no other evidence, so only such a claim (or an explicit `exact`) reaches the
 /// admitted package route, whose probabilistic item is exact. Statistical
-/// evidence, another kind and a temporal selection keep the source settlement.
+/// evidence, another kind, a temporal selection and an option with no backend
+/// keep the source settlement.
 #[implements("FR-940-AC-65")]
 fn admitted_exact_probability(
     graph: &fsl_semantics::check::FslCheckedGraph,
@@ -2161,7 +2162,16 @@ fn admitted_exact_probability(
         Some(evidence) => evidence.as_str() == Some("exact"),
         None => checked.exact_only(),
     };
+    // An option is sent only to the backend the item names (FR-967): the source
+    // settlement refuses an option with no backend, which the package route
+    // would run past.
+    let options_routed = item.backend.is_some()
+        || item
+            .options
+            .as_ref()
+            .is_none_or(std::collections::BTreeMap::is_empty);
     exact
+        && options_routed
         && item.temporal.is_none()
         && item
             .kind
