@@ -102,6 +102,8 @@ use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use filament_canonical as canonical_api;
+use filament_canonical::{Encode, Sink, Writer};
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -147,8 +149,6 @@ use fsl_semantics::check::{
     CaptureSite, CheckedTemporalClause, FormulaNodeId as SourceFormulaNodeId,
 };
 use ix_trace_rs::implements;
-use quire_canonical as canonical_api;
-use quire_canonical::{Encode, Sink, Writer};
 
 use super::ample::{Atoms, Por};
 use super::check::{
@@ -689,7 +689,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         &self,
         state: &Self::State,
         model_key: &StateKey,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error>;
+    ) -> Result<Self::Reconstruction, filament_canonical::Error>;
 
     #[implements("FR-259-AC-7")]
     fn restore_reconstruction(
@@ -844,7 +844,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         model_key: &StateKey,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         Ok(match self.packed_state(state) {
             Some(payload) => ModelLiveReconstruction::Packed(payload),
             None => ModelLiveReconstruction::CanonicalKey(copy_product_key(model_key.as_bytes())?),
@@ -1047,7 +1047,7 @@ where
         &self,
         state: &Self::State,
         _model_key: &StateKey,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         Ok(state.clone())
     }
 
@@ -1483,7 +1483,7 @@ impl Encode for PropertyKey {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
             Self::After(index) => {
@@ -2001,7 +2001,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         &self,
         state: &LState<S::State>,
         identity: IdentityLimits,
-    ) -> Result<Vec<u8>, quire_canonical::Error> {
+    ) -> Result<Vec<u8>, filament_canonical::Error> {
         let property = match &state.property {
             Property::After(state) => PropertyKey::After(state.index()),
             Property::Undefined { .. } => PropertyKey::Undefined,
@@ -2514,9 +2514,11 @@ mod key_encoding_tests {
             json!({"type": "simulation-state", "label": "quote \" and slash \\", "empty": []}),
         ] {
             let identity = IdentityLimits::default();
-            let model_bytes =
-                quire_canonical::to_vec(&model, quire_canonical::Limits::new(identity.input_bytes))
-                    .expect("the representative model key is canonical");
+            let model_bytes = filament_canonical::to_vec(
+                &model,
+                filament_canonical::Limits::new(identity.input_bytes),
+            )
+            .expect("the representative model key is canonical");
             let model_document =
                 ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
                     &model_bytes,
@@ -2524,12 +2526,12 @@ mod key_encoding_tests {
                 )
                 .expect("the representative model key can be read");
             for property in properties {
-                let product = quire_canonical::to_vec(
+                let product = filament_canonical::to_vec(
                     &ProductKey {
                         model: model.clone(),
                         property,
                     },
-                    quire_canonical::Limits::new(identity.input_bytes),
+                    filament_canonical::Limits::new(identity.input_bytes),
                 )
                 .expect("the representative product key is canonical");
                 let reused = ProductKey::<canonical_api::CanonicalValue, _>::
@@ -2553,9 +2555,9 @@ mod key_encoding_tests {
                     PropertyKey::After(index) => json!(["after", index]),
                     PropertyKey::Undefined => json!(["undefined"]),
                 };
-                let expected = quire_canonical::to_vec(
+                let expected = filament_canonical::to_vec(
                     &json!([model.clone(), property_value]),
-                    quire_canonical::Limits::new(identity.input_bytes),
+                    filament_canonical::Limits::new(identity.input_bytes),
                 )
                 .expect("the expected two-component array is canonical");
                 assert_eq!(product, expected);
@@ -2575,25 +2577,25 @@ mod key_encoding_tests {
                         boundary.input_bytes,
                     )
                     .expect_err("the reused product key exceeds the one-byte-short limit");
-                let product_error = quire_canonical::to_vec(
+                let product_error = filament_canonical::to_vec(
                     &ProductKey {
                         model: model.clone(),
                         property,
                     },
-                    quire_canonical::Limits::new(boundary.input_bytes),
+                    filament_canonical::Limits::new(boundary.input_bytes),
                 )
                 .expect_err("the product key exceeds the one-byte-short limit");
-                let expected_error = quire_canonical::to_vec(
+                let expected_error = filament_canonical::to_vec(
                     &json!([model.clone(), property_value]),
-                    quire_canonical::Limits::new(boundary.input_bytes),
+                    filament_canonical::Limits::new(boundary.input_bytes),
                 )
                 .expect_err("the expected array exceeds the same limit");
                 assert!(matches!(
                     (reused_error, product_error, expected_error),
                     (
-                        quire_canonical::Error::Limit(reused),
-                        quire_canonical::Error::Limit(product),
-                        quire_canonical::Error::Limit(expected),
+                        filament_canonical::Error::Limit(reused),
+                        filament_canonical::Error::Limit(product),
+                        filament_canonical::Error::Limit(expected),
                     ) if reused == product && product == expected
                 ));
             }
@@ -2888,7 +2890,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     fn reconstruction(
         &self,
         state: &Self::State,
-    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+    ) -> Result<Self::Reconstruction, filament_canonical::Error> {
         Ok(LStateReconstruction {
             model: self.system.reconstruction(&state.model, &state.model_key)?,
             model_key: state.model_key.clone(),
@@ -2918,11 +2920,11 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
 /// Copy a cached product key. The cache key includes the caller's canonical
 /// byte limit, so the canonical encoder already admitted these exact bytes.
 #[implements("FR-101-AC-2")]
-fn copy_product_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
+fn copy_product_key(bytes: &[u8]) -> Result<Vec<u8>, filament_canonical::Error> {
     let mut copied = Vec::new();
     copied
         .try_reserve_exact(bytes.len())
-        .map_err(|_| quire_canonical::Error::Allocation {
+        .map_err(|_| filament_canonical::Error::Allocation {
             requested: bytes.len(),
         })?;
     copied.extend_from_slice(bytes);

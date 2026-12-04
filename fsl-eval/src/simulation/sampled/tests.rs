@@ -92,7 +92,7 @@ fn a_random_parameter_takes_the_first_choice_index() {
         },
         0,
     );
-    let bytes = quire_canonical::to_vec(&preimage, quire_canonical::Limits::new(u64::MAX))
+    let bytes = filament_canonical::to_vec(&preimage, filament_canonical::Limits::new(u64::MAX))
         .expect("encodes");
     assert_eq!(
         bytes,

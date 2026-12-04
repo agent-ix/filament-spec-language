@@ -111,7 +111,7 @@ struct Mutant {
 /// Canonical RFC 8785 bytes for a mutated document, checked by every byte-route closure.
 #[implements("FR-1051-AC-11")]
 pub fn canonical_bytes(value: &Value) -> Result<Vec<u8>, HarnessError> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(16 * 1024 * 1024))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(16 * 1024 * 1024))
         .map_err(|error| HarnessError::Canonical(error.to_string()))
 }
 
@@ -758,7 +758,7 @@ mod tests {
         }
         assert_eq!(
             canonical_bytes(&doc).expect("canonical encoding"),
-            quire_canonical::to_vec(&doc, quire_canonical::Limits::new(4096))
+            filament_canonical::to_vec(&doc, filament_canonical::Limits::new(4096))
                 .expect("canonical encoding")
         );
     }
@@ -903,5 +903,55 @@ mod tests {
         )
         .expect_err("a rejected allowance must be stale");
         assert!(matches!(error, HarnessError::StaleAllowed { .. }));
+    }
+}
+
+/// `text` with the one occurrence of `needle` replaced by `with`.
+///
+/// A fixture that edits a source with `str::replace` silently stops testing
+/// what it claims when the needle drifts out of the source (no occurrence)
+/// or starts to match twice. This panics, naming the needle and the count,
+/// unless `needle` occurs exactly once.
+///
+/// # Panics
+///
+/// When `needle` is empty or does not occur exactly once in `text`.
+#[must_use]
+#[track_caller]
+pub fn replace_once(text: &str, needle: &str, with: &str) -> String {
+    assert!(!needle.is_empty(), "replace_once: the needle is empty");
+    let count = text.matches(needle).count();
+    assert!(
+        count == 1,
+        "replace_once: the needle {needle:?} occurs {count} times in the text, expected exactly once"
+    );
+    text.replacen(needle, with, 1)
+}
+
+#[cfg(test)]
+mod replace_once_tests {
+    use super::replace_once;
+
+    #[test]
+    fn replaces_the_single_occurrence() {
+        assert_eq!(replace_once("a b c", "b", "x"), "a x c");
+    }
+
+    #[test]
+    #[should_panic(expected = "occurs 0 times")]
+    fn fails_when_the_needle_is_absent() {
+        let _ = replace_once("a b c", "z", "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "occurs 2 times")]
+    fn fails_when_the_needle_occurs_twice() {
+        let _ = replace_once("a b b", "b", "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "the needle is empty")]
+    fn fails_on_an_empty_needle() {
+        let _ = replace_once("a", "", "x");
     }
 }

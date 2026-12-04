@@ -997,7 +997,7 @@ fn an_authored_operation_constraint_joins_the_scheduler_constraints() {
     let keys: Vec<Vec<u8>> = fairness
         .iter()
         .map(|member| {
-            quire_canonical::to_vec(member, quire_canonical::Limits::new(4096))
+            filament_canonical::to_vec(member, filament_canonical::Limits::new(4096))
                 .expect("a member encodes")
         })
         .collect();
@@ -1080,4 +1080,162 @@ pub(crate) fn chatter_without_clause_and_its_authored_target() -> (
         .expect("the clause carries one protocol target")
         .clone();
     (chatter_body("", ""), target)
+}
+
+/// QSL-4214: the closure checker resolves the clause's fairness set with
+/// its authored protocol-node targets, as the producer does, so the honest
+/// component certificate of a clause with an authored attempt or branch
+/// target is accepted.
+fn component_checker_accepts_proof_under(fairness: &str) {
+    {
+        // The package admits a protocol-targeted fairness only on a clause
+        // the protocol lists in its `requirements`.
+        let body = contracts("self.v = 0")
+            + &eventually_with(fairness)
+            + &protocol(
+                "Chatter",
+                &format!("{CHANNEL} requires temporal Eventually; terminal any;"),
+                &chatter_run(),
+                "d",
+            );
+        let chatter = Chatter::with_body("package", body, 0, &IS_ONE);
+        assert_eq!(
+            chatter.clause().protocol_fairness().count(),
+            1,
+            "{fairness}"
+        );
+        let selections = tcb_01_event_position_selection(&chatter.checked);
+        let outcome = check_protocol(
+            ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                workers: 1,
+                temporal_clock_selections: &selections,
+                subject: chatter.subject(),
+                item: chatter.item(),
+                constraint: None,
+                max_depth: None,
+                max_store_buffer: None,
+                max_messages: None,
+                max_live_instances: None,
+                limits: ModelCheckLimits::default(),
+                ignore_memory_constraints: false,
+            },
+            &Cancel::new(),
+        )
+        .expect("the subject checks");
+        let ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(certificate),
+            ..
+        } = &outcome
+        else {
+            panic!("{fairness}: {outcome:?}");
+        };
+        let request = fsl_analyze::model_check::protocol_certificate_request(
+            chatter.subject(),
+            &selections,
+            chatter.item(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package");
+        let checked = fsl_replay::check_protocol_components(
+            &request,
+            certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(checked, Ok(fsl_replay::TemporalCertificateCheck::Accepted)),
+            "{fairness}: {checked:?}"
+        );
+    }
+}
+
+/// QSL-4214: an authored branch target, `fair weak whole Chatter::Both::s`.
+#[trace("FR-212-AC-3")]
+#[test]
+#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
+fn the_component_checker_accepts_a_proof_under_an_authored_branch_target() {
+    component_checker_accepts_proof_under("fair weak whole Chatter::Both::s;");
+}
+
+/// QSL-4214: an authored attempt-node target, `fair weak each Chatter::Done`.
+#[trace("FR-212-AC-3")]
+#[test]
+#[ignore = "QSL-4214 item 1: a protocol-target fairness clause must be listed in the protocol's requirements (filament-contract-model protocol_body::validate_temporal_fairness, else missing_declaration/missing-name), but lowering refuses 'requires temporal X' for a clause after the protocol (MissingName) and the clause's target lowering (lowering/temporal.rs protocol-fairness-target-lowered) for a clause before it"]
+fn the_component_checker_accepts_a_proof_under_an_authored_attempt_target() {
+    component_checker_accepts_proof_under("fair weak each Chatter::Done;");
+}
+
+/// QSL-4214 part A, source route: `clause_constraints` resolves the clause's
+/// authored protocol-node targets. `fair weak whole Chatter::Both::s` adds
+/// one constraint over the reachable transitions; with `&[]` (the former
+/// `fairness_set(authored)` behaviour) that constraint is missing.
+#[trace("FR-212-AC-3")]
+#[test]
+fn clause_constraints_include_the_authored_protocol_target() {
+    use fsl_eval::fairness::Identity;
+    use fsl_eval::simulation::SubjectSystem;
+
+    let chatter = Chatter::new(
+        "",
+        &eventually_with("fair weak whole Chatter::Both::s;"),
+        &IS_ONE,
+    );
+    let subject = chatter.subject();
+    let system = sc_system(&subject);
+    let mut transitions: Vec<ProtocolTransition> = Vec::new();
+    for state in reachable(&system) {
+        for (transition, _) in &state.steps {
+            if !transitions.contains(transition) {
+                transitions.push(transition.clone());
+            }
+        }
+    }
+    let evaluator = chatter.clause().evaluator_view();
+    let targets = evaluator.protocol_fairness().to_vec();
+    assert_eq!(targets.len(), 1);
+    let numbering = |transition: &ProtocolTransition| {
+        Ok(transitions
+            .iter()
+            .position(|candidate| candidate == transition)
+            .map(|index| Identity::new(index as u64)))
+    };
+    let authored = chatter.clause().fairness();
+
+    let with = system
+        .clause_constraints(authored, &targets, &transitions, &numbering)
+        .expect("the constraints resolve");
+    let without = system
+        .clause_constraints(authored, &[], &transitions, &numbering)
+        .expect("the constraints resolve");
+    let old = fsl_eval::simulation::protocol::protocol_constraints(
+        &system
+            .fairness_set(authored)
+            .expect("the former set builds"),
+        &transitions,
+        |transition| {
+            numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered)
+        },
+    )
+    .expect("the former constraints resolve");
+    let expected = fsl_eval::simulation::protocol::protocol_constraints(
+        &chatter.fairness(),
+        &transitions,
+        |transition| {
+            numbering(transition)?.ok_or(fsl_eval::simulation::ConstraintError::Unnumbered)
+        },
+    )
+    .expect("the producer constraints resolve");
+
+    assert_eq!(without.len(), old.len(), "`&[]` is the former behaviour");
+    assert_eq!(
+        with.len(),
+        without.len() + 1,
+        "the authored target adds one"
+    );
+    assert_eq!(with.len(), expected.len(), "the producer's numbering");
 }

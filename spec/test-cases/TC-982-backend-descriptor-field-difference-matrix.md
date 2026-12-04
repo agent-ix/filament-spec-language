@@ -38,6 +38,6 @@ Every row varies one equality-compared field only. Each descriptor-only
 difference produces the specified conflict and withdrawal; a changed backend
 identity does not, because it is the registry key rather than a value compared
 under an existing key.
-Repeating A unchanged across every equality-compared descriptor member remains
-idempotent under TC-448.
+Repeating A unchanged across every descriptor member conflicts as well
+(TC-448).
 No case changes registration outcome because of candidate ordering.

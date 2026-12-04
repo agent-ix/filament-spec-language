@@ -2349,9 +2349,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             request_index: index,
             claim,
             kind,
-            extent: ExtentClassification::Unbounded {
-                finite_bound_available: false,
-            },
+            extent: super::requirements_extent_classification(&requirements),
             backend: named,
             candidates: candidate_list(&candidates),
             options: options(selection, backend_options),
@@ -3283,9 +3281,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             request_index: index,
             claim,
             kind,
-            extent: ExtentClassification::Unbounded {
-                finite_bound_available: false,
-            },
+            extent: super::requirements_extent_classification(&requirements),
             backend: named,
             candidates: candidate_list(&candidates),
             options: options(selection, backend_options),
@@ -3519,9 +3515,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             request_index: index,
             claim,
             kind,
-            extent: ExtentClassification::Unbounded {
-                finite_bound_available: false,
-            },
+            extent: super::requirements_extent_classification(&requirements),
             backend: named,
             candidates: candidate_list(&candidates),
             options: options(selection, backend_options),

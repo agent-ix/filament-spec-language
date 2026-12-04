@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent encoding of the native, borrowed eight-member product source.
 
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::key::MeasureProductKey;
 use fsl_eval::probabilistic::{Accumulator, Amount, MeasurePhase, MonitorState};
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Sink, Writer};
 
 pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::ModelRestoreError {
     use fsl_eval::simulation::{
@@ -34,8 +34,8 @@ pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::Model
 #[implements("FR-196-AC-9")]
 pub(super) fn validate_descriptor(
     reward: &crate::probability_certificate::document::ProbabilityRewardObjective,
-    descriptor: quire_canonical::NodeRef<'_>,
-    unit: quire_canonical::NodeRef<'_>,
+    descriptor: filament_canonical::NodeRef<'_>,
+    unit: filament_canonical::NodeRef<'_>,
     max_bytes: u64,
     budget: &mut dyn fsl_eval::simulation::model::ModelRestoreBudget,
 ) -> Result<(), fsl_eval::simulation::model::ModelRestoreError> {
@@ -44,12 +44,12 @@ pub(super) fn validate_descriptor(
     };
     use std::cell::RefCell;
     struct Reservation<'a, 'b>(&'a RefCell<&'b mut dyn ModelRestoreBudget>);
-    impl quire_canonical::Reservation for Reservation<'_, '_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+    impl filament_canonical::Reservation for Reservation<'_, '_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
             self.0
                 .borrow_mut()
                 .reserve(bytes)
-                .map_err(|_| quire_canonical::ReservationDenied)
+                .map_err(|_| filament_canonical::ReservationDenied)
         }
     }
     struct Descriptor<'a, 'b, 'c> {

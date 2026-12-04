@@ -450,6 +450,19 @@ pub enum ScalarValueDomain {
     },
     /// A bounded text `Text[min, max; profile]` (FR-056's Text value type).
     Text(TextType),
+    /// A Text value type bound with a profile outside FSpec FR-141's six or
+    /// with bounds outside `0 <= min <= max`. The document reads; the value
+    /// type gives a member it types no checked type, which refuses
+    /// `ill_typed`/`operator-ineligible` at field typing (FSpec FR-322-AC-44,
+    /// TC-280 MA-14 and MA-15).
+    UncheckedText {
+        /// The declared `minLength`.
+        min: u64,
+        /// The declared `maxLength`.
+        max: u64,
+        /// The declared profile name, as written.
+        profile: String,
+    },
     /// An exact bounded Decimal value type from a filament-core-data policy
     /// and the constraints on its resolution walk (FR-056).
     Decimal(filament_exact::DecimalType),

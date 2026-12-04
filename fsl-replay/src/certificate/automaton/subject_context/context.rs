@@ -2,6 +2,7 @@
 //! Checker-owned claim context derivation and canonical envelope admission.
 
 use super::algebra::{FormulaShape, Polarity};
+use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -11,7 +12,6 @@ pub(super) use fsl_eval::automaton::{
 };
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use ix_trace_rs::implements;
-use quire_canonical::{Limits, Node, NodeRef};
 use serde_json::Value as Enc;
 
 pub(super) fn text(value: impl Into<String>) -> Enc {
@@ -110,20 +110,20 @@ pub(super) fn is_tp4_with_property_form(
 pub(super) fn encoded(
     context: &StateContext,
     max_bytes: u64,
-) -> Result<(quire_canonical::Document, Vec<u8>), KeyRefusal> {
+) -> Result<(filament_canonical::Document, Vec<u8>), KeyRefusal> {
     let octets = context.canonical_bytes(max_bytes)?;
-    let value =
-        quire_canonical::read(&octets, max_bytes).map_err(|error| read_error(error, max_bytes))?;
+    let value = filament_canonical::read(&octets, max_bytes)
+        .map_err(|error| read_error(error, max_bytes))?;
     Ok((value, octets))
 }
 
 #[implements("FR-338-AC-4", "FR-338-AC-7")]
 pub(super) fn canonical_state_key(
-    context: &quire_canonical::Document,
+    context: &filament_canonical::Document,
     state: Enc,
     max_bytes: u64,
-) -> Result<AutomatonStateKey, quire_canonical::Error> {
-    use quire_canonical::{Encode, Error, Sink, Writer};
+) -> Result<AutomatonStateKey, filament_canonical::Error> {
+    use filament_canonical::{Encode, Error, Sink, Writer};
 
     struct Encoding<'a> {
         context: NodeRef<'a>,
@@ -140,7 +140,7 @@ pub(super) fn canonical_state_key(
         }
     }
 
-    quire_canonical::to_vec(
+    filament_canonical::to_vec(
         &Encoding {
             context: context.root(),
             state: &state,
@@ -158,8 +158,8 @@ pub(super) fn admit_envelope<T>(
     octets: &[u8],
     read: impl FnOnce(NodeRef<'_>) -> Result<T, KeyRefusal>,
 ) -> Result<(AutomatonStateKey, T), KeyRefusal> {
-    let document =
-        quire_canonical::read(octets, max_bytes).map_err(|error| read_error(error, max_bytes))?;
+    let document = filament_canonical::read(octets, max_bytes)
+        .map_err(|error| read_error(error, max_bytes))?;
     if canonical(document.root(), max_bytes)? != octets {
         return Err(KeyRefusal::NotCanonical);
     }
@@ -179,7 +179,7 @@ pub(super) fn admit_envelope<T>(
 
 #[implements("FR-259-AC-7")]
 pub(super) fn canonical(node: NodeRef<'_>, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
-    quire_canonical::to_vec(&node, Limits::new(max_bytes))
+    filament_canonical::to_vec(&node, Limits::new(max_bytes))
         .map_err(|error| canonical_error(&error, max_bytes))
 }
 
@@ -223,17 +223,17 @@ pub(super) fn decimal(text: &str) -> Result<u64, KeyRefusal> {
 
 /// Preserve canonical reader allocation and configured identity denials.
 #[implements("FR-259-AC-7", "FR-259-AC-8")]
-pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> KeyRefusal {
+pub(super) fn read_error(error: filament_canonical::ReadError, max_bytes: u64) -> KeyRefusal {
     use fsl_eval::simulation::EncodingRefusal;
     match error {
-        quire_canonical::ReadError::Limit(limit) => KeyRefusal::Canonical(EncodingRefusal::Limit(
-            fsl_foundation::diagnostic::LimitExceeded::new(
+        filament_canonical::ReadError::Limit(limit) => KeyRefusal::Canonical(
+            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,
                 max_bytes,
                 u128::from(limit.required),
-            ),
-        )),
-        quire_canonical::ReadError::Allocation { requested } => {
+            )),
+        ),
+        filament_canonical::ReadError::Allocation { requested } => {
             KeyRefusal::Canonical(EncodingRefusal::Allocation { requested })
         }
         _ => KeyRefusal::Malformed,
@@ -241,7 +241,7 @@ pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> K
 }
 
 #[implements("FR-259-AC-7")]
-pub(super) fn canonical_error(error: &quire_canonical::Error, max_bytes: u64) -> KeyRefusal {
+pub(super) fn canonical_error(error: &filament_canonical::Error, max_bytes: u64) -> KeyRefusal {
     KeyRefusal::Canonical(fsl_eval::simulation::EncodingRefusal::of(
         error,
         filament_semantic_value::identity_limits::IdentityLimits {

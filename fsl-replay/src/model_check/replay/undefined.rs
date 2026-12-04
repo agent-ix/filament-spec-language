@@ -35,9 +35,9 @@ pub(super) fn first_undefined(
 
 #[cfg(test)]
 mod tests {
+    use filament_canonical::Limits;
     use filament_exact::Undefined;
     use fsl_eval::simulation::model::ClauseOutcome;
-    use quire_canonical::Limits;
 
     use super::*;
 

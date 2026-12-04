@@ -7,6 +7,7 @@ use super::context::{
     AutomatonStateKey, ContextActivation, KeyRefusal, NotTranslated, StateContext, SubjectKind,
     TranslationRefusal,
 };
+use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -14,7 +15,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
 
 #[derive(Clone, Debug)]
@@ -22,7 +22,7 @@ pub(crate) struct Safety {
     item: SafetyItem,
     /// The context, and its canonical octets, which an admitted key's
     /// context must equal.
-    context: quire_canonical::Document,
+    context: filament_canonical::Document,
     context_octets: Vec<u8>,
     max_bytes: u64,
 }
@@ -373,7 +373,7 @@ pub(crate) fn is_safety_translated_from_source(node: &TemporalClauseNode) -> boo
 
 #[derive(Clone, Debug)]
 pub(crate) struct SafetyKeys {
-    context: quire_canonical::Document,
+    context: filament_canonical::Document,
     context_octets: Vec<u8>,
     max_bytes: u64,
     shape: FormulaShape,

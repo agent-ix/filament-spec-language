@@ -121,11 +121,14 @@ fixed point or protocol refinement, and adds none:
 `planner` discharges each slot by FSpec FR-489 "Implication": a supplied
 guarantee discharges a `rely` or `liveness-dependency` slot only when its
 request item's subject is the slot's peer subject, its claim node is the
-peer guarantee clause, FR-363 gives it the slot's form, its result is
-`proved`, and each of its fairness constraints is implied by a `supplies`
-constraint. No other entailment is decided: a different clause, a weaker
-claim, a guarantee of another kind, or a same-named guarantee of another
-package leaves the slot undischarged. A component-guarantee slot is
+peer guarantee clause, and its claim occurrence (origin role and ordinal) is
+the occurrence in that peer guarantee's source-derived item key. Matching only
+the node while changing the occurrence is insufficient. FR-363 gives it the
+slot's form, its result is `proved`, and each of its fairness constraints is
+implied by a `supplies` constraint. No other entailment is decided: a
+different clause, a weaker claim, a guarantee of another kind, or a same-named
+guarantee of another package leaves the slot undischarged. A
+component-guarantee slot is
 discharged by a `proved` result of that guarantee's item checked under
 exactly its FR-176 assumption set (the peer guarantees its `rely` and
 `depends` members name), which is part of its slot key as the member
@@ -200,13 +203,14 @@ The planner SHALL validate all member results in a cyclic round before
 settlement. A valid `refuted` result SHALL win over other valid outcomes, with
 the lowest refuted slot supplying the counterexample. Without a refutation,
 the first `unsupported` or `incomplete` result by slot index SHALL supply its
-typed outcome and cause, including cancellation. Planner cancellation SHALL
-retain its typed incomplete outcome and cause. Otherwise, only `proved` results
+typed outcome and cause, including cancellation. A premise result's cancellation SHALL
+retain its typed incomplete outcome and cause; `max_work` and `input_bytes`
+are the only planner bounds, and `settle` takes no cancel parameter. Otherwise, only `proved` results
 add guarantees. A cyclic group SHALL settle `proved` only when its local set
 reaches all guarantees and an equality round confirms the least fixed point; a
 stable proper subset after valid nonterminal results SHALL keep the existing
 typed `unsupported` result. An acyclic singleton SHALL proceed only when its
-result is `proved`; `unsupported`, `incomplete` or cancellation retains its
+result is `proved`; `unsupported`, `incomplete` or a premise result's cancellation retains its
 typed outcome and cause, while any other non-proved result settles
 `inconclusive`/`premise-unproved` at that slot. Every terminal outcome stops
 later groups. Malformed evidence, applicable item limits, and exhaustion of
@@ -254,7 +258,7 @@ and Quoin consumes the result without validating the theorem anew.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-530-AC-1 | Compiling, emitting and reading back a `composition-decl` keeps the component subjects, the rule and the `environment`, `relies`, `liveness_dependencies` and `fairness` lists separate, with each slot's source span its member; a Boolean success flag in place of the slots is refused `invalid_runtime_input`/`wrong-value-kind`. | Test (TC-1330) |
-| FR-530-AC-2 | The discharge record names, for each slot, its discharger; a supplied guarantee over another subject, a weaker clause, a guarantee of another kind and a same-named guarantee of another package each leave the slot undischarged and, the declared interface being present and not weaker, the item `inconclusive`, `premise-unproved`, naming it and never `refuted`. | Test (TC-1330) |
+| FR-530-AC-2 | The discharge record names, for each slot, its discharger; a supplied guarantee over another subject, the same peer node with a different claim occurrence role or ordinal, a weaker clause, a guarantee of another kind and a same-named guarantee of another package each leave the slot undischarged and, the declared interface being present and not weaker, the item `inconclusive`, `premise-unproved`, naming it and never `refuted`. | Test (TC-1330) |
 | FR-530-AC-3 | A `Producer`/`Consumer` fixture whose relies, dependencies and fairness are each discharged settles `proved`, `decisive-witness`, under `assume-guarantee` with the discharge record. | Test (TC-1330) |
 | FR-530-AC-4 | A mutual liveness dependency in a well-formed declaration under each of the four rules that is not eligible under FR-176 (no exact selected and lock-bound profile, or a rule other than `assume-guarantee`) settles the composition item `unsupported`, basis `unavailable`, `unsupported_projection`/`unsupported-requested-capability` naming the kind `composition`, the form `fixed-point` and both guarantees in edge order, before any slot is read and before any planner or provider settlement runs, with or without a registered provider; no guarantee of the pair is used as an assumption and no pool, discharge entry or provider result makes it `proved`. | Test (TC-1330) |
 | FR-530-AC-5 | **Withdrawn (QSL-2739).** The criterion settled a mutual dependency under a profile declaring FR-176's lattice with a `fixed-point` slot; FSpec FR-489 then defined no way to select that lattice. The successor behavior is specified by FR-530-AC-11 to AC-13. | Withdrawn |
@@ -265,7 +269,7 @@ and Quoin consumes the result without validating the theorem anew.
 | FR-530-AC-10 | A `component-guarantee` slot key carries `assumptions`, the strictly ascending peer slot indices from the declaration (empty under every rule but `assume-guarantee`), and a premise result for the same guarantee checked under other assumptions or none is refused `invalid_runtime_input`/`invalid-value` at `/slots/<i>/result`. | Test (TC-1330) |
 | FR-530-AC-11 | A source `compose` declaration whose `using` alias selects `filament.composition.guarantee-powerset/v1` retains that exact DefinitionRef in the checked composition body and exactly one matching `composition_profile` lock selection; no selection emits null and authorizes no cycle, while a missing alias, wrong selection role, absent lock row, or mismatched body/lock identity cannot authorize fixed-point settlement. | Test (TC-1330) |
 | FR-530-AC-12 | For each selected cyclic assume-guarantee composition, the existing composition `discharge` record carries the exact profile DefinitionRef and one dependency-first group per SCC, including acyclic singleton groups, with deterministic lexicographic slot-vector tie-breaking. Each cyclic group records its local zero-based rounds and exact prior-round local assumption set; each result entry names its `scc` and slot. Request keys retain already-proved source-authorized peers outside the SCC and only prior-round proved peers inside it. Refuted evidence retains its exact FR-331 `counterexamples` value. Acyclic singleton groups have one round with empty local assumptions and retain the complete exact source-derived key. The planner derives sets and group order from the declaration and checked results, not caller summaries; malformed or changed group, round, slot or request evidence is refused at the first differing entry. | Test (TC-1330) |
-| FR-530-AC-13 | Each cyclic SCC settles `proved` only after all its guarantees enter the local set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. The planner validates the complete cyclic round before settlement; any valid refutation wins, with the lowest refuted slot supplying its counterexample. Without refutation the first typed `unsupported`/`incomplete` outcome by slot wins; cancellation retains its typed incomplete result. An acyclic singleton proceeds only when proved; unsupported/incomplete or cancellation retains its type, and every other non-proved result settles inconclusive at that slot. Terminal outcomes stop later SCC groups. Applicable limits and malformed evidence retain FR-489/FR-492 precedence. | Test (TC-1330) |
+| FR-530-AC-13 | Each cyclic SCC settles `proved` only after all its guarantees enter the local set and the following equality round confirms the least fixed point; a stable proper subset after valid nonterminal results remains `unsupported`. The planner validates the complete cyclic round before settlement; any valid refutation wins, with the lowest refuted slot supplying its counterexample. Without refutation the first typed `unsupported`/`incomplete` outcome by slot wins; a premise result's cancellation retains its typed incomplete result. An acyclic singleton proceeds only when proved; unsupported/incomplete or a premise result's cancellation retains its type, and every other non-proved result settles inconclusive at that slot. Terminal outcomes stop later SCC groups. Applicable limits and malformed evidence retain FR-489/FR-492 precedence. | Test (TC-1330) |
 
 ## Dependencies
 

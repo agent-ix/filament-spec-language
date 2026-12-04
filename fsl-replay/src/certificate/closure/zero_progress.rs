@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::protocol::CheckedProtocolFairness;
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
 
@@ -105,6 +106,7 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
         system: &S,
         context: &S::Context,
         authored: &[FairnessConstraint],
+        authored_targets: &[CheckedProtocolFairness],
         cancel: &Cancel,
     ) -> Result<BTreeSet<usize>, ZeroProgressStop> {
         if self.edges.is_empty() {
@@ -131,10 +133,16 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
         }
         let numbers = &self.numbers;
         let constraints = system
-            .resolve(context, authored, &self.transitions, &|transition| {
-                let key = system.transition_key(transition)?;
-                Ok(numbers.get(&key).map(|number| identity(*number)))
-            })
+            .resolve(
+                context,
+                authored,
+                authored_targets,
+                &self.transitions,
+                &|transition| {
+                    let key = system.transition_key(transition)?;
+                    Ok(numbers.get(&key).map(|number| identity(*number)))
+                },
+            )
             .map_err(ZeroProgressStop::Constraint)?;
         let all: BTreeSet<Vertex> = vertices.iter().copied().collect();
         match fair_component_vertices(&graph, &all, &constraints, cancel) {

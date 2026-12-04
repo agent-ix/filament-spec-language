@@ -7,12 +7,12 @@
 //! tree's controls from the root down to it, joined by `/`, or the
 //! `finish` node's own name.
 
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::ObjectReference;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Sink, Writer};
 
 use super::memory::{MemoryChoice, MemoryStepId};
 use super::race::{AccessRecord, DataRace};
@@ -1707,7 +1707,7 @@ impl ProtocolTransition {
             return None;
         };
         let canonical = |value: &Enc| {
-            quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
                 .ok()
                 .and_then(|bytes| String::from_utf8(bytes).ok())
         };
@@ -1735,7 +1735,9 @@ impl ProtocolTransition {
     /// Returns the canonical writer's refusal for an unencodable transition.
     pub fn recommendation_document(&self) -> Result<Option<Vec<u8>>, Error> {
         self.recommendation_enc()
-            .map(|record| quire_canonical::to_vec(&record, quire_canonical::Limits::new(u64::MAX)))
+            .map(|record| {
+                filament_canonical::to_vec(&record, filament_canonical::Limits::new(u64::MAX))
+            })
             .transpose()
     }
 
@@ -2255,7 +2257,7 @@ mod send_record_encoding_tests {
     use serde_json::Value;
 
     fn json(record: &SendRecord) -> Value {
-        let bytes = quire_canonical::to_vec(record, quire_canonical::Limits::new(1 << 20))
+        let bytes = filament_canonical::to_vec(record, filament_canonical::Limits::new(1 << 20))
             .expect("send record encodes");
         serde_json::from_slice(&bytes).expect("send record is JSON")
     }

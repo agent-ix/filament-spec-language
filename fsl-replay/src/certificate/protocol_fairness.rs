@@ -365,7 +365,7 @@ pub(crate) fn fairness_set<M: MemoryModel>(
     members.extend(system.memory().fairness(&branches));
     let mut keyed: BTreeMap<Vec<u8>, ProtocolFairness> = BTreeMap::new();
     for member in members {
-        let bytes = quire_canonical::to_vec(&member, quire_canonical::Limits::new(u64::MAX))
+        let bytes = filament_canonical::to_vec(&member, filament_canonical::Limits::new(u64::MAX))
             .map_err(|error| ProtocolFairnessError::Encoding(error.to_string()))?;
         keyed.entry(bytes).or_insert(member);
     }
@@ -574,6 +574,7 @@ pub(crate) trait ClauseConstraints: SubjectSystem {
         &self,
         context: &Self::Context,
         authored: &[FairnessConstraint],
+        authored_targets: &[CheckedProtocolFairness],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError>;
@@ -586,10 +587,11 @@ impl ClauseConstraints for ModelSystem<'_> {
         &self,
         _context: &(),
         authored: &[FairnessConstraint],
+        authored_targets: &[CheckedProtocolFairness],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
-        SubjectSystem::clause_constraints(self, authored, transitions, identity)
+        SubjectSystem::clause_constraints(self, authored, authored_targets, transitions, identity)
     }
 }
 
@@ -600,12 +602,11 @@ impl<M: MemoryModel> ClauseConstraints for ProtocolSystem<'_, M> {
         &self,
         context: &FairnessInputs,
         authored: &[FairnessConstraint],
+        authored_targets: &[CheckedProtocolFairness],
         transitions: &[Self::TransitionId],
         identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
-        // The closure checker reads the clause's operation constraints only,
-        // as the producer's clause constraints did (QSL-4214).
-        let members = fairness_set(self, context, authored, &[])?;
+        let members = fairness_set(self, context, authored, authored_targets)?;
         Ok(protocol_constraints(&members, transitions, |transition| {
             identity(transition)?.ok_or(ConstraintError::Unnumbered)
         })?

@@ -11,12 +11,14 @@
 use std::sync::Arc;
 
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::checking::CheckingLimits;
+use fsl_package::CheckedPackage;
+use fsl_semantics::check::PackageDeclarations;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, Rational, ScalarLimits};
 use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     check_model_bounds, BehaviourReading, ClockValuation, ExpansionLimits, ModelSimulationRequest,
@@ -24,8 +26,6 @@ use fsl_eval::simulation::model::{
     TimedStop, TimedSystem,
 };
 use fsl_eval::simulation::{NotSimulated, BOUND_POSITIONS};
-use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -253,12 +253,7 @@ fn rpc_unit_guarded(t: u32, guard: &str, extra: &str) -> String {
     )
 }
 
-struct World {
-    package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
-    snapshots: fsl_semantics::model::observation::DocumentProvision,
-    initial: DocumentRef,
-}
+use crate::support::{UnitSource, World};
 
 fn world(unit_body: &str) -> World {
     world_with("", unit_body)
@@ -315,66 +310,18 @@ fn try_world_of_mode(
          profile t = \"filament.temporal.complete/v1\";\n{profiles}\
          model M = \"{PACKAGE}\";\n{unit_body}",
     );
-    let parsed = fsl_cst::parse(
-        &fsl_cst::ParserContext::new(),
-        fsl_foundation::SourceIdentity::new("test", "fr-231"),
-        "fr-231.native",
-        unit.as_bytes(),
-        fsl_cst::Limits::default(),
-    )
-    .expect("S1 parses the unit");
-    assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
-    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = admit_unit(
-        &built.selections().models,
-        &packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the model selection admits")
-    .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
-            &fsl_cst::ParserContext::new(),
-            text,
-            fsl_cst::Limits::default(),
-        )
-    })
-    .expect("the kept operation clauses parse");
-    let graph = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        built,
-        models,
-        Vec::new(),
-    )
-    .expect("the unit assembles")
-    .with_unwritten_timed_members()
-    .check(
-        mode,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
-    )?;
-    let header = json!({"identity": PACKAGE});
-    let document = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": "s0"},
-        "observation": "current", "model": header,
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{"population": ident("calls"), "complete": true, "objects": objects}],
-    });
-    let bytes = document.to_string().into_bytes();
-    Ok(World {
-        package: CheckedPackage::link(graph),
-        packages,
-        snapshots: BTreeMap::from([(
-            fsl_semantics::model::observation::document_reference(&bytes)
-                .expect("a document names itself"),
-            bytes,
-        )]),
-        initial: DocumentRef {
-            authority: "test".to_owned(),
-            identity: "s0".to_owned(),
+    World::compile(
+        &unit,
+        &UnitSource {
+            authority: "test",
+            identity: "fr-231",
+            path: "fr-231.native",
         },
-    })
+        (packages, PACKAGE),
+        mode,
+        true,
+        (&ident("calls"), objects),
+    )
 }
 
 /// The initial `Call`'s field values: `phase` 0, `inflight` and `late`
@@ -8038,7 +7985,7 @@ fn clock_reference_candidates_follow_the_selector_maxima_and_keep_seeds() {
     assert_eq!(two.len(), 4, "x, y, q[0], q[1]: {:?}", identity_texts(&two));
     assert_eq!(three.len(), 5, "x, y, q[0], q[1], q[2]");
     let decode = |text: &str| {
-        PlaceIdentity::decode(text, quire_canonical::Limits::new(1 << 16))
+        PlaceIdentity::decode(text, filament_canonical::Limits::new(1 << 16))
             .expect("a canonical identity")
     };
     let mut selectors: Vec<String> = three
@@ -8078,7 +8025,7 @@ fn clock_reference_candidates_follow_the_selector_maxima_and_keep_seeds() {
         }],
         ..q
     }
-    .encode(quire_canonical::Limits::new(1 << 16))
+    .encode(filament_canonical::Limits::new(1 << 16))
     .expect("canonical seed");
     let mut snapshot: Json =
         serde_json::from_slice(world.snapshots.get(&world.initial).expect("snapshot"))

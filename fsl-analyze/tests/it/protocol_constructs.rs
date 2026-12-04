@@ -89,7 +89,7 @@ fn binder_record(system: &ProtocolSystem<'_, Sc>, transition: &ProtocolTransitio
 fn send_record(transition: &ProtocolTransition) -> Json {
     let record = transition.send_record().expect("a send carries its record");
     json_of(
-        &quire_canonical::to_vec(record, quire_canonical::Limits::new(u64::MAX))
+        &filament_canonical::to_vec(record, filament_canonical::Limits::new(u64::MAX))
             .expect("a record encodes"),
     )
 }

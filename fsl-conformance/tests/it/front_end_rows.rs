@@ -115,9 +115,12 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
         let (CaseInput::Check(input) | CaseInput::Package(input)) = case.input else {
             panic!("a front-end case");
         };
-        let (FrontEndLimit::S3Nodes(below) | FrontEndLimit::OutputBytes(below)) = input.limit
-        else {
-            panic!("a limited case");
+        let mut below = match input.limit {
+            FrontEndLimit::S3Nodes(below) => below,
+            // The package cell commits no byte count; the measurement below
+            // gives the value.
+            FrontEndLimit::OutputBytesOneBelowEmitted => 0,
+            other => panic!("a limited case: {other:?}"),
         };
         if verb == Verb::Package {
             use fsl_replay::spine::{
@@ -161,25 +164,32 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
             let emitted = package(&checked, PackageLimits::default(), &cancel)
                 .expect("the package emits without a byte limit")
                 .into_value();
-            // Independence comes from the fixed literal boundary below and
-            // the paired real `run_case` calls: `emit.output_bytes` limited
-            // to `below` exits 22 with `stage_limit_exceeded`, while `below +
-            // 1` exits 0. This read/re-encode observes the canonical size,
-            // but uses the emitter's own bytes and is not an independent
-            // check by itself.
-            let document = quire_canonical::read(emitted.package().bytes(), u64::MAX)
+            // The size is measured here by reading the emitted package back
+            // and re-encoding it with `filament_canonical::to_vec`, the encoder
+            // whose byte meter `emit.output_bytes` bounds (FR-255,
+            // FR-277-AC-1). The runner measures the same way for the matrix
+            // cell, and the real `run_case` edges below keep the two honest.
+            let document = filament_canonical::read(emitted.package().bytes(), u64::MAX)
                 .expect("the emitted package reads back");
             let metered =
-                quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+                filament_canonical::to_vec(&document, filament_canonical::Limits::new(u64::MAX))
                     .expect("the package re-encodes");
             let metered = u64::try_from(metered.len()).expect("the metered count fits u64");
-            assert_eq!(
-                below + 1,
-                metered,
-                "COMPILE_OUTPUT_BYTES_BELOW (fsl-conformance/src/cases.rs) is stale: the canonical \
-                 encoder meters the COMPILE package at {metered} bytes; re-measure that single \
-                 constant as {metered} - 1"
-            );
+            // The independent edge: the limit one below the measured size is
+            // refused, the measured size itself is accepted.
+            below = metered - 1;
+            let package_at = |bytes| MatrixCase {
+                input: CaseInput::Package(FrontEndInput {
+                    limit: FrontEndLimit::OutputBytes(bytes),
+                    ..input
+                }),
+                ..case
+            };
+            let short = run_case(&package_at(below)).expect("the one-short case runs");
+            assert_eq!(short.exit_code(), 22);
+            assert_eq!(diagnostic(&short).0, "stage_limit_exceeded");
+            let exact = run_case(&package_at(metered)).expect("the at-bound case runs");
+            assert_eq!(exact.exit_code(), 0);
         }
         let limited = run_case(&case).expect("the limited case runs");
         assert_eq!(

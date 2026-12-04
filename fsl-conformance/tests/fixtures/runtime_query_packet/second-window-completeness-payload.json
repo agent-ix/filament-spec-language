@@ -1,0 +1,21 @@
+{
+  "population_identity": "sha256-jcs:37cf9a283c0c1e0cd14a9cdea7237e8f2b368b1534f27ada6b93b9e8718ea89e",
+  "boundary_identity": "boundary:O1",
+  "boundary": {
+    "clock_family": "timestamped-event",
+    "lower_nanos": "30",
+    "upper_inclusive_nanos": "59",
+    "carrier_end_exclusive_nanos": "60",
+    "watermark_nanos": "60"
+  },
+  "basis": "derived",
+  "facts": [
+    {
+      "member_identity": "member:refund:0",
+      "observation_identity": "sha256-jcs:d774719da81da8408e7f18eb67e73adbcc2d3fa97a3638e5cc2af8fca4833985",
+      "status": "available",
+      "origin": "selected"
+    }
+  ],
+  "state": "complete"
+}

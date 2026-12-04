@@ -69,7 +69,7 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
         let form = PropertyForm::Refinement { liveness };
         assert_eq!(requirements.property_form(), Some(form));
         assert_eq!(world.refinement().property_form(), form);
-        let bytes = quire_canonical::to_vec(&form, quire_canonical::Limits::new(u64::MAX))
+        let bytes = filament_canonical::to_vec(&form, filament_canonical::Limits::new(u64::MAX))
             .expect("the property form has canonical bytes");
         assert_eq!(
             bytes,

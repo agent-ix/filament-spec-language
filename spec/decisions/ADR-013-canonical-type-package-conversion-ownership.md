@@ -125,7 +125,7 @@ in a report's verdict members. No report or ledger carries a sample's text
 or value.
 
 One RFC 8785 JCS implementation produces every RFC 8785 encoding: the
-`quire-canonical` crate (`agent-ix/quire-canonical`; implementing ticket
+`filament-canonical` crate (`agent-ix/filament-canonical`; implementing ticket
 PLAT-987). FSL encodes through it. IR's adoption (IR-274) and quoin's
 (PLAT-989) are required. Every normalized identity
 above and every lexical comparison over an RFC 8785 encoding (O-24, O-26,
@@ -914,7 +914,7 @@ unregistered, so a later request naming it -- even after a later, otherwise-
 identical registration arrives -- receives the unknown-backend mark. The
 registry snapshot, its refusals and every candidate set are a function of
 the set of admitted registrations alone, independent of the order they
-arrived in (FR-075-AC-4, FR-075-AC-7, FSpec FR-290-AC-9, FR-290-AC-10,
+arrived in (FR-075-AC-4, FR-075-AC-7, FSpec FR-290-AC-10,
 filament-specification TC-282).
 
 `BackendDescriptor`, the candidate set and `Capability` cross from FSL to CG

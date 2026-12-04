@@ -6,6 +6,7 @@
 
 use ix_trace_rs::implements;
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_exact::{
     Cancel, CancelCause, Charge, ChargePoint, Incomplete, Integer, IntegerDecimalBudget,
     IntegerDecimalBudgetError, IntegerDecimalError, LimitKind, Meter, OrderedOperands,
@@ -14,7 +15,6 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelRestoreBudget};
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 use std::cell::{RefCell, RefMut};
 use std::cmp::Ordering;
 use std::fmt::{self, Write};
@@ -455,12 +455,12 @@ impl ModelRestoreBudget for Budget<'_, '_, '_> {
 // Canonical output and writer reservations borrow the scope only for each
 // charge; neither holds the exclusive native-restore meter guard.
 struct CanonicalReservation<'s, 'm, 'c>(&'s Scope<'m, 'c>);
-impl quire_canonical::Reservation for CanonicalReservation<'_, '_, '_> {
+impl filament_canonical::Reservation for CanonicalReservation<'_, '_, '_> {
     #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0
             .retain(bytes)
-            .map_err(|_| quire_canonical::ReservationDenied)
+            .map_err(|_| filament_canonical::ReservationDenied)
     }
 }
 

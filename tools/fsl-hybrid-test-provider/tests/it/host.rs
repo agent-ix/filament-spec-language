@@ -11,11 +11,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use filament_canonical::Limits;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::{HybridExchangeError, HybridProcessExchange};
 use fsl_analyze::provider::ProviderLimits;
 use fsl_replay::ToolFailure;
-use quire_canonical::Limits;
 use serde_json::{json, Value};
 
 const PROTOCOL: &str = "filament.plugin-wire/v1";
@@ -242,7 +242,7 @@ enum Next {
 }
 
 fn encode(value: &Value) -> Vec<u8> {
-    quire_canonical::to_vec(value, Limits::new(u64::MAX)).expect("the value is canonical JSON")
+    filament_canonical::to_vec(value, Limits::new(u64::MAX)).expect("the value is canonical JSON")
 }
 
 fn write_frame(stdin: &mut impl Write, id: u64, kind: &str, body: &Value) {

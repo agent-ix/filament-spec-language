@@ -20,7 +20,7 @@ hashbrown = { version = "0.17.1", default-features = false, features = ["default
 filament-exact = { workspace = true }
 # ADR-011 §6.1: F depends on W. `walk::fold` runs on the toolkit's explicit heap stack.
 filament-walk = { workspace = true }
-quire-canonical = { workspace = true, features = ["serde_json"] }
+filament-canonical = { workspace = true, features = ["serde_json"] }
 # ADR-011 §6.1 layer SV: the catalog vocabulary (`Category`, `CatalogCode`,
 # `InternalFault`, ...) F's diagnostics name (FR-401, ADR-011 X-14).
 filament-semantic-value = { workspace = true }

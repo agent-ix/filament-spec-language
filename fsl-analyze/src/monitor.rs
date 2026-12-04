@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use filament_canonical::{Node, NodeRef};
 use filament_exact::{Cancel, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure, Staged};
@@ -32,7 +33,6 @@ use fsl_semantics::model::observation::{
     ObservationLimits,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 
 /// The format member of a trace document.
 pub const TRACE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::MonitorTrace.as_str();
@@ -1201,7 +1201,7 @@ fn read_trace(bytes: &[u8], limits: ObservationLimits) -> Result<TraceDocument, 
             u128::from(actual),
         )));
     }
-    let document = quire_canonical::read(bytes, input_bytes)
+    let document = filament_canonical::read(bytes, input_bytes)
         .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", None, ""))?;
     let root = document.root();
     let Node::Object(members) = root.node() else {

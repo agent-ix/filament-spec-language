@@ -668,14 +668,15 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
         );
         assert_eq!(doc["objective"]["base"]["optimization"], "minimum");
         assert_eq!(doc["objective"]["base"]["fairness"], json!([]));
-        let parsed = quire_canonical::read_bounded(
+        let parsed = filament_canonical::read_bounded(
             request["certificate"].as_str().unwrap().as_bytes(),
             1_000_000,
             8_000_000,
         )
         .unwrap();
         let canonical =
-            quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(1_000_000)).unwrap();
+            filament_canonical::to_vec(&parsed, filament_canonical::Limits::new(1_000_000))
+                .unwrap();
         assert_eq!(
             canonical,
             request["certificate"].as_str().unwrap().as_bytes()
@@ -1036,8 +1037,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         );
         let mut stronger = request.clone();
         let source = source.replace(threshold, beyond);
-        stronger["source"]["content"] = json!(source);
-        stronger["byte_provision"][0][2] = json!(source.as_bytes());
+        swap_source(&mut stronger, &source);
         // The stronger bound is a different checked claim. Keep its actual
         // identity and monitor context while testing the same exact values.
         let (checked, _) = compile_source(&source);
@@ -1327,8 +1327,7 @@ fn bounded_always_extrema_workload_and_strict_policy_absence_are_independent() {
                 &format!("probability {operator}"),
                 &format!("probability {opposite}"),
             );
-            crossing["source"]["content"] = json!(source);
-            crossing["byte_provision"][0][2] = json!(source.as_bytes());
+            swap_source(&mut crossing, &source);
             let (code, result) = run(&crossing);
             assert_ne!(
                 code, 0,
@@ -1651,8 +1650,30 @@ pub(super) fn replace_kernel_source_and_rebind(request: &mut Value, source: &str
     );
 }
 
-pub(super) fn replace_source_and_rebind(request: &mut Value, source: &str) {
+/// Put `source` into the request and re-bind the certificate to the claim it
+/// now names: the one source swap that keeps the evidence valid.
+pub(super) fn replace_source(request: &mut Value, source: &str) {
     replace_source_and_rebind_with_mode(request, source, None);
+}
+
+/// [`replace_source`] over the request's current source with the one
+/// occurrence of `needle` replaced by `with`; panics unless `needle` occurs
+/// exactly once.
+pub(super) fn replace_source_once(request: &mut Value, needle: &str, with: &str) {
+    let edited = fsl_certificate_mutation::replace_once(
+        request["source"]["content"].as_str().unwrap(),
+        needle,
+        with,
+    );
+    replace_source(request, &edited);
+}
+
+/// Put `source` into the request WITHOUT re-binding the certificate: the
+/// control for a stale certificate (identity refused) and for a source that
+/// does not compile (re-binding would panic before the checker runs).
+pub(super) fn swap_source(request: &mut Value, source: &str) {
+    request["source"]["content"] = json!(source);
+    request["byte_provision"][0][2] = json!(source.as_bytes());
 }
 
 fn replace_source_and_rebind_with_mode(

@@ -388,7 +388,7 @@ fn native_measure_data_does_not_admit_transition_validation_or_encode() {
     pub mod key {
         pub struct MeasureProductKey;
         impl MeasureProductKey { pub fn validate() {} }
-        impl quire_canonical::Encode for MeasureProductKey { fn encode_into() {} }
+        impl filament_canonical::Encode for MeasureProductKey { fn encode_into() {} }
     }
 }",
     );

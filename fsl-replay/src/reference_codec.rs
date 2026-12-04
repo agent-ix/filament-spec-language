@@ -152,7 +152,7 @@ pub struct ReferenceCodec<'c, 'm, 'r> {
 pub struct ReferenceScope<'s, 'c, 'm, 'r> {
     codec: &'s ReferenceCodec<'c, 'm, 'r>,
     scope: Scope<'s, 'm>,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
     carrier_depth: usize,
 }
 
@@ -1043,7 +1043,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         budget: &'s mut dyn IntegerDecimalBudget,
         cancel: &'s Cancel,
         max_depth: usize,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
     ) -> ReferenceScope<'s, 'c, 'm, 'r> {
         ReferenceScope {
             codec: self,
@@ -1654,7 +1654,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             );
         }
         let native = scope.with_admission(|admission| {
-            admission.encoded(quire_canonical::Limits::new(u64::MAX), |writer| {
+            admission.encoded(filament_canonical::Limits::new(u64::MAX), |writer| {
                 fsl_eval::simulation::model::encode_reference(reference, writer)
             })
         })?;
@@ -1703,7 +1703,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         budget: &mut dyn IntegerDecimalBudget,
         cancel: &Cancel,
         max_depth: usize,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
     ) -> Result<ModelTransition, ReferenceCodecError> {
         let mut scope = Scope {
             budget,
@@ -1720,7 +1720,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
         &self,
         value: &Value,
         scope: &mut Scope<'_, 'm>,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
     ) -> Result<ModelTransition, ReferenceCodecError> {
         // The one transition type checks the shape; the scope charges for the
         // walk and spells the locus.
@@ -2040,7 +2040,7 @@ fn parse_text(text: &str, scope: &mut Scope<'_, '_>) -> Result<Value, ReferenceC
 fn canonical_text(
     value: &Value,
     scope: &mut Scope<'_, '_>,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
 ) -> Result<String, ReferenceCodecError> {
     let bytes = scope.with_admission(|admission| admission.canonical(value, limits))?;
     String::from_utf8(bytes).map_err(|_| scope.fail(ReferenceFailure::MalformedWire))
@@ -2064,7 +2064,7 @@ fn sort_values(
     for value in values.drain(..) {
         let key = if map { &value["key"] } else { &value };
         let bytes =
-            canonical_text(key, scope, quire_canonical::Limits::new(u64::MAX))?.into_bytes();
+            canonical_text(key, scope, filament_canonical::Limits::new(u64::MAX))?.into_bytes();
         keyed.push((bytes, value));
     }
     // Fallible insertion sort permits charging every compared byte before the
@@ -2163,19 +2163,19 @@ impl<'a> Admission<'a> {
         self.poll()
     }
 
-    fn denied(&self, error: ModelKeyError) -> quire_canonical::Error {
+    fn denied(&self, error: ModelKeyError) -> filament_canonical::Error {
         if self.failure.borrow().is_none() {
             *self.failure.borrow_mut() = Some(error);
         }
-        quire_canonical::Error::ReservationDenied { requested: 0 }
+        filament_canonical::Error::ReservationDenied { requested: 0 }
     }
 
     fn encoded(
         &self,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
         encode: impl FnOnce(
-            &mut quire_canonical::Writer<'_, Output<'_, '_>>,
-        ) -> Result<(), quire_canonical::Error>,
+            &mut filament_canonical::Writer<'_, Output<'_, '_>>,
+        ) -> Result<(), filament_canonical::Error>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         self.poll()?;
         let mut output = Output {
@@ -2184,13 +2184,13 @@ impl<'a> Admission<'a> {
         };
         let mut provision = Provision(self);
         let mut writer =
-            quire_canonical::Writer::with_reservation(&mut output, limits, &mut provision);
+            filament_canonical::Writer::with_reservation(&mut output, limits, &mut provision);
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
         if let Some(error) = self.failure.borrow_mut().take() {
             return Err(error);
         }
         result.map_err(|error| match error {
-            quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
+            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
             error => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
                 &error,
                 filament_semantic_value::identity_limits::IdentityLimits {
@@ -2205,14 +2205,14 @@ impl<'a> Admission<'a> {
     fn canonical(
         &self,
         value: &Value,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
     ) -> Result<Vec<u8>, ModelKeyError> {
-        use quire_canonical::Encode;
+        use filament_canonical::Encode;
         self.encoded(limits, |writer| value.encode_into(writer))
     }
 
     fn node_json(&self, node: &filament_exact::NodeKey) -> Result<Value, ModelKeyError> {
-        let bytes = self.encoded(quire_canonical::Limits::new(u64::MAX), |writer| {
+        let bytes = self.encoded(filament_canonical::Limits::new(u64::MAX), |writer| {
             fsl_foundation::node_wire::encode_node_key(node, writer)
         })?;
         self.json_value(&bytes)
@@ -2263,11 +2263,11 @@ impl IntegerDecimalBudget for IntegerProvision<'_, '_> {
         })
     }
 }
-impl quire_canonical::Reservation for Provision<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+impl filament_canonical::Reservation for Provision<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0.reserve(bytes).map_err(|error| {
             self.0.denied(error);
-            quire_canonical::ReservationDenied
+            filament_canonical::ReservationDenied
         })
     }
 }
@@ -2276,8 +2276,8 @@ struct Output<'s, 'a> {
     admission: &'s Admission<'a>,
     bytes: Vec<u8>,
 }
-impl quire_canonical::Sink for Output<'_, '_> {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+impl filament_canonical::Sink for Output<'_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         self.admission
             .work(bytes.len())
             .map_err(|e| self.admission.denied(e))?;
@@ -2587,7 +2587,7 @@ mod tests {
             r#"{"node":"ix://test/tasks/Task/keep","package":"test/tasks"}"#.to_owned(),
             Some(native_text.clone()),
             vec![native_text],
-            quire_canonical::Limits::new(100000),
+            filament_canonical::Limits::new(100000),
         )
         .unwrap();
         let template = crate::TaskTransitionTemplate {
@@ -2605,7 +2605,7 @@ mod tests {
             &mut carrier_budget,
             &cancel,
             64,
-            quire_canonical::Limits::new(100000),
+            filament_canonical::Limits::new(100000),
         );
         let mut task_wire = carrier.encode_task_template(&template).unwrap();
         assert_eq!(
@@ -3083,7 +3083,7 @@ mod tests {
             operation,
             Some(fsl_eval::simulation::model::reference_canonical_text(&native).unwrap()),
             vec![canonical_text_for_test(&nested)],
-            quire_canonical::Limits::new(100000),
+            filament_canonical::Limits::new(100000),
         )
         .unwrap();
         let encoded = codec
@@ -3101,7 +3101,7 @@ mod tests {
                     &mut budget,
                     &cancel,
                     64,
-                    quire_canonical::Limits::new(100000)
+                    filament_canonical::Limits::new(100000)
                 )
                 .unwrap(),
             transition
@@ -3112,7 +3112,7 @@ mod tests {
             r#""tick""#.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(100000),
+            filament_canonical::Limits::new(100000),
         )
         .unwrap();
         let named_wire = codec
@@ -3126,7 +3126,7 @@ mod tests {
                     &mut budget,
                     &cancel,
                     64,
-                    quire_canonical::Limits::new(100000)
+                    filament_canonical::Limits::new(100000)
                 )
                 .unwrap(),
             named
@@ -3141,7 +3141,7 @@ mod tests {
                 &mut budget,
                 &cancel,
                 64,
-                quire_canonical::Limits::new(100000),
+                filament_canonical::Limits::new(100000),
             )
         };
         for name in ["tick", "true", "false", "null", "1", "[1]"] {
@@ -3194,7 +3194,7 @@ mod tests {
                 &mut budget,
                 &cancel,
                 64,
-                quire_canonical::Limits::new(100000),
+                filament_canonical::Limits::new(100000),
             );
             assert!(
                 matches!(
@@ -3421,7 +3421,7 @@ mod tests {
 
     fn canonical_text_for_test(value: &serde_json::Value) -> String {
         String::from_utf8(
-            quire_canonical::to_vec(value, quire_canonical::Limits::new(100000)).unwrap(),
+            filament_canonical::to_vec(value, filament_canonical::Limits::new(100000)).unwrap(),
         )
         .unwrap()
     }
@@ -3494,17 +3494,22 @@ mod tests {
             &mut super::ReferenceScope<'_, '_, '_, '_>,
         ) -> Result<serde_json::Value, ReferenceCodecError>,
     ) {
-        let bytes = quire_canonical::to_vec(expected, quire_canonical::Limits::new(u64::MAX))
+        let bytes = filament_canonical::to_vec(expected, filament_canonical::Limits::new(u64::MAX))
             .expect("independent complete wire oracle");
         let size = u64::try_from(bytes.len()).unwrap();
         let cancel = Cancel::new();
         let mut exact = Budget::new(10_000_000, 10_000_000);
-        let mut scope = codec.scope(&mut exact, &cancel, 64, quire_canonical::Limits::new(size));
+        let mut scope = codec.scope(
+            &mut exact,
+            &cancel,
+            64,
+            filament_canonical::Limits::new(size),
+        );
         for _ in 0..2 {
             let actual = encode(&mut scope).expect("the complete root fits exactly");
             assert_eq!(actual, *expected);
             assert_eq!(
-                quire_canonical::to_vec(&actual, quire_canonical::Limits::new(size)).unwrap(),
+                filament_canonical::to_vec(&actual, filament_canonical::Limits::new(size)).unwrap(),
                 bytes,
             );
         }
@@ -3512,8 +3517,13 @@ mod tests {
         assert!(exact.storage_used > 0);
         assert!(exact.work_left < 10_000_000);
         let mut once = Budget::new(10_000_000, 10_000_000);
-        encode(&mut codec.scope(&mut once, &cancel, 64, quire_canonical::Limits::new(size)))
-            .expect("one independently returned carrier");
+        encode(&mut codec.scope(
+            &mut once,
+            &cancel,
+            64,
+            filament_canonical::Limits::new(size),
+        ))
+        .expect("one independently returned carrier");
         assert_eq!(exact.storage_used, 2 * once.storage_used);
         assert_eq!(
             10_000_000 - exact.work_left,
@@ -3524,7 +3534,7 @@ mod tests {
             &mut short,
             &cancel,
             64,
-            quire_canonical::Limits::new(size - 1),
+            filament_canonical::Limits::new(size - 1),
         );
         let error = encode(&mut scope).expect_err("whole-root bytes exceed N-1");
         let ReferenceCodecError::Key {
@@ -3604,7 +3614,7 @@ mod tests {
                         &mut budget,
                         &cancel,
                         64,
-                        quire_canonical::Limits::new(1_000_000),
+                        filament_canonical::Limits::new(1_000_000),
                     );
                     let actual = codec
                         .reference_for(&input, purpose, &mut scope.scope)
@@ -3723,7 +3733,7 @@ mod tests {
                         &mut budget,
                         &cancel,
                         64,
-                        quire_canonical::Limits::new(1_000_000),
+                        filament_canonical::Limits::new(1_000_000),
                     );
                     let error = codec
                         .reference_for(&input, purpose, &mut scope.scope)
@@ -3759,7 +3769,7 @@ mod tests {
                         &mut budget,
                         &cancel,
                         64,
-                        quire_canonical::Limits::new(1_000_000),
+                        filament_canonical::Limits::new(1_000_000),
                     );
                     assert_eq!(
                         codec
@@ -3779,7 +3789,7 @@ mod tests {
                         &mut budget,
                         &cancel,
                         64,
-                        quire_canonical::Limits::new(1_000_000),
+                        filament_canonical::Limits::new(1_000_000),
                     );
                     assert!(
                         matches!(
@@ -3799,7 +3809,7 @@ mod tests {
                     &mut budget,
                     &cancel,
                     64,
-                    quire_canonical::Limits::new(1_000_000),
+                    filament_canonical::Limits::new(1_000_000),
                 );
                 assert!(
                     matches!(
@@ -4196,7 +4206,7 @@ mod tests {
                 r#""tick""#.to_owned(),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(100_000),
+                filament_canonical::Limits::new(100_000),
             )
             .unwrap();
             let template = crate::TaskTransitionTemplate {

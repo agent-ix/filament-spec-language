@@ -1,0 +1,9 @@
+{
+  "required_results": [
+    "result:query"
+  ],
+  "available_results": [
+    "result:query"
+  ],
+  "state": "available"
+}

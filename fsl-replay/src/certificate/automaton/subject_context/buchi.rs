@@ -5,11 +5,11 @@ use super::context::{
     self, admit_envelope, canonical_state_key, exactly, text, AutomatonStateKey, ContextActivation,
     KeyRefusal, NotTranslated, StateContext, SubjectKind, TranslationRefusal,
 };
+use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::identity_limits::IdentityLimits;
 pub(super) use fsl_eval::automaton::{BuchiPhase, BuchiState};
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,7 +34,7 @@ impl BuchiForm {
 
 #[derive(Clone, Debug)]
 pub(crate) struct BuchiKeys {
-    context: quire_canonical::Document,
+    context: filament_canonical::Document,
     context_octets: Vec<u8>,
     max_bytes: u64,
     shape: FormulaShape,

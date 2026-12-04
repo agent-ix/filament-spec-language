@@ -79,18 +79,20 @@ fn origin_differing_registrations_conflict_in_either_order() {
     }
 }
 
-/// FR-288-AC-6: a byte-identical registration, origin included, stays
-/// idempotent.
+/// FR-288-AC-6: a registration equal in every member, origin included, is
+/// refused as a duplicate as well.
 #[test]
 #[trace("TC-772", "FR-288-AC-6")]
-fn identical_origin_registration_is_idempotent() {
+fn identical_origin_registration_is_refused_as_duplicate() {
     for origin in [ProviderOrigin::Linked, ProviderOrigin::Process] {
         let mut registry = Registry::new();
         registry.register(kani(origin)).expect("first registration");
-        registry
+        let refusal = registry
             .register(kani(origin))
-            .expect("an identical repeat");
-        assert_eq!(registry.descriptors().count(), 1);
-        assert_eq!(registry.refusals().count(), 0);
+            .expect_err("an equal repeat is a second registration");
+        assert_eq!(refusal.identity().as_str(), "kani");
+        assert_eq!(refusal.cause(), &RegistrationCause::DuplicateBackend);
+        assert_eq!(registry.descriptors().count(), 0);
+        assert_eq!(registry.refusals().count(), 1);
     }
 }

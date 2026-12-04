@@ -287,9 +287,9 @@ fn reconstruct(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
                 .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
-            let order = quire_canonical::to_vec(
+            let order = filament_canonical::to_vec(
                 &labelled,
-                quire_canonical::Limits::new(
+                filament_canonical::Limits::new(
                     filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
                 ),
             )
@@ -584,7 +584,7 @@ mod written_edge_tests {
                 r#""tick""#.to_owned(),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("a canonical transition"),
             post_state: StateKey::from_canonical_bytes(b"2".to_vec()),

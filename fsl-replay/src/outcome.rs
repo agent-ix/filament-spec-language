@@ -3753,7 +3753,7 @@ impl OutcomeDocumentRead {
 pub enum OutcomeReadError {
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
-    Canonical(#[from] quire_canonical::ReadError),
+    Canonical(#[from] filament_canonical::ReadError),
     /// The document could not be encoded as RFC 8785 JSON.
     #[error("invalid outcome JSON: {0}")]
     Encoding(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
@@ -3792,7 +3792,7 @@ pub enum OutcomeReadError {
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-38")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
-    let _canonical = quire_canonical::read(bytes, u64::MAX)?;
+    let _canonical = filament_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|source| OutcomeReadError::Member {
             path: String::new(),
@@ -5580,7 +5580,7 @@ mod tests {
                 identity.to_owned(),
                 None,
                 Vec::new(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .expect("valid canonical model transition");
 
@@ -5624,7 +5624,7 @@ mod tests {
                 reference_text,
                 serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
             ],
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("valid canonical model transition");
 
@@ -5652,7 +5652,7 @@ mod tests {
             "[]".to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("canonical operation identity");
 
@@ -5749,7 +5749,7 @@ mod tests {
             r#"{"name":"timeout"}"#.to_owned(),
             None,
             vec![r#"{"type":"integer","value":"1"}"#.to_owned()],
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("canonical transition values");
         let mut item = ItemCause::kind("not-stochastic");
@@ -5776,7 +5776,7 @@ mod tests {
             r#""tick""#.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("canonical transition values");
         let mut item = ItemCause::kind("not-markov");
@@ -7240,16 +7240,12 @@ mod tests {
     fn certificate_query_wire_keeps_every_rule_and_query_part() {
         use crate::QueryPart;
 
+        // The rules FR-331 lists at a query part (`CertificateRule::listed_at`);
+        // any other rule there is refused as `certificate-rejection-pair`.
         for (rule, expected_rule) in [
-            (CertificateRule::InitialMissing, "initial-missing"),
-            (CertificateRule::SuccessorMissing, "successor-missing"),
-            (CertificateRule::BadState, "bad-state"),
-            (CertificateRule::NotPartition, "not-partition"),
-            (CertificateRule::BackwardEdge, "backward-edge"),
-            (CertificateRule::WitnessFails, "witness-fails"),
             (CertificateRule::QueryMismatch, "query-mismatch"),
             (CertificateRule::ShapeMismatch, "shape-mismatch"),
-            (CertificateRule::ProofStepInvalid, "proof-step-invalid"),
+            (CertificateRule::Malformed, "malformed"),
             (CertificateRule::NotRefutation, "not-refutation"),
         ] {
             for (part, expected_part) in [

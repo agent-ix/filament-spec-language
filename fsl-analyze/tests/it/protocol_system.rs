@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
+use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::Cancel;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::memory::MemoryModelName;
@@ -40,7 +41,6 @@ use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
-use quire_canonical::{Encode, Error, Sink, Writer};
 use serde_json::{json, Value as Json};
 
 use crate::derived_request_support::{derived_subjects, protocol_request};

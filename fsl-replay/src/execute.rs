@@ -3713,7 +3713,7 @@ fn check_recorded_modes(
         .iter()
         .map(|(id, mode)| {
             (
-                quire_canonical::to_vec(id, quire_canonical::Limits::new(u64::MAX))
+                filament_canonical::to_vec(id, filament_canonical::Limits::new(u64::MAX))
                     .unwrap_or_default(),
                 mode.map(str::to_owned),
             )

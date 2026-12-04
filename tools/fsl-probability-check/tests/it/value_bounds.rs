@@ -8,8 +8,8 @@
 //! emits for the same model, with the values the criterion names.
 
 use super::bounded::{
-    document, model_source, mutate, replace_source_and_rebind, request_with,
-    request_with_accounting, requests_offering, requests_with_mode, run, DOMAIN,
+    document, model_source, mutate, replace_source, request_with, request_with_accounting,
+    requests_offering, requests_with_mode, run, DOMAIN,
 };
 use super::certificate_kinds::likely;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -256,7 +256,7 @@ fn hint(state: &Value, action: &Value) -> Value {
     else {
         panic!("an identity action: {action}");
     };
-    let limits = quire_canonical::Limits::new(1_000_000);
+    let limits = filament_canonical::Limits::new(1_000_000);
     let transition = schedule.transition_identity(limits).unwrap();
     let choice: Value =
         serde_json::from_slice(&transition.canonical_bytes(limits).unwrap()).unwrap();
@@ -298,7 +298,7 @@ fn cyclic_chain_bounds_are_checked_by_their_claim_side_role() {
     // The claim side meets the threshold; the counterpart role tests none.
     let stricter_exact = {
         let mut request = exact.clone();
-        replace_source_and_rebind(&mut request, &link(">=", "rational(1,2)"));
+        replace_source(&mut request, &link(">=", "rational(1,2)"));
         request
     };
     let stricter = bound(
@@ -751,7 +751,7 @@ fn w_proofs() -> (Value, Value, Keys) {
     );
     let keys = keys(&maximum);
     let mut minimum = maximum.clone();
-    replace_source_and_rebind(&mut minimum, &w(">=", "rational(1,4)"));
+    replace_source(&mut minimum, &w(">=", "rational(1,4)"));
     let minimum = edit(&minimum, |doc| {
         doc["objective"]["optimization"] = json!("minimum");
     });
@@ -1571,7 +1571,7 @@ fn a_partial_shifted_lower_naming_the_initial_key_counts_the_rest_at_minus_the_l
         set(doc, "values", &initial, "value", rational(0, 1));
         doc["objective"]["base"]["measure"]["level"] = rational(1, 2);
     });
-    replace_source_and_rebind(&mut request, &retry("0.5"));
+    replace_source(&mut request, &retry("0.5"));
     let floor = edit(&request, |doc| {
         set(doc, "values", &initial, "value", rational(-1, 2));
     });
@@ -1672,7 +1672,7 @@ fn a_claim_side_measure_bound_of_the_wrong_kind_is_rejected() {
         keep_rows(doc, &[&initial]);
         set(doc, "values", &initial, "value", rational(0, 1));
     });
-    replace_source_and_rebind(&mut least, &measured("<=", "0.1"));
+    replace_source(&mut least, &measured("<=", "0.1"));
     // So is `Pr(M < 2) < 0.2`, whose `lower` of `-1/5` says as little.
     let whole = measure_bound(&quantile("0.9", ">= 2"), "lower");
     let (strict, _) = ranked(&document(&whole), 4).remove(0);
@@ -1681,7 +1681,7 @@ fn a_claim_side_measure_bound_of_the_wrong_kind_is_rejected() {
         set(doc, "values", &strict, "value", rational(-1, 5));
         doc["objective"]["base"]["measure"]["level"] = rational(1, 5);
     });
-    replace_source_and_rebind(&mut below, &quantile("0.2", ">= 2"));
+    replace_source(&mut below, &quantile("0.2", ">= 2"));
     for request in [least, below] {
         for states in [1, 100] {
             rejected(&within(&request, states), "malformed", at_member("kind"));
@@ -1748,7 +1748,7 @@ fn tight_zero(proof: Value) -> Value {
         };
         objective["measure"]["level"] = rational(1, 3);
     });
-    replace_source_and_rebind(&mut request, &quantile("rational(1,3)", ">= 2"));
+    replace_source(&mut request, &quantile("rational(1,3)", ">= 2"));
     request
 }
 
@@ -1827,7 +1827,7 @@ fn a_numeric_quantile_bound_without_activation_is_rejected() {
                         doc.as_object_mut().unwrap().remove("ranking");
                     }
                 });
-                replace_source_and_rebind(&mut request, &unreachable);
+                replace_source(&mut request, &unreachable);
                 let initial = ranked(&document(&event), 4).remove(0).0;
                 let (code, output) = run(&request);
                 assert_eq!(code, 1, "{scheduler} {comparison} {kind}: {output}");
@@ -2080,7 +2080,7 @@ fn a_false_claim_past_a_target_is_still_rejected() {
             "{settlement:?}"
         );
         let mut offered = proof(&holding);
-        replace_source_and_rebind(&mut offered, &failing);
+        replace_source(&mut offered, &failing);
         rejected(&offered, "threshold-missed", at_key(&s));
     }
     let wrong = edit(&exact, |doc| {

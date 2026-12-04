@@ -16,6 +16,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use filament_canonical::{Reservation, ReservationDenied};
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
@@ -34,7 +35,6 @@ use fsl_semantics::check::{
     TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Reservation, ReservationDenied};
 
 use super::model_graph::poll;
 use crate::exact_probabilistic::ProbProduct;
@@ -274,7 +274,7 @@ pub fn measure_product_key(
                 model: model.root(),
                 control,
                 accumulator,
-                pending: pending.as_ref().map(quire_canonical::Document::root),
+                pending: pending.as_ref().map(filament_canonical::Document::root),
                 reward: reward.map(|reward| RewardKey {
                     model: &reward.model,
                     name: &reward.name,
@@ -306,14 +306,14 @@ fn parse(
     bytes: &[u8],
     identity: IdentityLimits,
     budget: &RefCell<&mut dyn ModelKeyBudget>,
-) -> Result<quire_canonical::Document, ModelKeyError> {
-    quire_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
+) -> Result<filament_canonical::Document, ModelKeyError> {
+    filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charged(budget))
         .map_err(|error| match error {
-            quire_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-            quire_canonical::ReadError::Allocation { requested } => {
+            filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
+            filament_canonical::ReadError::Allocation { requested } => {
                 ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
             }
-            quire_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
+            filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
                 EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     identity.input_bytes,
@@ -325,13 +325,13 @@ fn parse(
 }
 
 fn encode(
-    value: &impl quire_canonical::Encode,
+    value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
     budget: &RefCell<&mut dyn ModelKeyBudget>,
 ) -> Result<Vec<u8>, ModelKeyError> {
     super::keys::encode_charged(value, identity.input_bytes, &mut Charged(budget)).map_err(
         |error| match error {
-            quire_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
+            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
             other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
         },
     )

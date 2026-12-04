@@ -488,8 +488,8 @@ they conflict under the registration rule: both are withdrawn, one `duplicate-ba
 refusal keyed by the `BackendId` is recorded, and the identity stays
 unregistered for the run (FR-288). The origin is a driver-supplied fact held in
 the registry. A manifest never states it, so a plugin cannot claim to be
-linked. A byte-identical registration stays idempotent, and the outcome does
-not depend on registration order (PV-2 item 2). The built-in `kani` and a
+linked. A second registration of one identity, byte-identical or not, is refused, and
+the outcome does not depend on registration order (PV-2 item 2). The built-in `kani` and a
 plugin manifest declaring `kani` therefore neither wins: the identity is
 unregistered and its items have no candidate and decline.
 
@@ -614,7 +614,7 @@ to the caller's byte limit and shown to people only; nothing parses it
 
 **PL-3 Framing.** A frame is an unsigned 64-bit big-endian length followed by
 that many bytes of one RFC 8785 (JCS) JSON value, encoded with
-`quire-canonical`. A reader re-encodes each value and refuses it if the
+`filament-canonical`. A reader re-encodes each value and refuses it if the
 bytes differ, so a frame has exactly one encoding. The caller sets the
 maximum frame length and the maximum total bytes per run. A frame above
 either limit fails the plugin (PL-7).

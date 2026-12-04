@@ -41,6 +41,7 @@ mod ledger_wire;
 pub(crate) mod model_trace;
 mod native_failure;
 mod package_authentication;
+mod package_state;
 mod progress;
 mod temporal;
 mod trace_refusal;
@@ -61,6 +62,10 @@ pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
+};
+pub use package_state::{
+    package_function_claim_refusal, package_function_claim_report,
+    package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
 pub use progress::{
     ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
@@ -1649,6 +1654,30 @@ pub enum ConsequentSourceEvents {
 }
 
 impl ClauseRunUsage {
+    /// The usage of a run whose meter was read as `evaluation`, or none when
+    /// the run never reached evaluation.
+    pub fn from_evaluation(
+        evaluation: Option<&super::EvaluationUsage>,
+        admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
+    ) -> Self {
+        Self {
+            admission_consumed,
+            evaluation_admissions: evaluation.map_or(0, |usage| usage.admissions),
+            temporal_visits: 0,
+            trace_positions: 0,
+            ledger_positions: 0,
+            evaluation_consumed: evaluation.map_or_else(
+                || {
+                    filament_exact::LimitKind::ALL
+                        .iter()
+                        .map(|kind| (*kind, 0))
+                        .collect()
+                },
+                |usage| usage.consumed.clone(),
+            ),
+        }
+    }
+
     fn from_meter(
         meter: &Meter,
         admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
@@ -1780,6 +1809,36 @@ impl RunBinding {
             },
             claim,
         })
+    }
+
+    /// The binding of a run that selects no clause node (a function claim):
+    /// the admitted `package`'s `{name, lock}` identity and no claim.
+    #[implements("FR-267-AC-38")]
+    pub fn of_admitted_package(package: &filament_contract_model::CheckedPackageV2) -> Self {
+        Self {
+            package_id: filament_contract_model::ContractSourceV1 {
+                name: package.name().into(),
+                lock: package.lock().clone(),
+            },
+            claim: None,
+        }
+    }
+
+    /// The binding of a run of the state clause the admitted `package` names
+    /// by `identity` and `claim`: its `{name, lock}` identity and that claim.
+    #[implements("FR-267-AC-38")]
+    pub fn of_admitted_state_clause(
+        package: &filament_contract_model::CheckedPackageV2,
+        identity: &filament_exact::NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> Self {
+        Self {
+            package_id: filament_contract_model::ContractSourceV1 {
+                name: package.name().into(),
+                lock: package.lock().clone(),
+            },
+            claim: Some(OccurrenceKey::new(identity.clone(), claim.clone())),
+        }
     }
 
     /// The binding of a run of `selection` over the compiled `package`,
@@ -2583,6 +2642,8 @@ pub struct ValueInvariantsBatchRequest {
     pub observation_limits: ObservationLimits,
     /// This item's independent evaluation accounting.
     pub accounting: ScalarLimits,
+    /// The request's cancellation handle, which reaches the invariant walk.
+    pub cancel: Cancel,
 }
 
 /// Successful FR-651 batch item results, retained in request order.
@@ -2630,6 +2691,22 @@ pub enum ValueInvariantsBatchFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
+    /// The package route's funded read of its invariant table was denied or
+    /// cancelled by the caller's original native ledger.
+    Funding(fsl_package::BareFundingFailure),
+    /// The program's own emission supplied no complete witness, or its
+    /// native allowance denied one: the original typed cause.
+    Supply(fsl_package::SourceSupplyRefusal),
+    /// The supplied witnesses did not join the admitted package.
+    Join(fsl_package::DependencyJoinRefusal),
+    /// The admitted package holds a model form the package route does not
+    /// read yet.
+    ModelInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// The strict reader refused the program's own complete emission: the
+    /// reader's typed refusal.
+    Read(Box<fsl_package::ImportViewRefusal>),
+    /// The program's package name is no library name.
+    PackageName,
 }
 
 /// Why the mixed item batch could not use one common program compilation.
@@ -2645,6 +2722,9 @@ struct CompiledProgramContext {
     program: CompiledClauseProgram,
     packages: fsl_semantics::model::intake::PackageInput,
     model_limits: ModelNormalizationLimits,
+    /// The strict reader's ceilings, which the value-invariant read-back runs under.
+    read: fsl_package::V2ReadLimits,
+    emit: fsl_package::EmitLimits,
 }
 
 /// Compile the common program once, then independently evaluate each
@@ -2736,6 +2816,8 @@ fn compile_program_context(
         program,
         packages: request.packages.clone(),
         model_limits: request.limits.model,
+        read: request.limits.imports,
+        emit: request.limits.package.emit(),
     })
 }
 
@@ -2858,21 +2940,137 @@ fn clause_matches_compilation(
         && request.clocks == compilation.clocks
 }
 
+/// FR-940-AC-65: the program route runs a value-invariant item over the
+/// strict read-back of its own emission, through the evaluator the package
+/// route uses, under the request's own Cancel.
 fn run_compiled_value_invariants(
     compiled: &CompiledProgramContext,
     request: ValueInvariantsBatchRequest,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
-    use fsl_eval::value::CheckedPackageEvaluation;
-
     let package = compiled.program.checked.package();
-    let graph = package.graph();
+    // The program's emission is complete (an emission that is not stops the
+    // whole batch at compilation), so its strict read-back is the item's
+    // input: a reader refusal stops the item with the reader's own typed
+    // cause, and the item never evaluates over the checked graph instead.
+    let identity = fsl_semantics::library::LibraryName::new(package.graph().package_name())
+        .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        compiled.program.emitted.emission(),
+        identity,
+        &compiled.packages,
+        compiled.read,
+        compiled.emit,
+        fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.emission()),
+    )
+    .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
+    let mut budget = compiled.read.native_join_budget();
+    let supply = read
+        .source_supply(&mut budget)
+        .map_err(ValueInvariantsBatchFailure::Supply)?;
+    let bare = supply
+        .bare(&read, &mut budget)
+        .map_err(ValueInvariantsBatchFailure::Join)?;
+    let cancel = request.cancel.clone();
+    run_bare_value_invariants(
+        &bare,
+        &compiled.packages,
+        compiled.model_limits,
+        request,
+        &mut budget,
+        &cancel,
+    )
+}
+
+/// FR-652, FR-940: run a value-invariant selection over a package's admitted
+/// facts. The admission and accounting are [`run_value_invariants`]'s; only
+/// the invariant bodies' evaluator is the package's, and the funded read of
+/// its invariant table continues `budget`, the caller's one native ledger,
+/// under `cancel`.
+///
+/// # Errors
+///
+/// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
+/// route does not read; otherwise as [`run_value_invariants`].
+#[implements("FR-940-AC-68")]
+pub fn run_bare_value_invariants(
+    bare: &fsl_package::BarePackage<'_>,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: ModelNormalizationLimits,
+    request: ValueInvariantsBatchRequest,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    cancel: &Cancel,
+) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
+    let model = fsl_eval::simulation::model::PackageModelInput::of_cancellable(
+        bare,
+        packages,
+        model_limits,
+        cancel,
+        Some(&mut *budget),
+    )
+    .map_err(|refusal| ValueInvariantsBatchFailure::ModelInput(Box::new(refusal)))?;
+    let input = model.input();
+    run_value_invariants(
+        input.model_inputs(),
+        input.types,
+        input.operations,
+        packages,
+        model_limits,
+        request,
+        |observations, meter| {
+            fsl_eval::value::evaluate_bare_value_invariant_selection(
+                bare,
+                model.refinement_world(),
+                observations,
+                meter,
+                budget,
+                cancel,
+            )
+            .map_err(|failure| match failure {
+                fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
+                    ValueInvariantsBatchFailure::Funding(failure)
+                }
+                fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
+                    ValueInvariantsBatchFailure::Evaluation(failure)
+                }
+            })
+        },
+    )
+}
+
+/// FR-652, FR-940: admit one no-clause value-invariant selection against a
+/// model's types and operations, then evaluate it under the item's own meter.
+/// The checked-source and admitted-package routes share this selection,
+/// admission and accounting; only `evaluate` differs, the one place a route
+/// chooses the invariant bodies' evaluator.
+///
+/// # Errors
+///
+/// [`ValueInvariantsBatchFailure::Admission`] when FR-106 admission refuses
+/// or is incomplete, otherwise whatever `evaluate` refuses with.
+#[allow(clippy::too_many_arguments)]
+pub fn run_value_invariants<'m>(
+    model_selections: impl Into<fsl_semantics::model::observation::ModelSelections<'m>>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    operations: &fsl_semantics::model::operation::OperationTable,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    request: ValueInvariantsBatchRequest,
+    evaluate: impl FnOnce(
+        &fsl_semantics::model::observation::ValueInvariantObservations,
+        &mut Meter,
+    ) -> Result<
+        crate::spine_eval_api::SpineEvalValueInvariantEvaluation,
+        ValueInvariantsBatchFailure,
+    >,
+) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let (observations, admission_usage) =
         fsl_semantics::model::observation::admit_value_invariant_selection(
-            graph.model_inputs(),
-            graph.scope().types(),
-            graph.scope().operations(),
-            &compiled.packages,
-            compiled.model_limits,
+            model_selections,
+            types,
+            operations,
+            packages,
+            model_limits,
             &fsl_semantics::model::observation::Provisions {
                 snapshots: &request.snapshots,
                 invocations: &request.invocations,
@@ -2883,9 +3081,7 @@ fn run_compiled_value_invariants(
         )
         .map_err(ValueInvariantsBatchFailure::Admission)?;
     let mut meter = Meter::new(request.accounting);
-    let evaluation = package
-        .evaluate_value_invariant_selection(&observations, &mut meter)
-        .map_err(ValueInvariantsBatchFailure::Evaluation)?;
+    let evaluation = evaluate(&observations, &mut meter)?;
     Ok(ValueInvariantsBatchOutcome {
         evaluation,
         admission_usage,
@@ -3242,24 +3438,29 @@ pub(crate) struct CompiledRun<'a> {
     pub(crate) emit: fsl_package::EmitLimits,
 }
 
+/// A report that holds `disposition` and nothing derived from it yet.
+fn undecided_report(disposition: ClauseDisposition) -> ClauseRunReport {
+    ClauseRunReport {
+        binding: None,
+        basis: undecided_basis(&disposition),
+        witness: None,
+        state_clause_counterexample: None,
+        frame_field_values: None,
+        disposition,
+        usage: ClauseRunUsage::default(),
+        consequent_source_events: ConsequentSourceEvents::Unavailable,
+        finite_window: None,
+        counterexample: None,
+        decisive: None,
+        ledger: None,
+        authenticated_temporal_selection: None,
+        refused_at: None,
+    }
+}
+
 impl CompiledRun<'_> {
     fn report(&self, disposition: ClauseDisposition) -> ClauseRunReport {
-        ClauseRunReport {
-            binding: None,
-            basis: undecided_basis(&disposition),
-            witness: None,
-            state_clause_counterexample: None,
-            frame_field_values: None,
-            disposition,
-            usage: ClauseRunUsage::default(),
-            consequent_source_events: ConsequentSourceEvents::Unavailable,
-            finite_window: None,
-            counterexample: None,
-            decisive: None,
-            ledger: None,
-            authenticated_temporal_selection: None,
-            refused_at: None,
-        }
+        undecided_report(disposition)
     }
 }
 
@@ -3303,39 +3504,83 @@ fn check_clause_with_path(
     checked.report
 }
 
+/// What the consequent-event walk does at one node, the same for a node of a
+/// checked source graph and of an admitted package projection.
+#[derive(Clone, Copy)]
+pub(crate) enum ConsequentShape {
+    /// An authored implication: it yields one event.
+    Implies,
+    /// A conjunction: its right operand is skipped when it decided `false`.
+    And,
+    /// A disjunction: its right operand is skipped when it decided `true`.
+    Or,
+    /// A conditional: the branch its decision did not take is skipped.
+    If,
+    /// A call, whose body the claim-level trail does not cover.
+    Call,
+    /// A quantifier, fold or sequence: nodes beneath it run per element.
+    Binder,
+    /// Any other node.
+    Other,
+}
+
+/// The reads the consequent-event walk makes of a clause's nodes.
+/// [`consequent_events_over`] is the one walk over a checked source graph
+/// and an admitted package projection.
+pub(crate) trait ConsequentNodes {
+    /// A handle on one node.
+    type Node: Copy;
+
+    /// The clause body's root.
+    fn root(&self) -> Self::Node;
+
+    /// The node's shape; `None` when the node does not read.
+    fn shape(&self, node: Self::Node) -> Option<ConsequentShape>;
+
+    /// The decision S6a recorded at `node`.
+    fn decision(&self, node: Self::Node) -> Option<bool>;
+
+    /// The node's children, in operand order.
+    fn children(&self, node: Self::Node) -> Vec<Self::Node>;
+
+    /// The source regions of the implication at `node` and of its
+    /// consequent.
+    fn implication_regions(
+        &self,
+        node: Self::Node,
+    ) -> Option<(
+        fsl_foundation::source::provenance::SourceRegion,
+        fsl_foundation::source::provenance::SourceRegion,
+    )>;
+}
+
 /// Derive the source event for every authored implication consequent from
 /// the evaluator's checked-node decision trail. The trail covers only the
 /// claim's own level, so a consequent whose decision it cannot hold is
 /// refused unless an enclosing recorded decision proves it unreached.
 #[implements("FR-109-AC-11", "FR-109-AC-12", "FR-109-AC-17")]
-fn derive_consequent_source_events(
-    graph: &CheckedGraph,
-    clause: &CheckedStateClause,
-    evaluation: &fsl_eval::value::ClauseEvaluation,
-) -> ConsequentSourceEvents {
+pub(crate) fn consequent_events_over<W: ConsequentNodes>(nodes: &W) -> ConsequentSourceEvents {
     let mut events = Vec::new();
     // (node, provably unreached, under a binder)
-    let mut pending = vec![(clause.body(), false, false)];
+    let mut pending = vec![(nodes.root(), false, false)];
     while let Some((node, unreached, binder)) = pending.pop() {
-        let decision = evaluation.decision(node.location());
+        let Some(shape) = nodes.shape(node) else {
+            return ConsequentSourceEvents::Unavailable;
+        };
+        let decision = nodes.decision(node);
         // The operand position the node's recorded decision proves skipped.
-        let skipped_child = match node.kind() {
-            NodeKind::Connective(Connective::Implies | Connective::And, _, _, _) => {
+        let skipped_child = match shape {
+            ConsequentShape::Implies | ConsequentShape::And => {
                 (decision == Some(false)).then_some(1)
             }
-            NodeKind::Connective(Connective::Or, _, _, _) => (decision == Some(true)).then_some(1),
-            NodeKind::If { .. } => decision.map(|taken| if taken { 2 } else { 1 }),
+            ConsequentShape::Or => (decision == Some(true)).then_some(1),
+            ConsequentShape::If => decision.map(|taken| if taken { 2 } else { 1 }),
             _ => None,
         };
-        if !unreached
-            && matches!(
-                node.kind(),
-                NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. }
-            )
-        {
+        if !unreached && matches!(shape, ConsequentShape::Call) {
             return ConsequentSourceEvents::Refused(ConsequentEventRefusal::CalledFunction);
         }
-        if let NodeKind::Connective(Connective::Implies, _, _, consequent) = node.kind() {
+        if matches!(shape, ConsequentShape::Implies) {
             let state = if unreached {
                 ConsequentState::NotReached
             } else if binder {
@@ -3351,11 +3596,7 @@ fn derive_consequent_source_events(
                     }
                 }
             };
-            let consequent = node.at(*consequent);
-            let (Some(implication), Some(consequent)) = (
-                graph.region(node.location()),
-                graph.region(consequent.location()),
-            ) else {
+            let Some((implication, consequent)) = nodes.implication_regions(node) else {
                 return ConsequentSourceEvents::Refused(
                     ConsequentEventRefusal::SourceRegionUnavailable,
                 );
@@ -3369,12 +3610,8 @@ fn derive_consequent_source_events(
                 state,
             });
         }
-        let child_binder = binder
-            || matches!(
-                node.kind(),
-                NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. }
-            );
-        for (position, child) in node.children_iter().enumerate().rev() {
+        let child_binder = binder || matches!(shape, ConsequentShape::Binder);
+        for (position, child) in nodes.children(node).into_iter().enumerate().rev() {
             pending.push((
                 child,
                 unreached || skipped_child == Some(position),
@@ -3383,6 +3620,74 @@ fn derive_consequent_source_events(
         }
     }
     ConsequentSourceEvents::Produced(events)
+}
+
+/// A checked source graph's clause body.
+struct SourceConsequentNodes<'g, 'e> {
+    graph: &'g CheckedGraph,
+    clause: &'g CheckedStateClause,
+    evaluation: &'e fsl_eval::value::ClauseEvaluation,
+}
+
+impl<'g> ConsequentNodes for SourceConsequentNodes<'g, '_> {
+    type Node = fsl_semantics::source::CheckedNode<'g>;
+
+    fn root(&self) -> Self::Node {
+        self.clause.body()
+    }
+
+    fn shape(&self, node: Self::Node) -> Option<ConsequentShape> {
+        Some(match node.kind() {
+            NodeKind::Connective(Connective::Implies, _, _, _) => ConsequentShape::Implies,
+            NodeKind::Connective(Connective::And, _, _, _) => ConsequentShape::And,
+            NodeKind::Connective(Connective::Or, _, _, _) => ConsequentShape::Or,
+            NodeKind::If { .. } => ConsequentShape::If,
+            NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
+                ConsequentShape::Call
+            }
+            NodeKind::Query { .. } | NodeKind::Fold { .. } | NodeKind::Seq { .. } => {
+                ConsequentShape::Binder
+            }
+            _ => ConsequentShape::Other,
+        })
+    }
+
+    fn decision(&self, node: Self::Node) -> Option<bool> {
+        self.evaluation.decision(node.location())
+    }
+
+    fn children(&self, node: Self::Node) -> Vec<Self::Node> {
+        node.children_iter().collect()
+    }
+
+    fn implication_regions(
+        &self,
+        node: Self::Node,
+    ) -> Option<(
+        fsl_foundation::source::provenance::SourceRegion,
+        fsl_foundation::source::provenance::SourceRegion,
+    )> {
+        let NodeKind::Connective(Connective::Implies, _, _, consequent) = node.kind() else {
+            return None;
+        };
+        let consequent = node.at(*consequent);
+        Some((
+            self.graph.region(node.location())?,
+            self.graph.region(consequent.location())?,
+        ))
+    }
+}
+
+fn derive_consequent_source_events(
+    graph: &CheckedGraph,
+    clause: &CheckedStateClause,
+    evaluation: &fsl_eval::value::ClauseEvaluation,
+) -> ConsequentSourceEvents {
+    consequent_events_over(&SourceConsequentNodes {
+        graph,
+        clause,
+        evaluation,
+    })
 }
 
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
@@ -3570,8 +3875,6 @@ pub(crate) fn check_clause_admitted(
     clause: &CheckedStateClause,
     selection: &ClauseSelection,
 ) -> ClauseCheck {
-    use filament_eval::CallFailure;
-    use filament_semantic_value::call::InputRefusal;
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 
     let graph = run.package.graph();
@@ -3648,7 +3951,35 @@ pub(crate) fn check_clause_admitted(
                 }
             }
         }
-        Err(CallFailure::Input(input)) => match input {
+        Err(failure) => state_clause_failure(failure),
+    };
+    let report = settle_state_clause_report(
+        run.report(disposition),
+        StateClauseSettlement {
+            derived,
+            consequent_source_events,
+            selection,
+            meter: &meter,
+            admission: observations.usage,
+        },
+    );
+    ClauseCheck {
+        report,
+        documents,
+        observations: Some(observations),
+        meter,
+        stopped_call,
+    }
+}
+
+/// The disposition of a state-clause evaluation the evaluator refused, shared
+/// by the source route and the package route (FR-1039).
+fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDisposition {
+    use filament_eval::CallFailure;
+    use filament_semantic_value::call::InputRefusal;
+
+    match failure {
+        CallFailure::Input(input) => match input {
             InputRefusal::UnknownClause(name) => ClauseDisposition::MissingName { name },
             // Unreachable in this flow: `clause` was resolved by name and
             // `observations` admitted against that same clause's identity,
@@ -3666,39 +3997,60 @@ pub(crate) fn check_clause_admitted(
                 InternalFault::new("call", "evaluate-clause-supplies-no-function-style-input"),
             ),
         },
-        Err(CallFailure::Fault(fault)) => ClauseDisposition::EvaluateFault(fault),
+        CallFailure::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
         // State-clause evaluation does not select an emitted protocol slot.
-        Err(CallFailure::Admission(_)) => ClauseDisposition::EvaluateFault(InternalFault::new(
+        CallFailure::Admission(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
             "call",
             "evaluate-clause-has-no-protocol-slot-admission",
         )),
         // Clause evaluation uses the checked interpreter, not the public
         // registered-body application facade.
-        Err(CallFailure::Body(_)) => unreachable!("clause evaluation registers no host bodies"),
-        Err(
-            storage @ (CallFailure::Storage { .. }
-            | CallFailure::Supplied(_)
-            | CallFailure::UnsupportedHelper(_)),
-        ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
+        CallFailure::Body(_) => unreachable!("clause evaluation registers no host bodies"),
+        storage @ (CallFailure::Storage { .. }
+        | CallFailure::Supplied(_)
+        | CallFailure::UnsupportedHelper(_)) => {
+            ClauseDisposition::ArgumentRefusal(convert_call_failure(storage))
+        }
         // This meter holds no `Cancel` handle, so no charge is cancelled.
-        Err(CallFailure::Cancelled(_)) => ClauseDisposition::EvaluateFault(InternalFault::new(
+        CallFailure::Cancelled(_) => ClauseDisposition::EvaluateFault(InternalFault::new(
             "call",
             "cancelled-without-a-handle",
         )),
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
-        Err(CallFailure::Unsupported(_) | CallFailure::Limit(_)) => {
-            ClauseDisposition::EvaluateFault(InternalFault::new(
-                "call",
-                "interpreter-returns-no-prepare-refusal",
-            ))
-        }
-    };
-    let mut report = run.report(disposition);
+        CallFailure::Unsupported(_) | CallFailure::Limit(_) => ClauseDisposition::EvaluateFault(
+            InternalFault::new("call", "interpreter-returns-no-prepare-refusal"),
+        ),
+    }
+}
+
+/// What a state-clause evaluation derived beside its disposition.
+struct StateClauseSettlement<'a> {
+    derived: Option<crate::witness::Derived>,
+    consequent_source_events: ConsequentSourceEvents,
+    selection: &'a ClauseSelection,
+    meter: &'a Meter,
+    admission: fsl_semantics::model::observation::AdmissionUsage,
+}
+
+/// The report of a state-clause run: usage, FR-266's basis and witness for a
+/// completed Boolean, and the counterexample of a false one. The source and
+/// the package route end here.
+fn settle_state_clause_report(
+    mut report: ClauseRunReport,
+    settlement: StateClauseSettlement<'_>,
+) -> ClauseRunReport {
+    let StateClauseSettlement {
+        derived,
+        consequent_source_events,
+        selection,
+        meter,
+        admission,
+    } = settlement;
     if report.disposition.truth().is_some() {
         report.consequent_source_events = consequent_source_events;
     }
-    report.usage = ClauseRunUsage::from_meter(&meter, observations.usage);
+    report.usage = ClauseRunUsage::from_meter(meter, admission);
     // FR-266: a `Clause` run that completed a Boolean takes FR-265's basis
     // and record; every other disposition keeps `unavailable`.
     if let (Some(derived), ClauseRunStage::Evaluate) = (derived, report.disposition.stage()) {
@@ -3713,13 +4065,7 @@ pub(crate) fn check_clause_admitted(
             witness: report.witness.clone(),
         });
     }
-    ClauseCheck {
-        report,
-        documents,
-        observations: Some(observations),
-        meter,
-        stopped_call,
-    }
+    report
 }
 
 /// FR-115: resolve `operation` to its frame, admit `invocation` by FR-106's

@@ -5,7 +5,7 @@
 //! The certificates are produced by the analyzer over the cyclic `link`
 //! model, as the other suites of this binary produce theirs.
 
-use super::bounded::{document, key, mutate, replace_source_and_rebind, request_with, run};
+use super::bounded::{document, key, mutate, replace_source, request_with, run};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -292,7 +292,7 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
     assert_eq!(output["rule"], "inequality-fails", "{output}");
 
     let mut higher = lower.clone();
-    replace_source_and_rebind(&mut higher, &claim("0.5"));
+    replace_source(&mut higher, &claim("0.5"));
     let (code, output) = run(&higher);
     assert_eq!(code, 1, "{output}");
     assert_eq!(output["rule"], "threshold-missed", "{output}");

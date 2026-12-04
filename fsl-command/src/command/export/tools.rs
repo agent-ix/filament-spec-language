@@ -449,32 +449,35 @@ pub(super) enum SandboxRun {
     Run(RunEnd),
 }
 
+/// Inputs for one bounded sandbox invocation.
+pub(super) struct SandboxInvocation<'a> {
+    /// The namespace launcher selected by the host.
+    pub(super) bubblewrap: &'a Probed,
+    /// The executable selected for this phase.
+    pub(super) tool: &'a Probed,
+    /// Arguments passed to the executable.
+    pub(super) args: &'a [OsString],
+    /// Private workspace mounted read-only in the sandbox.
+    pub(super) workspace: &'a Path,
+    /// One child directory mounted writable.
+    pub(super) writable: &'a Path,
+    /// Host paths and environment roots admitted for this run.
+    pub(super) host: &'a HostTools,
+    /// Environment entries passed to the child.
+    pub(super) environment: &'a [(OsString, OsString)],
+}
+
 /// Run a probed tool in a fail-closed Linux user, PID, network, IPC and UTS
 /// namespace. The host runtime and configured Lean roots are read-only; only
 /// the caller-selected phase directory is writable inside `/work`.
 #[implements("FR-1022-AC-19", "FR-1022-AC-20")]
 pub(super) fn run_sandboxed(
-    bubblewrap: &Probed,
-    tool: &Probed,
-    args: &[OsString],
-    workspace: &Path,
-    writable: &Path,
-    host: &HostTools,
-    environment: &[(OsString, OsString)],
+    invocation: SandboxInvocation<'_>,
     budget: &mut EvidenceBudget,
 ) -> SandboxRun {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (
-            bubblewrap,
-            tool,
-            args,
-            workspace,
-            writable,
-            host,
-            environment,
-            budget,
-        );
+        let _ = (invocation, budget);
         return SandboxRun::Unavailable(
             "the evidence sandbox requires Linux namespace isolation".to_owned(),
         );
@@ -482,6 +485,15 @@ pub(super) fn run_sandboxed(
 
     #[cfg(target_os = "linux")]
     {
+        let SandboxInvocation {
+            bubblewrap,
+            tool,
+            args,
+            workspace,
+            writable,
+            host,
+            environment,
+        } = invocation;
         let canonical = |path: &Path| {
             if !path.is_absolute() {
                 return Err(format!("sandbox path {} is not absolute", path.display()));

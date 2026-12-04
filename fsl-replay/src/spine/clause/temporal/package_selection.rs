@@ -47,6 +47,15 @@ pub enum PackageSelectionNotRead {
         /// The owning reader's reason.
         reason: String,
     },
+    /// The package holds no projection of an operation the clause names, so
+    /// the package route cannot run it (`unknown_required_feature` /
+    /// `unsupported-feature`).
+    UnsupportedOperation {
+        /// The operation's identity.
+        operation: String,
+        /// The strict reader's refusal.
+        reason: String,
+    },
     /// The original run refusal, retaining its call stage and source identity.
     Run(Box<super::RunRefusal>),
     /// Attribution is unavailable beside the original evaluated result.

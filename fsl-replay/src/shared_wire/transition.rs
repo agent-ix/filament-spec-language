@@ -70,9 +70,9 @@ pub(crate) fn identity_from_wire(written: &str) -> Option<String> {
 /// `held_bytes` JSON bytes whose identities are about to be written as
 /// hexadecimal: an identity's spelling has two digits for each of its octets,
 /// so no item of the written value exceeds twice the held text.
-fn written_ceiling(held_bytes: usize) -> Option<quire_canonical::Limits> {
+fn written_ceiling(held_bytes: usize) -> Option<filament_canonical::Limits> {
     let held = u64::try_from(held_bytes).ok()?;
-    Some(quire_canonical::Limits::new(held.saturating_mul(2)))
+    Some(filament_canonical::Limits::new(held.saturating_mul(2)))
 }
 
 /// Why a typed value cannot be respelled: each variant carries the JSON
@@ -135,7 +135,7 @@ fn respell_references(
     value: &mut Value,
     pointer: &str,
     spell: &impl Fn(&str) -> Option<String>,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
 ) -> Result<bool, RespellRefusal> {
     /// A container waiting for its children, which the walk has taken out of
     /// it onto the task stack so no call recurses.
@@ -268,13 +268,13 @@ fn respell_references(
 fn sort_by_bytes(
     items: &mut Vec<Value>,
     key: Option<&str>,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
 ) -> Option<()> {
     let mut keyed = items
         .drain(..)
         .map(|item| {
             let sorted = key.map_or(Some(&item), |key| item.get(key))?;
-            let bytes = quire_canonical::to_vec(sorted, limits).ok()?;
+            let bytes = filament_canonical::to_vec(sorted, limits).ok()?;
             Some((bytes, item))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -303,7 +303,7 @@ pub(crate) fn write_reference_identities(
 fn spell_identities(
     value: &mut Value,
     pointer: &str,
-    limits: quire_canonical::Limits,
+    limits: filament_canonical::Limits,
 ) -> Result<(), WireDefect> {
     let spell =
         |identity: &str| -> Option<String> { identity_digits(identity).map(Iterator::collect) };
@@ -414,7 +414,7 @@ impl<'a> TransitionIdentity<'a> {
     /// # Errors
     /// [`WireDefect`] naming the member at fault.
     pub fn read(value: &Value) -> Result<TransitionIdentity<'static>, WireDefect> {
-        Self::read_within(value, quire_canonical::Limits::new(u64::MAX), false)
+        Self::read_within(value, filament_canonical::Limits::new(u64::MAX), false)
     }
 
     /// The shape of the written transition `value`, for a reader that admits
@@ -463,7 +463,7 @@ impl<'a> TransitionIdentity<'a> {
     #[implements("FR-120-AC-39", "FR-120-AC-40")]
     pub fn read_within(
         value: &Value,
-        limits: quire_canonical::Limits,
+        limits: filament_canonical::Limits,
         typed: bool,
     ) -> Result<TransitionIdentity<'static>, WireDefect> {
         let refuse = |pointer: &str, kind| WireDefect::new(pointer, kind);
@@ -873,7 +873,7 @@ mod tests {
             operation.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical identity")
     }
@@ -966,13 +966,13 @@ mod tests {
 
     /// A canonical held transition whose one argument is `argument`.
     fn holding(argument: &Value) -> ModelTransition {
-        let text = quire_canonical::to_vec(argument, quire_canonical::Limits::new(u64::MAX))
+        let text = filament_canonical::to_vec(argument, filament_canonical::Limits::new(u64::MAX))
             .expect("canonical bytes");
         ModelTransition::new(
             r#""tick""#.to_owned(),
             None,
             vec![String::from_utf8(text).expect("UTF-8")],
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical identity")
     }
@@ -1089,7 +1089,7 @@ mod deep_tests {
                     value = Value::Array(vec![value]);
                 }
                 let spell = |identity: &str| Some(identity.to_uppercase());
-                let limits = quire_canonical::Limits::new(1 << 20);
+                let limits = filament_canonical::Limits::new(1 << 20);
                 let respelled = respell_references(&mut value, "", &spell, limits)
                     .expect("the deep value respells");
                 assert!(respelled);
@@ -1135,7 +1135,7 @@ mod deep_tests {
     fn an_unspelled_identity_is_the_typed_refusal_at_its_pointer() {
         let mut value = json!({"type": "reference", "identity": "abc"});
         let spell = |_: &str| None;
-        let limits = quire_canonical::Limits::new(1 << 20);
+        let limits = filament_canonical::Limits::new(1 << 20);
         assert_eq!(
             respell_references(&mut value, "", &spell, limits),
             Err(RespellRefusal::Identity {

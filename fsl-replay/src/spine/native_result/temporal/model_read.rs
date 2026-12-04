@@ -125,7 +125,7 @@ impl<'de> Deserialize<'de> for ModelTransitionRead {
                 .map(|task| Self::Task(Box::new(task)))
                 .map_err(serde::de::Error::custom);
         }
-        TransitionIdentity::read_within(&value, quire_canonical::Limits::new(1 << 20), true)
+        TransitionIdentity::read_within(&value, filament_canonical::Limits::new(1 << 20), true)
             .map(|identity| Self::Transition(identity.into_model()))
             .map_err(serde::de::Error::custom)
     }

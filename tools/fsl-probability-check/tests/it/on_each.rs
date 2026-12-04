@@ -6,7 +6,7 @@
 //! FR-201 rule and locus.
 
 use super::bounded::{
-    check_request_document, document, key, mutate, replace_source_and_rebind, request_with, run,
+    check_request_document, document, key, mutate, replace_source, request_with, run,
 };
 use filament_exact::Cancel;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -164,7 +164,7 @@ fn an_on_each_ratio_document_is_accepted_and_misses_a_stricter_threshold_at_the_
         }
     }
     let mut stricter = request.clone();
-    replace_source_and_rebind(&mut stricter, &claim("99, 100"));
+    replace_source(&mut stricter, &claim("99, 100"));
     let output = assert_rejected(&stricter, "threshold-missed");
     assert!(output["at"].get("part").is_none(), "{output}");
     assert!(output["at"].to_string().contains(&initial), "{output}");
@@ -364,7 +364,7 @@ fn claim_under(source: &str, scheduler: &str) -> String {
 fn a_ratio_document_offered_for_an_every_scheduler_claim_is_malformed_at_mode() {
     let request = certified(&[("m", false)]);
     let mut every = request.clone();
-    replace_source_and_rebind(&mut every, &claim_under(SOURCE, "every scheduler"));
+    replace_source(&mut every, &claim_under(SOURCE, "every scheduler"));
     let output = assert_rejected(&every, "malformed");
     assert_eq!(output["at"], json!({"member": "mode"}), "{output}");
 }
@@ -394,7 +394,7 @@ fn an_on_each_claim_outside_the_closed_profile_has_no_document_written_or_accept
         );
         assert!(written.is_none(), "{name}: {settlement:?}");
         let mut offered = certified(&[("m", false)]);
-        replace_source_and_rebind(&mut offered, source);
+        replace_source(&mut offered, source);
         let (code, output) = run(&offered);
         assert_ne!(code, 0, "{name}: {output}");
         assert_ne!(output["status"], "accepted", "{name}: {output}");
@@ -466,7 +466,7 @@ fn a_document_written_exactly_to_the_profile_is_accepted_and_an_extra_member_is_
 fn an_on_each_document_offered_against_a_timed_domain_is_refused() {
     let mut offered = super::timed_product::timed_request();
     offered["certificate"] = certified(&[("m", false)])["certificate"].clone();
-    replace_source_and_rebind(&mut offered, &super::timed_product::on_each_timed_source());
+    replace_source(&mut offered, &super::timed_product::on_each_timed_source());
     let (code, output) = run(&offered);
     assert_ne!(code, 0, "{output}");
     assert_ne!(output["status"], "accepted", "{output}");

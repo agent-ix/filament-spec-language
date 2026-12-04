@@ -455,14 +455,14 @@ fn clock_identity_halt(
 ) -> Halt {
     use fsl_semantics::model::clock_reference::identity::IdentityError;
     match error {
-        IdentityError::Canonical(quire_canonical::Error::Limit(limit)) => Halt::Family(
+        IdentityError::Canonical(filament_canonical::Error::Limit(limit)) => Halt::Family(
             FamilyResult::Refused(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::setting::Setting::IdentityInputBytes,
                 limit.bound,
                 u128::from(limit.required),
             ))),
         ),
-        IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => {
+        IdentityError::Canonical(filament_canonical::Error::Allocation { requested }) => {
             Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
         }
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
@@ -1621,7 +1621,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return Err(Stop::Undefined(Undefined::NoElement).into());
         }
         let text = identity
-            .encode(quire_canonical::Limits::new(
+            .encode(filament_canonical::Limits::new(
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;
@@ -8016,7 +8016,7 @@ mod tests {
     /// Whether a connective records a decision is read from its origin, not
     /// from where it sits. Every node of this body has one location, so an
     /// authored connective shares its left operand's.
-    #[trace("TC-1091", "FR-397-AC-12")]
+    #[trace("TC-1091", "FR-397-AC-12", "FR-265-AC-10")]
     #[test]
     fn a_connective_records_a_decision_by_its_origin_not_its_location() {
         use fsl_semantics::CheckedBody;

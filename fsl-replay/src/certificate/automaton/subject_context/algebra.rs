@@ -2,6 +2,7 @@
 //! Checker-owned formula-aware state algebra and admission (FR-338).
 
 use super::context::{ascending, canonical, decimal, decimal_wide, exactly, text};
+use filament_canonical::{Limits, Node, NodeRef};
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
@@ -11,7 +12,6 @@ pub(super) use fsl_eval::automaton::{
     PastOperator, Polarity, SubjectKind, Window,
 };
 use ix_trace_rs::implements;
-use quire_canonical::{Limits, Node, NodeRef};
 use serde_json::Value as Enc;
 use std::collections::BTreeMap;
 const MAX_PATHS: usize = 1 << 16;
@@ -310,7 +310,7 @@ fn path_enc(path: &[u64]) -> Enc {
 fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
-        let octets = quire_canonical::to_vec(&item, Limits::new(max_bytes))
+        let octets = filament_canonical::to_vec(&item, Limits::new(max_bytes))
             .map_err(|error| super::context::canonical_error(&error, max_bytes))?;
         keyed.push((octets, item));
     }
@@ -636,7 +636,7 @@ fn same_facts(
             return Err(KeyRefusal::Encoding);
         };
         members.remove(0);
-        quire_canonical::to_vec(&enc, Limits::new(max_bytes))
+        filament_canonical::to_vec(&enc, Limits::new(max_bytes))
             .map_err(|error| super::context::canonical_error(&error, max_bytes))
     };
     Ok(facts(left)? == facts(right)?)

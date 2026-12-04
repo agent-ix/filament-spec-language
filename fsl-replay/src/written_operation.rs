@@ -5,9 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_canonical::Limits;
 use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTransition};
 use ix_trace_rs::implements;
-use quire_canonical::Limits;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -231,7 +231,7 @@ mod tests {
             operation.to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(u64::MAX),
+            filament_canonical::Limits::new(u64::MAX),
         )
         .expect("a canonical transition")
     }

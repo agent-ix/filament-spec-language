@@ -268,9 +268,9 @@ impl Fixture {
                             .iter()
                             .map(|(step, next)| {
                                 (
-                                    quire_canonical::to_vec(
+                                    filament_canonical::to_vec(
                                         step,
-                                        quire_canonical::Limits::new(u64::MAX),
+                                        filament_canonical::Limits::new(u64::MAX),
                                     )
                                     .expect("step"),
                                     graph[*next].key.as_bytes().to_vec(),

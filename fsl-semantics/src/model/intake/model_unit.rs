@@ -1105,7 +1105,7 @@ pub fn compile_model_unit_with_causes(
         )]
     })?;
     validate_nonobject_links(&document, &encoded, &object_links, parsed, limits)?;
-    let tree = quire_canonical::read(&encoded, limits.intake.input_bytes).map_err(|error| {
+    let tree = filament_canonical::read(&encoded, limits.intake.input_bytes).map_err(|error| {
         vec![diagnostic(
             parsed,
             CompleteCode::RuntimeInvariant,
@@ -1114,9 +1114,9 @@ pub fn compile_model_unit_with_causes(
             format!("model-unit document could not be read for canonicalization: {error}"),
         )]
     })?;
-    let bytes = quire_canonical::to_vec(
+    let bytes = filament_canonical::to_vec(
         &tree,
-        quire_canonical::Limits::new(limits.intake.input_bytes),
+        filament_canonical::Limits::new(limits.intake.input_bytes),
     )
     .map_err(|error| {
         vec![diagnostic(

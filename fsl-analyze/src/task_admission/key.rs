@@ -215,7 +215,7 @@ mod tests {
             "\"Task::release\"".to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(1 << 16),
+            filament_canonical::Limits::new(1 << 16),
         )
         .expect("canonical identity")
     }

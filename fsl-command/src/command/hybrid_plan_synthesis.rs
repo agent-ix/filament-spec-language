@@ -164,6 +164,7 @@ fn settle_generated_claim(
         &compiled.packages,
         std::iter::once(&generated_source).chain(libraries),
         &[],
+        None,
         &routed,
         settle,
         fsl_replay::Operation::Analyze,

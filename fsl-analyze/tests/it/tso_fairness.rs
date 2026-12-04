@@ -341,7 +341,8 @@ fn a_tso_clause_carries_flush_fairness_beside_the_scheduler_constraints() {
     let keys: Vec<Vec<u8>> = set
         .iter()
         .map(|member| {
-            quire_canonical::to_vec(member, quire_canonical::Limits::new(4096)).expect("encodes")
+            filament_canonical::to_vec(member, filament_canonical::Limits::new(4096))
+                .expect("encodes")
         })
         .collect();
     assert!(keys.windows(2).all(|pair| pair[0] < pair[1]), "{keys:?}");

@@ -568,10 +568,13 @@ impl PropertyAutomaton {
     }
 }
 
-fn state_key_encoding_error(error: quire_canonical::Error, max_key_bytes: u64) -> AutomatonError {
+fn state_key_encoding_error(
+    error: filament_canonical::Error,
+    max_key_bytes: u64,
+) -> AutomatonError {
     match error {
-        quire_canonical::Error::Limit(limit)
-            if limit.kind == quire_canonical::LimitKind::CanonicalBytes =>
+        filament_canonical::Error::Limit(limit)
+            if limit.kind == filament_canonical::LimitKind::CanonicalBytes =>
         {
             AutomatonError::KeyEncodingLimit {
                 limit: max_key_bytes,

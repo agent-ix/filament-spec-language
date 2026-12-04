@@ -275,7 +275,7 @@ fn a_deep_monitor_member_clones_compares_drops_and_keys_on_a_small_stack() {
         assert_eq!(bytes, again.encode().unwrap());
         let held = deep_monitor();
         assert_region_bytes(&held, bytes.as_bytes());
-        quire_canonical::drop_value(held);
+        filament_canonical::drop_value(held);
         let shallow = region(Some(json!(["window", ["accept"]]).into()));
         assert_eq!(key.validate(), shallow.validate());
         drop(again);

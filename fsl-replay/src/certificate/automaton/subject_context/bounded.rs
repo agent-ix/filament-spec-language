@@ -6,13 +6,13 @@ use super::context::{
     ContextActivation, KeyRefusal, NotTranslated, StateContext, TranslationRefusal,
     AUTOMATON_STATE_KEY_V1,
 };
+use filament_canonical::{Node, NodeRef};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 pub(super) use fsl_eval::automaton::{BoundedKind, BoundedState};
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
 
 pub(super) trait BoundedKindOps {
@@ -68,7 +68,7 @@ pub(crate) struct Bounded {
     each: bool,
     upper: u64,
     atom: FormulaNodeId,
-    context: quire_canonical::Document,
+    context: filament_canonical::Document,
     context_octets: Vec<u8>,
     max_bytes: u64,
 }
@@ -340,7 +340,7 @@ impl Bounded {
     #[implements("FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
         let document =
-            quire_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;
+            filament_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;
         if canonical(document.root(), self.max_bytes)? != octets {
             return Err(KeyRefusal::NotCanonical);
         }

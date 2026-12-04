@@ -727,7 +727,7 @@ mod tests {
             "\"inc\"".to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(1 << 16),
+            filament_canonical::Limits::new(1 << 16),
         )
         .expect("canonical identity");
         let division = ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero);

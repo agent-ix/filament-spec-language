@@ -983,7 +983,7 @@ impl ReplayEnvelope<'_, '_> {
         }
         .obligation();
         let document =
-            quire_canonical::to_vec(self.document, quire_canonical::Limits::new(u64::MAX))
+            filament_canonical::to_vec(self.document, filament_canonical::Limits::new(u64::MAX))
                 .map_err(|_| fault("hyper-evidence-bytes"))?;
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),

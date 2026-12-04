@@ -1135,11 +1135,16 @@ impl<S: ClauseConstraints> Check<'_, S> {
         let recorded = recording
             .finish()
             .map_err(|_| fault("the-recorded-product-graph-is-well-formed"))?;
+        let evaluator_clause = clause.evaluator_view();
         let constraints = self
             .system
-            .resolve(self.context, clause.fairness(), &recorded.transitions, &|transition| {
-                recorded.identity(self.system, transition)
-            })
+            .resolve(
+                self.context,
+                clause.fairness(),
+                evaluator_clause.protocol_fairness(),
+                &recorded.transitions,
+                &|transition| recorded.identity(self.system, transition),
+            )
             .map_err(|error| match error {
                 ConstraintError::Unnumbered => fault("every-recorded-transition-is-numbered"),
                 other => constraint_refusal(other),
@@ -2013,7 +2018,13 @@ impl<S: ClauseConstraints> Check<'_, S> {
             };
             graph.edge(self.system, *from, *to, transition)?;
         }
-        let fair = match graph.fair_states(self.system, self.context, clause.fairness(), self.cancel) {
+        let fair = match graph.fair_states(
+            self.system,
+            self.context,
+            clause.fairness(),
+            clause.evaluator_view().protocol_fairness(),
+            self.cancel,
+        ) {
             Ok(fair) => fair,
             Err(ZeroProgressStop::Cancelled) => {
                 self.poll()?;

@@ -1622,7 +1622,7 @@ fn selected_drawn_transition(
         drawn_data.operation().to_owned(),
         drawn_data.receiver().map(str::to_owned),
         drawn_data.arguments().iter().chain(tail).cloned().collect(),
-        quire_canonical::Limits::new(
+        filament_canonical::Limits::new(
             filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
         ),
     )
@@ -2036,7 +2036,7 @@ fn source_graph(
                     .map_err(ProbabilityDocumentError::KeyEncoding)?;
                 let identity = Schedule::read_transition(
                     &transition_bytes,
-                    quire_canonical::Limits::new(cx.limits.bytes),
+                    filament_canonical::Limits::new(cx.limits.bytes),
                 )
                 .map_err(|_| general_route())?;
                 let mut laws: Vec<Law> = Vec::new();
@@ -3492,10 +3492,10 @@ fn decode_key(
 
 #[implements("FR-920-AC-7", "FR-920-AC-9")]
 fn read_key_control(
-    parts: &[quire_canonical::NodeRef<'_>],
+    parts: &[filament_canonical::NodeRef<'_>],
     limits: ProbabilityDocumentLimits,
 ) -> Result<WireControl<Value>, ProbabilityDocumentError> {
-    use quire_canonical::Node;
+    use filament_canonical::Node;
     if !matches!(parts[2].node(), Node::Null)
         || !matches!(parts[3].node(), Node::Null)
         || !matches!(parts[6].node(), Node::Null)
@@ -3521,7 +3521,7 @@ fn read_key_control(
             "values",
         ));
     }
-    let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
+    let raw = filament_canonical::to_vec(&parts[5], filament_canonical::Limits::new(limits.bytes))
         .map_err(|_| crate::fault::malformed_probability_document_member("values"))?;
     serde_json::from_slice(&raw)
         .map_err(|_| crate::fault::malformed_probability_document_member("values"))
@@ -3581,10 +3581,10 @@ fn admit_key_endpoint(
 #[implements("FR-920-AC-7")]
 #[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn admit_key_pending(
-    parts: &[quire_canonical::NodeRef<'_>],
+    parts: &[filament_canonical::NodeRef<'_>],
     endpoint: bool,
 ) -> Result<(), ProbabilityDocumentError> {
-    use quire_canonical::Node;
+    use filament_canonical::Node;
     if !matches!(parts[7].node(), Node::Null) {
         if !endpoint {
             return Err(crate::fault::malformed_probability_document_member(
@@ -4349,7 +4349,7 @@ mod tests {
             "\"operation\"".to_owned(),
             None,
             Vec::new(),
-            quire_canonical::Limits::new(1 << 16),
+            filament_canonical::Limits::new(1 << 16),
         )
         .unwrap();
         for evaluation in [
@@ -4435,7 +4435,7 @@ mod tests {
                     .iter()
                     .map(|argument| (*argument).to_owned())
                     .collect(),
-                quire_canonical::Limits::new(u64::MAX),
+                filament_canonical::Limits::new(u64::MAX),
             )
             .unwrap()
         };

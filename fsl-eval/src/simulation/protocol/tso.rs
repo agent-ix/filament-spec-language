@@ -26,12 +26,12 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
-use quire_canonical::{Encode, Error, Limits, Sink, Writer};
 
 use super::access::location_enc;
 use super::fairness::ProtocolFairness;
@@ -626,7 +626,7 @@ impl MemoryModel for Tso {
 
     #[implements("FR-255-AC-42")]
     fn retained_component_bytes(&self, component: &TsoComponent) -> usize {
-        let encoded = quire_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
+        let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());
         component.buffers.iter().fold(
             std::mem::size_of::<TsoComponent>()
@@ -1046,8 +1046,8 @@ impl MemoryModel for Tso {
 #[cfg(test)]
 mod retained_component_tests {
     use super::{MemoryModel, ThreadPath, Tso, TsoComponent};
+    use filament_canonical::Limits;
     use ix_trace_rs::trace;
-    use quire_canonical::Limits;
 
     #[test]
     #[trace("FR-255-AC-42")]
@@ -1060,9 +1060,9 @@ mod retained_component_tests {
             .buffers
             .insert(ThreadPath::root(0), Vec::with_capacity(128));
 
-        let compact_encoding = quire_canonical::to_vec(&compact.enc(), Limits::new(u64::MAX))
+        let compact_encoding = filament_canonical::to_vec(&compact.enc(), Limits::new(u64::MAX))
             .expect("empty buffers have canonical encodings");
-        let reserved_encoding = quire_canonical::to_vec(&reserved.enc(), Limits::new(u64::MAX))
+        let reserved_encoding = filament_canonical::to_vec(&reserved.enc(), Limits::new(u64::MAX))
             .expect("empty buffers have canonical encodings");
 
         assert_eq!(compact_encoding, reserved_encoding);

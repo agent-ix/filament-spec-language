@@ -466,8 +466,8 @@ fn read_record(
     // Inspect raw names before Value can discard a duplicate. The shared
     // reader charges its arena against the already supplied record bytes.
     let bound = u64::try_from(line.len()).map_err(|error| refuse("record", &error.to_string()))?;
-    quire_canonical::read(line, bound).map_err(|error| {
-        if let quire_canonical::ReadError::DuplicateName { offset, .. } = error {
+    filament_canonical::read(line, bound).map_err(|error| {
+        if let filament_canonical::ReadError::DuplicateName { offset, .. } = error {
             let member = line.get(offset..).and_then(|bytes| {
                 <String as serde::Deserialize>::deserialize(
                     &mut serde_json::Deserializer::from_slice(bytes),
@@ -969,6 +969,7 @@ fn drive(
                             &packages,
                             std::iter::once(&program).chain(libraries.iter().copied()),
                             selections,
+                            None,
                             routed,
                             &settle,
                             fsl_replay::Operation::Analyze,

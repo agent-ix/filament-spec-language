@@ -56,7 +56,7 @@ leaf extraction and host registration are not claimed to be implemented.
    hash, format for debug and drop over an explicit heap stack, as
    `filament_exact::Value` does, including on `no_std` targets.
 4. **State keys.** A simulation state key and a transition identity SHALL be
-   written into `quire-canonical`'s canonical writer from an explicit stack
+   written into `filament-canonical`'s canonical writer from an explicit stack
    through an event-source bound on `TransitionSystem::Key` and
    `TransitionId`. `filament_exact::Value` SHALL implement that bound
    iteratively, and a key of fixed shape SHALL implement it through its
@@ -357,7 +357,7 @@ verdict exploration keep their existing separate owners and limits.
   D-4.7 and D-6.
 - [FR-101](FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md)
   defines exploration and its state keys.
-- [FR-259](FR-259-encode-identities-and-read-json-through-quire-canonical-at-any-depth.md)
+- [FR-259](FR-259-encode-identities-and-read-json-through-filament-canonical-at-any-depth.md)
   defines the event API and the fixed-shape path.
 
 ## References

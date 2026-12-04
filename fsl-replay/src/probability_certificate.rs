@@ -402,7 +402,7 @@ pub fn digital_probability_product_key(
         DigitalProductMembersError::Admission(_) => ExactProbabilityGraphError::ExpansionRefused,
     })?;
     let key = canonical_json(&product).map(ProbabilityProductKey);
-    quire_canonical::drop_value(product);
+    filament_canonical::drop_value(product);
     key
 }
 
@@ -694,7 +694,7 @@ impl DigitalProductKeyInput {
     pub fn read(key: &ProbabilityProductKey) -> Option<Self> {
         let root: Value = serde_json::from_slice(key.as_bytes()).ok()?;
         let input = Self::members(&root);
-        quire_canonical::drop_value(root);
+        filament_canonical::drop_value(root);
         let input = input?;
         let encoded = digital_probability_product_key(input.clone()).ok()?;
         (encoded == *key).then_some(input)
@@ -786,7 +786,7 @@ impl DigitalProductKeyInput {
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX))
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
 }
 

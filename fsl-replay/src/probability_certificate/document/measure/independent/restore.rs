@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Claim-relative fraction restoration under the existing model-key budget.
 
+use filament_canonical::{Node, NodeRef};
 use filament_exact::{
     Integer, OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic,
 };
 use fsl_eval::probabilistic::{Accumulator, MeasurePlan, MonitorState};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop};
 use ix_trace_rs::implements;
-use quire_canonical::{Node, NodeRef};
 
 /// Validate canonical fields without a claim, or their full meaning after the
 /// caller joins the objective to the actual checked claim's control plan.

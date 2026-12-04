@@ -12,8 +12,7 @@ relationships:
 
 ## Description
 
-Mirror filament-specification's TC-282 vectors DB-01 through DB-08 (FR-290-AC-9,
-FR-290-AC-10) against `fsl-route`'s real `Registry`, run under every ordering
+Mirror filament-specification's TC-282 vectors DB-01 through DB-08 (FR-290-AC-10) against `fsl-route`'s real `Registry`, run under every ordering
 of each vector's registrations, checking that the registry snapshot, its
 registration refusals, and every named candidate set agree with TC-282's
 expected result regardless of order. Scope: FR-075-AC-4, FR-075-AC-7.
@@ -57,8 +56,8 @@ above:
 
 | Vector | Registrations | Expected result |
 | --- | --- | --- |
-| DB-01 | `A1`, `A1` | `a` held once as `A1`; no refusal; the unnamed item's candidates are exactly `a` |
-| DB-02 | `A1`, `A1`, `A1`, `B` | As DB-01, with `b` also held; the unnamed item's candidates are `a` then `b` |
+| DB-01 | `A1`, `A1` | One refusal, `invalid_capability`/`duplicate-backend` keyed `a`; `a` is not held; the unnamed item's candidates are empty |
+| DB-02 | `A1`, `A1`, `A1`, `B` | As DB-01 for `a`; `b` is held; the unnamed item's candidates are exactly `b` |
 | DB-03 | `A1`, `A2` | One refusal, `invalid_capability`/`duplicate-backend` keyed `a`; `a` is not held; the unnamed item's candidates are empty; the item naming `a` receives the unknown-backend mark |
 | DB-04 | `A1`, `A2`, `B` | As DB-03 for `a`; `b` is held; the unnamed item's candidates are exactly `b` |
 | DB-05 | `A1`, `A2`, `A1` | As DB-03; the second `A1` is refused with the first, and no second refusal is reported |
@@ -70,7 +69,7 @@ above:
 
 Every ordering of a vector's registrations gives the same registry, the same
 refusals in the same reported order, and the same candidate set for every
-item. A repeat of an identical registration is never refused
+item. A repeat of an identical registration is refused as a duplicate
 (FR-075-AC-7). A repeat differing only in evidence-kind set is conflicting,
 not identical. A conflicting identity is never held, contributes no candidate, and never
 refuses a registration of another identity (FR-075-AC-4). The

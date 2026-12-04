@@ -14,8 +14,8 @@ pub(super) fn canonical_state_key_value(context: &Enc, state: Enc) -> Enc {
 pub(super) fn canonical_key_value(
     value: &Enc,
     max_bytes: u64,
-) -> Result<AutomatonStateKey, quire_canonical::Error> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(max_bytes))
+) -> Result<AutomatonStateKey, filament_canonical::Error> {
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(max_bytes))
         .map(AutomatonStateKey::imported)
 }
 

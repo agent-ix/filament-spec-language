@@ -64,7 +64,7 @@ fn tick_root() -> PlanRoot {
 fn limits() -> PlanAuthorityValidationCaps {
     PlanAuthorityValidationCaps {
         read: LIMITS,
-        order: quire_canonical::Limits::new(1 << 20),
+        order: filament_canonical::Limits::new(1 << 20),
     }
 }
 
@@ -468,7 +468,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         .clone();
     let order_claim = missing_order_root.plan().subject().clone();
     let mut no_order = limits();
-    no_order.order = quire_canonical::Limits::new(0);
+    no_order.order = filament_canonical::Limits::new(0);
     let mut order_budget = native_budget(&missing_order_root);
     assert!(matches!(
         missing_order_root.admit_authority(
@@ -864,7 +864,7 @@ fn exact_canonical_bounds_succeed_and_one_short_preserves_owner_failures() {
     let (view, subject) = observation::admitted(Some(vec![row(&root)]));
     let order_size = root.model_step_order(limits().order).unwrap().bytes().len() as u64;
     let mut exact = limits();
-    exact.order = quire_canonical::Limits::new(order_size);
+    exact.order = filament_canonical::Limits::new(order_size);
     let context = admit(root, Some(view), &subject, exact).unwrap();
     assert_eq!(context.admitted_order().len() as u64, order_size);
     assert_eq!(
@@ -878,7 +878,7 @@ fn exact_canonical_bounds_succeed_and_one_short_preserves_owner_failures() {
     let root = tick_root();
     let (view, subject) = observation::admitted(Some(vec![row(&root)]));
     let mut short = exact;
-    short.order = quire_canonical::Limits::new(order_size - 1);
+    short.order = filament_canonical::Limits::new(order_size - 1);
     assert!(matches!(
         admit(root, Some(view), &subject, short),
         Err(PlanAuthorityRefusal::Order(_))

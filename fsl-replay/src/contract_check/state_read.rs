@@ -44,7 +44,7 @@ pub enum StateRecordRefusal {
 }
 
 fn bytes(value: &Json) -> Option<Vec<u8>> {
-    quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX)).ok()
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX)).ok()
 }
 
 fn name_of(value: &Json) -> Option<&str> {

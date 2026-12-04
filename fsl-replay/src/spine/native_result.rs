@@ -5,12 +5,12 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use filament_canonical::{
+    Document, Encode, Limits, Node, NodeRef, Reservation, ReservationDenied, Sink, Writer,
+};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::wire_format::WireFormat;
-use quire_canonical::{
-    Document, Encode, Limits, Node, NodeRef, Reservation, ReservationDenied, Sink, Writer,
-};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -95,10 +95,10 @@ pub enum NativeRunResultError {
     Json(#[from] serde_json::Error),
     /// The canonical reader refused a producer document.
     #[error("cannot read clause-run result for canonical encoding: {0}")]
-    Read(#[from] quire_canonical::ReadError),
+    Read(#[from] filament_canonical::ReadError),
     /// The canonical encoder could not write the report.
     #[error("cannot encode clause-run result canonically: {0}")]
-    Canonical(#[from] quire_canonical::Error),
+    Canonical(#[from] filament_canonical::Error),
 }
 
 /// A refused `native-run-result/2` read, with the failing wire member named.
@@ -122,7 +122,7 @@ pub enum NativeRunReadError {
     /// The canonical JSON reader refused the document, including an encoded
     /// input longer than [`NativeRunLimits::max_input_bytes`].
     #[error("invalid native run result: {0}")]
-    Read(#[from] quire_canonical::ReadError),
+    Read(#[from] filament_canonical::ReadError),
     /// Decoding would take the working heap past
     /// [`NativeRunLimits::max_working_bytes`]. No partial result exists.
     #[error("native run result needs {required} working bytes, over the bound of {bound}")]
@@ -165,7 +165,7 @@ pub struct NativeRunLimits {
     /// of it is parsed.
     pub max_input_bytes: u64,
     /// The cumulative heap the read may grow, in the unit of
-    /// [`quire_canonical::Reservation`]: the shared reader's tree, the
+    /// [`filament_canonical::Reservation`]: the shared reader's tree, the
     /// writer heap and canonical copy of each re-encoded member, and the
     /// canonical length of each envelope decoded into typed records.
     pub max_working_bytes: u64,
@@ -222,19 +222,19 @@ impl WorkingBudget {
     fn canonical<T: Encode + ?Sized>(
         &mut self,
         value: &T,
-    ) -> Result<Vec<u8>, quire_canonical::Error> {
+    ) -> Result<Vec<u8>, filament_canonical::Error> {
         let mut count = ByteCount(0);
-        quire_canonical::encode_with_reservation(
+        filament_canonical::encode_with_reservation(
             &mut count,
             value,
             Limits::new(u64::MAX),
             &mut *self,
         )?;
         self.reserve(usize::try_from(count.0).unwrap_or(usize::MAX))
-            .map_err(|_| quire_canonical::Error::ReservationDenied {
+            .map_err(|_| filament_canonical::Error::ReservationDenied {
                 requested: usize::try_from(count.0).unwrap_or(usize::MAX),
             })?;
-        quire_canonical::to_vec(value, Limits::new(u64::MAX))
+        filament_canonical::to_vec(value, Limits::new(u64::MAX))
     }
 }
 
@@ -256,7 +256,7 @@ impl Reservation for WorkingBudget {
 struct ByteCount(u64);
 
 impl Sink for ByteCount {
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), quire_canonical::Error> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         self.0 = self
             .0
             .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -331,7 +331,7 @@ impl ClauseRunRecord {
     {
         match (&self.0.witness, &self.1) {
             (Some(witness), Some(bytes)) => {
-                let element = quire_canonical::read(bytes, u64::MAX)?;
+                let element = filament_canonical::read(bytes, u64::MAX)?;
                 witness.read_state(package, element.root()).map(Some)
             }
             _ => Ok(None),
@@ -1449,7 +1449,7 @@ mod refusal_locus_tests {
         };
         assert!(matches!(
             record.details().get("sourceIdentity").unwrap().node(),
-            quire_canonical::Node::String("ix://example/Invoice:Model_V1")
+            filament_canonical::Node::String("ix://example/Invoice:Model_V1")
         ));
         let mut mutations = Vec::new();
         for member in ["path", "span", "sourceIdentity"] {
@@ -2014,7 +2014,7 @@ impl Encode for DetailSplice<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let root = self.0.root();
         let Node::Object(members) = root.node() else {
             return root.encode_into(writer);
@@ -2039,7 +2039,7 @@ impl Encode for WitnessSplice<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
+    ) -> Result<(), filament_canonical::Error> {
         let root = self.document.root();
         let Node::Object(members) = root.node() else {
             return root.encode_into(writer);
@@ -2100,8 +2100,8 @@ pub(crate) fn reencode_clause_document(bytes: &[u8]) -> Vec<u8> {
     let document: ClauseRunDocument =
         serde_json::from_slice(bytes).expect("the declared type reads the writer's bytes");
     let json = serde_json::to_vec(&document).expect("the declared type writes");
-    let parsed = quire_canonical::read(&json, u64::MAX).expect("canonical read");
-    quire_canonical::to_vec(&parsed.root(), Limits::new(u64::MAX)).expect("canonical write")
+    let parsed = filament_canonical::read(&json, u64::MAX).expect("canonical read");
+    filament_canonical::to_vec(&parsed.root(), Limits::new(u64::MAX)).expect("canonical write")
 }
 
 /// Read the exact `/2` identifier before choosing the closed clause-run or
@@ -2171,8 +2171,9 @@ pub fn read_outcome_diagnostics(
 ) -> Result<Vec<OutcomeDiagnosticRead>, NativeRunReadError> {
     let mut budget = WorkingBudget::new(limits.max_working_bytes);
     let tree =
-        match quire_canonical::read_with_reservation(bytes, limits.max_input_bytes, &mut budget) {
-            Err(quire_canonical::ReadError::ReservationDenied { .. }) => {
+        match filament_canonical::read_with_reservation(bytes, limits.max_input_bytes, &mut budget)
+        {
+            Err(filament_canonical::ReadError::ReservationDenied { .. }) => {
                 return Err(budget.denied());
             }
             other => other?,
@@ -3895,10 +3896,10 @@ fn write_document(
         evidence_ledger: correction.map(|correction| correction.ledger.clone()),
     };
     let json = serde_json::to_vec(&document)?;
-    let parsed = quire_canonical::read(&json, u64::MAX)?;
-    Ok(quire_canonical::to_vec(
+    let parsed = filament_canonical::read(&json, u64::MAX)?;
+    Ok(filament_canonical::to_vec(
         &parsed.root(),
-        quire_canonical::Limits::new(u64::MAX),
+        filament_canonical::Limits::new(u64::MAX),
     )?)
 }
 

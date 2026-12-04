@@ -1080,7 +1080,7 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     };
     let mut identity: serde_json::Value = serde_json::from_slice(
         &transition
-            .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
+            .canonical_bytes(filament_canonical::Limits::new(u64::MAX))
             .expect("an identity"),
     )
     .expect("a document");
@@ -1154,7 +1154,7 @@ fn a_rejection_serializes_its_locus_and_verdict() {
                     "\"commitA\"".to_owned(),
                     None,
                     Vec::new(),
-                    quire_canonical::Limits::new(u64::MAX),
+                    filament_canonical::Limits::new(u64::MAX),
                 )
                 .expect("the concrete transition identity is valid"),
             },
@@ -1294,7 +1294,7 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
 
     let mut expected_transition_wire: serde_json::Value = serde_json::from_slice(
         &expected_transition
-            .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
+            .canonical_bytes(filament_canonical::Limits::new(u64::MAX))
             .expect("the concrete transition identity encodes"),
     )
     .expect("the concrete transition is canonical JSON");

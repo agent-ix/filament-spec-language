@@ -150,7 +150,6 @@ mod protocol_occurrence;
 mod protocol_recursion;
 mod protocol_reference;
 mod protocol_requirements;
-mod protocol_round_trip;
 mod protocol_terminal;
 mod protocol_view;
 mod reachability;
@@ -525,7 +524,7 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
             "package": "dependency", "ordinal": 0, "path": ["derived", {"node": 99}]
         }}
     });
-    let bytes = quire_canonical::to_vec(&value, ceiling().canonical()).unwrap();
+    let bytes = filament_canonical::to_vec(&value, ceiling().canonical()).unwrap();
     assert_eq!(
         operand_entries(&bytes, ceiling()).unwrap(),
         [7, 2, 7].map(CheckedOperandEntry::Node)
@@ -1425,7 +1424,7 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
     nodes
         .iter()
         .map(|node| {
-            let bytes = quire_canonical::to_vec(node, ceiling().canonical()).unwrap();
+            let bytes = filament_canonical::to_vec(node, ceiling().canonical()).unwrap();
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
         })
         .collect()
@@ -2224,6 +2223,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
                 panic!(
                     "emit_checked writes its own requirement rows; only a re-encoder carries them"
                 )
+            }
+            Err(EmitRefusal::TypeInvariantCarry(_)) => {
+                panic!("emit_checked builds its own invariant rows; only a re-encoder carries them")
             }
             Err(EmitRefusal::MonitorPlanAmbiguous { .. }) => Seen::MonitorPlanAmbiguous,
             Err(EmitRefusal::MonitorBaseRefused(_)) => Seen::MonitorBaseRefused,
@@ -3374,6 +3376,12 @@ fn assemble_with_models_in(
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .map_err(|refusal| format!("intake: {refusal:?}"))?;
+    let clause_context = fsl_cst::ParserContext::new();
+    let models = models
+        .with_parsed_type_invariants(|text| {
+            fsl_forms::parse_clause_text(&clause_context, text, fsl_cst::Limits::default())
+        })
+        .map_err(|failure| format!("type invariant: {failure:?}"))?;
     PackageDeclarations::assemble(raw, package_name.to_owned(), unit, models, Vec::new())
         .map_err(|refusal| format!("{refusal:?}"))
 }
@@ -5273,7 +5281,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     models.insert(
         "acme/flow".to_owned(),
         std::sync::Arc::new(
-            quire_canonical::to_vec(&flow, ceiling().canonical())
+            filament_canonical::to_vec(&flow, ceiling().canonical())
                 .expect("the flow model with a derived unit remains canonical"),
         ),
     );
@@ -5544,7 +5552,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         let mut invalid = forward_raw_wire.clone();
         invalid["semantic_graph"]["nodes"][node_position]["body"]["root_scale"] =
             json!({"numerator": numerator, "denominator": denominator});
-        let bytes = quire_canonical::to_vec(&invalid, ceiling().canonical())
+        let bytes = filament_canonical::to_vec(&invalid, ceiling().canonical())
             .expect("the changed ratio remains canonical JSON");
         let evidence = {
             let mut evidence = CheckedPackageEvidence::new();
@@ -5595,7 +5603,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         ["root_scale"] = json!({"numerator": "999", "denominator": "1"});
     let mutated_cycle_node =
         inconsistent_cycle["semantic_graph"]["nodes"][clock_equivalence_position].clone();
-    let bytes = quire_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())
+    let bytes = filament_canonical::to_vec(&inconsistent_cycle, ceiling().canonical())
         .expect("the inconsistent cycle remains canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in inconsistent_cycle["lock"]["required_features"]
@@ -5628,7 +5636,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         .as_object_mut()
         .expect("the equivalence body object")
         .remove("root_scale");
-    let bytes = quire_canonical::to_vec(&missing, ceiling().canonical())
+    let bytes = filament_canonical::to_vec(&missing, ceiling().canonical())
         .expect("the body with missing scale is canonical JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in reverse_wire["lock"]["required_features"]

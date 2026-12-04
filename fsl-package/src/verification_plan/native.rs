@@ -3,10 +3,10 @@
 
 use core::{convert::Infallible, marker::PhantomData};
 
+use filament_canonical::{Items, Members, Node, NodeRef};
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
-use quire_canonical::{Items, Members, Node, NodeRef};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::ser::{CompactFormatter, Formatter};
 
@@ -48,7 +48,7 @@ fn array(node: NodeRef<'_>) -> Result<Items<'_>, VerificationPlanRefusal> {
 pub(super) fn read(bytes: &[u8]) -> Result<VerificationPlan, VerificationPlanRefusal> {
     let limit = u64::try_from(bytes.len()).map_err(|_| invalid("plan input length exceeds u64"))?;
     let document =
-        quire_canonical::read(bytes, limit).map_err(|error| invalid(error.to_string()))?;
+        filament_canonical::read(bytes, limit).map_err(|error| invalid(error.to_string()))?;
     let (mut format, mut package, mut plan, mut profile, mut nodes, mut edges) =
         (None, None, None, None, None, None);
     for (name, value) in object(document.root())? {
@@ -335,16 +335,12 @@ impl<'d> Fold for IdentityReader<'d> {
                     }),
                     _ => Err(invalid(format!("unknown field `{name}` in plan identity"))),
                 };
-                if let Err(error) = result {
-                    return Err(error);
-                }
+                result?;
                 IdentityFrame::Done
             }
             ReadIdentity::Segment(node) => match node.node() {
                 Node::String(name) => {
-                    if let Err(error) = self.push(VerificationPlanPathSegment::Name(name.into())) {
-                        return Err(error);
-                    }
+                    self.push(VerificationPlanPathSegment::Name(name.into()))?;
                     IdentityFrame::Done
                 }
                 Node::Object(_) => {

@@ -442,22 +442,22 @@ fn key_fields<const N: usize>(
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<[Vec<u8>; N]>, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::ModelKeyError;
-    let parsed = quire_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
+    let parsed = filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, admission)
         .map_err(|error| match error {
-            quire_canonical::ReadError::ReservationDenied { .. } => {
+            filament_canonical::ReadError::ReservationDenied { .. } => {
                 admission.refusal(ModelKeyError::Denied)
             }
-            quire_canonical::ReadError::Allocation { requested } => {
+            filament_canonical::ReadError::Allocation { requested } => {
                 ProbabilityDocumentError::KeyEncoding(
                     fsl_eval::simulation::EncodingRefusal::Allocation { requested },
                 )
             }
-            quire_canonical::ReadError::Limit(limit) => {
+            filament_canonical::ReadError::Limit(limit) => {
                 exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
             }
             _ => ProbabilityDocumentError::MalformedMember("values"),
         })?;
-    let quire_canonical::Node::Array(parts) = parsed.root().node() else {
+    let filament_canonical::Node::Array(parts) = parsed.root().node() else {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     };
     let mut selected = [None; N];
@@ -476,9 +476,9 @@ fn key_fields<const N: usize>(
     match kind {
         KeyField::Formula => {
             let formula = match last.node() {
-                quire_canonical::Node::Array(mut fields) => matches!(
+                filament_canonical::Node::Array(mut fields) => matches!(
                     fields.next().map(|field| field.node()),
-                    Some(quire_canonical::Node::String("formula"))
+                    Some(filament_canonical::Node::String("formula"))
                 ),
                 _ => false,
             };
@@ -486,7 +486,9 @@ fn key_fields<const N: usize>(
                 return Ok(None);
             }
         }
-        KeyField::Pending if matches!(last.node(), quire_canonical::Node::Null) => return Ok(None),
+        KeyField::Pending if matches!(last.node(), filament_canonical::Node::Null) => {
+            return Ok(None)
+        }
         KeyField::Pending => {}
     }
     let mut encoded = std::array::from_fn(|_| Vec::new());
@@ -495,15 +497,15 @@ fn key_fields<const N: usize>(
         *output =
             writer::encode_admitted(&field, limits.bytes, admission).map_err(
                 |error| match error {
-                    quire_canonical::Error::ReservationDenied { .. } => {
+                    filament_canonical::Error::ReservationDenied { .. } => {
                         admission.refusal(ModelKeyError::Denied)
                     }
-                    quire_canonical::Error::Allocation { requested } => {
+                    filament_canonical::Error::Allocation { requested } => {
                         ProbabilityDocumentError::KeyEncoding(
                             fsl_eval::simulation::EncodingRefusal::Allocation { requested },
                         )
                     }
-                    quire_canonical::Error::Limit(limit) => {
+                    filament_canonical::Error::Limit(limit) => {
                         exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
                     }
                     _ => ProbabilityDocumentError::MalformedMember("values"),

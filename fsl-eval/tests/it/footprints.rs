@@ -475,7 +475,7 @@ fn transition(
         operation,
         Some(reference_text(receiver)),
         arguments,
-        quire_canonical::Limits::new(1 << 20),
+        filament_canonical::Limits::new(1 << 20),
     )
     .expect("a transition")
 }
@@ -873,7 +873,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     // is admitted by the frame decision and by its footprint.
     let closed = subject.system(start, &[("counters", &["a", "b", "c"])]);
     let state_bytes = |state: &ModelSimState| {
-        quire_canonical::to_vec(&closed.key(state), quire_canonical::Limits::new(1 << 20))
+        filament_canonical::to_vec(&closed.key(state), filament_canonical::Limits::new(1 << 20))
             .expect("a state key encodes")
     };
     let mut seen = BTreeSet::new();
@@ -1611,7 +1611,7 @@ fn a_miscounted_transition_has_no_footprint() {
             operation.operation().to_owned(),
             Some(receiver),
             arguments,
-            quire_canonical::Limits::new(1 << 20),
+            filament_canonical::Limits::new(1 << 20),
         )
         .expect("a transition")
     };

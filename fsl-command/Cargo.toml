@@ -37,10 +37,9 @@ filament-exact = { workspace = true }
 # native recursion.
 filament-walk = { workspace = true }
 filament-semantic-value = { workspace = true }
-filament-observation = { workspace = true }
 # FR-862: the replay request reader converts a witness value to its owner's
 # canonical wire bytes, and reads a request tree with no nesting ceiling.
-quire-canonical = { workspace = true, features = ["serde_json"] }
+filament-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 olean-export = "0.9.0"
