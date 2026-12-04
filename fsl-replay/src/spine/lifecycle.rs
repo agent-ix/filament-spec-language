@@ -3397,19 +3397,27 @@ fn protocol_check_outcome(
                 // FR-096 / FR-884: protocol refusals carry the subject span
                 // on their typed cause. Keep the protocol declaration span
                 // only as a fallback for causes without a located subject.
-                let subject_span = match &*primary.cause {
-                    CheckCause::ProtocolAnchor(cause) => Some(cause.span()),
-                    CheckCause::ProtocolObligation(cause) => Some(cause.span()),
-                    CheckCause::Temporal(cause) => Some(cause.span()),
-                    CheckCause::StateGraph(cause) => cause.span(),
-                    _ => None,
-                }
-                .unwrap_or(declaration_span);
-                let subject_region = region(parsed.source().reference(), subject_span);
+                let subject_region_of = |refusal: &SemanticCheckRefusal| {
+                    let subject_span = match &*refusal.cause {
+                        CheckCause::ProtocolAnchor(cause) => Some(cause.span()),
+                        CheckCause::ProtocolObligation(cause) => Some(cause.span()),
+                        CheckCause::Temporal(cause) => Some(cause.span()),
+                        CheckCause::StateGraph(cause) => cause.span(),
+                        _ => None,
+                    }
+                    .unwrap_or(declaration_span);
+                    region(parsed.source().reference(), subject_span)
+                };
+                let subject_region = subject_region_of(&primary);
                 if first_failure.is_none() {
-                    first_failure =
-                        CheckRefusals::at_first(refused.refusals.clone(), subject_region.clone())
-                            .map(|refusals| CompileRefusal::Check { refusals });
+                    // Each refusal keeps the region of its own subject.
+                    first_failure = CheckRefusals::new(
+                        refused
+                            .refusals
+                            .iter()
+                            .map(|refusal| (refusal.clone(), subject_region_of(refusal))),
+                    )
+                    .map(|refusals| CompileRefusal::Check { refusals });
                 }
                 if let Some(limit) =
                     refused

@@ -110,8 +110,11 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
             panic!("the real checker retains each conformance cause")
         };
         let counterpart = CompileRefusal::Check {
-            refusals: fsl_replay::spine::CheckRefusals::new(
-                refusals.iter().cloned().map(|located| (located.refusal, located.region)),
+            // Only the first refusal keeps its region: imported origins, not
+            // regions, decide the projected diagnostics.
+            refusals: fsl_replay::spine::CheckRefusals::at_first(
+                refusals.iter().map(|located| located.refusal.clone()).collect(),
+                refusals.first_region().cloned(),
             )
             .expect("a check refusal is never empty"),
         };
