@@ -1109,7 +1109,6 @@ fn project_index(
                 ReaderSlot::Projected(projection)
             }
             Err(BuildError::Unsupported { reason, node }) => {
-                eprintln!("QSL4112DEBUG {} {:?}", reason.name(), index.key(&node).ok());
                 let unsupported = UnsupportedView {
                     package: package.to_owned(),
                     locus: ViewLocus::node(index.key(&node).map_err(PackageRefusal::Fault)?),
