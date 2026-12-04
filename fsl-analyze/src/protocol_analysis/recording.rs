@@ -2880,7 +2880,7 @@ fn requirement_obligations(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FR-895-AC-2")]
+#[implements("FR-895-AC-26")]
 fn channel_premise_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,

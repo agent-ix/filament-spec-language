@@ -4780,7 +4780,7 @@ struct Settling<'s, 'a> {
 /// The proved settlement of a fair eventual claim whose bound holds over the
 /// complete product (FR-1041, FR-1042): from the interval's two documents when
 /// the solve ended in one, else from the exact values.
-#[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
+#[implements("FR-1041-AC-1", "FR-1041-AC-9")]
 fn settle_fair_proved(
     at: &Settling<'_, '_>,
     interval: Option<&Interval>,
@@ -5328,8 +5328,8 @@ fn settle_certificate(
     let binding = sys.binding.clone();
     let reference = sys.reference();
     let tamper = cx.tamper;
-    record_work_checkpoint(ExactWorkPhase::Product, &work, true);
-    record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, false);
+    record_work_checkpoint(ExactWorkPhase::Product, work, true);
+    record_work_checkpoint(ExactWorkPhase::CertificateProduction, work, false);
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
             match qualified_monitor(cx, formula, monitor, reference) {
@@ -5341,7 +5341,7 @@ fn settle_certificate(
     };
     let certificate = match (bounded_formula, qualified.as_ref()) {
         (Some(_), Some(monitor)) => bounded_certificate_of(
-            &product,
+            product,
             reference,
             &values,
             monitor,
@@ -5356,7 +5356,7 @@ fn settle_certificate(
             candidate_budget.as_mut(),
         ),
         (None, _) if candidate_budget.is_some() => candidate::values(
-            &product,
+            product,
             &bindings,
             &values,
             candidate_budget
@@ -5364,7 +5364,7 @@ fn settle_certificate(
                 .expect("quantitative candidate budget"),
         ),
         (None, _) => certificate_of(
-            &product,
+            product,
             reference,
             &values,
             if state_predicate || expected_reward {
@@ -5403,10 +5403,10 @@ fn settle_certificate(
     let checked = (|| {
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
-                &system,
+                system,
                 claim,
-                &item,
-                &product,
+                item,
+                product,
                 monitor,
                 reference,
                 &certificate,
@@ -5417,9 +5417,9 @@ fn settle_certificate(
             None => {
                 let mut cx = proof_document::Cx::new(document_limits, cancel, Some(work));
                 proof_document::probability_proof_document_with_infinite_values(
-                    &system,
+                    system,
                     claim,
-                    &item,
+                    item,
                     &certificate,
                     &positive_infinity_values,
                     &mut cx,
@@ -5432,25 +5432,25 @@ fn settle_certificate(
             &document,
             accounting::document(accounting, document_limits),
             cancel,
-            &work,
+            work,
         )?;
-        record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, true);
-        record_work_checkpoint(ExactWorkPhase::CertificateCheck, &work, false);
+        record_work_checkpoint(ExactWorkPhase::CertificateProduction, work, true);
+        record_work_checkpoint(ExactWorkPhase::CertificateCheck, work, false);
         let check = checker.check_document_as_with_work_scope(
             claims,
-            &item,
+            item,
             &bytes,
             fsl_replay::CertificateRole::Claim,
             accounting::document(accounting, document_limits),
             cancel,
-            &work,
+            work,
         );
-        record_work_checkpoint(ExactWorkPhase::CertificateCheck, &work, check.is_ok());
+        record_work_checkpoint(ExactWorkPhase::CertificateCheck, work, check.is_ok());
         check
     })();
     proof_output(
         checked_report_at_claim(checked, certificate, binding, extremum, subject, claim),
-        &system,
+        system,
         cancel,
     )
 }
