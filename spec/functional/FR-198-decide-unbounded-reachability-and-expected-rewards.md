@@ -95,7 +95,7 @@ premises from the original admitted subject and selected binding:
   complete discrete support is finite, the live rate-1 clock places are fixed,
   and `B` reads discrete state only. The clock constraints are diagonal-free
   rational comparisons with the admitted upper-bound time invariants.
-- Every delay is free. Every feasible scheduled identity, including a no-op,
+- Every delay is free, and the scheduler fixes an operation's total delay before that operation's draw (the draw law is then constant on the delay's piece; a delay chosen after the outcome is not this profile). Every feasible scheduled identity, including a no-op,
   has its full finite draw support enumerated; each positive-probability draw
   has one concrete post-state. Every actual pretarget operation effectively
   resets every live model clock to zero, with the concrete reset-over-carry

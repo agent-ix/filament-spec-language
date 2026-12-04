@@ -331,7 +331,7 @@ document. U0 adds no public field, `attained` member or strict MeanTime
 threshold syntax. The selected unattained side keeps the existing unbuilt
 Fairness region stop; FR-922's full unattained-bound/strict-comparison
 contract remains required and unfinished there. Retx is a U0 instance with
-`L=1`, `U=2`, `K=1`, `eta=9/10`, giving attained extrema `10/9` and `20/9`;
+`L=1`, `U=2`, `K=1`, `eta=1/10` (the least positive branch probability, the bound the scan computes), giving attained extrema `10/9` and `20/9`;
 those values alone do not authenticate an arbitrary subject. FR-198-AC-6's
 two documents must still pass the separate checker before their staged
 tests can be activated.

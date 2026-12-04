@@ -522,7 +522,7 @@ pub(super) mod tests {
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
         // Trusted fixture setup uses the actual concrete source owner. This
         // tests the separately budgeted symbolic constructor, not source auth.
-        let initial = timed.initial().pop().unwrap();
+        let initial = timed.initial().expect("initial states").pop().unwrap();
         let delayed = timed
             .delay(&initial, &super::super::one())
             .unwrap()

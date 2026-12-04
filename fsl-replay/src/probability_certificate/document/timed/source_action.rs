@@ -458,7 +458,7 @@ mod tests {
             .unwrap();
         let timed =
             fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let initial = timed.initial().pop().unwrap();
+        let initial = timed.initial().expect("initial states").pop().unwrap();
         let steps = timed.guarded_steps(initial.discrete()).unwrap();
         let cancel = Cancel::new();
         let mut schedules = std::collections::BTreeSet::new();
@@ -508,7 +508,7 @@ mod tests {
             .unwrap();
         let timed =
             fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let initial = timed.initial().pop().unwrap();
+        let initial = timed.initial().expect("initial states").pop().unwrap();
         let steps = timed.guarded_steps(initial.discrete()).unwrap();
         let scheduled = system.scheduled_transition(steps[0].transition()).unwrap();
         let cancel = Cancel::new();
