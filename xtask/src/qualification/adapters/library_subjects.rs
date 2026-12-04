@@ -29,7 +29,13 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
 }
 
 /// Execute one claimed pair, or `None` when this module does not own it.
-#[implements("FR-350-AC-43", "FR-350-AC-44", "FR-350-AC-45", "FR-350-AC-63", "FR-350-AC-64")]
+#[implements(
+    "FR-350-AC-43",
+    "FR-350-AC-44",
+    "FR-350-AC-45",
+    "FR-350-AC-63",
+    "FR-350-AC-64"
+)]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     consumer: ConsumerType,

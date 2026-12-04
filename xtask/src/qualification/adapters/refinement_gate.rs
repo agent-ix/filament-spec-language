@@ -21,9 +21,7 @@ const FORMAT: &str = "refinement-gate/1";
 /// The listed refinement-gate request, when the vector carries exactly one.
 #[implements("FR-350-AC-63")]
 #[ix_trace_rs::string_edge]
-pub(super) fn request<'a>(
-    inputs: &'a Inputs<'_>,
-) -> Result<(&'a InputFile, &'a [u8]), Failure> {
+pub(super) fn request<'a>(inputs: &'a Inputs<'_>) -> Result<(&'a InputFile, &'a [u8]), Failure> {
     let mut request = None;
     for (file, bytes) in &inputs.files {
         if file.kind != InputKind::Input {
@@ -76,11 +74,17 @@ pub(super) fn execute(
     let name = match gate {
         "versioning" => "pair.json",
         "layering" => "entry.json",
-        _ => return Err(Failure::decode("/gate", "gate is `versioning` or `layering`")),
+        _ => {
+            return Err(Failure::decode(
+                "/gate",
+                "gate is `versioning` or `layering`",
+            ))
+        }
     };
     let corpus = tempfile::tempdir().map_err(|error| Failure::io(&file.path, error.to_string()))?;
     for (index, entry) in entries.iter().enumerate() {
         let directory = corpus.path().join(format!("entry-{index:03}"));
+        check_paths(entry, inputs, index)?;
         for (staged, staged_bytes) in &inputs.files {
             if staged.path == file.path {
                 continue;
@@ -93,7 +97,8 @@ pub(super) fn execute(
             fs::write(&target, staged_bytes)
                 .map_err(|error| Failure::io(&staged.path, error.to_string()))?;
         }
-        fs::create_dir_all(&directory).map_err(|error| Failure::io(&file.path, error.to_string()))?;
+        fs::create_dir_all(&directory)
+            .map_err(|error| Failure::io(&file.path, error.to_string()))?;
         let text = serde_json::to_vec(entry)
             .map_err(|error| Failure::decode(format!("/entries/{index}"), error.to_string()))?;
         fs::write(directory.join(name), text)
@@ -117,26 +122,21 @@ pub(super) fn execute(
     })
 }
 
-fn workspace_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the xtask manifest has a workspace root")
-}
-
 fn versioning_report(root: &Path) -> Result<Value, Failure> {
-    let report = versioning::run(root, workspace_root());
+    let report = versioning::run(root, root);
     let text = report
         .to_json()
         .map_err(|error| Failure::decode("", error.to_string()))?;
     relabel(&text, root)
 }
 
-/// The layering gate's results for the supplied entries. Corpus-completeness
-/// failures for edges, distinguishing units and layer witnesses the request
-/// does not supply are not results of the supplied entries and are omitted.
+/// The layering gate's results for the supplied entries: every case, edge and
+/// layer result, and tool failures of staged entries. Coverage failures for
+/// edges, distinguishing units and layer witnesses the request does not supply
+/// name no supplied entry and are omitted.
 fn layering_report(root: &Path) -> Result<Value, Failure> {
-    let registry = RegistrySnapshot::production()
-        .map_err(|error| Failure::decode("", error.to_string()))?;
+    let registry =
+        RegistrySnapshot::production().map_err(|error| Failure::decode("", error.to_string()))?;
     let report = layering::run(root, &registry);
     let prefix = root.display().to_string();
     let kept = report
@@ -144,8 +144,7 @@ fn layering_report(root: &Path) -> Result<Value, Failure> {
         .into_iter()
         .filter(|result| match result {
             EntryResult::ToolFailure { entry, .. } => entry.starts_with(&prefix),
-            EntryResult::Case { .. } => true,
-            EntryResult::Layer { .. } | EntryResult::Edge { .. } => false,
+            EntryResult::Case { .. } | EntryResult::Layer { .. } | EntryResult::Edge { .. } => true,
         })
         .collect::<Vec<_>>();
     let verdict = kept
@@ -171,7 +170,9 @@ fn layering_report(root: &Path) -> Result<Value, Failure> {
 /// so the typed result does not depend on where the run staged its entries.
 fn relabel(text: &str, root: &Path) -> Result<Value, Failure> {
     let staged = format!("{}/", root.display());
-    let text = text.replace(&staged, "");
+    let text = text
+        .replace(&staged, "")
+        .replace(&root.display().to_string(), ".");
     serde_json::from_str(&text).map_err(|error| Failure::decode("", error.to_string()))
 }
 
@@ -181,7 +182,7 @@ fn identity(source: &Value) -> Value {
 
 /// The request entry a staged label such as `entry-001/pair.json` names.
 fn entry_of<'a>(label: &str, entries: &'a [Value]) -> Option<&'a Value> {
-    let digits = label.split("entry-").nth(1)?.get(..3)?;
+    let digits = label.split("entry-").nth(1)?.split('/').next()?;
     entries.get(digits.parse::<usize>().ok()?)
 }
 
@@ -295,4 +296,66 @@ fn project_layering(report: Value, entries: &[Value], inputs: &Inputs<'_>) -> Va
         })
         .unwrap_or_default();
     json!({"results": results, "verdict": report["verdict"], "exit": report["exit"]})
+}
+
+/// Every path an entry names (`prior`, `superseding`, `parent`, `child`,
+/// `unit`, `packages`, `dependencies`, `cases[*].observations`) must be a
+/// safe relative path of a file the vector lists; anything else is a
+/// `corpus-decode` failure naming the entry member.
+#[implements("FR-350-AC-63")]
+fn check_paths(entry: &Value, inputs: &Inputs<'_>, index: usize) -> Result<(), Failure> {
+    let mut named: Vec<(String, &Value)> = Vec::new();
+    for member in ["prior", "superseding", "parent", "child", "unit"] {
+        if let Some(source) = entry.get(member) {
+            named.push((format!("/entries/{index}/{member}/path"), &source["path"]));
+        }
+    }
+    for member in ["packages", "dependencies"] {
+        for (position, item) in entry
+            .get(member)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let value = if member == "dependencies" {
+                &item["path"]
+            } else {
+                item
+            };
+            named.push((format!("/entries/{index}/{member}/{position}"), value));
+        }
+    }
+    for (position, case) in entry
+        .get("cases")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (key, value) in case
+            .get("observations")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            named.push((
+                format!("/entries/{index}/cases/{position}/observations/{key}"),
+                value,
+            ));
+        }
+    }
+    for (pointer, value) in named {
+        let path = value
+            .as_str()
+            .ok_or_else(|| Failure::decode(pointer.clone(), "a path is a string"))?;
+        super::safe_input_path(path, &pointer)?;
+        if !inputs.files.iter().any(|(file, _)| file.path == path) {
+            return Err(Failure::decode(
+                pointer,
+                format!("{path:?} is not a listed input file"),
+            ));
+        }
+    }
+    Ok(())
 }

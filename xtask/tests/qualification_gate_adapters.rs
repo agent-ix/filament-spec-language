@@ -106,15 +106,29 @@ fn function_pair(prior: &str, superseding: &str, snapshot: &str) -> Value {
     })
 }
 
-fn versioning_files(prior: &str, superseding: &str, pair: &Value) -> Vec<(&'static str, &'static str, Vec<u8>)> {
+fn versioning_files(
+    prior: &str,
+    superseding: &str,
+    pair: &Value,
+) -> Vec<(&'static str, &'static str, Vec<u8>)> {
     vec![
         ("source", "inputs/prior.native", prior.as_bytes().to_vec()),
-        ("source", "inputs/superseding.native", superseding.as_bytes().to_vec()),
-        ("input", "inputs/snapshot.json", serde_json::to_vec(&EMPTY_SNAPSHOT.parse::<Value>().unwrap()).unwrap()),
+        (
+            "source",
+            "inputs/superseding.native",
+            superseding.as_bytes().to_vec(),
+        ),
+        (
+            "input",
+            "inputs/snapshot.json",
+            serde_json::to_vec(&EMPTY_SNAPSHOT.parse::<Value>().unwrap()).unwrap(),
+        ),
         (
             "input",
             "inputs/request.json",
-            request(&json!({"format": "refinement-gate/1", "gate": "versioning", "entries": [pair]})),
+            request(
+                &json!({"format": "refinement-gate/1", "gate": "versioning", "entries": [pair]}),
+            ),
         ),
     ]
 }
@@ -130,7 +144,11 @@ fn actual(corpus: &Corpus) -> Value {
 #[test]
 #[trace("FR-350-AC-63")]
 fn a_versioning_vector_settles_from_the_complete_gate_report() {
-    let pair = function_pair("inputs/prior.native", "inputs/prior.native", "inputs/snapshot.json");
+    let pair = function_pair(
+        "inputs/prior.native",
+        "inputs/prior.native",
+        "inputs/snapshot.json",
+    );
     let probe = Corpus::new(
         "refinement-gate",
         &versioning_files(PRIOR, PRIOR, &pair),
@@ -160,7 +178,11 @@ fn a_versioning_vector_settles_from_the_complete_gate_report() {
 #[test]
 #[trace("FR-350-AC-63")]
 fn a_regression_is_a_typed_violation_with_exit_ten() {
-    let pair = function_pair("inputs/prior.native", "inputs/superseding.native", "inputs/snapshot.json");
+    let pair = function_pair(
+        "inputs/prior.native",
+        "inputs/superseding.native",
+        "inputs/snapshot.json",
+    );
     let probe = Corpus::new(
         "refinement-gate",
         &versioning_files(PRIOR, STRICT, &pair),
@@ -179,7 +201,11 @@ fn an_unknown_gate_is_a_corpus_decode_tool_failure() {
         "inputs/request.json",
         request(&json!({"format": "refinement-gate/1", "gate": "monitor", "entries": [{}]})),
     )];
-    let corpus = Corpus::new("refinement-gate", &files, json!({"disposition": "value", "value": null}));
+    let corpus = Corpus::new(
+        "refinement-gate",
+        &files,
+        json!({"disposition": "value", "value": null}),
+    );
     let (outcome, detail) = corpus.settle();
     assert_eq!(outcome, "tool-failure", "{detail}");
     assert_eq!(detail[0]["actual"]["cause"], "corpus-decode");
@@ -193,12 +219,18 @@ fn layering_files(child: &str) -> Vec<(&'static str, &'static str, Vec<u8>)> {
         "packages": [], "dependencies": [],
     });
     vec![
-        ("source", "inputs/parent.native", PARENT_UNIT.as_bytes().to_vec()),
+        (
+            "source",
+            "inputs/parent.native",
+            PARENT_UNIT.as_bytes().to_vec(),
+        ),
         ("source", "inputs/child.native", child.as_bytes().to_vec()),
         (
             "input",
             "inputs/request.json",
-            request(&json!({"format": "refinement-gate/1", "gate": "layering", "entries": [entry]})),
+            request(
+                &json!({"format": "refinement-gate/1", "gate": "layering", "entries": [entry]}),
+            ),
         ),
     ]
 }
@@ -317,9 +349,8 @@ fn a_gap_in_one_scope_leaves_the_other_scope_complete() {
 #[ignore = "needs an FSpec checkout named by FSPEC_CORPUS_DIR"]
 #[trace("FR-350-AC-63", "FR-350-AC-64", "FR-350-AC-65")]
 fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
-    let Ok(corpus) = std::env::var("FSPEC_CORPUS_DIR") else {
-        return;
-    };
+    let corpus = std::env::var("FSPEC_CORPUS_DIR")
+        .expect("FSPEC_CORPUS_DIR names the FSpec fixtures directory");
     let fspec = xtask::published_fspec::directory("proposals/");
     let mut operands = vec![OsString::from("--corpus"), OsString::from(corpus)];
     for id in ["V1-TOOL-011", "V1-TOOL-012", "V1-EVID-003", "V1-EVID-004"] {
@@ -341,5 +372,121 @@ fn the_checkout_vectors_for_gates_and_corpus_qualification_pass() {
         .iter()
         .filter(|capability| capability["outcome"] != "passed")
         .collect();
-    assert!(failing.is_empty(), "{}", serde_json::to_string(&failing).unwrap());
+    assert!(
+        failing.is_empty(),
+        "{}",
+        serde_json::to_string(&failing).unwrap()
+    );
+}
+
+/// The vector settles `tool-failure` with cause `corpus-decode`.
+fn corpus_decode(operation: &str, files: &[(&str, &str, Vec<u8>)]) {
+    let corpus = Corpus::new(
+        operation,
+        files,
+        json!({"disposition": "value", "value": null}),
+    );
+    let (outcome, detail) = corpus.settle();
+    assert_eq!(outcome, "tool-failure", "{detail}");
+    assert_eq!(detail[0]["actual"]["cause"], "corpus-decode", "{detail}");
+}
+
+#[test]
+#[trace("FR-350-AC-63")]
+fn a_gate_request_with_a_bad_shape_or_path_is_a_corpus_decode_failure() {
+    let pair = function_pair(
+        "inputs/prior.native",
+        "inputs/prior.native",
+        "inputs/snapshot.json",
+    );
+    // Duplicate request.
+    let mut files = versioning_files(PRIOR, PRIOR, &pair);
+    let extra = files.last().unwrap().2.clone();
+    files.push(("input", "inputs/request-2.json", extra));
+    corpus_decode("refinement-gate", &files);
+    // No request.
+    let files = vec![("source", "inputs/prior.native", PRIOR.as_bytes().to_vec())];
+    corpus_decode("refinement-gate", &files);
+    // An entry path that is not listed, or leaves the corpus.
+    for path in [
+        "inputs/unlisted.native",
+        "../escape.native",
+        "/etc/hostname",
+        "repo:Cargo.toml",
+    ] {
+        let mut bad = pair.clone();
+        bad["prior"]["path"] = json!(path);
+        corpus_decode("refinement-gate", &versioning_files(PRIOR, PRIOR, &bad));
+    }
+    // An observation that is not listed.
+    let mut bad = pair.clone();
+    bad["cases"][0]["observations"]["empty"] = json!("inputs/missing.json");
+    corpus_decode("refinement-gate", &versioning_files(PRIOR, PRIOR, &bad));
+}
+
+#[test]
+#[trace("FR-350-AC-63")]
+fn a_layering_mismatch_and_a_corpus_mismatch_settle_failed() {
+    let layered = Corpus::new(
+        "refinement-gate",
+        &layering_files(CHILD_UNIT),
+        json!({"disposition": "value", "value": null}),
+    );
+    let report = actual(&layered);
+    let mut wrong = report.clone();
+    wrong["results"][0]["result"] = json!("holds");
+    let mismatch = Corpus::new(
+        "refinement-gate",
+        &layering_files(CHILD_UNIT),
+        json!({"disposition": "value", "value": wrong}),
+    );
+    assert_eq!(mismatch.settle().0, "failed");
+}
+
+#[test]
+#[trace("FR-350-AC-64", "FR-350-AC-65")]
+fn a_corpus_qualification_mismatch_settles_failed() {
+    let admit = |value: Value| {
+        Corpus::new(
+            "qualify-corpus",
+            &qualify_files(&json!({
+                "format": "qualify-corpus/1", "mode": "admit",
+                "corpus": "inputs/published.json", "remove": ["/vectors/0/class"],
+            })),
+            json!({"disposition": "value", "value": value}),
+        )
+    };
+    assert_eq!(
+        admit(json!({"admitted": false, "refusals": [{"instance": "/vectors/0", "keyword": "required", "missing": "class"}]}))
+            .settle()
+            .0,
+        "passed"
+    );
+    assert_eq!(
+        admit(json!({"admitted": false, "refusals": [{"instance": "/vectors/1", "keyword": "required", "missing": "class"}]}))
+            .settle()
+            .0,
+        "failed"
+    );
+}
+
+#[test]
+#[trace("FR-350-AC-65")]
+fn a_scope_report_with_a_bad_status_scope_or_vector_is_a_corpus_decode_failure() {
+    let report = |scopes: Value| {
+        qualify_files(&json!({
+            "format": "qualify-corpus/1", "mode": "scope-report",
+            "corpus": "inputs/published.json", "scopes": scopes,
+        }))
+    };
+    let vector = |id: &str, status: &str| json!({"id": id, "status": status});
+    for scopes in [
+        json!([{"name": "language", "vectors": [vector("V1-SRC-001-positive", "skipped")]}]),
+        json!([]),
+        json!([{"name": "language", "vectors": []}]),
+        json!([{"name": "language", "vectors": [vector("V1-NO-SUCH-VECTOR", "passed")]}]),
+        json!([{"name": "monitor", "vectors": [vector("V1-SRC-001-positive", "passed")]}]),
+    ] {
+        corpus_decode("qualify-corpus", &report(scopes));
+    }
 }

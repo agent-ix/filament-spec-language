@@ -2,14 +2,11 @@
 //! `tool/qualify-corpus` (FR-350-AC-64, FR-350-AC-65): corpus admission over a
 //! mutated copy, and per-scope completion over supplied vector statuses.
 
-use std::ffi::OsString;
-use std::fs;
-
 use fsl_command::unique_json::Deep;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use crate::error::Error;
+use crate::qualification::{Refusal, SchemaReason};
 
 use super::{Execution, Failure, InputFile, InputKind, Inputs, Partition, Schemas};
 
@@ -67,8 +64,10 @@ pub(super) fn execute(
         .find(|(listed, _)| listed.kind == InputKind::Input && listed.path == corpus_path)
         .map(|(_, bytes)| bytes.as_slice())
         .ok_or_else(|| Failure::decode("/corpus", "corpus is not a listed input file"))?;
-    let corpus: Value = serde_json::from_slice(corpus_bytes)
-        .map_err(|error| Failure::decode("/corpus", error.to_string()))?;
+    let corpus: Value = Value::clone(
+        &fsl_command::unique_json::read(corpus_bytes)
+            .map_err(|message| Failure::decode("/corpus", message))?,
+    );
     let actual = match document.get("mode").and_then(Value::as_str) {
         Some("admit") => admit(&document, corpus, schemas)?,
         Some("scope-report") => scope_report(&document, &corpus)?,
@@ -101,26 +100,26 @@ fn admit(document: &Value, mut corpus: Value, schemas: &Schemas) -> Result<Value
         remove(&mut corpus, pointer)
             .map_err(|message| Failure::decode(format!("/remove/{index}"), message))?;
     }
-    let value = serde_json::to_vec(&corpus).map_err(|error| Failure::decode("", error.to_string()))?;
-    let canonical = quire_canonical::read(&value, u64::try_from(value.len()).unwrap_or(u64::MAX))
+    let value =
+        serde_json::to_vec(&corpus).map_err(|error| Failure::decode("", error.to_string()))?;
+    let canonical =
+        filament_canonical::read(&value, u64::try_from(value.len()).unwrap_or(u64::MAX))
+            .map_err(|error| Failure::decode("", error.to_string()))?;
+    let canonical =
+        filament_canonical::to_vec(&canonical, filament_canonical::Limits::new(u64::MAX))
+            .map_err(|error| Failure::decode("", error.to_string()))?;
+    let schema = crate::qualification::corpus_schema(schemas.fspec())
         .map_err(|error| Failure::decode("", error.to_string()))?;
-    let canonical = quire_canonical::to_vec(&canonical, quire_canonical::Limits::new(u64::MAX))
-        .map_err(|error| Failure::decode("", error.to_string()))?;
-    let directory = tempfile::tempdir().map_err(|error| Failure::io("", error.to_string()))?;
-    fs::write(directory.path().join(crate::qualification::CORPUS_FILE), canonical)
-        .map_err(|error| Failure::io("", error.to_string()))?;
-    let operands = [
-        OsString::from("--corpus"),
-        directory.path().as_os_str().to_owned(),
-    ];
-    match crate::qualification::prepare(schemas.fspec(), &operands) {
-        Ok(_) => Ok(json!({"admitted": true})),
-        Err(Error::QualificationRefusal(reasons)) => Ok(json!({
-            "admitted": false,
-            "refusals": reasons.split("; ").map(refusal).collect::<Vec<_>>(),
-        })),
-        Err(error) => Err(Failure::decode("", error.to_string())),
-    }
+    let refusals = match crate::qualification::admit_bytes(&schema, &canonical) {
+        Ok(_) if !crate::qualification::semantic_refusal(&canonical) => {
+            return Ok(json!({"admitted": true}))
+        }
+        Ok(_) => vec![json!({"instance": "", "keyword": "semantic"})],
+        Err(Refusal::Schema(reasons)) => reasons.iter().map(refusal).collect(),
+        Err(Refusal::NotCanonical) => vec![json!({"instance": "", "keyword": "not-canonical"})],
+        Err(Refusal::Unreadable(_)) => vec![json!({"instance": "", "keyword": "unreadable"})],
+    };
+    Ok(json!({"admitted": false, "refusals": refusals}))
 }
 
 /// Remove the member a JSON pointer names; a pointer that names nothing is
@@ -228,13 +227,11 @@ fn scope_report(document: &Value, corpus: &Value) -> Result<Value, Failure> {
 /// schema keyword and, for a missing required member, its name. The
 /// validator's message text is not part of the value.
 #[implements("FR-350-AC-64")]
-fn refusal(reason: &str) -> Value {
-    let (pointer, schema) = reason.split_once(": fails schema ").unwrap_or((reason, ""));
-    let keyword = schema.rsplit('/').next().unwrap_or_default();
-    if keyword == "required" {
-        if let Some((instance, member)) = pointer.rsplit_once('/') {
-            return json!({"instance": instance, "keyword": "required", "missing": member});
+fn refusal(reason: &SchemaReason) -> Value {
+    match &reason.missing {
+        Some(member) => {
+            json!({"instance": reason.instance, "keyword": reason.keyword, "missing": member})
         }
+        None => json!({"instance": reason.instance, "keyword": reason.keyword}),
     }
-    json!({"instance": pointer, "keyword": keyword})
 }
