@@ -10126,7 +10126,7 @@ fn emit_package_nodes(
         probe,
         original_roots
             .as_ref()
-            .map(|roots| (roots, &mut use_budget)),
+            .map(|roots| (roots, &mut *use_budget)),
     )?;
     drop(original_roots);
     let correspondence_views_by_id = correspondence_nodes
