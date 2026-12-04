@@ -195,4 +195,5 @@ fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
     // predicate of `2` come first.
     assert!(early.charges().work_units > 0);
     assert!(late.charges().work_units > early.charges().work_units);
+    assert_eq!(early.charges().result_units, 0);
 }

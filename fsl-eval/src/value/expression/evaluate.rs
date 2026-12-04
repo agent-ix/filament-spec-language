@@ -4101,7 +4101,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     // FSpec FR-144-AC-30: a sequence holding an unavailable
                     // occurrence is compared in order by the shared meeting.
                     (Value::Collection(l), Value::Collection(r))
-                        if collections::holds_unavailable(l) || collections::holds_unavailable(r) =>
+                        if collections::holds_unavailable(l)
+                            || collections::holds_unavailable(r) =>
                     {
                         collections::sequence_equality(l, r, self.meter)?
                             == (*operator == EqualityOperator::Equal)
