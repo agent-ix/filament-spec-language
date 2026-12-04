@@ -35,7 +35,10 @@ pub(crate) fn admits<E>(
     mut step: impl FnMut(usize, usize) -> Result<(), E>,
 ) -> Result<bool, E> {
     let count = roots.len();
-    step(1, count.saturating_mul(std::mem::size_of::<Option<usize>>()))?;
+    step(
+        1,
+        count.saturating_mul(std::mem::size_of::<Option<usize>>()),
+    )?;
     let mut rank: Vec<Option<usize>> = vec![None; count];
     for (at, root) in roots.iter().enumerate() {
         step(1 + root.actions.len(), 0)?;
@@ -202,7 +205,21 @@ mod tests {
             pretarget(vec![vec![(1, ratio(9, 10)), (0, ratio(1, 10))]]),
             goal(),
         ];
-        assert_eq!(admits(&roots, |_, bytes| if bytes == 0 { Err("work") } else { Ok(()) }), Err("work"));
-        assert_eq!(admits(&roots, |_, bytes| if bytes > 0 { Err("storage") } else { Ok(()) }), Err("storage"));
+        assert_eq!(
+            admits(&roots, |_, bytes| if bytes == 0 {
+                Err("work")
+            } else {
+                Ok(())
+            }),
+            Err("work")
+        );
+        assert_eq!(
+            admits(&roots, |_, bytes| if bytes > 0 {
+                Err("storage")
+            } else {
+                Ok(())
+            }),
+            Err("storage")
+        );
     }
 }

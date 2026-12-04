@@ -12,7 +12,7 @@ use super::reset_long_run::{bindings, build_error};
 use super::*;
 use crate::exact_probabilistic::fair_elapsed::{admits, Root};
 use crate::exact_probabilistic::reset_long_run::{self as kernel, BuildError};
-use filament_exact::{Charge, ChargePoint, Integer};
+use filament_exact::{Charge, ChargePoint, Integer, Rational};
 use fsl_eval::simulation::model::PredicateReading;
 use fsl_semantics::check::ClaimActivation;
 
@@ -34,7 +34,9 @@ pub(super) fn admit(
     let claim = request.claim;
     let premise = || {
         Box::new(settled(
-            &ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
+            &ExactProbBuildIssue::RegionNotBuilt(
+                fsl_eval::simulation::model::RegionCause::Fairness,
+            ),
             subject,
         ))
     };
@@ -53,16 +55,62 @@ pub(super) fn admit(
     let mut meter = work.meter().with_cancel(cancel.clone());
     let source = match kernel::source(system, timed, &claim.subject, limits, cancel, &mut meter) {
         Ok(source) => source,
-        Err(BuildError::OutsideStage | BuildError::UndefinedReplay) => return Err(premise()),
+        Err(BuildError::OutsideStage) => return Err(premise()),
         Err(error) => return Err(Box::new(build_error(error, subject))),
     };
     if source.initial.len() != 1 || !source.full_resets {
         return Err(premise());
     }
-    let bindings = bindings(system, claim)
-        .map_err(|error| Box::new(build_refusal(error, subject)))?;
+    let bindings =
+        bindings(system, claim).map_err(|error| Box::new(build_refusal(error, subject)))?;
+    // One shared allowance for this gate's retained vectors and scan work.
+    let failure = std::cell::RefCell::new(None);
     let mut retained = source.retained_bytes;
+    let mut charge = |count: usize, bytes: usize| -> Result<(), ()> {
+        let stop = |refusal| {
+            *failure.borrow_mut() = Some(refusal);
+        };
+        if cancel.poll() {
+            if let Some(cause) = cancel.tripped() {
+                stop(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
+                return Err(());
+            }
+        }
+        let next = retained.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        if next > limits.document.storage_bytes {
+            stop(ProductRefusal::Stopped(ProductStop::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: limits.document.storage_bytes,
+            }));
+            return Err(());
+        }
+        retained = next;
+        meter
+            .charge(
+                Charge::new(ChargePoint::GraphEdge)
+                    .work(Integer::from(u64::try_from(count).unwrap_or(u64::MAX))),
+            )
+            .map_err(|error| {
+                stop(ProductRefusal::PredicateRefused(
+                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+                ));
+            })
+    };
+    let stopped = || {
+        failure
+            .borrow_mut()
+            .take()
+            .map_or_else(premise, |refusal| Box::new(build_refusal(refusal, subject)))
+    };
     for (_, reference) in bindings {
+        charge(
+            1,
+            source
+                .states
+                .len()
+                .saturating_mul(std::mem::size_of::<Root>()),
+        )
+        .map_err(|()| stopped())?;
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
             let readings = system
@@ -83,6 +131,14 @@ pub(super) fn admit(
             };
             let mut actions = Vec::with_capacity(state.choices.len());
             for choice in &state.choices {
+                charge(
+                    1 + choice.draws.len(),
+                    choice
+                        .draws
+                        .len()
+                        .saturating_mul(std::mem::size_of::<(usize, Rational)>()),
+                )
+                .map_err(|()| stopped())?;
                 let mut law = Vec::with_capacity(choice.draws.len());
                 for draw in &choice.draws {
                     let [post] = draw.posts.as_slice() else {
@@ -99,41 +155,10 @@ pub(super) fn admit(
                 actions,
             });
         }
-        let mut failure = None;
-        let admitted = admits(&roots, |count, bytes| {
-            if cancel.poll() {
-                if let Some(cause) = cancel.tripped() {
-                    failure = Some(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
-                    return Err(());
-                }
-            }
-            let next = retained.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
-            if next > limits.document.storage_bytes {
-                failure = Some(ProductRefusal::Stopped(ProductStop::Limit {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    value: limits.document.storage_bytes,
-                }));
-                return Err(());
-            }
-            retained = next;
-            meter
-                .charge(
-                    Charge::new(ChargePoint::GraphEdge)
-                        .work(Integer::from(u64::try_from(count).unwrap_or(u64::MAX))),
-                )
-                .map_err(|error| {
-                    failure = Some(ProductRefusal::PredicateRefused(
-                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                    ));
-                })
-        });
-        match admitted {
+        match admits(&roots, &mut charge) {
             Ok(true) => {}
             Ok(false) => return Err(premise()),
-            Err(()) => {
-                let refusal = failure.take().ok_or_else(premise)?;
-                return Err(Box::new(build_refusal(refusal, subject)));
-            }
+            Err(()) => return Err(stopped()),
         }
     }
     Ok(())

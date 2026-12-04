@@ -13,8 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 use filament_checked::model::probabilistic::DelayDistribution;
 use fsl_eval::simulation::model::{
     en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RegionCause,
-    RouteChoice,
-    RouteConditions,
+    RouteChoice, RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
@@ -79,7 +78,9 @@ pub(super) fn certificate_route(
         // FR-921: the fairness set is the only reason the route is unbuilt. Once
         // this checker's own scan establishes the premises, the claim takes the
         // route of its fairness-free twin.
-        if !super::super::reset_long_run::fairness_premises_hold(system, claim, limits, cancel, None)? {
+        if !super::super::reset_long_run::fairness_premises_hold(
+            system, claim, limits, cancel, None,
+        )? {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         }
         choice = en5_route(

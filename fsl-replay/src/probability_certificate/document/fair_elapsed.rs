@@ -183,11 +183,19 @@ mod tests {
             goal(),
         ];
         assert_eq!(
-            premises_hold(&roots, |_, bytes| if bytes == 0 { Err("work") } else { Ok(()) }),
+            premises_hold(&roots, |_, bytes| if bytes == 0 {
+                Err("work")
+            } else {
+                Ok(())
+            }),
             Err("work")
         );
         assert_eq!(
-            premises_hold(&roots, |_, bytes| if bytes > 0 { Err("storage") } else { Ok(()) }),
+            premises_hold(&roots, |_, bytes| if bytes > 0 {
+                Err("storage")
+            } else {
+                Ok(())
+            }),
             Err("storage")
         );
     }

@@ -2578,9 +2578,14 @@ fn run_timed_mean(
     // FR-198: a fairness set builds no refuting chain. A bound that fails, or one
     // the fairness-free twin would search a chain for (every region route that
     // is not an infinite minimum), stays the typed fairness stop.
-    if fair && lower_product.is_none() && (!holds || (region && !(infinite && matches!(bound, Bound::AtLeast(_))))) {
+    if fair
+        && lower_product.is_none()
+        && (!holds || (region && !(infinite && matches!(bound, Bound::AtLeast(_)))))
+    {
         return settled(
-            &ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
+            &ExactProbBuildIssue::RegionNotBuilt(
+                fsl_eval::simulation::model::RegionCause::Fairness,
+            ),
             subject,
         );
     }
@@ -2946,7 +2951,9 @@ fn region_not_built(
             ) {
                 None => return Ok(None),
                 Some(TimedRoute::Product { region }) => return Ok(Some(region)),
-                Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
+                Some(TimedRoute::RegionNotBuilt(cause)) => {
+                    ExactProbBuildIssue::RegionNotBuilt(cause)
+                }
                 Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
             }
         }

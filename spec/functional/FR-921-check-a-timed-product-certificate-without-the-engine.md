@@ -241,8 +241,9 @@ elapsed document; removing or replacing a record is `ObjectiveMismatch`.
 U0 authorization is private checker state, not a wire member. The declared
 `region_built(Fairness)` capability stays false. A refuting chain is never
 accepted for a claim with a fairness set. The checker charges the source
-reconstruction and the scan to the existing cumulative work, storage, scalar,
-state and edge limits and polls the original cancellation; a stopped pass
+reconstruction, the retained vectors and the scan to the request's work, storage,
+scalar, state and edge limits (each pass has its own allowance of them) and polls
+the original cancellation; a stopped pass
 propagates its actual typed cause, bound and setting and never becomes
 outside-profile or a sentinel success.
 

@@ -2300,7 +2300,6 @@ fn source_graph(
     Ok(graph)
 }
 
-
 /// FR-921 "Independent check of a fairness set on an expected elapsed claim":
 /// whether the premises of FR-198's fairness profile hold, read from this
 /// checker's own reset-root reconstruction (every live clock retained, every
@@ -2388,6 +2387,11 @@ pub(super) fn fairness_premises_hold(
             index.insert(key, next);
         }
     }
+    cx.reserve(
+        index
+            .len()
+            .saturating_mul(std::mem::size_of::<super::fair_elapsed::Root>()),
+    )?;
     let mut roots = Vec::with_capacity(index.len());
     for (_, node) in &graph.nodes {
         cx.work(1)?;
@@ -2410,6 +2414,11 @@ pub(super) fn fairness_premises_hold(
                     let [law] = endpoint.actions.as_slice() else {
                         return Ok(false);
                     };
+                    cx.reserve(
+                        law.successors
+                            .len()
+                            .saturating_mul(std::mem::size_of::<(usize, Rational)>()),
+                    )?;
                     let mut draws = Vec::with_capacity(law.successors.len());
                     for (draw_key, probability) in &law.successors {
                         cx.work(1)?;
@@ -2440,11 +2449,6 @@ pub(super) fn fairness_premises_hold(
             actions,
         });
     }
-    cx.reserve(
-        roots
-            .len()
-            .saturating_mul(std::mem::size_of::<super::fair_elapsed::Root>()),
-    )?;
     super::fair_elapsed::premises_hold(&roots, |count, bytes| {
         cx.reserve(bytes)?;
         cx.work(u64::try_from(count).unwrap_or(u64::MAX))

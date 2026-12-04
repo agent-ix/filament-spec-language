@@ -4121,14 +4121,16 @@ fn assert_fairness_stop(world: &World, claim: &str, case: &str) {
     assert!(record.exact_probabilistic.is_none(), "{case}");
 }
 
-/// FR-198-AC-11..14 and AC-15's failing bound: each failed premise keeps the
-/// typed `Fairness` stop, never a value, `unsupported` or an internal fault.
-#[trace("TC-633", "FR-198-AC-12")]
-#[test]
-fn a_failed_premise_keeps_the_typed_fairness_stop() {
-    let retry = "pre Retry using v on M::Call::retry { not self.late and self.x >= 1 ms }\n\
-         post Retried using v on M::Call::retry { self.x = 0 ms }\n";
-    let cases: [(&str, World); 6] = [
+const RETRY: &str = "pre Retry using v on M::Call::retry { not self.late and self.x >= 1 ms }\n\
+     post Retried using v on M::Call::retry { self.x = 0 ms }\n";
+
+/// Models that each break one premise of FR-198, with the claim to ask.
+fn premise_failures() -> Vec<(&'static str, World, &'static str)> {
+    let low = |name| mean_claim(name, true, ">= 1 ms");
+    let clock_goal = "probabilistic Probe using inf on M over (c: M::Call) under every scheduler \
+         fair strong Call::send on origin { expected elapsed until holds(c.x >= 1 ms) >= 1 ms }\n";
+    let two_initials = [(0, false, false, false), (1, false, false, false)];
+    vec![
         (
             "an unreset clock",
             fair_world(
@@ -4137,8 +4139,9 @@ fn a_failed_premise_keeps_the_typed_fairness_stop() {
                 "self.late = not lost",
                 &[],
                 "",
-                &mean_claim("Probe", true, ">= 1 ms"),
+                &low("Probe"),
             ),
+            "Probe",
         ),
         (
             "a retry that never leaves the root",
@@ -4147,9 +4150,10 @@ fn a_failed_premise_keeps_the_typed_fairness_stop() {
                 SEND_PRE,
                 SEND_POST,
                 &[("retry", &["x"][..])],
-                retry,
-                &mean_claim("Probe", true, ">= 1 ms"),
+                RETRY,
+                &low("Probe"),
             ),
+            "Probe",
         ),
         (
             "an operation enabled at the goal",
@@ -4159,8 +4163,9 @@ fn a_failed_premise_keeps_the_typed_fairness_stop() {
                 SEND_POST,
                 &[],
                 "",
-                &mean_claim("Probe", true, ">= 1 ms"),
+                &low("Probe"),
             ),
+            "Probe",
         ),
         (
             "a waiting lock",
@@ -4170,83 +4175,189 @@ fn a_failed_premise_keeps_the_typed_fairness_stop() {
                 SEND_POST,
                 &[],
                 "",
-                &mean_claim("Probe", true, ">= 1 ms"),
+                &low("Probe"),
             ),
+            "Probe",
         ),
         (
-            "a bound that fails",
+            "a second original initial state",
+            fair_world(LOSS_TENTH, SEND_PRE, SEND_POST, &[], "", &low("Probe"))
+                .with_initial_states(&two_initials),
+            "Probe",
+        ),
+        (
+            "a draw with two posts",
             fair_world(
                 LOSS_TENTH,
                 SEND_PRE,
-                SEND_POST,
+                "self.x = 0 ms and (lost implies not self.late)",
                 &[],
                 "",
-                &mean_claim("Probe", true, "<= 2 ms"),
+                &low("Probe"),
             ),
+            "Probe",
         ),
         (
-            "a strict window, where the twin searches a chain",
-            fair_world(
-                LOSS_TENTH,
-                "not self.late and self.x > 1 ms",
-                SEND_POST,
-                &[],
-                "",
-                &mean_claim("Probe", true, ">= 1 ms"),
-            ),
+            "a goal that reads a clock",
+            fair_world(LOSS_TENTH, SEND_PRE, SEND_POST, &[], "", clock_goal),
+            "Probe",
         ),
-    ];
-    for (case, world) in &cases {
-        assert_fairness_stop(world, "Probe", case);
-    }
+    ]
 }
 
-/// FR-921-AC-37: the checker's own scan refuses the route of a subject whose
-/// premises fail, though the document is an honest one for the passing model.
+/// FR-198-AC-11..14, and AC-15's failing bound: each failed premise keeps the
+/// typed `Fairness` stop, never a value, `unsupported` or an internal fault.
+#[trace("TC-633", "FR-198-AC-11")]
+#[trace("TC-633", "FR-198-AC-12")]
+#[trace("TC-633", "FR-198-AC-13")]
+#[trace("TC-633", "FR-198-AC-14")]
+#[trace("TC-633", "FR-198-AC-15")]
+#[test]
+fn a_failed_premise_keeps_the_typed_fairness_stop() {
+    for (case, world, claim) in &premise_failures() {
+        assert_fairness_stop(world, claim, case);
+    }
+    // A bound that fails, and a strict window where the twin searches a chain.
+    let bound = fair_world(
+        LOSS_TENTH,
+        SEND_PRE,
+        SEND_POST,
+        &[],
+        "",
+        &mean_claim("Probe", true, "<= 2 ms"),
+    );
+    assert_fairness_stop(&bound, "Probe", "a bound that fails");
+    let strict = fair_world(
+        LOSS_TENTH,
+        "not self.late and self.x > 1 ms",
+        SEND_POST,
+        &[],
+        "",
+        &mean_claim("Probe", true, ">= 1 ms"),
+    );
+    assert_fairness_stop(&strict, "Probe", "a strict window");
+}
+
+/// FR-198-AC-12: an initially true quiescent goal has value zero, by hand: no
+/// operation is taken before the first observation.
+#[trace("TC-633", "FR-198-AC-12")]
+#[test]
+fn an_initially_true_quiescent_goal_has_value_zero() {
+    let world = fair_world(
+        LOSS_TENTH,
+        SEND_PRE,
+        SEND_POST,
+        &[],
+        "",
+        &mean_claim("Zero", true, "<= 1 ms"),
+    )
+    .with_initial_states(&[(0, false, true, false)]);
+    assert_eq!(proved_value(&settle(&world, "Zero")), ratio(0, 1));
+}
+
+/// FR-198-AC-15: a storage limit and a cancellation reached while the premises
+/// are reconstructed keep their own typed cause, never `Fairness`.
+#[trace("TC-633", "FR-198-AC-15")]
+#[test]
+fn limits_and_cancellation_keep_their_own_cause() {
+    let world = fair_world(
+        LOSS_TENTH,
+        SEND_PRE,
+        SEND_POST,
+        &[],
+        "",
+        &mean_claim("Probe", true, ">= 1 ms"),
+    );
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let mut limited = request(&world, "Probe");
+    limited.limits.document.storage_bytes = 1;
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), limited)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().expect("terminal").value(),
+        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+            value: 1,
+            required: None,
+        })
+    );
+    assert_eq!(record.region_cause, None);
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            request(&world, "Probe"),
+        )],
+        &cancel,
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(
+        matches!(
+            record.terminal().expect("terminal").value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        ),
+        "{record:#?}"
+    );
+    assert_eq!(record.region_cause, None);
+}
+
+fn certificate_route(
+    world: &World,
+    claim: &str,
+) -> Result<fsl_replay::TimedProbabilityRoute, ProbabilityDocumentError> {
+    world.checker().timed_certificate_route(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(claim)
+            .expect("the claim checks"),
+        fsl_replay::ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 16_000_000,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 128,
+            accounting: fsl_replay::AccountingLimits::default().0,
+        },
+        &Cancel::new(),
+    )
+}
+
+/// FR-921-AC-37: the checker's own scan decides the route. The honest model and
+/// the claim's fairness-free twin take the digital route; each model that
+/// breaks one premise is refused, so the refusal is the scan's.
 #[trace("TC-633", "FR-921-AC-37")]
 #[test]
-fn the_checker_scan_refuses_a_failed_premise() {
-    let claim = mean_claim("Probe", true, ">= 1 ms");
-    let honest = fair_world(LOSS_TENTH, SEND_PRE, SEND_POST, &[], "", &claim);
+fn the_checker_scan_decides_the_route() {
+    let claims = format!(
+        "{}{}",
+        mean_claim("Probe", true, ">= 1 ms"),
+        mean_claim("Twin", false, ">= 1 ms")
+    );
+    let honest = fair_world(LOSS_TENTH, SEND_PRE, SEND_POST, &[], "", &claims);
+    assert!(matches!(
+        certificate_route(&honest, "Probe"),
+        Ok(fsl_replay::TimedProbabilityRoute::Digital)
+    ));
+    assert!(matches!(
+        certificate_route(&honest, "Twin"),
+        Ok(fsl_replay::TimedProbabilityRoute::Digital)
+    ));
     let doc = document(&settle(&honest, "Probe"));
     assert!(accepted(&honest, "Probe", &doc), "the honest document");
-    let retry = "pre Retry using v on M::Call::retry { not self.late and self.x >= 1 ms }\n\
-         post Retried using v on M::Call::retry { self.x = 0 ms }\n";
-    for (case, world) in [
-        (
-            "an unreset clock",
-            fair_world(LOSS_TENTH, SEND_PRE, "self.late = not lost", &[], "", &claim),
-        ),
-        (
-            "a retry that never leaves the root",
-            fair_world(
-                LOSS_TENTH,
-                SEND_PRE,
-                SEND_POST,
-                &[("retry", &["x"][..])],
-                retry,
-                &claim,
-            ),
-        ),
-        (
-            "an operation enabled at the goal",
-            fair_world(LOSS_TENTH, "self.x >= 1 ms", SEND_POST, &[], "", &claim),
-        ),
-        (
-            "a waiting lock",
-            fair_world(
-                LOSS_TENTH,
-                "not self.late and self.x >= 1 ms and self.x <= 1 ms",
-                SEND_POST,
-                &[],
-                "",
-                &claim,
-            ),
-        ),
-    ] {
+    for (case, world, claim) in &premise_failures() {
         assert!(
             matches!(
-                check(&world, "Probe", &doc),
+                certificate_route(world, claim),
                 Err(ProbabilityDocumentError::ObjectiveMismatch)
             ),
             "{case}"
