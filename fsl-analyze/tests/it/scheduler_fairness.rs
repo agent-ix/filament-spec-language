@@ -1325,7 +1325,8 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         } => certificate.closure,
         other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
-    let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, chatter.clause())
+    let evaluator_clause = chatter.clause().evaluator_view();
+    let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause)
         .expect("the package declares the authored temporal clause")
         .occurrence()
         .clone();
