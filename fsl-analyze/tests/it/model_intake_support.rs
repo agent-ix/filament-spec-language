@@ -37,14 +37,7 @@ pub(crate) fn replay_model_trace_with_temporal_selections(
 ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_trace_with_temporal_selections(
-        wire,
-        &packages,
-        subject,
-        envelope,
-        None,
-        selections,
-        limits,
-        &filament_exact::Cancel::new(),
+        wire, &packages, subject, envelope, None, selections, limits,
     )
 }
 
@@ -125,13 +118,6 @@ pub(crate) fn replay_protocol_trace_with_temporal_selections(
 ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_protocol_trace_with_temporal_selections(
-        wire,
-        &packages,
-        subject,
-        envelope,
-        None,
-        selections,
-        limits,
-        &filament_exact::Cancel::new(),
+        wire, &packages, subject, envelope, None, selections, limits,
     )
 }
