@@ -34,7 +34,6 @@ use filament_semantic_value::protocol::{
     ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector, ProtocolNodeKind,
 };
 use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
-use ix_trace_rs::implements;
 
 mod controls;
 
