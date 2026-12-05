@@ -2,10 +2,10 @@
 //! FSpec FR-828 over a protocol subject in EN-1. These are reader-level value
 //! tests: the test-local letters call `StepPosition::identity` for the read at
 //! each position the check visits, and the values they see are asserted
-//! (FR-828-AC-3, value half). They do not evaluate
-//! `filament::protocol::message(..)` or `delivery(..)` through the production
-//! letters: whole-clause presence coverage is pending the follow-up ticket
-//! QSL-4291, so AC-3 is covered in part here. The refusal
+//! (FR-828-AC-3, value half). Whole-clause presence tests use production
+//! letters over a finite delivery premise. An unknown-delivery clause that
+//! reads delivery identities instead retains fresh indexes through arbitrary
+//! duplicate/lose cycles and returns bounded evidence (FR-205-AC-12). The refusal
 //! tests of the earlier design (a `StepRead` refusal with causes for another
 //! protocol, spill, liveness, `on each` and a model subject) have no
 //! counterpart on main, where the read is not refused by the checker, and are
@@ -75,6 +75,10 @@ type Checked = Result<
 >;
 
 fn run(case: &Case, letters: &dyn ModelLetters) -> Checked {
+    run_with_depth(case, letters, None)
+}
+
+fn run_with_depth(case: &Case, letters: &dyn ModelLetters, max_depth: Option<usize>) -> Checked {
     check_protocol(
         ProtocolCheckRequest {
             fingerprint: None,
@@ -87,7 +91,7 @@ fn run(case: &Case, letters: &dyn ModelLetters) -> Checked {
                 letters,
             },
             constraint: None,
-            max_depth: None,
+            max_depth,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
@@ -528,14 +532,8 @@ fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
     );
 }
 
-fn real_case(formula: &str) -> Case {
-    Case::new(
-        &(contracts("self.v = 0") + &protocol("Chat", CHANNEL, RUN, "true") + &claim(formula)),
-    )
-}
-
 /// The outcome of `case`'s clause, read through the production letters.
-fn run_real(case: &Case) -> Checked {
+fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
     let model =
         ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
@@ -544,14 +542,18 @@ fn run_real(case: &Case) -> Checked {
         .clause_letters(node)
         .expect("the production letters build");
     assert!(
-        matches!(letters.step_reads(), StepReads::Source(reads) if !reads.targets.is_empty()),
+        matches!(letters.step_reads(), StepReads::Source(reads) if !reads.message.is_empty() || !reads.delivery.is_empty()),
         "the production letters report the clause's step reads"
     );
-    run(case, &letters)
+    run_with_depth(case, &letters, max_depth)
 }
 
 fn holds(case: &str) -> bool {
-    match run_real(&real_case(case)).expect("the check runs") {
+    let channel = CHANNEL.replace("delivery unknown", "delivery [1,1]");
+    let fixture = Case::new(
+        &(contracts("self.v = 0") + &protocol("Chat", &channel, RUN, "true") + &claim(case)),
+    );
+    match run_real(&fixture, None).expect("the check runs") {
         ModelCheckOutcome::Holds { .. } => true,
         ModelCheckOutcome::Violated { .. } => false,
         other => panic!("{case}: {other:?}"),
@@ -590,5 +592,22 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
                present(filament::protocol::message(Chat::Rx))))"
         ),
         "no position reads both"
+    );
+}
+
+/// Reading a delivery identity keeps its fresh index in the cycle key.
+/// Capacity two still permits any number of duplicate/lose cycles before
+/// the receive, so the unknown-delivery fixture has no finite closure.
+#[trace("FR-205-AC-12", "FSpec-FR-828-AC-3")]
+#[test]
+fn an_unknown_delivery_identity_read_returns_bounded_evidence() {
+    let case = real_case(&format!(
+        "always[0,1] holds(not present({}))",
+        read("delivery", "Rx")
+    ));
+    let outcome = run_real(&case, Some(8)).expect("the bounded check runs");
+    assert!(
+        matches!(outcome, ModelCheckOutcome::BoundReached { depth: 8, .. }),
+        "fresh delivery indexes prevent an exhaustive proof: {outcome:?}"
     );
 }
