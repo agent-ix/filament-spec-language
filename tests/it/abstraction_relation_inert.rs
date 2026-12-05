@@ -37,8 +37,7 @@ fn with_relation(unit: &str) -> String {
 }
 
 fn graph_of(text: &str) -> CheckedGraph {
-    let packages =
-        fsl_semantics::model::intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let packages = fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:abstraction-inert"),

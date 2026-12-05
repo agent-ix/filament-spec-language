@@ -291,7 +291,7 @@ fn both_entries_under(
     certification: CertificationPolicy,
     items: Vec<NegotiatedItem>,
 ) -> (AnalyzeOutcome, ProviderResults) {
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no domain packages are required");
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let request = AnalyzeRequest {

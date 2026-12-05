@@ -209,14 +209,19 @@ pub(crate) fn replay(
     payload: TemporalCounterexample,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    replay_model_trace(
-        request(
-            &case.checked,
-            &[],
-            &case.documents.document,
-            case.documents.snapshot_bytes(),
-            &case.unit,
-        ),
+    let wire = request(
+        &case.checked,
+        &[],
+        &case.documents.document,
+        case.documents.snapshot_bytes(),
+        &case.unit,
+    );
+    let packages =
+        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+            .expect("model documents admit");
+    fsl_replay::replay_model_trace(
+        wire,
+        &packages,
         &trace_subject(case),
         &envelope(payload),
         None,

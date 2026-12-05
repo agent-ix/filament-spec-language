@@ -22,6 +22,7 @@ use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
+use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::argument::{self, Stopped};
 use super::composite_domain::derive;
@@ -58,6 +59,7 @@ struct Prepared {
 /// FR-358's common steps, in order, stopping at the first refusal.
 fn prepare(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     claim: &CompositeParityClaim,
     replay_limits: ReplayLimits,
 ) -> Result<Prepared, ReplayRefusal> {
@@ -68,7 +70,7 @@ fn prepare(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, &limits)?;
+    let compiled = recompile(&request, packages, &limits)?;
     let site = locate(
         &compiled,
         function,
@@ -233,6 +235,7 @@ pub(super) fn parity_preimage(
 /// exact-evaluation limit, F-6 a refinement ceiling and F-7 the comparison.
 pub fn replay_composite_parity(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     claim: CompositeParityClaim,
     falsified: FalsifiedParity,
     replay_limits: ReplayLimits,
@@ -243,7 +246,7 @@ pub fn replay_composite_parity(
         &claim,
         CompositeEvidence::Falsified(Box::new(falsified.clone())),
     );
-    let result = match prepare(wire, &claim, replay_limits)
+    let result = match prepare(wire, packages, &claim, replay_limits)
         .and_then(|prepared| falsified_rows(&prepared, &claim, &identity, falsified))
     {
         Ok(result) => result,
@@ -461,6 +464,7 @@ fn exact_equality(
 /// covered (`Proved`) and V-5 otherwise (`Tested`, never promoted).
 pub fn settle_verified_shadow(
     wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
     claim: CompositeParityClaim,
     verified: VerifiedShadow,
     replay_limits: ReplayLimits,
@@ -468,7 +472,7 @@ pub fn settle_verified_shadow(
     let obligation = wire.obligation_identity.clone();
     let identity =
         CompositeIdentity::new(obligation, &claim, CompositeEvidence::Verified(verified));
-    let result = match prepare(wire, &claim, replay_limits) {
+    let result = match prepare(wire, packages, &claim, replay_limits) {
         Ok(prepared) => verified_rows(&prepared, verified),
         Err(refusal) => VerifiedShadowResult::Refused(Box::new(refusal)),
     };

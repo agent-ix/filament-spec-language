@@ -5,7 +5,7 @@
 
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use crate::bounds::ReplayLimits;
@@ -73,9 +73,9 @@ impl CompiledPackage {
 /// [`ReplayRefusal::DependencyInput`] for a library that shares the unit's
 /// owner, and [`ReplayRefusal::LimitAboveReader`] for an S1 limit above the
 /// reader limit.
-pub fn compile_package<'a>(
+pub fn compile_package(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
@@ -105,9 +105,9 @@ pub fn compile_package<'a>(
     clippy::too_many_arguments,
     reason = "compile inputs plus the admitted division law"
 )]
-pub fn compile_package_with_integer_division<'a>(
+pub fn compile_package_with_integer_division(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     integer_division: &filament_checked::integer_division::AdmittedIntegerDivision,
     limits: StageLimits,
@@ -131,9 +131,9 @@ pub fn compile_package_with_integer_division<'a>(
     clippy::too_many_arguments,
     reason = "compile inputs plus temporal selections"
 )]
-pub fn compile_package_with_temporal_selections<'a>(
+pub fn compile_package_with_temporal_selections(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     limits: StageLimits,
@@ -162,12 +162,12 @@ pub fn compile_package_with_temporal_selections<'a>(
     clippy::too_many_arguments,
     reason = "compile_package's arguments plus the accepted points"
 )]
-pub fn compile_package_with_execution_points<'a>(
+pub fn compile_package_with_execution_points(
     source: SourceIdentity,
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     execution_points: &spine::StateClauseExecutionPoints,
     limits: StageLimits,
@@ -193,12 +193,12 @@ pub fn compile_package_with_execution_points<'a>(
     clippy::too_many_arguments,
     reason = "compile inputs plus temporal selections"
 )]
-pub fn compile_package_with_temporal_selections_and_execution_points<'a>(
+pub fn compile_package_with_temporal_selections_and_execution_points(
     source: SourceIdentity,
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     execution_points: &spine::StateClauseExecutionPoints,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -222,9 +222,9 @@ pub fn compile_package_with_temporal_selections_and_execution_points<'a>(
 
 /// The one compile [`compile_package`] and [`crate::compile_admitted`] both
 /// run: the spine over `bytes`, keeping the checked unit.
-pub(crate) fn recompile_unit<'a>(
+pub(crate) fn recompile_unit(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
@@ -239,9 +239,9 @@ pub(crate) fn recompile_unit<'a>(
     )
 }
 
-pub(crate) fn recompile_unit_with_temporal_selections<'a>(
+pub(crate) fn recompile_unit_with_temporal_selections(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     limits: StageLimits,
@@ -265,12 +265,12 @@ pub(crate) fn recompile_unit_with_temporal_selections<'a>(
     clippy::too_many_arguments,
     reason = "recompile_unit's arguments plus the accepted points"
 )]
-fn recompile_unit_with_temporal_selections_and_execution_points<'a>(
+fn recompile_unit_with_temporal_selections_and_execution_points(
     source: SourceIdentity,
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     execution_points: &spine::StateClauseExecutionPoints,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -298,9 +298,9 @@ fn recompile_unit_with_temporal_selections_and_execution_points<'a>(
     clippy::too_many_arguments,
     reason = "compile inputs and owner-admitted selections"
 )]
-pub(crate) fn recompile_with_integer_division<'a>(
+pub(crate) fn recompile_with_integer_division(
     unit: CompileUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
+    packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     execution_points: &spine::StateClauseExecutionPoints,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -330,8 +330,7 @@ pub(crate) fn recompile_with_integer_division<'a>(
             path,
             bytes,
         },
-        &package_input(packages)
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?,
+        packages,
         dependencies,
         execution_points,
         temporal_selections,

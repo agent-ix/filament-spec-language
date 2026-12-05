@@ -23,12 +23,12 @@ use fsl_eval::execution::{
 use fsl_eval::value::QualifiedName;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_replay::spine::{
     admit_parsed_unit_list, package, parse, preflight_unit_list, select_units, AdmittedModels,
     CheckedUnit, DependencyInput, FrontEndFailure, ParseRequest, SpineLimits,
 };
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 
@@ -462,7 +462,7 @@ impl ParityUnit {
 struct CompiledSources {
     checked: CheckedUnit,
     models: AdmittedModels,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     wire_graph: fsl_replay::WireGraph,
 }
 
@@ -1537,7 +1537,9 @@ fn build_corpus_case(
         .ok_or(MissingMember("/input/files"))?;
     match native_request::build(root, files, schemas, inputs, cancel)? {
         native_request::NativeCase::Absent => {}
-        native_request::NativeCase::Clause | native_request::NativeCase::NotSelected => return Ok(None),
+        native_request::NativeCase::Clause | native_request::NativeCase::NotSelected => {
+            return Ok(None)
+        }
         native_request::NativeCase::Function(case) => return Ok(Some(*case)),
     }
     if names_a_clause(root, files) {
@@ -1799,7 +1801,7 @@ fn compile_sources_with_mode(
         .collect::<Result<Vec<_>, _>>()?;
     let admitted = admit_parsed_unit_list(parsed, &dependencies)
         .map_err(|refusal| CompileStop::of_code(refusal.code()))?;
-    let packages = package_input(model_bytes.iter().map(Vec::as_slice))
+    let packages = fsl_model_intake::package_input(model_bytes.iter().map(Vec::as_slice))
         .map_err(|refusal| CompileStop::of_code(refusal.code))?;
     let admitted_models: AdmittedModels =
         select_units(&admitted, &packages, limits.model, limits.source, cancel)

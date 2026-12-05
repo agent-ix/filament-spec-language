@@ -154,7 +154,7 @@ impl ReadEqualityRows {
   to the `BarePackage` of the root, and `fsl_replay::HandoffSupply` carries them
   to the replay entries beside the root's package bytes. Both routes check the
   artifacts' names ("Dependency artifact names").
-- The domain package documents (FR-056's `PackageInput`) stay a caller input of
+- The domain package documents (`fsl_model_intake::ModelPackageInput`) stay a caller input of
   observation admission, as for the in-process route; they are bytes the caller
   holds, not source.
 

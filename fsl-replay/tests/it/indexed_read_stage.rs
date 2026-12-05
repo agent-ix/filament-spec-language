@@ -50,7 +50,7 @@ fn check_document(text: &str) -> (Value, u8) {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &Cancel::new(),
     )

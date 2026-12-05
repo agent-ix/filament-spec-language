@@ -25,7 +25,7 @@ use fsl_semantics::check::{
     check_clauses, CheckedTemporalClause, FormulaNode, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, SelectedModels};
+use fsl_semantics::model::intake::{admit_unit, SelectedModels};
 use ix_trace_rs::trace;
 
 use crate::model_simulation::{acquire, counters_document, increment, release, PACKAGE};
@@ -118,7 +118,7 @@ pub(crate) fn modelled(body: &str) -> Fixture {
 fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = counters_document(operations, false);
-    let packages = package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"{VALUE}\";\n\

@@ -15,7 +15,7 @@ use fsl_package::{
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::{self, PackageInput};
+use fsl_semantics::model::intake::{self, ModelPackageInput};
 
 #[path = "../../../fsl-semantics/tests/support/composition.rs"]
 #[allow(
@@ -117,7 +117,7 @@ pub(super) struct AdmittedCompositionFixture {
     /// Each dependency's original emission, in the same order as `dependencies`.
     pub owner_emissions: Vec<Emission>,
     /// The genuine selected domain document supplied to strict admission.
-    pub documents: PackageInput,
+    pub documents: ModelPackageInput,
 }
 
 struct Dependency {
@@ -130,7 +130,7 @@ struct Dependency {
 fn compile(
     identity: &str,
     source: &str,
-    documents: &PackageInput,
+    documents: &ModelPackageInput,
     dependencies: &[&Dependency],
 ) -> CheckedPackage {
     let parser_context = fsl_cst::ParserContext::new();
@@ -187,7 +187,7 @@ fn compile(
     .expect("the actual checked closure links")
 }
 
-fn dependency(identity: &str, clauses: &str, documents: &PackageInput) -> Dependency {
+fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> Dependency {
     let package = Arc::new(compile(
         identity,
         &format!("{MODEL_HEADER}{clauses}"),
@@ -262,7 +262,7 @@ impl AdmittedCompositionFixture {
     /// Compile genuine owners and a root, then independently admit the root bytes.
     pub fn new(case: CompositionCase) -> Self {
         let document = serde_json::to_vec(&model_fixture::document()).unwrap();
-        let documents = intake::package_input([document.as_slice()]).unwrap();
+        let documents = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let producer_source = if matches!(case, CompositionCase::AcyclicPrefixSelected) {
             PREFIX_PRODUCER_CLAUSES.to_owned()
         } else if matches!(case, CompositionCase::CyclicMultiSelected) {
@@ -467,7 +467,7 @@ compose Sys rule {rule}{profile_alias} {{
             .collect::<BTreeMap<_, _>>();
         let owned_documents = documents
             .iter()
-            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .map(|(identity, document)| (identity.clone(), document.to_json_bytes()))
             .collect::<BTreeMap<_, _>>();
         let admitted = Arc::new(
             admit_checked_package_with_dependencies(
@@ -598,7 +598,7 @@ mod smoke_tests {
             let documents = fixture
                 .documents
                 .iter()
-                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .map(|(identity, document)| (identity.clone(), document.to_json_bytes()))
                 .collect::<BTreeMap<_, _>>();
             let independent =
                 admit_checked_package(&owner.bytes, &documents, V2ReadLimits::fixture())
@@ -627,7 +627,7 @@ mod smoke_tests {
         let documents = fixture
             .documents
             .iter()
-            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .map(|(identity, document)| (identity.clone(), document.to_json_bytes()))
             .collect::<BTreeMap<_, _>>();
         assert!(
             admit_checked_package(&fixture.bytes, &documents, V2ReadLimits::fixture()).is_err(),

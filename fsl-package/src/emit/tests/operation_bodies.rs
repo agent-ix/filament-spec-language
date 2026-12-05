@@ -109,7 +109,7 @@ fn compile_in_mode(
     declarations: &str,
     aliases: &[&str],
 ) -> Result<Emission, Vec<SemanticCheckRefusal>> {
-    let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input([document]).unwrap();
     let mut assembled = assemble_with_models(unit(declarations, aliases).as_bytes(), &packages)
         .expect("the unit assembles");
     let pending = assembled.link_dispatch(Default::default())?;
@@ -518,7 +518,7 @@ fn under_kernel_a_precondition_clause_function_is_linked_and_a_body_is_kernel() 
         "body sizeA using v on Config::ConfigVersion::size() {{ 41 }}\n\
          pre ps using v on Config::ConfigVersion::size {{ true }}\n{CALLED}"
     );
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let mut assembled =
         assemble_with_models(unit(&declarations, &["Config"]).as_bytes(), &packages)
             .expect("the unit assembles");
@@ -884,7 +884,7 @@ fn repeated_local_body_labels_keep_their_original_units_across_both_append_route
         "// café 🦀\nbody Shared using v on Config::ConfigVersion::empty() { 42 }\n",
         &["Config"],
     );
-    let inputs = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let inputs = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let mut first_bytes = None;
     for reverse in [false, true] {
         let mut sources = [

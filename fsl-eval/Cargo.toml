@@ -63,6 +63,7 @@ engine-probe = []
 allocation-counter-tests = []
 
 [dev-dependencies]
+fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "745d57477e04fc77aad49f4ff01151b1d9716ef4" }
 allocation-counter = "0.8.1"
 tempfile = "3.27.0"

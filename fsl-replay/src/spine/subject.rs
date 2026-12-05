@@ -4,7 +4,7 @@
 use fsl_forms::{DeclarationForm, ParsedForm};
 use fsl_foundation::selection::{AuthoredProfileSelection, ModelSelection};
 use fsl_foundation::source::Source;
-use fsl_semantics::model::intake::{PackageInput, SelectedModels};
+use fsl_semantics::model::intake::{ModelPackageInput, SelectedModels};
 use fsl_semantics::value::HeaderLayer;
 
 use super::SpineLimits;
@@ -164,7 +164,7 @@ pub(super) struct StaticSubjectInput<'a> {
     pub(super) model_selections: &'a [ModelSelection],
     pub(super) forms: &'a [ParsedForm],
     pub(super) selected_models: &'a SelectedModels,
-    pub(super) package_input: &'a PackageInput,
+    pub(super) package_input: &'a ModelPackageInput,
     pub(super) resolved_libraries: &'a [String],
     pub(super) graph: &'a fsl_semantics::CheckedGraph,
 }
@@ -254,7 +254,7 @@ impl StaticSubject {
                 alias: selection.alias.clone(),
                 package: identity,
                 version: version.to_owned(),
-                content: content.as_ref().clone(),
+                content: content.to_json_bytes(),
             });
         }
 

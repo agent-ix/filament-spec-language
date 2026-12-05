@@ -148,7 +148,7 @@ fn key(artifact: &str) -> DeclarationKey {
 fn architecture_fixture_binds_references_through_spine_i2() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([bytes.as_slice()])
         .expect("the lifted FCD package enters I2 intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -359,7 +359,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
 /// `text` through the spine's parse, select and check over `packages`.
 fn spine_check(
     text: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<fsl_replay::spine::CheckedUnit, Box<fsl_replay::spine::CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:fcd-refusals");
     let cancel = Cancel::new();
@@ -409,7 +409,7 @@ fn unit(declarations: &str) -> String {
 fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([bytes.as_slice()])
         .expect("the lifted FCD package enters I2 intake");
     // A part, a Port and an allocation (kinds the type site cannot take) and
     // a name the package does not declare.
@@ -454,7 +454,7 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
 fn missing_members_and_substituted_packages_refuse() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
+    let packages = fsl_model_intake::package_input([bytes.as_slice()])
         .expect("the lifted FCD package enters I2 intake");
     let read = |member: &str| {
         unit(&format!(
@@ -480,7 +480,7 @@ fn missing_members_and_substituted_packages_refuse() {
         );
     });
     let other_bytes = lift(other.path());
-    let substitute = fsl_semantics::model::intake::package_input([other_bytes.as_slice()])
+    let substitute = fsl_model_intake::package_input([other_bytes.as_slice()])
         .expect("the same-shaped package under another identity enters intake");
     let text = read("id");
     let refusal = spine_check(&text, &substitute).err().unwrap_or_else(|| {

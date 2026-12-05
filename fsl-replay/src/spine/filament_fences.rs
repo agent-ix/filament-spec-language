@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-355: check Filament fences as state invariants over an explicit artifact inventory.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::Diagnostic;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
-use fsl_semantics::model::intake::{ArtifactInput, InventoryPackageFailure};
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use serde::Serializer;
 
@@ -17,22 +17,31 @@ use crate::{OutcomeDiagnostic, OutcomeLocus};
 
 /// One explicit source artifact and its FR-001 identity.
 pub struct FenceArtifact<'a> {
-    /// FCD's path label and exact caller-supplied bytes.
-    pub input: ArtifactInput<'a>,
+    /// Path label.
+    pub path: &'a str,
+    /// Exact caller-supplied bytes.
+    pub bytes: &'a [u8],
     /// The caller-supplied source identity.
     pub identity: SourceIdentity,
 }
 
-/// Inventory and module inputs for [`check_fences`].
+/// Inventory and neutral package inputs for [`check_fences`].
 pub struct FenceCheckRequest<'a> {
-    /// Lexical root against which the artifact paths are interpreted.
-    pub root: &'a Path,
     /// Artifacts in report order.
     pub inventory: &'a [FenceArtifact<'a>],
-    /// Explicit roots containing the supplied module manifests.
-    pub module_roots: &'a [PathBuf],
+    /// FSL-neutral package input admitted by the outer boundary.
+    pub package: &'a ModelPackageInput,
+    /// Neutral artifact metadata, keyed by path.
+    pub artifacts: &'a BTreeMap<String, FenceArtifactMetadata>,
     /// Alias used by invariant bodies to name declarations in the admitted package.
     pub alias: &'a str,
+}
+
+/// Neutral inventory metadata used by the FSL fence checker.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FenceArtifactMetadata {
+    /// Authored document id.
+    pub id: String,
 }
 
 /// Original source coordinates for one synthetic invariant diagnostic.
@@ -75,9 +84,14 @@ pub struct FenceReport {
 /// A failure that prevents producing any fence report.
 #[derive(Debug, thiserror::Error)]
 pub enum FilamentFenceCheckCause {
-    /// FCD or FR-056 refused the complete inventory.
-    #[error("inventory intake failed: {0}")]
-    Intake(#[source] Box<InventoryPackageFailure>),
+    /// The outer intake boundary refused the complete inventory.
+    #[error("inventory intake failed: {detail}")]
+    Intake {
+        /// Stable refusal code supplied by the outer intake boundary.
+        code: Code,
+        /// Boundary diagnostic.
+        detail: String,
+    },
     /// A caller-supplied artifact identity or source was refused.
     #[error("artifact source refused: {0}")]
     Source(#[source] Box<Diagnostic>),
@@ -97,12 +111,8 @@ impl FilamentFenceCheckCause {
     #[implements("FR-355-AC-7")]
     pub fn code(&self) -> Code {
         match self {
-            Self::Intake(failure)
-                if matches!(**failure, InventoryPackageFailure::FcdLimit { .. }) =>
-            {
-                Code::ResourceExhausted
-            }
-            Self::Intake(_) | Self::MissingPackage | Self::Context(_) => Code::InvalidModelBinding,
+            Self::Intake { code, .. } => *code,
+            Self::MissingPackage | Self::Context(_) => Code::InvalidModelBinding,
             Self::Source(diagnostic) => diagnostic.code,
             Self::Extraction(error) => error.code(),
         }
@@ -131,29 +141,26 @@ pub fn check_fences(
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
-    let artifacts: Vec<ArtifactInput<'_>> =
-        request.inventory.iter().map(|item| item.input).collect();
-    let admitted = match fsl_semantics::model::intake::package_input_from_inventory(
-        request.root,
-        &artifacts,
-        request.module_roots,
-        limits.spine.model.intake.input_bytes,
-        cancel,
-    ) {
-        Ok(admitted) => admitted,
-        Err(InventoryPackageFailure::Cancelled(cause)) => {
-            return Err(StageFailure::Cancelled(cause));
-        }
-        Err(InventoryPackageFailure::InputLimit(limit)) => {
-            return Err(StageFailure::Limit(limit));
-        }
-        Err(failure) => {
-            return Err(StageFailure::Refused(FilamentFenceCheckCause::Intake(
-                Box::new(failure),
-            )));
-        }
+    let Some((package_identity, document)) = request.package.iter().next() else {
+        return Err(StageFailure::Refused(
+            FilamentFenceCheckCause::MissingPackage,
+        ));
     };
-    let package_identity = admitted.identity.clone();
+    let declared_identity = document
+        .tree()
+        .get("package")
+        .and_then(|package| package.get("identity"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if declared_identity != package_identity {
+        return Err(StageFailure::Refused(FilamentFenceCheckCause::Intake {
+            code: Code::InvalidModelBinding,
+            detail: format!(
+                "inventory package key {package_identity:?} does not match its declared identity {declared_identity:?}"
+            ),
+        }));
+    }
+    let package_identity = package_identity.as_str();
     let mut report = FenceReport { fences: Vec::new() };
     let mut work = StageWork::default();
     for artifact in request.inventory {
@@ -164,9 +171,9 @@ pub fn check_fences(
         }
         let original = Source::read(
             artifact.identity.clone(),
-            artifact.input.path,
-            artifact.input.bytes,
-            artifact.input.bytes.len(),
+            artifact.path,
+            artifact.bytes,
+            artifact.bytes.len(),
         )
         .map_err(|diagnostic| StageFailure::Refused(FilamentFenceCheckCause::Source(diagnostic)))?;
         let context =
@@ -188,16 +195,17 @@ pub fn check_fences(
                     }
                 }
                 let body = fence.map.body();
-                let metadata = admitted.artifacts.get(artifact.input.path);
+                let metadata = request.artifacts.get(artifact.path);
                 let object_type = metadata
-                    .filter(|metadata| metadata.object_type_available)
+                    .filter(|metadata| {
+                        package_has_object_type(request.package, package_identity, &metadata.id)
+                    })
                     .map(|metadata| metadata.id.as_str());
                 let Some(object_type) = object_type else {
                     report.fences.push(missing_object_result(
                         report.fences.len(),
-                        artifact.input.path,
-                        metadata
-                            .map_or_else(|| artifact.input.path, |metadata| metadata.id.as_str()),
+                        artifact.path,
+                        metadata.map_or_else(|| artifact.path, |metadata| metadata.id.as_str()),
                         &fence.clause,
                         fence.first_line,
                         &fence.map,
@@ -218,7 +226,7 @@ pub fn check_fences(
                 let parsed = match super::parse(
                     &ParseRequest {
                         source: &identity,
-                        path: artifact.input.path,
+                        path: artifact.path,
                         bytes: unit.as_bytes(),
                     },
                     limits.spine.source,
@@ -235,7 +243,7 @@ pub fn check_fences(
                         let checked = Err(failure);
                         report.fences.push(result_for_failure(
                             report.fences.len(),
-                            artifact.input.path,
+                            artifact.path,
                             &fence.clause,
                             fence.first_line,
                             &fence.map,
@@ -246,7 +254,7 @@ pub fn check_fences(
                     }
                 };
                 let models =
-                    match super::select(&parsed, &admitted.input, limits.spine.model, cancel) {
+                    match super::select(&parsed, request.package, limits.spine.model, cancel) {
                         Ok(models) => {
                             add_work(&mut work, models.work());
                             models.into_value()
@@ -258,7 +266,7 @@ pub fn check_fences(
                             let checked = Err(failure);
                             report.fences.push(result_for_failure(
                                 report.fences.len(),
-                                artifact.input.path,
+                                artifact.path,
                                 &fence.clause,
                                 fence.first_line,
                                 &fence.map,
@@ -286,7 +294,7 @@ pub fn check_fences(
                 }
                 report.fences.push(result_for_failure(
                     report.fences.len(),
-                    artifact.input.path,
+                    artifact.path,
                     &fence.clause,
                     fence.first_line,
                     &fence.map,
@@ -298,6 +306,31 @@ pub fn check_fences(
         })?;
     }
     Ok(Staged::new(report).with_work(work))
+}
+
+#[implements("FR-355-AC-5")]
+fn package_has_object_type(packages: &ModelPackageInput, package_identity: &str, id: &str) -> bool {
+    let Some(document) = packages.get(package_identity) else {
+        return false;
+    };
+    let expected = format!("ix://{package_identity}/{id}");
+    document
+        .tree()
+        .get("types")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|types| {
+            types.iter().any(|definition| {
+                definition
+                    .get("identity")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(expected.as_str())
+                    && definition
+                        .get("kind")
+                        .and_then(|kind| kind.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("object_type")
+            })
+        })
 }
 
 /// Run offset translation only after extraction returned verified fence maps.

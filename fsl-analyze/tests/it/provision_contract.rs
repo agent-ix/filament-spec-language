@@ -432,8 +432,8 @@ fn plain(claim: OccurrenceKey, kind: Capability, backend: &str) -> NegotiatedIte
 fn a_value_claim_returns_its_native_replayed_assignment() {
     let declaration = "function Goal using v(x: Int[0,3]): Boolean pure { x < 3 }";
     let (package, source) = crate::value_validity_support::package_with_source(declaration);
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("empty package input");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty package input");
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let binding = fsl_analyze::analyze::SubjectBinding {
         packages: &packages,

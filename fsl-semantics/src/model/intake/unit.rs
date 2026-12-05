@@ -19,7 +19,7 @@ use filament_exact::{Cancel, MemberId, MemberOwner};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::{Code, Span};
 
-use super::{admit_located, read_domain_package, PackageInput};
+use super::{admit_located, read_domain_package, ModelPackageInput};
 use crate::model::accounting::{
     Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
     NormalizationMeter,
@@ -858,14 +858,14 @@ fn checked_model_node(package: &str, form: &str, node: &str) -> CheckedNodeId {
 }
 
 /// Admit each of a unit's `model` declarations, in source order, against
-/// `packages` (a [`PackageInput`]): FR-154 admission (one version of
+/// `packages` (a [`ModelPackageInput`]): FR-154 admission (one version of
 /// each identity), [`crate::model::intake::read_records`], then normalization under `limits`. A
 /// package identity is normalized once and may be selected under more than
 /// one unit-local alias; every alias still receives its own declaration span.
 /// It stops at the first identity that does not admit.
 pub fn admit_unit(
     selections: &[ModelSelection],
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
 ) -> Result<SelectedModels, UnitIntakeRefusal> {
     admit_unit_with_cancel(selections, packages, limits, &Cancel::new())
@@ -876,7 +876,7 @@ pub fn admit_unit(
 #[implements("FR-086-AC-6")]
 pub fn admit_unit_with_cancel(
     selections: &[ModelSelection],
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
     cancel: &Cancel,
 ) -> Result<SelectedModels, UnitIntakeRefusal> {
@@ -977,7 +977,7 @@ pub fn admit_unit_with_cancel(
 /// alias, while each identity is normalized once.
 pub fn admit_units_with_cancel(
     selections_by_unit: &[&[ModelSelection]],
-    packages: &PackageInput,
+    packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
     cancel: &Cancel,
 ) -> Result<SelectedModels, UnitIntakeRefusal> {

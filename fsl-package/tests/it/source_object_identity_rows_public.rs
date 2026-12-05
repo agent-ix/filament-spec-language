@@ -16,7 +16,7 @@ use fsl_semantics::{
     check::PackageDeclarations,
     model::{
         accounting::ModelNormalizationLimits,
-        intake::{admit_unit, package_input, PackageInput},
+        intake::{admit_unit, ModelPackageInput},
     },
 };
 use ix_trace_rs::trace;
@@ -40,7 +40,8 @@ fn checked_source_object(
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-    let inputs: PackageInput = package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
     let selected = admit_unit(
         &unit.selections().models,
         &inputs,

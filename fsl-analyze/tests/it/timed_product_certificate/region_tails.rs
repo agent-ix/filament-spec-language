@@ -25,8 +25,7 @@ fn on_inf(name: &str, body: &str) -> String {
     )
 }
 
-const ELAPSED_FROM_UNTIL: &str =
-    "elapsed from holds(not c.late) until holds(c.late) within 4 ms";
+const ELAPSED_FROM_UNTIL: &str = "elapsed from holds(not c.late) until holds(c.late) within 4 ms";
 
 /// Every claim form over the strict `Retx`: `step`'s guard `x > 1 ms` puts the
 /// subject on the region route.
@@ -118,7 +117,10 @@ fn a_region_product_builds_no_idle_ready_or_idle_delayed_state() {
         let keys = keys(&world, claim).unwrap_or_else(|| panic!("{claim}: a product"));
         assert!(!keys.is_empty(), "{claim}");
         assert!(!has(&keys, "idle-ready"), "{claim}: an idle-ready state");
-        assert!(!has(&keys, "idle-delayed"), "{claim}: an idle-delayed state");
+        assert!(
+            !has(&keys, "idle-delayed"),
+            "{claim}: an idle-delayed state"
+        );
     }
     for claim in ["ElapsedEvent", "StepsTimed"] {
         let record = settle(&world, claim);

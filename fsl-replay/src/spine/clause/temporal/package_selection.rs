@@ -22,7 +22,7 @@ use fsl_eval::temporal::{
 use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders, ObservationIdentity};
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNode};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionUsage, DocumentProvision, ModelSelections, ObservationLimits,
 };
@@ -80,7 +80,7 @@ pub struct PackageSnapshotRequest<'a, 'p> {
     /// package declares no clause of that name.
     pub clause: Option<(&'a CheckedTemporalClause, &'a NodeKey)>,
     /// The domain packages the package selects.
-    pub packages: &'a PackageInput,
+    pub packages: &'a ModelPackageInput,
     /// The limits admission re-normalizes the domain packages under.
     pub model_limits: ModelNormalizationLimits,
     /// The snapshot documents the trace names.

@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::CheckedHyperLetters;
 use fsl_eval::temporal::AtomReading;
 use fsl_semantics::check::{check_hyper_clauses, CheckedHyper, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 
 use super::*;
@@ -24,7 +24,8 @@ fn hyper_fixture(
          forall trace a of M forall trace b of M {{ {body} }}"
     );
     let document = counters_document(operations.clone(), false);
-    let packages = package_input([document.as_slice()]).expect("the Counter package admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()]).expect("the Counter package admits");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

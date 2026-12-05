@@ -16,7 +16,7 @@ use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{
     document_reference, DocumentProvision, DocumentRef, ObservationLimits,
 };
@@ -77,7 +77,7 @@ fn fixture_with_document(
     document: Value,
 ) -> (
     CheckedPackage,
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
     DocumentProvision,
     DocumentRef,
 ) {
@@ -93,7 +93,8 @@ fn fixture_with_document(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&document).expect("domain serializes");
-    let packages = package_input([domain_bytes.as_slice()]).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
+        .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
@@ -406,7 +407,8 @@ fn an_observed_attempt_refuses_before_the_first_step() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-    let packages = package_input([domain_bytes.as_slice()]).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
+        .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,

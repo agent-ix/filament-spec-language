@@ -71,7 +71,7 @@ pub fn generate_from_path<E: GenerateExecutor>(
 FSL reads and admits the request and selected source/package inputs, then calls
 `prepare` once; the driver handles lowering and returns the complete ordered
 FR-290 selection dispositions with its prepared state. The source variant
-contains the existing admitted `FormalSource` values, `PackageInput`, package
+contains the existing admitted `FormalSource` values, `ModelPackageInput`, package
 name, `SpineLimits`, and typed request-level shared members. The checked-package
 variant is an opaque view of the strict package read, including its typed V2
 graph, identity/equality evidence, dependency artifacts, supplied models and

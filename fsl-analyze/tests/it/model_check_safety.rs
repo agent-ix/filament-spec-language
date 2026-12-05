@@ -798,7 +798,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let replay = |key: &str| {
         let mut payload = payload.clone();
         payload.over_binding = Some(bound(key));
-        let refused = replay_model_trace_with_temporal_selections(
+        let refused = crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
                 &world.package,
                 &[],
@@ -2017,7 +2017,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         stutter_closure: false,
     };
     let replay = |payload: TemporalCounterexample| {
-        replay_model_trace_with_temporal_selections(
+        crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
                 &source.package,
                 &selections,

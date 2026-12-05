@@ -6,7 +6,7 @@ use fsl_command::command::{self, CommandLimits, RunLimits};
 use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    replay, DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequest,
+    DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequest,
     ReplayRequestRefusal, ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use ix_trace_rs::trace;
@@ -95,7 +95,7 @@ fn unlimited_scalar_limits() -> filament_exact::ScalarLimits {
 
 fn package_bytes(
     source_text: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
 ) -> (Vec<u8>, fsl_replay::FunctionSite, usize, CompilePhaseTimes) {
     let identity = SourceIdentity::new(AUTHORITY, SOURCE_ID);
@@ -319,8 +319,15 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
 }
 
 fn assert_command_replay(wire: ReplayRequestWire) {
-    let in_process = replay(wire.clone(), ReplayLimits::default().with_input_bytes(WIDE))
-        .expect("in-process replay completes");
+    let packages =
+        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+            .expect("the replay fixture's model documents admit");
+    let in_process = fsl_replay::replay(
+        wire.clone(),
+        &packages,
+        ReplayLimits::default().with_input_bytes(WIDE),
+    )
+    .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(
         &in_process
             .to_function_json()
@@ -545,8 +552,8 @@ fn model_function_with_declarations(
     )
 }
 
-fn empty_packages() -> fsl_semantics::model::intake::PackageInput {
-    fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+fn empty_packages() -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits")
 }
 

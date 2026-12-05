@@ -93,7 +93,7 @@ fn fixture_named(
     let unit = fsl_forms::build_unit(&parsed).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_semantics::model::intake::package_input([bytes]).unwrap(),
+        &fsl_model_intake::package_input([bytes]).unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .unwrap();
@@ -396,12 +396,12 @@ fn ep_snapshot(
     relationship_target: Option<(&str, &str)>,
     extra_other_nodes: &[&str],
 ) -> (
-    fsl_semantics::model::intake::PackageInput,
+    fsl_semantics::model::intake::ModelPackageInput,
     DocumentRef,
     std::collections::BTreeMap<DocumentRef, Vec<u8>>,
 ) {
     let domain = serde_json::to_vec(&document_ep()).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([domain.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain.as_slice()]).unwrap();
     let selected = DocumentRef {
         authority: "test".to_owned(),
         identity: "ep-current".to_owned(),
@@ -1121,7 +1121,7 @@ fn observation_with_document<'a>(
         ObjectId::new(keys[0]).unwrap(),
     );
     let domain_bytes = serde_json::to_vec(domain_document).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([domain_bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()]).unwrap();
     let selected = DocumentRef {
         authority: "test".to_owned(),
         identity: "current".to_owned(),
@@ -1182,7 +1182,7 @@ fn assert_reader_admits(package: &CheckedPackage) {
     let emission = fsl_package::emit_checked(package, EmitLimits::fixture())
         .expect("the complete E/L package emits");
     let bytes = serde_json::to_vec(&document()).unwrap();
-    let input = fsl_semantics::model::intake::package_input([bytes.as_slice()]).unwrap();
+    let input = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let mut admitted = fsl_package::AdmittedPackages::default();
     fsl_package::read_import_view(
         package,
@@ -2462,8 +2462,7 @@ fn source_defects_precede_a_refused_observation_result() {
 fn reader_backed_protocol_slot_uses_retained_view_and_preserves_refusal_evidence() {
     let (package, model_view) = fixture_with_view();
     let domain_bytes = serde_json::to_vec(&document()).unwrap();
-    let domain_packages =
-        fsl_semantics::model::intake::package_input([domain_bytes.as_slice()]).unwrap();
+    let domain_packages = fsl_model_intake::package_input([domain_bytes.as_slice()]).unwrap();
     let read = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
@@ -2944,7 +2943,7 @@ fn read_checked_package_with_model_document<'p>(
     package: &'p CheckedPackage,
     model_document: &[u8],
 ) -> fsl_package::AdmittedPackageRead<'p> {
-    let domain_packages = fsl_semantics::model::intake::package_input([model_document]).unwrap();
+    let domain_packages = fsl_model_intake::package_input([model_document]).unwrap();
     fsl_package::read_evaluation_package(
         package,
         fsl_semantics::library::LibraryName::new("acceptance").unwrap(),
@@ -4602,7 +4601,7 @@ fn recursive_required_populations_follow_walk_order_before_dangling_checks() {
             ],
             "relationships": [{"relationship": model::id("relationship/otherLinks"), "complete": true, "instances": []}]
         });
-        let package_input = fsl_semantics::model::intake::package_input([domain_bytes.as_slice()])
+        let package_input = fsl_model_intake::package_input([domain_bytes.as_slice()])
             .expect("domain package input");
         let snapshots = [(
             selected.clone(),
@@ -4848,11 +4847,9 @@ fn another_model_snapshot_returns_the_original_fsv_refusal() {
         .unwrap()
         .replace("test/orders", "test/foreign")
         .into_bytes();
-    let packages = fsl_semantics::model::intake::package_input([
-        local_bytes.as_slice(),
-        foreign_bytes.as_slice(),
-    ])
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input([local_bytes.as_slice(), foreign_bytes.as_slice()])
+            .unwrap();
     let snapshot = serde_json::json!({
         "format": "filament.state.snapshot/v1",
         "identity": {
@@ -5128,10 +5125,9 @@ fn rows_of_another_package_are_a_foreign_identity_witness() {
     let read = read_checked_package(&package);
     let rows = bare_rows(&package, read.admitted());
     let (other, _) = fixture_named(SOURCE, &serde_json::to_vec(&document()).unwrap(), "other");
-    let domain = fsl_semantics::model::intake::package_input([serde_json::to_vec(&document())
-        .unwrap()
-        .as_slice()])
-    .unwrap();
+    let domain =
+        fsl_model_intake::package_input([serde_json::to_vec(&document()).unwrap().as_slice()])
+            .unwrap();
     let other_read = fsl_package::read_evaluation_package(
         &other,
         fsl_semantics::library::LibraryName::new("other").unwrap(),

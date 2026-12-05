@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyze API, CLI, and package integration tests.
 
+mod model_intake_support;
+
 mod alias_identity;
 mod analysis_view;
 mod analyze;

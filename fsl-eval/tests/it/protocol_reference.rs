@@ -46,7 +46,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = fsl_semantics::model::intake::package_input([MODEL]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL]).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,
@@ -120,7 +120,7 @@ fn evaluating_a_protocol_reference_refuses_unsupported_feature() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = fsl_semantics::model::intake::package_input([MODEL]).unwrap();
+    let packages = fsl_model_intake::package_input([MODEL]).unwrap();
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &packages,

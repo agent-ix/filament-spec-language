@@ -20,7 +20,7 @@ pub(crate) use admitted_charge::admitted_charge_points;
 /// the extras in its own struct next to a `World`.
 pub(crate) struct World {
     pub(crate) package: fsl_package::CheckedPackage,
-    pub(crate) packages: fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) snapshots: fsl_semantics::model::observation::DocumentProvision,
     pub(crate) initial: fsl_semantics::model::observation::DocumentRef,
 }
@@ -40,7 +40,7 @@ impl World {
     pub(crate) fn check_unit(
         unit: &str,
         source: &UnitSource<'_>,
-        packages: &fsl_semantics::model::intake::PackageInput,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
         mode: filament_semantic_value::checking::CheckMode,
         unwritten_timed_members: bool,
     ) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
@@ -92,7 +92,7 @@ impl World {
     /// snapshot `s0` holding `objects` in the population `population`.
     pub(crate) fn of_graph(
         graph: fsl_semantics::CheckedGraph,
-        packages: fsl_semantics::model::intake::PackageInput,
+        packages: fsl_semantics::model::intake::ModelPackageInput,
         package_identity: &str,
         population: &str,
         objects: serde_json::Value,
@@ -125,7 +125,7 @@ impl World {
     pub(crate) fn compile(
         unit: &str,
         source: &UnitSource<'_>,
-        (packages, package_identity): (fsl_semantics::model::intake::PackageInput, &str),
+        (packages, package_identity): (fsl_semantics::model::intake::ModelPackageInput, &str),
         mode: filament_semantic_value::checking::CheckMode,
         unwritten_timed_members: bool,
         (population, objects): (&str, serde_json::Value),

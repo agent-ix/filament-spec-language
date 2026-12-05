@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use fsl_replay::{
     evaluate_clause, AnchorKind, ClauseEvaluation, ClauseEvaluationRequest, ClauseIncomplete,
-    ClauseObservation, ClauseRefusal, ClauseRunStage, DependencyInput, ObservationLimits,
-    ScalarLimits, SelectedAnchor, SourceIdentity, SpineLimits,
+    ClauseObservation, ClauseRefusal, ClauseRunStage, DependencyInput, ModelPackageInput,
+    ObservationLimits, ScalarLimits, SelectedAnchor, SourceIdentity, SpineLimits,
 };
 use ix_trace_rs::trace;
 
@@ -19,7 +19,7 @@ fn request(bytes: &[u8]) -> ClauseEvaluationRequest {
         package_name: "fixture".to_owned(),
         path: "unit.native".to_owned(),
         bytes: bytes.to_vec(),
-        packages: Vec::new(),
+        packages: ModelPackageInput::new(),
         dependencies: DependencyInput::default(),
         clause: "C".to_owned(),
         observation: ClauseObservation::PreCall {

@@ -284,7 +284,7 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
 #[test]
 fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() {
     let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the ConfigVersion model admits");
     for alias in [
         "let r = v.parent in present(r) and deref(value(r)).versionNumber = 1",

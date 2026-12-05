@@ -55,7 +55,7 @@ fn compose(
     identity: fsl_foundation::SourceIdentity,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
 ) -> Result<ComposedUnit, Box<crate::spine::CompileRefusal>> {
@@ -251,9 +251,9 @@ fn domain_document() -> Vec<u8> {
 
 /// The unit text selecting [`domain_document`] as model alias `M`, plus
 /// `NoCycle` and the `Function`-selection fixtures.
-fn unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput) {
+fn unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = domain_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1276,7 +1276,7 @@ fn run_clause_reports_missing_import_when_no_package_bytes_are_supplied() {
     });
     // No snapshot bytes are inserted either: the request never gets past
     // compile, so nothing would be read even if a snapshot were named.
-    request.packages = fsl_semantics::model::intake::PackageInput::new();
+    request.packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let report = run_clause(request).unwrap();
     match &report.disposition {
         ClauseDisposition::Compile(refusal) => {
@@ -1426,7 +1426,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 #[test]
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
@@ -1736,7 +1736,7 @@ fn config_version_domain_document_with_operations(
 /// `spec/functional/FR-105-emit-state-nodes.md`). `VersionUnchanged` below
 /// is that postcondition, now reachable through `run_clause` end to end.
 pub(crate) fn config_version_unit_and_packages(
-) -> (String, fsl_semantics::model::intake::PackageInput) {
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     config_version_unit_and_packages_for(config_version_domain_document())
 }
 
@@ -1744,8 +1744,8 @@ pub(crate) fn config_version_unit_and_packages(
 /// variant of [`config_version_domain_document`]) as model `Config`.
 fn config_version_unit_and_packages_for(
     document: Vec<u8>,
-) -> (String, fsl_semantics::model::intake::PackageInput) {
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1769,7 +1769,7 @@ fn config_version_unit_and_packages_for(
 /// same across every config-version test.
 fn config_version_request_for(
     unit: String,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     path: &str,
     selection: ClauseRunSelection,
 ) -> ClauseRunRequest {
@@ -2783,8 +2783,8 @@ fn tc466_step1_version_unchanged_over_an_invocation() {
 /// other one, because `s4_emits_exactly_the_fr_105_state_nodes` (TC-462,
 /// below) counts that other unit's own emitted `state_clause` nodes
 /// exactly.
-fn config_version_step2_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput)
-{
+fn config_version_step2_unit_and_packages(
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let (base_unit, packages) = config_version_unit_and_packages();
     let unit = format!(
         "{base_unit}\
@@ -2959,15 +2959,14 @@ fn config_version_step3_domain_document() -> Vec<u8> {
 
 /// The package provision holding [`config_version_step3_domain_document`]
 /// and nothing else.
-fn config_version_step3_packages() -> fsl_semantics::model::intake::PackageInput {
-    fsl_semantics::model::intake::package_input([config_version_step3_domain_document().as_slice()])
-        .unwrap()
+fn config_version_step3_packages() -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input([config_version_step3_domain_document().as_slice()]).unwrap()
 }
 
 /// The unit text selecting [`config_version_step3_domain_document`] as
 /// model alias `Config`, with one precondition: `ReachesTarget`.
-fn config_version_step3_unit_and_packages() -> (String, fsl_semantics::model::intake::PackageInput)
-{
+fn config_version_step3_unit_and_packages(
+) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let packages = config_version_step3_packages();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -3629,7 +3628,7 @@ mod extracted {
 
         let (mut missing, _) = no_cycle_request(&[("a", None)]);
         missing.source = ClauseRunSource::Extracted(extracted());
-        missing.packages = fsl_semantics::model::intake::PackageInput::new();
+        missing.packages = fsl_semantics::model::intake::ModelPackageInput::new();
         let report = run_clause(missing).expect("a well-formed request always reports");
         assert_eq!(report.disposition.stage(), ClauseRunStage::Compile);
     }
@@ -4815,7 +4814,7 @@ fn s4_parent_order_self_parent_read_shares_no_cycles_member_shape() {
 /// Compile `unit` against `packages` through the whole spine (S1 to S5).
 fn compile_config_version_unit(
     unit: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> ComposedUnit {
     compose(
         source(),
@@ -5196,7 +5195,7 @@ fn s4_state_package_reads_back_through_i2() {
 #[test]
 fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
     let document = domain_document();
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the dependency domain package is admitted");
     let dependency = SuppliedLibrary {
         identity: "test/protocol-dependency".to_owned(),

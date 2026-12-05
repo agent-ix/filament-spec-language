@@ -22,8 +22,8 @@ struct Double {
 }
 
 impl Double {
-    /// A fixture workspace with the crates `fsl-replay` and `fsl-walk-grow`,
-    /// each holding a harness, and a `cargo` stand-in that reports them.
+    /// A fixture workspace with `fsl-replay` holding a harness and a `cargo`
+    /// stand-in that reports it.
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("own the stand-in directory");
         let output = Command::new("rustc")
@@ -42,7 +42,6 @@ impl Double {
             packages: Vec::new(),
         };
         double.crate_source("fsl-replay", "src/zone/proofs.rs", HARNESS);
-        double.crate_source("fsl-walk-grow", "src/lib.rs", HARNESS);
         double
     }
 
@@ -135,7 +134,6 @@ fn proofs_run_kani_for_each_crate_that_holds_a_harness_and_skip_the_rest() {
             "kani --version",
             METADATA_CALL,
             "kani --package fsl-replay --output-format=terse",
-            "kani --package fsl-walk-grow --output-format=terse",
         ],
         "a crate without a harness line is not run"
     );
@@ -227,12 +225,12 @@ fn a_failing_harness_fails_the_gate() {
 #[test]
 fn a_failure_count_fails_the_gate_even_when_cargo_exits_zero() {
     let double = Double::new();
-    double.answer("fsl-walk-grow", FAILED, 0);
+    double.answer("fsl-replay", FAILED, 0);
     let error = double
         .run()
         .expect_err("a failure count must fail the gate");
     assert!(
-        matches!(&error, Error::ProofsFailed { package, .. } if package == "fsl-walk-grow"),
+        matches!(&error, Error::ProofsFailed { package, .. } if package == "fsl-replay"),
         "{error}"
     );
 }
@@ -260,7 +258,7 @@ fn a_crate_that_runs_zero_harnesses_fails_the_gate() {
 fn the_real_workspace_discovery_includes_every_crate_that_holds_a_harness() {
     let packages =
         proof_packages(OsStr::new("cargo"), workspace()).expect("the workspace metadata reads");
-    for expected in ["fsl-replay", "fsl-walk-grow", "fsl-eval"] {
+    for expected in ["fsl-replay", "fsl-eval"] {
         assert!(
             packages.iter().any(|package| package == expected),
             "{expected} holds Kani harnesses: {packages:?}"

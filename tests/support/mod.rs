@@ -16,6 +16,65 @@ pub mod route_result;
 pub mod spine_model;
 pub mod workspace;
 
+pub(crate) fn replay_model_packages(
+    wire: &fsl_replay::ReplayRequestWire,
+) -> fsl_semantics::model::intake::ModelPackageInput {
+    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+        .expect("fixture domain-package documents admit")
+}
+
+pub(crate) fn replay_with_model_input(
+    wire: fsl_replay::ReplayRequestWire,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay(wire, &packages, limits)
+}
+
+pub(crate) fn replay_model_trace(
+    wire: fsl_replay::ReplayRequestWire,
+    subject: &fsl_replay::ModelTraceSubject,
+    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    letters: &dyn fsl_eval::model_subject::ModelLetters,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_trace(wire, &packages, subject, envelope, letters, limits)
+}
+
+pub(crate) fn replay_model_trace_with_temporal_selections(
+    wire: fsl_replay::ReplayRequestWire,
+    subject: &fsl_replay::ModelTraceSubject,
+    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    letters: &dyn fsl_eval::model_subject::ModelLetters,
+    selections: &[fsl_package::TemporalClockSelection],
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_trace_with_temporal_selections(
+        wire, &packages, subject, envelope, letters, selections, limits,
+    )
+}
+
+pub(crate) fn replay_model_graph(
+    wire: fsl_replay::ReplayRequestWire,
+    subject: &fsl_replay::ModelTraceSubject,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_graph(wire, &packages, subject, limits)
+}
+
+pub(crate) fn replay_model_graph_from_package(
+    wire: fsl_replay::ReplayRequestWire,
+    supply: fsl_replay::HandoffSupply<'_>,
+    subject: &fsl_replay::ModelTraceSubject,
+    limits: fsl_replay::ReplayLimits,
+) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
+    let packages = replay_model_packages(&wire);
+    fsl_replay::replay_model_graph_from_package(wire, &packages, supply, subject, limits)
+}
+
 #[cfg(feature = "checked-handoff")]
 pub(crate) fn observation_producer() -> filament_observation::AdmittedStaticBundle {
     fsl_eval::temporal::evidence::producer_bundle()

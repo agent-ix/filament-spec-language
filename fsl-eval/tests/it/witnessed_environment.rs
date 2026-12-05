@@ -19,7 +19,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{
     admit_observations, AdmittedObservations, ClauseFacts, ClauseSelection, ClauseSelectionInput,
     DocumentRef, ObservationLimits, OperationFacts, PathStep, PostStateRange, Provisions,
@@ -161,7 +161,7 @@ const CLAUSE: &str = "post Ticked using v on M::Gauge::tick { true }";
 fn package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -247,7 +247,7 @@ fn gauge(digits: [i64; 7]) -> Json {
 /// in-range pre state to the post state `post`.
 fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
     let bytes = serde_json::to_vec(&document()).expect("the fixture serializes");
-    let packages = package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
     let model = json!({"identity": k2::PACKAGE});
     let snapshot = |label: &str, observation: &str, digits: [i64; 7]| {
         let identity = document_ref(label);

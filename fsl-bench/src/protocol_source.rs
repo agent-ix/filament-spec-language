@@ -23,7 +23,7 @@ use fsl_replay::spine::{
 };
 use fsl_semantics::library::bundle::DefinitionCatalog;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::{package_input, PackageInput};
+use fsl_semantics::model::intake::ModelPackageInput;
 use serde_json::Value;
 
 const PROFILE: &str = "profile p = \"filament.protocol.finite-global/v1\";\n";
@@ -213,7 +213,7 @@ impl Input {
 
     fn check(
         &self,
-        inputs: &PackageInput,
+        inputs: &ModelPackageInput,
         parser: &ParserContext,
     ) -> Result<CheckedUnit, FrontEndFailure> {
         let cancel = Cancel::new();
@@ -247,7 +247,8 @@ impl Input {
 
     fn exercise(&self, parser: &ParserContext) {
         let document = model();
-        let inputs = package_input([document.as_slice()]).expect("the fixed model reads");
+        let inputs =
+            fsl_model_intake::package_input([document.as_slice()]).expect("the fixed model reads");
         match self.check(&inputs, parser) {
             Ok(checked) => {
                 let refusals = checked
@@ -327,7 +328,7 @@ impl Input {
         );
     }
 
-    fn round_trip(&self, checked: &CheckedUnit, inputs: &PackageInput) {
+    fn round_trip(&self, checked: &CheckedUnit, inputs: &ModelPackageInput) {
         let emitted = package(checked, PackageLimits::default(), &Cancel::new())
             .unwrap_or_else(|e| panic!("accepted source did not emit: {e:?}\n{}", self.source))
             .into_value();

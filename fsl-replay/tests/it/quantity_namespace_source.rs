@@ -20,7 +20,7 @@ fn assert_admitted(source: &str) {
             path: "quantity-names.native",
             bytes: source.as_bytes(),
         },
-        [],
+        &Default::default(),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

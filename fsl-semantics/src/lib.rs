@@ -34,6 +34,31 @@ pub mod source;
 pub mod value;
 pub use check::StatePredicate;
 
+#[cfg(test)]
+pub(crate) fn test_package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<model::intake::ModelPackageInput, String> {
+    let mut input = model::intake::ModelPackageInput::new();
+    for bytes in documents {
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        deserializer.disable_recursion_limit();
+        let value: serde_json::Value = serde::Deserialize::deserialize(&mut deserializer)
+            .map_err(|error| error.to_string())?;
+        let identity = value
+            .get("package")
+            .and_then(|package| package.get("identity"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "fixture has no package.identity".to_owned())?
+            .to_owned();
+        input.insert(
+            identity,
+            model::intake::ModelPackageDocument::from_value(value),
+            bytes.len() as u64,
+        )?;
+    }
+    Ok(input)
+}
+
 #[cfg(all(test, not(feature = "allocation-counter-tests")))]
 extern crate self as fsl_semantics;
 

@@ -189,7 +189,7 @@ mod determinism {
             "fixture".to_owned(),
             "program.native",
             text.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -209,7 +209,7 @@ mod determinism {
             path: "program.native".to_owned(),
             bytes: source.as_bytes().to_vec(),
             package_name: "fixture".to_owned(),
-            packages: fsl_semantics::model::intake::package_input(std::iter::empty())
+            packages: fsl_model_intake::package_input(std::iter::empty())
                 .expect("value-only functions need no model packages"),
             dependencies: DependencyInput::default(),
             limits: SpineLimits::default(),
@@ -289,7 +289,7 @@ mod determinism {
             "fixture".to_owned(),
             "program.native",
             text.as_bytes(),
-            &fsl_semantics::model::intake::PackageInput::new(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,

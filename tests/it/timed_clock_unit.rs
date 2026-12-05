@@ -13,7 +13,7 @@ use fsl_foundation::bound::TimedIntervalKey;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{check_clauses, ClockConfiguration, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 
 fn unit(bounds: &str, extra: &str) -> String {
     format!(
@@ -85,7 +85,8 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages = package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
     let models = admit_unit(
         &built.selections().models,
         &packages,

@@ -32,12 +32,14 @@ fn model_document(text: &str) -> Value {
         fsl_cst::Limits::default().source_bytes,
     )
     .unwrap();
-    let packages = fsl_semantics::model::intake::package_input_from_sources([(
-        "conformance/inheritance",
-        &source,
-    )])
-    .unwrap();
-    serde_json::from_slice(&packages["conformance/inheritance"]).unwrap()
+    let packages =
+        fsl_model_intake::package_input_from_sources([("conformance/inheritance", &source)])
+            .unwrap();
+    packages
+        .get("conformance/inheritance")
+        .expect("the compiled package is present")
+        .tree()
+        .clone()
 }
 
 fn field<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {

@@ -196,12 +196,9 @@ fn counter_unit(archive: bool, declarations: &str) -> (Emission, Read) {
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted, []);
     let mut evidence = read_evidence(&emission);
-    for document in checked.packages.values() {
+    for (identity, document) in checked.packages.iter() {
         evidence
-            .insert_domain_package_document(
-                package_identity(document.as_slice()),
-                document.as_slice(),
-            )
+            .insert_domain_package_document(identity.clone(), document.to_json_bytes())
             .expect("a fresh evidence key");
     }
     let read = read_with(&emission, &evidence);

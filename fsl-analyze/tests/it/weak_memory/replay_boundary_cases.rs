@@ -27,14 +27,15 @@ fn replay_bounded(
     let mut subject = case.trace_subject(selection);
     subject.max_store_buffer = store_buffer;
     subject.max_messages = messages;
-    replay_protocol_trace(
-        request(
-            &case.checked,
-            &[],
-            &document(),
-            case.documents.snapshots.iter(),
-            &unit,
-        ),
+    let wire = request(
+        &case.checked,
+        &[],
+        &document(),
+        case.documents.snapshots.iter(),
+        &unit,
+    );
+    crate::model_intake_support::replay_protocol_trace(
+        wire,
         &subject,
         &envelope_at(payload, clause, occurrence),
         None,

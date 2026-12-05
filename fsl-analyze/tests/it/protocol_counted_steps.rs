@@ -160,7 +160,7 @@ impl Case {
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
             let subject = self.subject(protocol);
-            replay_protocol_trace_with_temporal_selections(
+            crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
                 request(
                     &self.checked,
                     &self.temporal_clock_selections,
@@ -477,7 +477,7 @@ impl Case {
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         item.replay = Box::new(move |payload| {
             let subject = self.subject(protocol);
-            replay_protocol_trace_with_temporal_selections(
+            crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
                 request(
                     &self.checked,
                     &self.temporal_clock_selections,

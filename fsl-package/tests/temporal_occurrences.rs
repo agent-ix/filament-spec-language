@@ -75,7 +75,7 @@ fn declarations_named(
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source");
-    let model_packages = fsl_semantics::model::intake::package_input([model_document])
+    let model_packages = fsl_model_intake::package_input([model_document])
         .expect("the selected model package is admitted");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
@@ -333,10 +333,13 @@ dimension Time;
 unit s : Time = rational(1, 1);
 event Tick { timestamp: Timestamp; occurs timestamp; }
 "#;
-    let model_input = fsl_semantics::model::intake::package_input([model_source.as_slice()])
+    let model_input = fsl_model_intake::package_input([model_source.as_slice()])
         .expect("the model's root time unit compiles");
-    let mut model_document: Value =
-        serde_json::from_slice(&model_input["acme/rpc"]).expect("compiled model package is JSON");
+    let mut model_document = model_input
+        .get("acme/rpc")
+        .expect("compiled model package is present")
+        .tree()
+        .clone();
     let mut millisecond = model_document["units"][0].clone();
     millisecond["identity"] = json!("ix://acme/rpc/unit/ms");
     millisecond["name"] = json!("ms");

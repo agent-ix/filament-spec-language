@@ -5,7 +5,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{admit, package_input, read_domain_package};
+use fsl_semantics::model::intake::{admit, read_domain_package};
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -15,7 +15,8 @@ use crate::tc235_k2;
 
 fn domain_package(document: &Value) -> DomainPackage {
     let bytes = serde_json::to_vec(document).expect("the K2 document serializes");
-    let offered = package_input([bytes.as_slice()]).expect("the package input is well formed");
+    let offered =
+        crate::package_input([bytes.as_slice()]).expect("the package input is well formed");
     let selection = DomainPackageRef {
         identity: tc235_k2::PACKAGE.to_owned(),
     };

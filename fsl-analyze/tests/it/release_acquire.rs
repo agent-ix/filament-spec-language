@@ -1530,13 +1530,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
          repeat Loop by w visible () while {{ true }} sequence Body {{ {} {} }} }} \
          branch right sequence R {{ {} }} }} \
          join all [left, right];",
-        attempt(
-            "S0",
-            "w",
-            "Cell::set",
-            "relaxed",
-            "IsX, IsZero, SetZero",
-        ),
+        attempt("S0", "w", "Cell::set", "relaxed", "IsX, IsZero, SetZero",),
         load_ordered("L1", "x", 2, "relaxed"),
         put("S1", "x", "relaxed"),
     );
@@ -1554,12 +1548,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         .expect("guarded RA system builds");
     let x = cell_of(&guarded_case, &ra_both(), "x");
     let at_fork = forked(&guarded_system);
-    let (_, after_second_branch_store) = step(
-        &guarded_system,
-        &at_fork,
-        "Both/right/R/S1",
-        None,
-    );
+    let (_, after_second_branch_store) = step(&guarded_system, &at_fork, "Both/right/R/S1", None);
     assert_eq!(values(&after_second_branch_store, &x), [0, 1]);
     let successors = guarded_system
         .successors(&after_second_branch_store)
@@ -1569,7 +1558,9 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         .iter()
         .find(|(transition, _)| {
             transition.node().is_some_and(|node| node.ends_with("/S0"))
-                && transition.memory_choice().is_some_and(|choice| choice.read_depth == Some(1))
+                && transition
+                    .memory_choice()
+                    .is_some_and(|choice| choice.read_depth == Some(1))
         })
         .cloned()
         .expect("the guarded x = 0 store reads the current x = 0 message");
@@ -1586,10 +1577,17 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         .into_iter()
         .find(|(transition, _)| {
             transition.node().is_some_and(|node| node.ends_with("/L1"))
-                && transition.memory_choice().is_some_and(|choice| choice.read_depth == Some(0))
+                && transition
+                    .memory_choice()
+                    .is_some_and(|choice| choice.read_depth == Some(0))
         })
         .expect("the guarded load of x = 1 is enabled from the same checkpoint");
-    assert_eq!(guarded_load.memory_choice().and_then(|choice| choice.read_depth), Some(0));
+    assert_eq!(
+        guarded_load
+            .memory_choice()
+            .and_then(|choice| choice.read_depth),
+        Some(0)
+    );
     assert_eq!(register(after_guarded_load.model(), "core", "r2"), 1);
     assert!(!guarded_system
         .successors(&after_guarded_load)

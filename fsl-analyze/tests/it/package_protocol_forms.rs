@@ -113,11 +113,11 @@ pub(crate) fn with_routes<'c>(
         fsl_package::emit_checked_with_temporal_selections(checked, &clocks, EmitLimits::fixture())
             .expect("the checked protocol emits");
     let mut evidence = emission.evidence().clone();
-    for (identity, document) in source.model.simulation.packages {
+    for (identity, document) in source.model.simulation.packages.iter() {
         evidence
             .insert_domain_package_document(
                 identity.clone(),
-                document.as_ref().clone().into_boxed_slice(),
+                document.to_json_bytes().into_boxed_slice(),
             )
             .expect("domain evidence");
     }

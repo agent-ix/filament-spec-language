@@ -260,7 +260,7 @@ impl Unit {
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
         let subject = self.subject(selection);
-        replay_protocol_trace(
+        crate::model_intake_support::replay_protocol_trace(
             request(
                 &self.checked,
                 &[],
@@ -878,7 +878,7 @@ fn refusal_of(fairness: &str) -> fsl_semantics::check::SemanticCheckRefusal {
     let body = contracts() + &protocol("SB", &spin_run()) + &claim;
     let document = document();
     let text = unit_text(&body);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "litmus"),

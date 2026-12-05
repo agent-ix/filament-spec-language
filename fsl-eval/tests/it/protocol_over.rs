@@ -18,7 +18,7 @@ use fsl_eval::simulation::Location;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -60,7 +60,7 @@ protocol Flow using p over (view: M::Node) on origin {
 
 struct Fixture {
     package: CheckedPackage,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: DocumentRef,
 }
@@ -75,7 +75,8 @@ fn fixture() -> Fixture {
 
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
-    let packages = package_input([domain.as_slice()]).expect("domain package admitted");
+    let packages =
+        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),

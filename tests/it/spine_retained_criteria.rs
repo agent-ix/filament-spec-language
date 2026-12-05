@@ -25,9 +25,8 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:spine-retained");
     let cancel = Cancel::new();
     let limits = SpineLimits::default();
-    let packages =
-        fsl_semantics::model::intake::package_input([crate::support::spine_model::DOCUMENT])
-            .expect("the model fixture enters intake");
+    let packages = fsl_model_intake::package_input([crate::support::spine_model::DOCUMENT])
+        .expect("the model fixture enters intake");
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|f| panic!("fault: {f:?}"));
     let parsed = parse(
         &ParseRequest {
@@ -199,7 +198,7 @@ fn widget_with_edge(
     presence: &str,
     bounds: (u64, u64),
     (ordered, unique): (bool, bool),
-) -> fsl_semantics::model::intake::PackageInput {
+) -> fsl_semantics::model::intake::ModelPackageInput {
     let mut document: serde_json::Value =
         serde_json::from_slice(crate::support::spine_model::DOCUMENT).expect("fixture JSON");
     let identity = format!("ix://acme/orders/Widget/{name}");
@@ -228,13 +227,13 @@ fn widget_with_edge(
             }},
         }));
     let bytes = serde_json::to_vec(&document).expect("serializes");
-    fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the package enters")
+    fsl_model_intake::package_input([bytes.as_slice()]).expect("the package enters")
 }
 
 /// `unit` over `packages` through parse, select and check.
 fn spine_check_over(
     unit: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:spine-edges");
     let cancel = Cancel::new();
@@ -328,7 +327,7 @@ fn reaches_admits_only_reference_option_and_sequence_edges() {
 
 /// The model fixture with an operation `touch` on `Widget`, so a protocol
 /// can author an `attempt` and its `effect`.
-fn widget_with_touch() -> fsl_semantics::model::intake::PackageInput {
+fn widget_with_touch() -> fsl_semantics::model::intake::ModelPackageInput {
     let mut document: serde_json::Value =
         serde_json::from_slice(crate::support::spine_model::DOCUMENT).expect("fixture JSON");
     let identity = "ix://acme/orders/Widget/touch";
@@ -352,7 +351,7 @@ fn widget_with_touch() -> fsl_semantics::model::intake::PackageInput {
         "frame": {"modifies": [], "creates": [], "deletes": []},
     }]);
     let bytes = serde_json::to_vec(&document).expect("serializes");
-    fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the package enters")
+    fsl_model_intake::package_input([bytes.as_slice()]).expect("the package enters")
 }
 
 /// FR-048-AC-2 and AC-3: a checked protocol retains each channel's roles,

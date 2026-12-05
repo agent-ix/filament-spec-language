@@ -19,6 +19,7 @@ mod letters;
 mod litmus;
 mod liveness_support;
 mod long_run_support;
+mod model_intake_support;
 mod prob_world;
 mod probabilistic_request_support;
 mod probability_forgery_support;

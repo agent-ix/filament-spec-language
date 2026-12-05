@@ -614,7 +614,7 @@ mod tests {
         }
 
         let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        let packages = fsl_model_intake::package_input([document.as_slice()])
             .expect("the actual ConfigVersion model admits");
         let source = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";

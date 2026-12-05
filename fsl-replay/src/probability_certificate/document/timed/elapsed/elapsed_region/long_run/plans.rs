@@ -205,13 +205,8 @@ pub(super) fn free_racer_legal_at(
     let eligible = eligible_racers(ready, &[], source, budget)?;
     for racer in &eligible {
         budget.work(1)?;
-        let (cells, ages, live_caps) = complete_cells(
-            ready,
-            &[],
-            std::slice::from_ref(racer),
-            source,
-            budget,
-        )?;
+        let (cells, ages, live_caps) =
+            complete_cells(ready, &[], std::slice::from_ref(racer), source, budget)?;
         for cell in &cells {
             let mut branch = cell.fork(budget)?;
             branch.minimum(&[0], budget)?;

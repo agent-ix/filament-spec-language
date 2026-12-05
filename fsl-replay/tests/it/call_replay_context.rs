@@ -23,9 +23,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::spine::{self, default_accounting, ParseRequest};
 use fsl_replay::{
-    call_site, compile_package, replay, run_with_replay_context, run_with_requirements, BackendId,
-    Call, CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment,
-    DependencyInput, DomainKey, DomainKind, FiniteBound, Identifier, InconclusiveCause, Integer,
+    call_site, compile_package, run_with_replay_context, run_with_requirements, BackendId, Call,
+    CallArgument, CallOutcome, CallSiteUnit, CallerLimits, CanonicalAssignment, DependencyInput,
+    DomainKey, DomainKind, FiniteBound, Identifier, InconclusiveCause, Integer,
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayContext, PluginReplayRefusal,
     ProofBound, QualifiedName, ReplayLimits, ReplayRequestWire, RequestIndex, RunRefusal,
     RunWithReplayContext, SourceIdentity, SpineLimits, TerminalRecord, TerminalValue, Value,
@@ -84,7 +84,7 @@ fn run(
         "fixture".to_owned(),
         "unit.native",
         source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         limits,
         invocation_ref("source"),
@@ -131,7 +131,7 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.spine.model,
         &cancel,
     )
@@ -190,7 +190,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::PackageInput::new(),
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: limits.spine,
         call: &call,
@@ -226,7 +226,7 @@ fn the_entry_returns_what_run_with_requirements_returns() {
             path: "unit.native",
             bytes: source.as_bytes(),
         },
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         Default::default(),
         ReplayLimits::default(),
@@ -254,7 +254,7 @@ fn parameter(source: &str, function: &str) -> NodeKey {
     .into_value();
     let models = spine::select(
         &parsed,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
         &cancel,
     )
@@ -354,7 +354,7 @@ fn member_request(
 }
 
 fn settle(wire: ReplayRequestWire) -> TerminalRecord {
-    let replayed = replay(wire, ReplayLimits::default());
+    let replayed = crate::replay_with_model_input(wire, ReplayLimits::default());
     TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed)
 }
 
@@ -374,7 +374,7 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
         &fsl_cst::ParserContext::new(),
         identity(),
         CallSiteUnit::new("fixture".to_owned(), "unit.native", source.as_bytes()),
-        [],
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &Default::default(),
         &QualifiedName::new(vec![Identifier::new("p").expect("identifier")])
@@ -742,7 +742,7 @@ fn only_the_spine_limits_bound_the_run() {
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &fsl_semantics::model::intake::PackageInput::new(),
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,
@@ -855,7 +855,7 @@ fn refusals_are_run_with_requirements_refusals() {
             package_name: "fixture".to_owned(),
             path: "unit.native",
             bytes: source.as_bytes(),
-            packages: &fsl_semantics::model::intake::PackageInput::new(),
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
             dependencies: &DependencyInput::default(),
             limits: limits.spine,
             call,

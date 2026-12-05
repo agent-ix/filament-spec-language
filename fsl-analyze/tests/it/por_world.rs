@@ -40,7 +40,7 @@ use fsl_replay::{
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
@@ -259,7 +259,7 @@ pub(crate) type Atom = Box<dyn Fn(&ModelSimState, &str) -> Option<bool>>;
 pub(crate) struct Fixture {
     package: CheckedPackage,
     clauses: Vec<CheckedTemporalClause>,
-    packages: fsl_semantics::model::intake::PackageInput,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
     universes: Vec<(String, Vec<String>)>,
@@ -288,7 +288,7 @@ impl Fixture {
     ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(types, populations);
-        let packages = package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let declared = clauses
             .iter()
             .enumerate()

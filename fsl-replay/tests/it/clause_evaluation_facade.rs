@@ -125,7 +125,8 @@ fn evaluate_source(
         package_name: "fixture".to_owned(),
         path: "unit.native".to_owned(),
         bytes: source.into_bytes(),
-        packages: vec![MODEL.as_bytes().to_vec()],
+        packages: fsl_model_intake::package_input([MODEL.as_bytes()])
+            .expect("the fixture model package admits"),
         dependencies: DependencyInput::default(),
         clause: clause.to_owned(),
         observation,
@@ -145,7 +146,7 @@ pub(super) fn parent_order_violation_document_bytes(child_version: i64) -> Vec<u
     };
 
     let source = unit();
-    let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+    let packages = fsl_model_intake::package_input([MODEL.as_bytes()])
         .expect("the checked-in config-version model is valid");
     let label = DocumentRef {
         authority: "t".to_owned(),
@@ -323,7 +324,8 @@ fn a_snapshot_over_the_observation_byte_limit_is_incomplete() {
         package_name: "fixture".to_owned(),
         path: "unit.native".to_owned(),
         bytes: unit().into_bytes(),
-        packages: vec![MODEL.as_bytes().to_vec()],
+        packages: fsl_model_intake::package_input([MODEL.as_bytes()])
+            .expect("the fixture model package admits"),
         dependencies: DependencyInput::default(),
         clause: "ParentOrder".to_owned(),
         observation: current(&rows, "child"),

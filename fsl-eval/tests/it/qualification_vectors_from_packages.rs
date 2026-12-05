@@ -11,7 +11,7 @@ use fsl_semantics::check::{
     AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
+use fsl_semantics::model::intake::{admit_unit, ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
 use ix_trace_rs::trace;
@@ -59,7 +59,7 @@ const Q_WITH_TIME_AND_LENGTH_ROOT: &str = "language \"ix:native\" edition \"1-dr
     dimension Length;\n unit m : Length = rational(1, 1);\n\
     object Anchor { operation anchor(): Boolean; }\n";
 
-fn package_input_from(sources: &[&str]) -> PackageInput {
+fn package_input_from(sources: &[&str]) -> ModelPackageInput {
     let mut documents: Vec<&[u8]> = sources.iter().map(|source| source.as_bytes()).collect();
     if !sources
         .iter()
@@ -73,22 +73,58 @@ fn package_input_from(sources: &[&str]) -> PackageInput {
     {
         documents.push(G_WITHOUT_ROOT.as_bytes());
     }
-    package_input(documents).expect("authored domain packages compile into intake documents")
+    fsl_model_intake::package_input(documents)
+        .expect("authored domain packages compile into intake documents")
+}
+
+fn replace_package_document(
+    packages: &mut ModelPackageInput,
+    owner: &str,
+    replacement: serde_json::Value,
+) {
+    let replacement_bytes = serde_json::to_vec(&replacement).expect("package JSON");
+    let mut updated = ModelPackageInput::new();
+    for (identity, document) in packages.iter() {
+        let (tree, source_bytes) = if identity == owner {
+            (
+                replacement.clone(),
+                u64::try_from(replacement_bytes.len()).expect("fixture size fits u64"),
+            )
+        } else {
+            (
+                document.tree().clone(),
+                packages
+                    .source_bytes(identity)
+                    .expect("source size is retained"),
+            )
+        };
+        updated
+            .insert(
+                identity.clone(),
+                ModelPackageDocument::from_value(tree),
+                source_bytes,
+            )
+            .expect("package identities remain unique");
+    }
+    *packages = updated;
 }
 
 /// Add a target edge to a package unit. The model-unit source adapter emits
 /// roots only, while TC-187's imported multi-unit rows require this FCD wire
 /// shape (`target` plus exact edge scale).
 fn add_package_unit_edge(
-    packages: &mut PackageInput,
+    packages: &mut ModelPackageInput,
     owner: &str,
     name: &str,
     dimension: &str,
     target: &str,
     scale: &str,
 ) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let origin = document["types"][0]["origin"].clone();
     document["units"]
         .as_array_mut()
@@ -102,14 +138,11 @@ fn add_package_unit_edge(
             "offset": "0",
             "origin": origin,
         }));
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
 fn add_package_unit_with_offset(
-    packages: &mut PackageInput,
+    packages: &mut ModelPackageInput,
     owner: &str,
     name: &str,
     dimension: &str,
@@ -117,8 +150,11 @@ fn add_package_unit_with_offset(
     scale: &str,
     offset: &str,
 ) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let origin = document["types"][0]["origin"].clone();
     document["units"]
         .as_array_mut()
@@ -132,15 +168,20 @@ fn add_package_unit_with_offset(
             "offset": offset,
             "origin": origin,
         }));
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
-fn add_package_root_unit(packages: &mut PackageInput, owner: &str, name: &str, dimension: &str) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+fn add_package_root_unit(
+    packages: &mut ModelPackageInput,
+    owner: &str,
+    name: &str,
+    dimension: &str,
+) {
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let origin = document["types"][0]["origin"].clone();
     document["units"]
         .as_array_mut()
@@ -153,18 +194,18 @@ fn add_package_root_unit(packages: &mut PackageInput, owner: &str, name: &str, d
             "offset": "0",
             "origin": origin,
         }));
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
 /// Add one derived dimension directly to a package document. FSpec U11z1
 /// needs an imported derived dimension; FR-710's model-unit parser emits base
 /// dimensions only, so this uses the source-equivalent Semantic IR record.
-fn add_derived_dimension(packages: &mut PackageInput, owner: &str, name: &str, base: &str) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+fn add_derived_dimension(packages: &mut ModelPackageInput, owner: &str, name: &str, base: &str) {
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let origin = document["types"][0]["origin"].clone();
     document["dimensions"]
         .as_array_mut()
@@ -179,20 +220,20 @@ fn add_derived_dimension(packages: &mut PackageInput, owner: &str, name: &str, b
             }],
             "origin": origin,
         }));
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
 fn add_compound_dimension(
-    packages: &mut PackageInput,
+    packages: &mut ModelPackageInput,
     owner: &str,
     name: &str,
     terms: &[(&str, &str)],
 ) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let origin = document["types"][0]["origin"].clone();
     document["dimensions"]
         .as_array_mut()
@@ -207,15 +248,15 @@ fn add_compound_dimension(
             })).collect::<Vec<_>>(),
             "origin": origin,
         }));
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
-fn add_package_base_dimension(packages: &mut PackageInput, owner: &str, name: &str) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+fn add_package_base_dimension(packages: &mut ModelPackageInput, owner: &str, name: &str) {
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let origin = document["types"][0]["origin"].clone();
     document["dimensions"]
         .as_array_mut()
@@ -227,24 +268,21 @@ fn add_package_base_dimension(packages: &mut PackageInput, owner: &str, name: &s
             "terms": [],
             "origin": origin,
         }));
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
-fn duplicate_package_dimension_identity(packages: &mut PackageInput, owner: &str) {
-    let bytes = packages.get(owner).expect("the selected package exists");
-    let mut document: serde_json::Value = serde_json::from_slice(bytes).expect("package JSON");
+fn duplicate_package_dimension_identity(packages: &mut ModelPackageInput, owner: &str) {
+    let mut document = packages
+        .get(owner)
+        .expect("the selected package exists")
+        .tree()
+        .clone();
     let first = document["dimensions"][0].clone();
     document["dimensions"]
         .as_array_mut()
         .expect("dimension rows")
         .push(first);
-    packages.insert(
-        owner.to_owned(),
-        std::sync::Arc::new(serde_json::to_vec(&document).expect("package JSON")),
-    );
+    replace_package_document(packages, owner, document);
 }
 
 fn vector(id: &str) -> &'static QualificationVector {
@@ -349,7 +387,7 @@ fn backend_division_rows_match_div07_and_div14() {
 
 /// Runs a unit against the authored package inputs and returns its first
 /// assembly refusal as the stable code/cause pair, or `None` when it checks.
-fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> {
+fn refusal(packages: ModelPackageInput, unit_body: &str) -> Option<(String, String)> {
     let declarations = match assembled(packages, unit_body) {
         Ok(declarations) => declarations,
         Err(refusal) => {
@@ -377,7 +415,7 @@ fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> 
 }
 
 fn assembled(
-    packages: PackageInput,
+    packages: ModelPackageInput,
     unit_body: &str,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -414,7 +452,7 @@ fn assembled(
     )
 }
 
-fn checked_package(packages: PackageInput, unit_body: &str) -> CheckedPackage {
+fn checked_package(packages: ModelPackageInput, unit_body: &str) -> CheckedPackage {
     let declarations = assembled(packages, unit_body).expect("the unit assembles");
     CheckedPackage::link(
         declarations
@@ -592,7 +630,7 @@ fn duplicate_unit_quantity_type_use_reports_u32_ambiguity() {
 }
 
 fn unit_graph_error(
-    packages: PackageInput,
+    packages: ModelPackageInput,
     unit_body: &str,
 ) -> (String, fsl_semantics::check::AssemblyError) {
     let unit_source = format!(
@@ -632,7 +670,7 @@ fn unit_graph_error(
     (unit_source, errors.remove(0))
 }
 
-fn equivalence_retained(packages: PackageInput, unit_body: &str) -> Vec<String> {
+fn equivalence_retained(packages: ModelPackageInput, unit_body: &str) -> Vec<String> {
     let refusal = assembled(packages, unit_body).expect_err("equivalence leg refuses");
     let error = refusal.errors.first().expect("one equivalence error");
     let AssemblyCause::DimensionEquivalence { retained, .. } = &error.cause else {

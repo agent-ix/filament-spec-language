@@ -57,6 +57,7 @@ tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "0c554260e75c7079779467bba01a9e366549676a" }
 
+fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.14.11"
 

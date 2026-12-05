@@ -50,7 +50,7 @@ fn tuple_document(include_tuple: bool) -> Vec<u8> {
 
 fn emit_with_tuple_source(tuple_is_referenced: bool) -> (CheckedPackage, Emission, Vec<u8>) {
     let document = tuple_document(tuple_is_referenced);
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the tuple package is admitted");
     let function = if tuple_is_referenced {
         "function keep using v(x: M::Pair): M::Pair pure { x }"
@@ -149,7 +149,7 @@ fn emit_with_model_tuple_and_union() -> (CheckedPackage, Emission, Vec<u8>) {
         vec![tuple_construct, union_construct],
     ))
     .expect("the selected model tuple and union document serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the selected model document is admitted");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -249,7 +249,7 @@ fn emit_with_bounded_rational_tuple_and_union() -> (CheckedPackage, Emission, Ve
         vec![value_type_construct, tuple_construct, union_construct],
     ))
     .expect("the bounded Rational tuple and union document serializes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the bounded Rational model document is admitted");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

@@ -144,10 +144,9 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
             )
             .expect("the package source parses")
             .into_value();
-            let packages = fsl_semantics::model::intake::package_input(
-                input.packages.iter().map(|input| input.bytes),
-            )
-            .expect("the package models admit");
+            let packages =
+                fsl_model_intake::package_input(input.packages.iter().map(|input| input.bytes))
+                    .expect("the package models admit");
             let models = select(&parsed, &packages, limits.model, &cancel)
                 .expect("the package models select")
                 .into_value();

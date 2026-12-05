@@ -6,10 +6,10 @@
 
 use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::package_input;
 use ix_trace_rs::trace;
 
 /// The names the reader gives `f`'s binding sites, in arena order.
@@ -49,7 +49,8 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
     );
     let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
         .expect("the checked package emits");
-    let no_domains = package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
+    let no_domains =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model closure");
     let read = fsl_package::read_evaluation_emission(
         &package,
         &emission,

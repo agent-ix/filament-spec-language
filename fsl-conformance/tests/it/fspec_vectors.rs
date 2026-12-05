@@ -6,7 +6,7 @@
 //! the published checked-package V2 schema (FSpec FR-342-AC-12).
 //!
 use fsl_foundation::{Code, IntakeLimits};
-use fsl_semantics::model::intake::{admit, package_input, read_records};
+use fsl_semantics::model::intake::{admit, read_records};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -18,7 +18,8 @@ fn orders() -> Value {
 /// reads.
 fn refusal_codes(document: &Value) -> Vec<Code> {
     let bytes = serde_json::to_vec(document).expect("JSON");
-    let input = package_input([bytes.as_slice()]).expect("the document declares an identity");
+    let input = fsl_model_intake::package_input([bytes.as_slice()])
+        .expect("the document declares an identity");
     let (_, parsed) =
         admit("acme/orders", &input, IntakeLimits::default()).expect("the selection admits");
     match read_records("acme/orders", &parsed) {

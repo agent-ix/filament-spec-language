@@ -129,7 +129,7 @@ fn replay_entry(
     selected: bool,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let (node, occurrence) = clause_identity(fixture);
-    replay_model_trace_with_temporal_selections(
+    crate::model_intake_support::replay_model_trace_with_temporal_selections(
         request(
             &fixture.package,
             &fixture.temporal_clock_selections,

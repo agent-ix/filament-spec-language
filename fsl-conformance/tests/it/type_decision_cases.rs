@@ -43,7 +43,7 @@ fn assert_pair(accepted: (&str, &[u8]), refused: (&str, &[u8]), code: Code, caus
             path: accepted.0,
             bytes: accepted.1,
         },
-        std::iter::empty::<&[u8]>(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

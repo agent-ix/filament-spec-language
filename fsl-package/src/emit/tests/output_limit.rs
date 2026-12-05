@@ -571,7 +571,7 @@ fn redefinition_chain_package(edges: usize) -> (CheckedPackage, Vec<u8>) {
         })],
     ))
     .expect("the chain package encodes");
-    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()])
         .expect("the chain package is admitted");
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
                 profile P = \"filament.model.complete/v1\";\n\

@@ -507,7 +507,7 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             },
             clock,
         )];
-        let models = fsl_semantics::model::intake::PackageInput::default();
+        let models = fsl_semantics::model::intake::ModelPackageInput::default();
         let selected = replay::select(&parsed, &models, limits.model, &cancel)
             .unwrap()
             .into_value();

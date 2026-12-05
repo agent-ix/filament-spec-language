@@ -785,12 +785,17 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_of(SOURCE, &fsl_semantics::model::intake::PackageInput::new(), &DependencyInput::default(), None)
+    fixture_of(
+        SOURCE,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &DependencyInput::default(),
+        None,
+    )
 }
 
 fn fixture_of(
     source: &str,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     check_mode: Option<filament_semantic_value::checking::CheckMode>,
 ) -> Fixture {
@@ -873,7 +878,7 @@ fn settle(
 ) -> TerminalRecord {
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
-            let replayed = crate::replay(wire, ReplayLimits::default());
+            let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
@@ -915,7 +920,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert!(wire.object_environment.is_none());
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
-    let replayed = crate::replay(wire.clone(), ReplayLimits::default());
+    let replayed = crate::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1091,7 +1096,7 @@ fn tc_774_an_undefined_application_item_is_refuted() {
     let source = format!("{SOURCE}function m using v(x: Int[0, 9]): Integer pure {{ 10 mod x }}\n");
     let fixture = fixture_of(
         &source,
-        &fsl_semantics::model::intake::PackageInput::new(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         Some(filament_semantic_value::checking::CheckMode::Kernel),
     );
@@ -1245,10 +1250,11 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         .request(&p, &[bound_at(p_x.clone())], &plugin(), input(p_x, 0))
         .expect("a function-contract item");
     assert_eq!(wire.stage_limits.get("emit.output_bytes"), Some(&raised));
-    crate::replay(wire.clone(), ReplayLimits::default()).expect("the raised limit replays");
+    crate::replay_with_fixture_packages(wire.clone(), ReplayLimits::default())
+        .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
-    let replayed = crate::replay(wire, ReplayLimits::default());
+    let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
     let Err(crate::ReplayRefusal::Recompile { refusal, .. }) = &replayed else {
         panic!("the recompile emits under the request's bound: {replayed:?}");
     };
@@ -1311,7 +1317,12 @@ fn tc_774_a_transitive_dependency_replays() {
     };
     let supplied =
         DependencyInput::new(vec![library("b", &b), library("c", &c)]).expect("supplied");
-    let fixture = fixture_of(&a, &fsl_semantics::model::intake::PackageInput::new(), &supplied, None);
+    let fixture = fixture_of(
+        &a,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &supplied,
+        None,
+    );
     let context = context(&fixture, CallerLimits::default());
     let (q, q_x) = declaration(&fixture, "q");
     let wire = context
@@ -1373,7 +1384,12 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
         .unwrap()
         .with_library_units("test/b", vec![second.clone(), first.clone()])
         .unwrap();
-    let fixture = fixture_of(&root, &fsl_semantics::model::intake::PackageInput::new(), &dependencies, None);
+    let fixture = fixture_of(
+        &root,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &dependencies,
+        None,
+    );
     let context = context(&fixture, CallerLimits::default());
     let (q, parameter) = declaration(&fixture, "q");
     let wire = context
@@ -1409,7 +1425,9 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
                     && bytes == &library.bytes
             }));
     }
-    let ReplayResult::Input(result) = crate::replay(wire, ReplayLimits::default()).unwrap() else {
+    let ReplayResult::Input(result) =
+        crate::replay_with_fixture_packages(wire, ReplayLimits::default()).unwrap()
+    else {
         panic!("the genuine multi-source function replays");
     };
     assert_eq!(result.value(), Some(crate::EvaluatedValue::Boolean(false)));

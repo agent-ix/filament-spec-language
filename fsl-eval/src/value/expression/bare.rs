@@ -516,12 +516,13 @@ fn evaluate_package_step_predicate(
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-    let projection = package
-        .project_hyper_match(&claim, condition)
-        .map_err(|failure| match failure {
-            fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
-            fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
-        })?;
+    let projection =
+        package
+            .project_hyper_match(&claim, condition)
+            .map_err(|failure| match failure {
+                fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+                fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+            })?;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
@@ -2461,12 +2462,12 @@ mod tests {
 
     fn population_collection_package() -> (
         fsl_package::CheckedPackage,
-        fsl_semantics::model::intake::PackageInput,
+        fsl_semantics::model::intake::ModelPackageInput,
     ) {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let model_bytes =
             include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-        let models = fsl_semantics::model::intake::package_input([model_bytes.as_slice()])
+        let models = fsl_model_intake::package_input([model_bytes.as_slice()])
             .expect("model document reads");
         let source_text = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -2534,8 +2535,7 @@ mod tests {
         clock["origin"]["generated"]["generatorIdentity"] = clock["identity"].clone();
         fields.push(clock);
         let document = serde_json::to_vec(&document).expect("JSON");
-        let models =
-            fsl_semantics::model::intake::package_input([document.as_slice()]).expect("Model");
+        let models = fsl_model_intake::package_input([document.as_slice()]).expect("Model");
         let source = "language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             profile m = \"filament.model.complete/v1\";\n\
@@ -2723,7 +2723,7 @@ mod tests {
     #[test]
     fn call_matches_the_checked_package_from_admitted_bytes() {
         let source = package();
-        let models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+        let models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
             .expect("the package selects no models");
         let read = fsl_package::read_evaluation_package(
             &source,
@@ -2903,7 +2903,7 @@ mod tests {
     #[test]
     fn unsupported_body_root_operation_keeps_generic_refusal_details() {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
-        let models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+        let models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
             .expect("the package selects no models");
         let source_text = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
