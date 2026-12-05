@@ -207,6 +207,7 @@ fn position_unit(clause: &CheckedTemporalClause) -> Option<&'static str> {
 
 /// Derive FR-251's tick plan and FR-252's per-plan timing obligations from a
 /// clause in its checked package and a target premise.
+#[implements("FSpec-FR-828-AC-3")]
 pub fn produce(
     package: &CheckedPackage,
     library: LibraryName,
@@ -336,7 +337,10 @@ pub fn produce(
         rate_limit,
         target.max_activations,
     )
-    .with_exact_positions(exact_positions);
+    .with_exact_positions(exact_positions)
+    .with_step_reads(fsl_eval::simulation::protocol::StepReads::Source(
+        node.step_reads(),
+    ));
     plan.root_premises()
         .validate()
         .map_err(MonitorPlanRefusal::Premise)?;
