@@ -585,22 +585,26 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
     }
 
     #[test]
-    #[trace("FR-350-AC-34")]
+    #[trace("FR-350-AC-32", "FR-350-AC-34")]
     fn unlisted_records_are_refused_before_the_host_and_record_refusals_stay_local() {
         let (files, contents) = fixture(b"{\"end\":true}\n", "missing.jsonl");
-        let inputs = inputs(&files[..2], &contents[..2]);
-        let (file, bytes) = request(&inputs).unwrap().expect("monitor request selected");
+        let input_set = inputs(&files[..2], &contents[..2]);
+        let (file, bytes) = request(&input_set)
+            .unwrap()
+            .expect("monitor request selected");
         let host = Host(Cell::new(0));
-        let error = execute(&inputs, file, bytes, &[], Some(&host)).unwrap_err();
+        let error = execute(&input_set, file, bytes, &[], Some(&host)).unwrap_err();
         assert_eq!(error.cause, Some("corpus-decode"));
         assert!(error.message.contains("records.jsonl") || error.message.contains("missing.jsonl"));
         assert_eq!(host.0.get(), 0, "closure failure occurs before execution");
 
         let records = b"{\"observation\":{\"sample\":{\"x\":{\"integer\":\"0\"}}}}\nnot-json\n{\"observation\":{\"sample\":{\"x\":{\"integer\":\"2\"}}}}\n";
         let (files, contents) = fixture(records, "records.jsonl");
-        let inputs = inputs(&files, &contents);
-        let (file, bytes) = request(&inputs).unwrap().expect("monitor request selected");
-        let result = execute(&inputs, file, bytes, &[], Some(&host)).unwrap();
+        let input_set = inputs(&files, &contents);
+        let (file, bytes) = request(&input_set)
+            .unwrap()
+            .expect("monitor request selected");
+        let result = execute(&input_set, file, bytes, &[], Some(&host)).unwrap();
         let document = result.actual.into_inner();
         assert!(
             document["events"]
@@ -646,7 +650,13 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
     #[trace("FR-350-AC-34")]
     fn multiple_monitor_requests_and_malformed_input_do_not_fall_back() {
         let (files, contents) = fixture(b"", "records.jsonl");
-        let mut duplicate_files = files.clone();
+        let mut duplicate_files: Vec<InputFile> = files
+            .iter()
+            .map(|file| InputFile {
+                kind: file.kind,
+                path: file.path.clone(),
+            })
+            .collect();
         let mut duplicate_contents = contents.clone();
         duplicate_files.push(InputFile {
             kind: InputKind::Input,
