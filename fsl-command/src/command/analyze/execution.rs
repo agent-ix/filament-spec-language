@@ -17,6 +17,9 @@ use serde::Serialize;
 
 use super::RoutedItems;
 
+#[cfg(all(test, feature = "test-support"))]
+mod composition_authoring_tests;
+
 impl super::AnalyzeExecution<'_> {
     /// Read and settle one original effective composition with its retained owners.
     ///

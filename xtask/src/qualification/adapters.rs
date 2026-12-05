@@ -36,6 +36,8 @@ mod qualify_corpus;
 mod read_result;
 mod refinement_gate;
 mod replay;
+#[cfg(all(test, feature = "test-support"))]
+mod residual_tests;
 mod runtime_authority;
 mod runtime_authority_observation;
 mod runtime_i11;

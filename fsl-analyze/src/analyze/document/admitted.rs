@@ -153,6 +153,23 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
+        let declaration = self.bound_source_declaration(request_index, package)?;
+        let request = fsl_replay::planner::SettlementRequest::read_bound_source(
+            package,
+            dependencies,
+            declaration,
+            bytes,
+            limits,
+            budget,
+        )?;
+        Ok(request.settle_bound(budget, self.certification)?)
+    }
+
+    fn bound_source_declaration(
+        &self,
+        request_index: u64,
+        package: &fsl_package::CheckedPackage,
+    ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
         if !self
             .source_owner
             .is_some_and(|original| std::ptr::eq(original, package))
@@ -177,15 +194,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             )?;
             declaration
         };
-        let request = fsl_replay::planner::SettlementRequest::read_bound_source(
-            package,
-            dependencies,
-            declaration,
-            bytes,
-            limits,
-            budget,
-        )?;
-        Ok(request.settle_bound(budget, self.certification)?)
+        Ok(declaration)
     }
 
     /// Settle a selected composition against its original admitted package owner.
@@ -202,6 +211,23 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
+        let declaration = self.bound_admitted_declaration(request_index, package)?;
+        let request = fsl_replay::planner::SettlementRequest::read_bound_admitted(
+            package,
+            dependencies,
+            declaration,
+            bytes,
+            limits,
+            budget,
+        )?;
+        Ok(request.settle_bound(budget, self.certification)?)
+    }
+
+    fn bound_admitted_declaration(
+        &self,
+        request_index: u64,
+        package: &fsl_package::BarePackage<'_>,
+    ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
         if !self
             .admitted_owner
             .is_some_and(|original| std::ptr::eq(original, package))
@@ -229,15 +255,34 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             )?;
             declaration
         };
-        let request = fsl_replay::planner::SettlementRequest::read_bound_admitted(
-            package,
-            dependencies,
-            declaration,
-            bytes,
-            limits,
-            budget,
-        )?;
-        Ok(request.settle_bound(budget, self.certification)?)
+        Ok(declaration)
+    }
+
+    /// Author structural keys from the same original source-bound factory as settlement.
+    /// No supplied pair or settlement result enters this test-only path.
+    ///
+    /// # Errors
+    /// Preserves original owner, declaration and cumulative budget refusals.
+    #[cfg(feature = "test-support")]
+    pub fn source_composition_for_authoring(
+        &self,
+        request_index: u64,
+        package: &fsl_package::CheckedPackage,
+    ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
+        self.bound_source_declaration(request_index, package)
+    }
+
+    /// Author structural keys from the same authenticated package factory as settlement.
+    ///
+    /// # Errors
+    /// Preserves original owner, declaration and cumulative budget refusals.
+    #[cfg(feature = "test-support")]
+    pub fn admitted_composition_for_authoring(
+        &self,
+        request_index: u64,
+        package: &fsl_package::BarePackage<'_>,
+    ) -> Result<fsl_replay::planner::PlannerDeclaration, CompositionSettlementRefusal> {
+        self.bound_admitted_declaration(request_index, package)
     }
 
     #[implements("FR-620-AC-18")]
