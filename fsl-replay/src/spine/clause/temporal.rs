@@ -860,6 +860,8 @@ pub(crate) type SnapshotRecord<'a> =
 pub(crate) struct SnapshotTape<'a> {
     /// The first snapshot whose admission failed, in trace order.
     pub(crate) failure: Option<&'a AdmissionFailure>,
+    /// The position of the first failed snapshot admission.
+    pub(crate) failure_at: Option<u64>,
     /// The object `over` names, resolved in the observation at position 0.
     pub(crate) over: Result<&'a filament_exact::ObjectReference, &'a OverMiss>,
     /// The descent to a violation's decisive atom.
@@ -1099,6 +1101,29 @@ pub(crate) fn resolve_over_in(
         .and_then(|environment| environment.objects().find(universe, &over.key))
         .cloned()
         .ok_or(OverMiss::Missing)
+}
+
+/// FR-350: report a later position's bound-object miss only when that
+/// position declares the named population complete.
+#[implements("FR-350-AC-35")]
+pub(crate) fn complete_population_over_failure(
+    run: &CompiledRun<'_>,
+    over_type: &ValueType,
+    over: &OverObject,
+    environment: &ObjectEnvironment,
+) -> Option<AdmissionFailure> {
+    match resolve_over(run, over_type, over, Some(environment)) {
+        Ok(_) | Err(OverMiss::NotReference) => None,
+        Err(OverMiss::Universe(failure)) => Some(failure),
+        Err(OverMiss::Missing) if environment.population_complete(&over.population) => {
+            let disposition = OverMiss::Missing.disposition(over);
+            let ClauseDisposition::Admit(failure) = &disposition else {
+                unreachable!("a missing over object has an admission disposition")
+            };
+            Some(failure.clone())
+        }
+        Err(OverMiss::Missing) => None,
+    }
 }
 
 /// The emitted package a clock-bearing trace is authenticated against.
@@ -2191,7 +2216,8 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
     "FR-194-AC-2",
     "FR-194-AC-3",
     "FR-820-AC-3",
-    "FR-643-AC-12"
+    "FR-643-AC-12",
+    "FR-350-AC-35"
 )]
 fn run_temporal_meter(
     run: &CompiledRun<'_>,
@@ -2532,18 +2558,24 @@ fn run_temporal_meter(
     }
     // FR-820: a carried snapshot state admitted each snapshot once; the
     // first that failed is the report, as the batch admission's.
-    if let Some(failure) = tape
-        .and_then(|tape| tape.snapshot)
-        .and_then(|tape| tape.failure)
-    {
-        return report(
-            ClauseDisposition::Admit(failure.clone()),
-            ClauseRunUsage::default(),
-            authenticated_temporal_selection.clone(),
-        );
+    if let Some(snapshot) = tape.and_then(|tape| tape.snapshot) {
+        if let Some(failure) = snapshot.failure {
+            let mut report = report(
+                ClauseDisposition::Admit(failure.clone()),
+                ClauseRunUsage::default(),
+                authenticated_temporal_selection.clone(),
+            );
+            report.refused_at = snapshot.failure_at;
+            return report;
+        }
     }
     let carried_snapshots = tape.is_some_and(|tape| tape.snapshot.is_some());
-    for document in trace.documents().filter(|_| !sampled && !carried_snapshots) {
+    let mut admitted_over = None;
+    for (position, document) in trace
+        .documents()
+        .filter(|_| !sampled && !carried_snapshots)
+        .enumerate()
+    {
         match admit_trace_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -2559,10 +2591,31 @@ fn run_temporal_meter(
                     admitted.document_bytes.saturating_add(usage.document_bytes);
                 admitted.objects = admitted.objects.saturating_add(usage.objects);
                 admitted.values = admitted.values.saturating_add(usage.values);
+                if let Some(over) = over {
+                    if position == 0 {
+                        admitted_over =
+                            Some(resolve_over(run, over_type, over, Some(&environment)));
+                    } else if matches!(admitted_over.as_ref(), Some(Ok(_))) {
+                        if let Some(failure) =
+                            complete_population_over_failure(run, over_type, over, &environment)
+                        {
+                            let mut report = report(
+                                ClauseDisposition::Admit(failure),
+                                ClauseRunUsage {
+                                    admission_consumed: admitted,
+                                    ..ClauseRunUsage::default()
+                                },
+                                authenticated_temporal_selection.clone(),
+                            );
+                            report.refused_at = Some(u64::try_from(position).unwrap_or(u64::MAX));
+                            return report;
+                        }
+                    }
+                }
                 environments.push(environment);
             }
             Err(failure) => {
-                return report(
+                let mut report = report(
                     ClauseDisposition::Admit(failure),
                     ClauseRunUsage {
                         admission_consumed: admitted,
@@ -2570,6 +2623,8 @@ fn run_temporal_meter(
                     },
                     authenticated_temporal_selection.clone(),
                 );
+                report.refused_at = Some(u64::try_from(position).unwrap_or(u64::MAX));
+                return report;
             }
         }
     }
@@ -2585,6 +2640,10 @@ fn run_temporal_meter(
             authenticated_temporal_selection.clone(),
         )
     };
+
+    if let (Some(over), Some(Err(miss))) = (over, admitted_over.as_ref()) {
+        return late(miss.disposition(over));
+    }
 
     // `over` resolves in the observation at position 0 (FR-330 Inputs).
     let resolved_over;

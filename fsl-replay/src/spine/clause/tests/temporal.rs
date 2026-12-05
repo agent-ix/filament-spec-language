@@ -789,6 +789,71 @@ fn ghost() -> ClauseRunRequest {
     )
 }
 
+/// FR-350-AC-35: whole-trace admission reports the first missing bound object
+/// before an unrelated later snapshot admission failure.
+#[trace("FR-350-AC-35")]
+#[test]
+fn a_complete_empty_snapshot_wins_over_a_later_bad_snapshot_in_the_whole_trace() {
+    let mut request = finite(Unit::Infinite, "Reaches", &[0, 1, 2]);
+    let documents = match &request.selection {
+        ClauseRunSelection::Temporal {
+            trace: TraceInput::Finite(documents),
+            ..
+        } => documents.clone(),
+        _ => panic!("a finite temporal trace"),
+    };
+    request.snapshots.insert(
+        documents[1].clone(),
+        snapshot(&documents[1], "current", &[]),
+    );
+    request.snapshots.insert(
+        documents[2].clone(),
+        snapshot(&documents[2], "pre", &[counter("c1", 2)]),
+    );
+
+    let report = crate::spine::run_clause(request).expect("the whole trace reports");
+    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
+        panic!(
+            "the complete empty population is the first refusal: {:?}",
+            report.disposition
+        );
+    };
+    assert_eq!(record.catalog.code(), "invalid_runtime_input");
+    assert_eq!(record.catalog.cause(), "wrong-role-mapping");
+    assert_eq!(report.refused_at, Some(1));
+}
+
+/// FR-330-AC-3, FR-350-AC-35: whole-trace admission keeps checking listed
+/// snapshots after a position-0 `over` miss, so a later admission failure
+/// remains the first refusal.
+#[trace("FR-330-AC-3", "FR-350-AC-35")]
+#[test]
+fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
+    let mut request = ghost();
+    let documents = match &request.selection {
+        ClauseRunSelection::Temporal {
+            trace: TraceInput::Finite(documents),
+            ..
+        } => documents.clone(),
+        _ => panic!("a finite temporal trace"),
+    };
+    request.snapshots.insert(
+        documents[1].clone(),
+        snapshot(&documents[1], "pre", &[counter("c1", 1)]),
+    );
+
+    let report = crate::spine::run_clause(request).expect("the whole trace reports");
+    let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
+        panic!(
+            "the later snapshot is the first refusal: {:?}",
+            report.disposition
+        );
+    };
+    assert_eq!(record.catalog.code(), "wrong_snapshot");
+    assert_eq!(record.catalog.cause(), "wrong-observation");
+    assert_eq!(report.refused_at, Some(1));
+}
+
 /// `name` over a lasso whose prefix is the first `prefix` of `values` and
 /// whose loop is the rest.
 pub(in crate::spine::clause::tests) fn lasso(
