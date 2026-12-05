@@ -947,7 +947,7 @@ pub(super) fn refuse_instance_scoped_step_read(
     let ModelCheckItem::Clause { clause, letters } = item else {
         return Ok(());
     };
-    if on_each && !matches!(letters.step_reads(), StepReads::Unread) {
+    if on_each && letters.step_reads().reads_any() {
         return Err(ModelCheckRefusal::StepReadInstanceScope {
             clause: clause.name().to_owned(),
         });
@@ -3208,29 +3208,6 @@ where
     })
 }
 
-/// Whether `reads` names at least one step identity (an empty source or
-/// package read set reads none).
-fn reads_any_step(reads: &StepReads) -> bool {
-    match reads {
-        StepReads::Unread => false,
-        StepReads::Source(reads) => {
-            !(reads.message.is_empty() && reads.delivery.is_empty() && reads.effect.is_empty())
-        }
-        StepReads::Package {
-            message,
-            delivery,
-            effect,
-            ..
-        } => !(message.is_empty() && delivery.is_empty() && effect.is_empty()),
-        StepReads::Unknown => true,
-        StepReads::Explicit(reads) => {
-            !reads.message.is_empty()
-                || !reads.delivery.is_empty()
-                || !matches!(&reads.effect, fsl_eval::simulation::protocol::EffectReads::Nodes(nodes) if nodes.is_empty())
-        }
-    }
-}
-
 /// Derive the protocol-anchor reads of the checked atoms used by the model
 /// checker. Constants and `holds` expressions are model-state atoms; an
 /// aggregate or any other atom form has no anchor derivation here.
@@ -3238,7 +3215,13 @@ fn reads_any_step(reads: &StepReads) -> bool {
 pub(super) fn protocol_anchor_reads(
     clause: &CheckedTemporalClause,
     atoms: &[FormulaNodeId],
+    step_reads: &StepReads,
 ) -> Option<BTreeSet<AnchorName>> {
+    // The value read at a position is the incoming step's, so a claim that
+    // reads a step identity sees every protocol step (FSL FR-894 "Visibility").
+    if step_reads.reads_any() {
+        return None;
+    }
     atoms
         .iter()
         .all(|atom| {
@@ -3505,13 +3488,7 @@ fn prepare(
         .iter()
         .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
         .collect();
-    // FSpec FR-828 "Visibility": the value read at a position is the incoming
-    // step's, so a claim that reads a step identity sees every protocol step.
-    let anchor_reads = if reads_any_step(&letters.step_reads()) {
-        None
-    } else {
-        protocol_anchor_reads(clause, &atoms)
-    };
+    let anchor_reads = protocol_anchor_reads(clause, &atoms, &letters.step_reads());
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
@@ -5601,7 +5578,7 @@ where
         // parent becomes `Reconstruct`, so that edge's read is evaluated with
         // its step; a node reached only by reconstruction has no position and
         // its read stays refused rather than guessed.
-        let reads_steps = !matches!(letters.step_reads(), StepReads::Unread);
+        let reads_steps = letters.step_reads().reads_any();
         if reads_steps {
             letters.at_step(match &node.parent {
                 Some((_, ParentStep::Stored(transition))) => {
@@ -6836,7 +6813,7 @@ mod atom_reading_cache_tests {
 }
 
 /// Whether EN-1's partial-order reduction treats every protocol step as
-/// visible to `item`'s claim (FSpec FR-828 "Visibility"): the claim names no
+/// visible to `item`'s claim (FSL FR-894 "Visibility"): the claim names no
 /// bounded set of anchors it reads. Used by focused integration tests.
 ///
 /// # Errors

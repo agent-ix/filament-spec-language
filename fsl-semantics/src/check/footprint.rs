@@ -1007,10 +1007,10 @@ impl<'a> Reader<'a> {
                     return Err(unsupported("protocol reference"))
                 }
                 // FSpec FR-828: a step identity read reads the step into the
-                // position, not a model location, so it adds no location. It
-                // is named so a new kind of read cannot be skipped by the
-                // fallthrough; the engine makes every protocol step visible
-                // to a claim that holds one (`protocol_anchor_reads`).
+                // position, not a model location, so it adds no location. The
+                // arm only documents that choice; `_ => {}` below still takes
+                // any other kind. The engine makes every protocol step visible
+                // to a claim that reads one (`protocol_anchor_reads`).
                 NodeKind::StepRead { .. } => {}
                 _ => {}
             }

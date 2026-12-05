@@ -256,7 +256,7 @@ fn with_captures(name: &str, body: &str) -> String {
     )
 }
 
-/// FSpec FR-828 "Comparisons" (TC-2068): an identity is compared with an
+/// FSpec FR-828 "Identities and types" (TC-2068): an identity is compared with an
 /// identity of the same kind, `Option` kept, and with `none`.
 #[trace("FSpec-TC-2068")]
 #[test]
@@ -273,7 +273,7 @@ fn identities_of_one_kind_compare_with_equality() {
     }
 }
 
-/// FSpec FR-828 "Comparisons": identities of two kinds, or an identity and a
+/// FSpec FR-828 "Identities and types": identities of two kinds, or an identity and a
 /// value that is not one, are not comparable; no order and no member apply.
 #[trace("FSpec-TC-2068")]
 #[test]
@@ -294,7 +294,7 @@ fn identities_of_different_kinds_or_a_non_identity_refuse() {
     }
 }
 
-/// FSpec FR-828 "Comparisons" (TC-2068): an identity is never comparable with
+/// FSpec FR-828 "Identities and types" (TC-2068): an identity is never comparable with
 /// `Bytes`, though its evaluator value is bytes. Without the same-kind guard
 /// `read = n` with `n: Option<Bytes>` would type as `Option<Bytes>` against
 /// `Option<Bytes>` and be admitted.

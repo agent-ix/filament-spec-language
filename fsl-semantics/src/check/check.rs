@@ -4799,7 +4799,7 @@ impl<'a> Typer<'a> {
                 operand.stored = integer;
             }
         }
-        // FSpec FR-828 "Comparisons": a step identity (bare or `Option`) is
+        // FSpec FR-828 "Identities and types": a step identity (bare or `Option`) is
         // compared only with an identity of the same kind. The identity type is
         // checker-local with no declaration, so the checked and stored operands
         // are compared as `Bytes` (the evaluator's identity encoding, injective
@@ -7753,7 +7753,7 @@ mod source_scope_tests {
 }
 
 /// `value_type` with its step identity leaf replaced by `Bytes`, the `Option`
-/// kept (FSpec FR-828 "Comparisons").
+/// kept (FSpec FR-828 "Identities and types").
 fn identity_as_bytes(value_type: &ValueType) -> ValueType {
     match value_type {
         ValueType::Option(payload) => {
