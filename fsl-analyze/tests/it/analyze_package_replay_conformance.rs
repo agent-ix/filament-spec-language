@@ -310,13 +310,7 @@ fn assert_equal_with_context(source: &Run, package: &Run, context: &str) {
 
 /// FR-636-AC-3, FR-850-AC-2: a supplied trace of `Placed`, `Got` and `Ship`
 /// replays `proved` from the package exactly as from the source.
-#[trace(
-    "TC-2410",
-    "FR-850-AC-2",
-    "FR-990-AC-12",
-    "FR-990-AC-14",
-    "FSpec-FR-059-AC-7"
-)]
+#[trace("TC-2410", "FR-850-AC-2", "FR-941-AC-1")]
 #[test]
 fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
@@ -330,45 +324,18 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_equal(&source, &package);
+    // FR-941 "Outputs": a finite-replay item publishes its record, which names
+    // the trace and the replayed step count; it carries no recording
+    // obligation rows.
     let item = source.item(0);
-    let rows = item["obligations"]
-        .as_array()
-        .expect("recording obligations");
-    let identities: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            (
-                row["obligation"]["kind"].as_str().expect("kind"),
-                row["obligation"]["node"].as_str(),
-            )
-        })
-        .collect();
+    assert_eq!(item["record"]["steps"], json!(3), "{item}");
     assert_eq!(
-        identities,
-        vec![
-            ("channel-premise", Some("Order")),
-            ("enabledness", Some("Flow::Done")),
-            ("constraint", Some("Flow::Done")),
-            ("enabledness", Some("Flow::Main::Decide::yes")),
-            ("control", Some("Flow::Main::Decide")),
-            ("enabledness", Some("Flow::Main::Got")),
-            ("constraint", Some("Flow::Main::Got")),
-            (
-                "causal-order",
-                Some("Flow::Main::Placed -> Flow::Main::Got")
-            ),
-            (
-                "causal-order",
-                Some("Flow::Main::Placed -> Flow::Main::Got")
-            ),
-            ("enabledness", Some("Flow::Main::Placed")),
-            ("constraint", Some("Flow::Main::Placed")),
-            ("closure", None),
-        ]
+        item["record"]["trace"],
+        json!({"authority": "test", "identity": "replayed"}),
+        "{item}"
     );
-    assert_eq!(rows[7]["witness"], json!([1, 0]));
-    assert_eq!(rows[8]["witness"], json!([1, 0]));
-    assert_eq!(item["record"]["obligations"], item["obligations"]);
+    assert!(item.get("obligations").is_none(), "{item}");
+    assert!(item["record"].get("obligations").is_none(), "{item}");
 }
 
 #[trace("FR-850-AC-2", "FR-941-AC-4")]

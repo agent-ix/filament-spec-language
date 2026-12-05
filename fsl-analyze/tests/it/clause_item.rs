@@ -1517,15 +1517,26 @@ fn every_replay_request_site_carries_the_runs_stage_limits() {
     let mut sites = 0;
     for file in ["clause_item.rs", "state_graph_item.rs", "hyper_route.rs"] {
         let source = std::fs::read_to_string(root.join(file)).expect("the site source");
-        for line in source.lines() {
-            let line = line.trim();
-            let Some(value) = line.strip_prefix("stage_limits:") else {
+        let mut lines = source.lines();
+        while let Some(line) = lines.next() {
+            let Some(first) = line.trim().strip_prefix("stage_limits:") else {
                 continue;
             };
             sites += 1;
-            let value = value.trim().trim_end_matches(',');
+            // A formatted member may continue over several lines, up to the
+            // comma that ends it.
+            let mut value = first.trim().to_owned();
+            while !value.ends_with(',') {
+                let Some(next) = lines.next() else { break };
+                value.push_str(next.trim());
+            }
+            let value = value.trim_end_matches(',');
+            // The run's helper, or its zone-certificate form, which extends
+            // the same `replay_stage_limits()` map with the check bounds.
             assert!(
-                value.ends_with(".replay_stage_limits()"),
+                value.ends_with(".replay_stage_limits()")
+                    || (value.contains(".replay_stage_limits_with_zone_certificate(")
+                        && value.ends_with(')')),
                 "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
             );
         }
