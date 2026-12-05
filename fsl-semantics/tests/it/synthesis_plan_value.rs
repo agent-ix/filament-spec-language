@@ -244,7 +244,7 @@ fn finite_arguments_preserve_types_and_refuse_unbounded_signatures() {
             &model,
             "Int[0,1]",
             "",
-            "forall(s in Reach.steps: present(s.arguments.amount))",
+            "forall(s in Reach.steps: s.arguments.amount = s.arguments.amount)",
         )
         .expect("a finite argument is carried by the sealed source record");
         let plan = synthesis.plan().unwrap();

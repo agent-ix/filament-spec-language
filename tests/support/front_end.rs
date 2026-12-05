@@ -540,14 +540,16 @@ pub fn dependency_fixture_identity(
     let mut visited = std::collections::BTreeSet::new();
     while let Some((original, formatted)) = pending.pop() {
         let original_emission =
-            fsl_package::emit_checked(original, fsl_package::EmitLimits::fixture()).unwrap();
+            fsl_package::emit_checked_for_fixture(original, fsl_package::EmitLimits::fixture())
+                .unwrap();
         assert!(
             original_emission.omitted().is_empty(),
             "{path}: original dependency emission omitted {:?}",
             original_emission.omitted()
         );
         let formatted_emission =
-            fsl_package::emit_checked(formatted, fsl_package::EmitLimits::fixture()).unwrap();
+            fsl_package::emit_checked_for_fixture(formatted, fsl_package::EmitLimits::fixture())
+                .unwrap();
         assert!(
             formatted_emission.omitted().is_empty(),
             "{path}: formatted dependency emission omitted {:?}",

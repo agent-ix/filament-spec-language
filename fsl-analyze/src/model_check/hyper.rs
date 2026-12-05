@@ -1622,7 +1622,7 @@ impl<'a> Run<'_, 'a> {
         explored: &[Explored<'_, '_>],
         totals: &Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        if !self.request.clause.mu_universal().is_empty() {
+        if self.request.clause.has_universal_match() {
             let mut matched = false;
             for run in explored {
                 match self.fair_cycle(run)? {
@@ -1862,7 +1862,7 @@ impl<'a> Run<'_, 'a> {
                 profile: evaluator_clause.profile(),
                 align_skip: evaluator_clause.align_skip(),
                 letters: self.request.letters,
-                matcher: (!clause.mu_universal().is_empty()).then_some(self.request.matcher),
+                matcher: clause.has_universal_match().then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
                 cancel: self.cancel,
@@ -1876,9 +1876,9 @@ impl<'a> Run<'_, 'a> {
                 body: evaluator_clause.formula(),
                 profile: evaluator_clause.profile(),
                 letters: self.request.letters,
-                universal_match: (!clause.mu_universal().is_empty())
+                universal_match: clause.has_universal_match()
                     .then_some(self.request.matcher),
-                existential_match: (!clause.mu_existential().is_empty())
+                existential_match: clause.has_existential_match()
                     .then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
@@ -1894,7 +1894,7 @@ impl<'a> Run<'_, 'a> {
                 profile: evaluator_clause.profile(),
                 sense: BodySense::Negated,
                 letters: self.request.letters,
-                matcher: (!clause.mu_universal().is_empty()).then_some(self.request.matcher),
+                matcher: clause.has_universal_match().then_some(self.request.matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter: self.request.meter,
                 cancel: self.cancel,

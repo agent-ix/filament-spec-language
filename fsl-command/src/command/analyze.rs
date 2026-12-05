@@ -747,6 +747,7 @@ fn package_input_refusal(
 
 /// A selected clause is distinct from an absent claim name, including when
 /// its checked form reaches a stage limit.
+#[implements("FR-940-AC-6")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
     refusal: fsl_semantics::check::PackageClauseRefusal,
@@ -957,6 +958,7 @@ mod package_intake_tests {
             populations: Vec::new(),
             fairness: Vec::new(),
             formula: vec![fsl_semantics::check::PackageFormulaNode::Constant(true)],
+            temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
         assert!(
@@ -2187,11 +2189,15 @@ fn admitted_exact_probability(
 }
 
 /// Whether `hyper` is the universal infinite-trace form the admitted package
-/// route settles: its other forms and profiles settle `unsupported` there where
-/// the source settlement runs them.
+/// route settles, aligned on a projection (`align skip`) or not and with or
+/// without a `match` block: its other forms and profiles settle `unsupported`
+/// there where the source settlement runs them.
 fn admitted_universal_hyper(hyper: &fsl_semantics::check::CheckedHyperClause) -> bool {
     use fsl_semantics::check::{HyperForm, TemporalProfile};
-    matches!(hyper.form(), Some(HyperForm::Universal))
+    matches!(
+        hyper.form(),
+        Some(HyperForm::Universal | HyperForm::ProjectionAligned)
+    )
         && matches!(
             hyper.profile(),
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension

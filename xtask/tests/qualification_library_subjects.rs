@@ -247,12 +247,35 @@ fn library_subject_vectors_execute() {
     assert_eq!(prove["outcome"], "failed", "{prove}");
 }
 
+/// Keeps the vector `id` first, plus one vector of the opposite class for the
+/// same capability: a primary capability needs both a positive and a refusal
+/// vector, so a lone vector would settle `incomplete`.
 fn only_vector(value: &mut Value, id: &str) {
-    value["vectors"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|row| row["id"] == id);
-    assert_eq!(value["vectors"].as_array().unwrap().len(), 1, "{id}");
+    let rows = value["vectors"].as_array().unwrap().clone();
+    let target = rows
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is not in the corpus"))
+        .clone();
+    let opposite = if target["class"] == "refusal" {
+        "positive"
+    } else {
+        "refusal"
+    };
+    let mut partner = rows
+        .iter()
+        .find(|row| row["capability_id"] == target["capability_id"] && row["class"] == opposite)
+        .unwrap_or_else(|| panic!("{id}: no {opposite} vector for its capability"))
+        .clone();
+    // The published analyze vectors name the hybrid reference backend, which
+    // this runner does not register; drop it as the checkout test does.
+    if let Some(registry) = partner
+        .pointer_mut("/expected/value/registry")
+        .and_then(Value::as_array_mut)
+    {
+        registry.retain(|entry| entry["backend"] != "fsl-hybrid-reference");
+    }
+    value["vectors"] = json!([target, partner]);
     // Recorded results name vectors of the full corpus.
     value["results"] = json!([]);
 }
@@ -287,13 +310,23 @@ fn vector_outcome(report: &Value, capability: &str, id: &str) -> String {
     match detailed {
         Some(vector) => vector["outcome"].as_str().unwrap().to_owned(),
         None => {
-            let passed = row["vector_counts"]
-                .as_object()
-                .unwrap()
+            let counts = row["vector_counts"].as_object().unwrap();
+            let total = |member: &str| {
+                counts
+                    .values()
+                    .map(|class| class[member].as_u64().unwrap_or(0))
+                    .sum::<u64>()
+            };
+            let passed = counts
                 .values()
                 .map(|class| class["outcomes"]["passed"].as_u64().unwrap())
                 .sum::<u64>();
-            assert_eq!(passed, 1, "{id} is the one passed vector: {row}");
+            // Passed vectors are not listed; every executed vector (the one
+            // under test and its opposite-class partner) passed.
+            assert!(
+                passed >= 1 && passed == total("executed"),
+                "{id} passed: {row}"
+            );
             "passed".to_owned()
         }
     }
@@ -344,7 +377,11 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_new_subject(
             "passed",
             "{id}: {baseline}"
         );
-        assert_eq!(capability_outcome(&baseline, capability), "passed", "{id}");
+        assert_eq!(
+            capability_outcome(&baseline, capability),
+            "passed",
+            "{id}: {baseline}"
+        );
         // A catalog code that differs from the real one keeps the corpus valid.
         let shown = value["vectors"][0].to_string();
         *value["vectors"][0]

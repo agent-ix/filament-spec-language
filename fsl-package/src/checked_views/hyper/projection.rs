@@ -2,6 +2,7 @@
 //! FR-940: an admitted hyper atom projected over its ordered atom slots.
 
 use filament_checked::node::NodeKind;
+use ix_trace_rs::implements;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
 use super::{group_member, integer, malformed, reference, text, BTreeMap, BTreeSet};
@@ -30,6 +31,55 @@ impl BareHyperTerm {
 }
 
 impl BarePackage<'_> {
+    /// Project the `match` conjunct whose condition node is `condition`
+    /// over its ordered step-label slots, with no source expression and no
+    /// re-lowering. Charges no evaluation work.
+    ///
+    /// # Errors
+    /// Preserves the hyper form's typed refusal. A foreign condition, or a
+    /// slot the walker does not bind at its level, refuses `MalformedNode`
+    /// at the selected hyperproperty node.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-16")]
+    pub fn project_hyper_match(
+        &self,
+        claim: &OccurrenceKey,
+        condition: &filament_exact::NodeKey,
+    ) -> Result<ReaderProtocolProjection, BareClauseRefusal> {
+        let form = self.hyper_clause_form(claim)?;
+        let conjunct = form
+            .match_conjuncts
+            .iter()
+            .find(|conjunct| conjunct.condition == *condition)
+            .ok_or_else(|| malformed(claim))?;
+        let (_, identities) = self.witness()?;
+        let walker = BareWalker::new(
+            self.package(),
+            identities,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            self.dependency_views(),
+        )
+        .map_err(crate::protocol_selection::SlotSelectionFailure::Fault)
+        .map_err(crate::BareSelectionFailure::from)?
+        .with_populations(self);
+        let projection = walker
+            .project_term(
+                condition,
+                &conjunct.binders,
+                ExpressionOwner::TypeDeclaration {
+                    name: "hyper package match".to_owned(),
+                },
+            )
+            .map_err(walk_failure)?;
+        for (level, binder) in conjunct.binders.iter().enumerate() {
+            if projection.local_slot(binder) != Some(level) {
+                return Err(malformed(claim));
+            }
+        }
+        Ok(projection)
+    }
+
     /// Project `atom` of the selected claim's package formula, binding all
     /// admitted atom slots in level order. Charges no evaluation work.
     ///

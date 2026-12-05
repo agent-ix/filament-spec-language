@@ -105,18 +105,17 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let form = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let graph = PackageDeclarations::assemble(
-        raw,
-        "example".to_owned(),
-        form,
-        fsl_semantics::model::intake::SelectedModels::default(),
-        Vec::new(),
-    )
-    .expect("the unit assembles")
-    .check(
+    let (graph, owner) = crate::emit::tests::check_prepared(
+        PackageDeclarations::assemble(
+            raw,
+            "example".to_owned(),
+            form,
+            fsl_semantics::model::intake::SelectedModels::default(),
+            Vec::new(),
+        )
+        .expect("the unit assembles"),
         CheckMode::Linked,
         CheckingLimits::default(),
-        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let selections = graph
@@ -141,8 +140,8 @@ fn compile_checked(declarations: &str) -> (Emission, Value, Checked) {
         claims: graph.hybrid_claims().to_vec(),
         sites: graph.hybrid_claim_sites().to_vec(),
     };
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &CheckedPackage::link(graph),
+    let emission = super::temporal_clause::emit_selected(
+        &CheckedPackage::link_prepared(graph, owner).expect("the original source owner links"),
         &selections,
         crate::EmitLimits::fixture(),
     )

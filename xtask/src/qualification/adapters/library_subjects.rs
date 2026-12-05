@@ -15,6 +15,9 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "analyze"),
     (ConsumerType::Tool, "prove"),
     (ConsumerType::Language, "export"),
+    (ConsumerType::Tool, "read-result"),
+    (ConsumerType::Tool, "refinement-gate"),
+    (ConsumerType::Tool, "qualify-corpus"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -26,13 +29,20 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
 }
 
 /// Execute one claimed pair, or `None` when this module does not own it.
-#[implements("FR-350-AC-43", "FR-350-AC-44", "FR-350-AC-45")]
+#[implements(
+    "FR-350-AC-43",
+    "FR-350-AC-44",
+    "FR-350-AC-45",
+    "FR-350-AC-63",
+    "FR-350-AC-64"
+)]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     consumer: ConsumerType,
     operation: &Operation,
     overrides: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    schemas: &super::Schemas,
 ) -> Option<Result<Execution, Failure>> {
     if !claims(consumer, operation) {
         return None;
@@ -41,6 +51,11 @@ pub(super) fn execute(
         (ConsumerType::Tool, "analyze") => analyze(inputs, overrides, analysis),
         (ConsumerType::Tool, "prove") => prove(inputs, overrides),
         (ConsumerType::Language, "export") => super::export::execute(inputs, overrides),
+        (ConsumerType::Tool, "read-result") => super::read_result::execute(inputs),
+        (ConsumerType::Tool, "refinement-gate") => super::refinement_gate::request(inputs)
+            .and_then(|(file, bytes)| super::refinement_gate::execute(inputs, file, bytes)),
+        (ConsumerType::Tool, "qualify-corpus") => super::qualify_corpus::request(inputs)
+            .and_then(|(file, bytes)| super::qualify_corpus::execute(inputs, file, bytes, schemas)),
         _ => return None,
     })
 }

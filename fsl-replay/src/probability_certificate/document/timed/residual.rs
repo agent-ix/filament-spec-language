@@ -19,6 +19,7 @@
 //! the obligation is a constant.
 
 use core::{convert::Infallible, fmt, marker::PhantomData};
+use filament_exact::{Integer, Rational};
 use fsl_foundation::walk::{
     debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
 };
@@ -391,7 +392,7 @@ impl Clause {
 
 /// A pending obligation: its kind, occurrence and clock, with a `mark` the
 /// monitor carries and never reads (the word tests keep the start time, the
-/// grid walk the elapsed time in grid ticks).
+/// symbolic walk the exact age of its clock).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Due<M> {
     pub(super) kind: OpKind,
@@ -1334,150 +1335,136 @@ pub(super) fn read_window_key(clause: &Clause, key: &[u8]) -> Result<Owed<()>, W
     read_window_member(clause, residual, &model_ranks)
 }
 
-// --- The grid walk ---------------------------------------------------------
+// --- The symbolic walk -----------------------------------------------------
 //
-// The region route walks time in ticks of `1 / subdivisions` of a base unit
-// (FR-922's interim walk). On it an obligation's mark is its elapsed time in
-// ticks. Its whole units and whether it has a fraction follow from the mark
-// alone, so the monitor reads and expires on marks; only the key ranks the
-// obligations' fractions together with the model clocks'.
+// The region route keeps an obligation's clock as its exact age in the
+// model's time unit, beside the model clocks' exact values (FR-922-AC-10).
+// The places and the fraction ranks are derived from the ages, jointly with
+// the model clocks, whenever a key or a delay needs them; no grid bounds the
+// number of classes. A region's representative uses one more tick a unit than
+// the region has fraction classes.
 
-/// The places of the model clocks `model`, each `(value, cap)` in ticks, and
-/// the residual with every obligation placed from its mark: the fraction
-/// ranks are taken over the live model clocks and the obligations together,
-/// an obligation past its window is its constant, and the result is in normal
-/// form. The model places keep `model`'s order.
-pub(super) fn grid_place(
+/// The exact age of an obligation clock, in the model's time unit.
+pub(super) type Age = Rational;
+
+/// The cap of an obligation's clock: one past the upper end of its span.
+fn cap_of(clause: &Clause, due: &Due<Age>) -> Option<u64> {
+    clause.interval(due.occurrence)?.span.to.checked_add(1)
+}
+
+/// The places of the model clocks `model` (values in the time unit, each below
+/// its region cap in `caps` or saturated) and the residual with every
+/// obligation placed from its age: the fraction ranks are taken over the
+/// unsaturated model clocks and the obligations together, an obligation past
+/// its window is its constant, and the result is in normal form. `base` is the
+/// ticks a time unit of the plain LCD grid the places count in.
+#[implements("FR-920-AC-2", "FR-196-AC-19")]
+pub(super) fn place(
     clause: &Clause,
-    subdivisions: u64,
-    model: &[(u64, u64)],
-    owed: &Owed<u64>,
-) -> (Vec<ClockPlace>, Owed<u64>) {
-    let (mut places, rank) = joint_places(subdivisions, model, owed);
-    let owed = elapse(clause, &mut places, owed, &mut |due| {
-        (due.mark / subdivisions, rank(due.mark % subdivisions))
-    });
-    (places, owed)
-}
-
-/// The key's reading of a walked residual (FR-920 "Keys"): the model clock
-/// places and every obligation re-ranked with them, in normal form. Nothing
-/// expires here; the walk expired each obligation as time passed it.
-pub(super) fn grid_key(
-    subdivisions: u64,
-    model: &[(u64, u64)],
-    owed: &Owed<u64>,
-) -> (Vec<ClockPlace>, Owed<u64>) {
-    let (mut places, rank) = joint_places(subdivisions, model, owed);
-    let ranked = owed.each_due(&mut |due| {
-        Owed::Wait(Due {
-            whole: due.mark / subdivisions,
-            rank: rank(due.mark % subdivisions),
-            ..due.clone()
-        })
-    });
-    let owed = settle_form(&mut places, &ranked);
-    (places, owed)
-}
-
-/// The model places and the rank of a tick fraction, over the live model
-/// clocks and the obligations' marks together.
-fn joint_places(
-    subdivisions: u64,
-    model: &[(u64, u64)],
-    owed: &Owed<u64>,
-) -> (Vec<ClockPlace>, impl Fn(u64) -> u32) {
-    let mut fractions: Vec<u64> = model
-        .iter()
-        .filter(|(value, cap)| value < cap)
-        .map(|(value, _)| value % subdivisions)
-        .chain(owed.dues().iter().map(|due| due.mark % subdivisions))
-        .filter(|fraction| *fraction > 0)
-        .collect();
-    fractions.sort_unstable();
-    fractions.dedup();
-    let rank = move |fraction: u64| -> u32 {
-        fractions
+    model: &[Rational],
+    caps: &[u64],
+    base: u64,
+    owed: &Owed<Age>,
+) -> Option<(Vec<ClockPlace>, Owed<Age>)> {
+    let coordinates = race_clocks(clause, owed)?;
+    let mut values = model.to_vec();
+    let mut all_caps = caps.to_vec();
+    for (age, cap) in &coordinates {
+        values.push(age.clone());
+        all_caps.push(*cap);
+    }
+    let region = CheckerRegion::from_valuation(&values, &all_caps, base)?;
+    let places = region.places();
+    let (model_places, due_places) = places.split_at(model.len());
+    let mut model_places = model_places.to_vec();
+    let owed = elapse(clause, &mut model_places, owed, &mut |due| {
+        let cap = cap_of(clause, due).unwrap_or(0);
+        let at = coordinates
             .iter()
-            .position(|held| *held == fraction)
-            .map_or(0, |at| u32::try_from(at + 1).unwrap_or(u32::MAX))
-    };
-    let places: Vec<ClockPlace> = model
+            .position(|(age, held)| *age == due.mark && *held == cap);
+        match at.and_then(|at| due_places.get(at)) {
+            Some(ClockPlace::Integer(whole)) => (*whole, 0),
+            Some(ClockPlace::Open { integer, class }) => (*integer, *class),
+            // Saturated: past the upper end.
+            _ => (cap, 0),
+        }
+    });
+    Some((model_places, owed))
+}
+
+/// The exact values of places in the representative of their region: the
+/// ticks a unit are one more than the fraction classes, so a class `k` is `k`
+/// of that many parts above its integer. The model clocks come first, in the
+/// order of `places`, with their `caps`; each obligation then carries the age
+/// its own place gives, its places already compacted with the model's.
+#[implements("FR-920-AC-2", "FR-922-AC-10")]
+pub(super) fn lift(
+    places: &[ClockPlace],
+    caps: &[u64],
+    base: u64,
+    owed: &Owed<Age>,
+) -> Option<(Vec<Rational>, Owed<Age>)> {
+    let classes = places
         .iter()
-        .map(|(value, cap)| {
-            if value >= cap {
-                ClockPlace::Saturated
-            } else if value % subdivisions == 0 {
-                ClockPlace::Integer(value / subdivisions)
-            } else {
-                ClockPlace::Open {
-                    integer: value / subdivisions,
-                    class: rank(value % subdivisions),
-                }
-            }
+        .filter_map(|place| match place {
+            ClockPlace::Open { class, .. } => Some(*class),
+            _ => None,
         })
-        .collect();
-    (places, rank)
+        .chain(owed.dues().iter().map(|due| due.rank))
+        .max()
+        .unwrap_or(0);
+    let parts = u64::from(classes).checked_add(1)?;
+    let value = |whole: u64, rank: u32| -> Option<Rational> {
+        let numerator = whole.checked_mul(parts)?.checked_add(u64::from(rank))?;
+        Rational::new(
+            Integer::from(numerator),
+            Integer::from(parts.checked_mul(base)?),
+        )
+        .ok()
+    };
+    let mut model = Vec::with_capacity(places.len());
+    for (place, cap) in places.iter().zip(caps) {
+        model.push(match place {
+            ClockPlace::Integer(whole) => value(*whole, 0)?,
+            ClockPlace::Open { integer, class } => value(*integer, *class)?,
+            ClockPlace::Saturated => value(*cap, 0)?,
+        });
+    }
+    let mut lifted = true;
+    let owed = owed.each_due(&mut |due| match value(due.whole, due.rank) {
+        Some(mark) => Owed::Wait(Due {
+            mark,
+            ..due.clone()
+        }),
+        None => {
+            lifted = false;
+            Owed::Wait(due.clone())
+        }
+    });
+    lifted.then_some((model, owed))
 }
 
-/// The residual at position zero of the grid walk.
-#[implements("FR-204-AC-21")]
-pub(super) fn grid_origin(
-    clause: &Clause,
-    subdivisions: u64,
-    truth: &dyn Fn(usize) -> bool,
-) -> Owed<u64> {
-    let owed = at_origin(clause, &mut [], truth, &0);
-    grid_place(clause, subdivisions, &[], &owed).1
-}
-
-/// The residual after a position with predicate values `truth`.
-#[implements("FR-204-AC-21")]
-pub(super) fn grid_read(
-    clause: &Clause,
-    subdivisions: u64,
-    owed: &Owed<u64>,
-    truth: &dyn Fn(usize) -> bool,
-) -> Owed<u64> {
-    let read = at_position(clause, &mut [], owed, truth, &0);
-    grid_place(clause, subdivisions, &[], &read).1
-}
-
-/// The residual one tick later: every obligation clock advances, none is
-/// read (a delay is not a position), and each past its window expires.
-#[implements("FR-204-AC-21")]
-pub(super) fn grid_tick(clause: &Clause, subdivisions: u64, owed: &Owed<u64>) -> Owed<u64> {
-    let later = remark(owed, &|mark| mark.saturating_add(1));
-    grid_place(clause, subdivisions, &[], &later).1
-}
-
-/// The residual with every mark replaced by `change` of it.
-pub(super) fn remark(owed: &Owed<u64>, change: &dyn Fn(u64) -> u64) -> Owed<u64> {
+/// Every obligation's age advanced by `by`.
+pub(super) fn aged(owed: &Owed<Age>, by: &Rational) -> Owed<Age> {
     owed.each_due(&mut |due| {
         Owed::Wait(Due {
-            mark: change(due.mark),
+            mark: due.mark.add(by),
             ..due.clone()
         })
     })
-}
-
-/// The marks of the pending obligations.
-pub(super) fn marks(owed: &Owed<u64>) -> Vec<u64> {
-    owed.dues().iter().map(|due| due.mark).collect()
 }
 
 /// Distinct obligation clock coordinates in canonical operand order, with
 /// each obligation's own comparison cap. Equal ages with different expiry
 /// bounds remain distinct dimensions of the race region.
 #[implements("FR-204-AC-21")]
-pub(super) fn race_clocks(clause: &Clause, owed: &Owed<u64>) -> Option<Vec<(u64, u64)>> {
+pub(super) fn race_clocks(clause: &Clause, owed: &Owed<Age>) -> Option<Vec<(Age, u64)>> {
     let mut pending = vec![owed];
-    let mut clocks = Vec::new();
+    let mut clocks: Vec<(Age, u64)> = Vec::new();
     while let Some(node) = pending.pop() {
         match node {
             Owed::Wait(due) => {
-                let cap = clause.interval(due.occurrence)?.span.to.checked_add(1)?;
-                let coordinate = (due.mark, cap);
+                let coordinate = (due.mark.clone(), cap_of(clause, due)?);
                 if !clocks.contains(&coordinate) {
                     clocks.push(coordinate);
                 }
@@ -1519,33 +1506,32 @@ pub(super) fn race_places<M: Clone>(
     Some(clocks)
 }
 
-/// Reconstruct the monitor at one selected symbolic race cell and expire
-/// obligations before the landed position is read.
+/// Reconstruct the monitor at one selected symbolic race cell: each
+/// obligation takes the age `after` gives its coordinate in `before`, and
+/// those past their window expire before the landed position is read.
 #[implements("FR-204-AC-21")]
 pub(super) fn at_race_clocks(
     clause: &Clause,
-    owed: &Owed<u64>,
-    before: &[(u64, u64)],
-    after: &[u64],
-    model: &[(u64, u64)],
-    subdivisions: u64,
-) -> Option<Owed<u64>> {
+    owed: &Owed<Age>,
+    before: &[(Age, u64)],
+    after: &[Age],
+    model: &[Rational],
+    caps: &[u64],
+    base: u64,
+) -> Option<Owed<Age>> {
     if before.len() != after.len() {
         return None;
     }
     let mut complete = true;
     let mapped = owed.each_due(&mut |due| {
-        let cap = clause
-            .interval(due.occurrence)
-            .and_then(|interval| interval.span.to.checked_add(1));
-        let next = cap
+        let next = cap_of(clause, due)
             .and_then(|cap| {
                 before
                     .iter()
-                    .position(|coordinate| *coordinate == (due.mark, cap))
+                    .position(|(age, held)| *age == due.mark && *held == cap)
             })
             .and_then(|index| after.get(index))
-            .copied();
+            .cloned();
         if let Some(mark) = next {
             Owed::Wait(Due {
                 mark,
@@ -1556,20 +1542,10 @@ pub(super) fn at_race_clocks(
             Owed::Wait(due.clone())
         }
     });
-    complete.then(|| grid_place(clause, subdivisions, model, &mapped).1)
-}
-
-/// The number of distinct fractional parts, zero included, among the live
-/// model clocks `model` and the obligations. The walk represents a state's
-/// region only while this is below `subdivisions` less one (FR-922-AC-10).
-pub(super) fn grid_classes(subdivisions: u64, model: &[(u64, u64)], owed: &Owed<u64>) -> usize {
-    let held: BTreeSet<u64> = model
-        .iter()
-        .filter(|(value, cap)| value < cap)
-        .map(|(value, _)| value % subdivisions)
-        .chain(owed.dues().iter().map(|due| due.mark % subdivisions))
-        .collect();
-    held.len()
+    if !complete {
+        return None;
+    }
+    Some(place(clause, model, caps, base, &mapped)?.1)
 }
 
 /// The residual without its marks.
@@ -1890,16 +1866,19 @@ mod tests {
                 }),
             )),
         ));
-        let owed = at_origin(&clause, &mut [], &|index| index == 1, &0_u64);
+        let owed = at_origin(&clause, &mut [], &|index| index == 1, &age(0, 1));
         let clocks = race_clocks(&clause, &owed).expect("pending interval clocks");
-        assert_eq!(clocks, vec![(0, 4), (0, 2)]);
-        let pending = at_race_clocks(&clause, &owed, &clocks, &[2, 2], &[], 3)
-            .expect("inside both intervals");
+        assert_eq!(clocks, vec![(age(0, 1), 4), (age(0, 1), 2)]);
+        let at = |ages: &[Age]| at_race_clocks(&clause, &owed, &clocks, ages, &[], &[], 1);
+        let pending = at(&[age(2, 3), age(2, 3)]).expect("inside both intervals");
         assert_eq!(pending.settled(), None);
-        let expired = at_race_clocks(&clause, &owed, &clocks, &[6, 6], &[], 3)
-            .expect("after the first expiry");
+        let expired = at(&[age(2, 1), age(2, 1)]).expect("after the first expiry");
         assert_eq!(expired.settled(), Some(false));
-        assert!(at_race_clocks(&clause, &owed, &clocks, &[6], &[], 3).is_none());
+        assert!(at(&[age(2, 1)]).is_none());
+    }
+
+    fn age(numerator: u64, denominator: u64) -> Age {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("an age")
     }
 
     fn load(file: &str) -> Option<Value> {
@@ -2282,14 +2261,14 @@ mod tests {
     }
 
     /// FR-204's `Step`, `always[0 ms, 0 ms] eventually[2 ms, 2 ms]
-    /// holds(not c.late)`, on a grid of three ticks a unit: only position 0
-    /// is stamped 0, and no position is stamped 2 (the step is at 3), so the
-    /// value is 0. Walked tick by tick with no read inside the delay, the
-    /// residual rejects once the `eventually` clock passes 2; a reading of
-    /// the 2 ms instant (`late` false there) would wrongly accept.
+    /// holds(not c.late)`: only position 0 is stamped 0, and no position is
+    /// stamped 2 (the step is at 3), so the value is 0. Aged by exact delays
+    /// with no read inside them, the residual rejects once the `eventually`
+    /// clock passes 2; a reading of the 2 ms instant (`late` false there)
+    /// would wrongly accept.
     #[trace("FR-204-AC-21")]
     #[test]
-    fn the_grid_walk_reads_no_position_inside_a_delay() {
+    fn the_symbolic_walk_reads_no_position_inside_a_delay() {
         let clause = Clause::new(&Written::Always(
             Span::closed(0, 0),
             Box::new(Written::Eventually(
@@ -2301,45 +2280,41 @@ mod tests {
             )),
         ));
         let late = |value: bool| move |_: usize| value;
-        let origin = grid_origin(&clause, 3, &late(false));
+        let later =
+            |owed: &Owed<Age>, by: Age| place(&clause, &[], &[], 1, &aged(owed, &by)).unwrap().1;
+        let origin = at_origin(&clause, &mut [], &late(false), &age(0, 1));
         assert_eq!(
             write_member(&origin).1,
             br#"["and",["always","0","0","0"],["eventually","1","0","0"]]"#.to_vec()
         );
-        let mut owed = origin.clone();
-        for _ in 0..6 {
-            owed = grid_tick(&clause, 3, &owed);
-        }
+        let owed = later(&origin, age(2, 1));
         assert_eq!(
             write_member(&owed).1,
             br#"["eventually","1","2","0"]"#.to_vec(),
             "at 2 ms the obligation is pending, and the delay read nothing"
         );
         assert_eq!(
-            grid_read(&clause, 3, &owed, &late(false)).settled(),
+            at_position(&clause, &mut [], &owed, &late(false), &age(0, 1)).settled(),
             Some(true),
             "a position at 2 ms with `late` false would meet it"
         );
-        let past = grid_tick(&clause, 3, &owed);
+        let past = later(&owed, age(1, 3));
         assert_eq!(past.settled(), Some(false), "past 2 ms it rejects");
         // The step at 3 ms reads `late` true: still rejected.
-        let mut at_step = past;
-        for _ in 0..2 {
-            at_step = grid_tick(&clause, 3, &at_step);
-        }
+        let at_step = later(&past, age(2, 3));
         assert_eq!(
-            grid_read(&clause, 3, &at_step, &late(true)).settled(),
+            at_position(&clause, &mut [], &at_step, &late(true), &age(0, 1)).settled(),
             Some(false)
         );
     }
 
     /// FR-920 "Keys": obligation fractions rank together with the model
-    /// clocks'. On a grid of three ticks, a model clock at 2/3 and an
-    /// `eventually` obligation at 1/3: the obligation holds class 1 and the
-    /// model clock class 2; a saturated clock has none.
-    #[trace("FR-196-AC-19")]
+    /// clocks'. A model clock at 2/3 and an `eventually` obligation at 1/3:
+    /// the obligation holds class 1 and the model clock class 2; a saturated
+    /// clock has none. The representative then has three parts a unit.
+    #[trace("FR-196-AC-19", "FR-922-AC-10")]
     #[test]
-    fn the_grid_walk_ranks_obligation_and_model_fractions_together() {
+    fn the_symbolic_walk_ranks_obligation_and_model_fractions_together() {
         let clause = Clause::new(&Written::Eventually(
             Span::closed(1, 2),
             Box::new(Written::Predicate {
@@ -2347,9 +2322,11 @@ mod tests {
                 reads_clock: false,
             }),
         ));
-        let origin = grid_origin(&clause, 3, &|_| false);
-        let later = grid_tick(&clause, 3, &origin);
-        let (places, owed) = grid_place(&clause, 3, &[(2, 7), (9, 7)], &later);
+        let origin = at_origin(&clause, &mut [], &|_| false, &age(0, 1));
+        let later = aged(&origin, &age(1, 3));
+        let model = [age(2, 3), age(3, 1)];
+        let caps = [3, 3];
+        let (places, owed) = place(&clause, &model, &caps, 1, &later).expect("placed");
         assert_eq!(
             places,
             vec![
@@ -2364,7 +2341,34 @@ mod tests {
             write_member(&owed).1,
             br#"["eventually","0","0","1"]"#.to_vec()
         );
-        assert_eq!(grid_classes(3, &[(2, 7), (9, 7)], &owed), 2);
+        let (values, lifted) = lift(&places, &caps, 1, &owed).expect("lifted");
+        assert_eq!(values, vec![age(2, 3), age(3, 1)]);
+        assert_eq!(race_clocks(&clause, &lifted), Some(vec![(age(1, 3), 3)]));
+    }
+
+    /// FR-922-AC-10: no class count is refused. A model clock and an
+    /// obligation at each of twenty distinct fractions are placed with twenty
+    /// classes, and the representative of the region holds them again.
+    #[trace("FR-922-AC-10")]
+    #[test]
+    fn the_symbolic_walk_places_any_number_of_fraction_classes() {
+        let clause = Clause::new(&Written::Eventually(
+            Span::closed(0, 3),
+            Box::new(Written::Predicate {
+                index: 0,
+                reads_clock: false,
+            }),
+        ));
+        let origin = at_origin(&clause, &mut [], &|_| false, &age(0, 1));
+        let model: Vec<Age> = (1..=20).map(|k| age(k, 21)).collect();
+        let caps = vec![5; 20];
+        let (places, owed) =
+            place(&clause, &model, &caps, 1, &aged(&origin, &age(1, 2))).expect("placed");
+        assert_eq!(ranks_of(&places).iter().max(), Some(&21));
+        let (values, _) = lift(&places, &caps, 1, &owed).expect("lifted");
+        assert_eq!(values[0], age(1, 22));
+        assert_eq!(values[19], age(21, 22));
+        assert_eq!(owed.dues()[0].rank, 11);
     }
 
     fn window_key(model_class: u32, claim: bool, monitor: Value) -> Vec<u8> {

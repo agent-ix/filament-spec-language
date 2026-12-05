@@ -382,7 +382,7 @@ fn a_bound_below_the_typed_rows_refuses_before_the_later_rows_are_built() {
         .map(|index| super::probabilistic::claim(&format!("C{index}_{}", "x".repeat(2_000)), "0.5"))
         .collect();
     let refs: Vec<&str> = claims.iter().map(String::as_str).collect();
-    let package = super::probabilistic::claims_package(&refs);
+    let package = super::probabilistic::claims_package_plain(&refs);
     let emit = |bound: u64| {
         crate::emit::emit_checked_uncached(&package, &Cancel::new(), EmitLimits::new(bound))
     };

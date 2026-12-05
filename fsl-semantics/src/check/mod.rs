@@ -142,7 +142,9 @@ pub mod imports;
 pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
+mod temporal_source;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
+pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
@@ -176,6 +178,7 @@ mod refinement;
 mod refusal;
 mod region;
 mod reward_validation;
+pub(crate) mod step_read;
 #[cfg(any(test, feature = "test-support"))]
 /// Test-only helpers for S3 check fixtures.
 pub mod test_support {
@@ -227,10 +230,11 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
     ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
     Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
-    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
-    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageEachActivation, PackageGuard, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler, ProbabilisticCause,
+    ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation, QualitativeForm,
+    RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
+    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -322,6 +326,7 @@ pub use lowering::{
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
+    StepReadTerm,
 };
 pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
@@ -624,7 +629,8 @@ pub use hyper_clause::{
     CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperCause,
     HyperDeclaration, HyperDeclarations, HyperForm, HyperIdentity, HyperTraceFamily,
     HyperUnsupported, MatchPart, ModelAlias, ObjectParameter, OperationContractClaim,
-    PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier, StepRead, STUTTER_TEXT,
+    PackageAlignSkip, PackageHyperForm, PackageHyperParameter, PackageHyperQuantifier,
+    PackageMatchConjunct, StepRead, STUTTER_TEXT,
 };
 pub use identity::{
     to_kernel_value_type, CheckedClauseKind, CheckedTypeNode, CompositeForm,
@@ -2708,6 +2714,7 @@ impl PackageDeclarations {
     )]
     #[implements("FSpec-FR-322-AC-267")]
     #[implements("FR-397-AC-10")]
+    #[implements("FR-212-AC-3")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -5578,6 +5585,7 @@ impl PackageDeclarations {
             &source,
             &package_name,
         );
+        scope.set_step_targets(&package_name, &checked_protocols);
         let temporal_declarations = temporal_clause::TemporalDeclarations {
             scope: &scope,
             selections: &self.temporal_selections,
@@ -6265,7 +6273,12 @@ impl PackageDeclarations {
                 &[]
             }
         };
-        lowering.begin_protocols(self.protocols.len());
+        lowering.begin_protocols(
+            self.protocols
+                .iter()
+                .map(|protocol| protocol.name.name.clone())
+                .collect(),
+        );
         let temporal_positions: BTreeMap<usize, usize> = checked_temporal
             .iter()
             .enumerate()
@@ -6331,7 +6344,35 @@ impl PackageDeclarations {
         let deferred_protocol_fairness: BTreeSet<usize> = checked_temporal
             .iter()
             .enumerate()
-            .filter_map(|(dense, (_, checked, _))| {
+            .filter_map(|(dense, (source, checked, conditions))| {
+                // FSpec FR-828: a clause that reads a step of a protocol with
+                // attempts lowers after the protocol's nodes are settled.
+                let reads_attempts = conditions.all().any(|condition| {
+                    condition
+                        .body
+                        .root()
+                        .step_read_protocols()
+                        .into_iter()
+                        .any(|read| {
+                            protocol_places
+                                .get(read)
+                                .copied()
+                                .flatten()
+                                .and_then(|place| protocol_list.get(place))
+                                .is_some_and(|protocol| {
+                                    protocol
+                                        .checked
+                                        .controls
+                                        .controls
+                                        .iter()
+                                        .any(|control| control.step() == ControlStep::Attempt)
+                                        || !protocol.checked.obligations.compensations.is_empty()
+                                })
+                        })
+                });
+                if reads_attempts {
+                    return Some(dense);
+                }
                 checked
                     .protocol_fairness()
                     .any(|(fairness, _)| {
@@ -6346,11 +6387,32 @@ impl PackageDeclarations {
                                     .iter()
                                     .any(|control| control.step() == ControlStep::Attempt)
                                     || !protocol.checked.obligations.compensations.is_empty()
+                                    // QSL-4214: the protocol lists this clause in
+                                    // `requires temporal`, so its clause waits for
+                                    // the nodes the targets name.
+                                    || protocol
+                                        .checked
+                                        .requirements
+                                        .iter()
+                                        .any(|requirement| requirement.temporal == *source)
                             })
                     })
                     .then_some(dense)
             })
             .collect();
+        lowering.defer_protocols_for_fairness(
+            protocol_list
+                .iter()
+                .filter(|protocol| {
+                    protocol.checked.requirements.iter().any(|requirement| {
+                        temporal_positions
+                            .get(&requirement.temporal)
+                            .is_some_and(|dense| deferred_protocol_fairness.contains(dense))
+                    })
+                })
+                .map(|protocol| protocol.source_index)
+                .collect(),
+        );
         let order = lowering::dependency_order(&function_edges, &protocol_edges, &temporal_edges);
         let mut lower_protocol = |lowering: &mut lowering::Lowering<'_>,
                                   _refusals: &mut Vec<SemanticCheckRefusal>,
@@ -6420,6 +6482,7 @@ impl PackageDeclarations {
                 refusals.extend(lowering.function_group(group, &inputs));
             }
         };
+        let mut hooked: BTreeSet<usize> = BTreeSet::new();
         let mut lowered_temporal: Vec<Option<lowering::LoweredTemporalClause>> =
             std::iter::repeat_with(|| None)
                 .take(checked_temporal.len())
@@ -7178,9 +7241,41 @@ impl PackageDeclarations {
             match protocol_reference::inputs(&self.protocols, &protocol_places, &checked_protocols)
             {
                 Ok(inputs) => {
-                    if let Err(refusal) =
-                        lowering.protocol_nodes_with_attempts(&inputs, &attempts, &compensations)
-                    {
+                    // QSL-4214: lower a temporal clause with protocol fairness
+                    // targets when the protocol that requires it is keyed. It
+                    // runs only once every protocol the clause targets has
+                    // recorded its nodes. Order limit: if P2 requires a clause
+                    // that targets P, declared after P2, the hook does not lower
+                    // it for P2 (P2 refuses `MissingName`) and the protocols
+                    // after P2 are not keyed. A two-pass order would lift it.
+                    let mut lower_required =
+                        |lowering: &mut lowering::Lowering<'_>, source: usize| {
+                            let Some(&dense) = temporal_positions.get(&source) else {
+                                return;
+                            };
+                            let ready = checked_temporal.get(dense).is_some_and(|(_, c, _)| {
+                                c.protocol_fairness().all(|(fairness, _)| {
+                                    lowering.has_protocol_members(&fairness.protocol)
+                                })
+                            });
+                            if ready
+                                && deferred_protocol_fairness.contains(&dense)
+                                && hooked.insert(dense)
+                            {
+                                lower_temporal(
+                                    lowering,
+                                    &mut refusals,
+                                    dense,
+                                    &mut lowered_temporal,
+                                );
+                            }
+                        };
+                    if let Err(refusal) = lowering.protocol_nodes_with_attempts(
+                        &inputs,
+                        &attempts,
+                        &compensations,
+                        &mut lower_required,
+                    ) {
                         refusals.push(refusal);
                         if cancel.tripped().is_some() {
                             return Err(refusals);
@@ -7196,6 +7291,9 @@ impl PackageDeclarations {
             }
         }
         for index in deferred_protocol_fairness {
+            if hooked.contains(&index) {
+                continue;
+            }
             lower_temporal(&mut lowering, &mut refusals, index, &mut lowered_temporal);
         }
         // FR-375: a protocol subject's abstract side names the emitted
@@ -7731,6 +7829,14 @@ impl PackageDeclarations {
             .finish(&generated)
             .map_err(|refusal| vec![refusal])?;
         let settled_clause_keys: Option<Vec<filament_exact::NodeKey>> = lowered_clauses
+            .iter()
+            .map(|clause| {
+                clause
+                    .as_ref()
+                    .and_then(|clause| lowered.resolve_node_ref(&clause.key))
+            })
+            .collect();
+        let settled_temporal_keys: Option<Vec<filament_exact::NodeKey>> = lowered_temporal
             .iter()
             .map(|clause| {
                 clause
@@ -8409,10 +8515,12 @@ impl PackageDeclarations {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(unlowered)?;
+        let settled_temporal_keys = settled_temporal_keys.ok_or_else(unlowered)?;
         let temporal_clauses = checked_temporal
             .into_iter()
             .zip(lowered_temporal)
-            .map(|((index, checked, conditions), lowered)| {
+            .zip(settled_temporal_keys)
+            .map(|(((index, checked, conditions), lowered), temporal_key)| {
                 let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
                 let unkeyable = || {
                     vec![SemanticCheckRefusal {
@@ -8423,7 +8531,7 @@ impl PackageDeclarations {
                     }]
                 };
                 let claim = occurrences
-                    .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                    .first_origin(&temporal_key, family::OccurrenceRole::Claim, |at| {
                         *at == location
                     })
                     .ok_or_else(unkeyable)?;
@@ -8460,7 +8568,7 @@ impl PackageDeclarations {
                         .collect::<Result<Vec<_>, _>>()
                         .and_then(|populations| {
                             claimed.requirements(
-                                claims::wire(lowered.key.clone()),
+                                claims::wire(temporal_key.clone()),
                                 &lowered
                                     .parameters
                                     .iter()
@@ -8492,7 +8600,7 @@ impl PackageDeclarations {
                         references::ModelReferences::new(objects.clone(), [], None),
                     );
                     match requirements.entry(OccurrenceKey::new(
-                        claims::wire(lowered.key.clone()),
+                        claims::wire(temporal_key.clone()),
                         claim.clone(),
                     )) {
                         std::collections::hash_map::Entry::Vacant(slot) => {
@@ -8503,7 +8611,7 @@ impl PackageDeclarations {
                 }
                 Ok(TemporalClauseNode {
                     clause: checked,
-                    identity: lowered.key,
+                    identity: temporal_key,
                     claim,
                     over: lowered.over,
                     formula_nodes: lowered.formula_nodes,

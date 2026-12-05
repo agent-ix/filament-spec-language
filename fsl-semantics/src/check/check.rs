@@ -59,6 +59,7 @@ use std::sync::Arc;
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
+mod identity_read;
 mod integer_division_range;
 mod modulo_interval;
 mod native_literal;
@@ -1311,6 +1312,10 @@ struct ScopeIndex {
     /// Each protocol declaration's name to its index in the unit's
     /// protocols (FR-218: a protocol reference binds a local protocol only).
     protocols: BTreeMap<String, usize>,
+    /// The control nodes of the unit's checked protocols, which a step
+    /// identity read (FSpec FR-828) resolves its node reference in; set once
+    /// the protocols are checked, before any temporal clause is.
+    step_targets: std::sync::OnceLock<super::step_read::StepReadTargets>,
     /// Each unit the unit declares, by its declared name (FR-091 "Dimension
     /// and unit declarations": a unit is used by name outside a type form).
     /// A quantity literal names its unit here (FR-185).
@@ -2088,6 +2093,24 @@ impl Scope {
                 .or_insert(position);
         }
         self
+    }
+
+    /// Record the control nodes of `protocols`, minting identity types in
+    /// `package`; a second call keeps the first.
+    pub(crate) fn set_step_targets(
+        &self,
+        package: &str,
+        protocols: &[super::protocol_clause::CheckedProtocol],
+    ) {
+        let targets = super::step_read::StepReadTargets::of(package, protocols, |name| {
+            self.protocol_named(name)
+        });
+        let _ = self.index.step_targets.set(targets);
+    }
+
+    /// The control nodes step identity reads resolve in, once set.
+    pub(crate) fn step_targets(&self) -> Option<&super::step_read::StepReadTargets> {
+        self.index.step_targets.get()
     }
 
     /// The index of the unit's protocol declaration written `name`.
@@ -2870,6 +2893,9 @@ pub(crate) struct Typer<'a> {
     /// The guarded clock places `present(r.f)` reads by the owner `r`
     /// (FR-230 "Presence is derived"); empty outside a timed predicate.
     pub(super) presence_places: Vec<super::timed_model::PresencePlace>,
+    /// Whether a step identity read (FSpec FR-828) is legal here: only in a
+    /// temporal clause's `holds` atom, capture initialiser and `when` guard.
+    step_reads: bool,
 }
 
 /// What the typer reads of a `hyper` clause's atom or `match` conjunct
@@ -3605,6 +3631,7 @@ impl<'a> Typer<'a> {
             history: Vec::new(),
             hyper: None,
             presence_places: Vec::new(),
+            step_reads: false,
         }
     }
 
@@ -3689,6 +3716,14 @@ impl<'a> Typer<'a> {
     #[must_use]
     pub(crate) fn with_populations(mut self, populations: PopulationScope) -> Self {
         self.populations = Some(populations);
+        self
+    }
+
+    /// This pass typing a temporal clause's own expression, where a step
+    /// identity read is legal (FSpec FR-828 "Where a read is legal").
+    #[must_use]
+    pub(crate) fn with_step_reads(mut self) -> Self {
+        self.step_reads = true;
         self
     }
 
@@ -4301,6 +4336,10 @@ impl<'a> Typer<'a> {
                 // owner stopped at an ordinary refusal (for example, the
                 // synthetic Clock reference), so other invalid leaves
                 // remain detectable without another successful full walk.
+                // A step identity type (FSpec FR-828) is checker-local: it names
+                // no declaration to admit.
+                ValueType::Composite(key)
+                    if crate::check::step_read::IdentityKind::of_key(key).is_some() => {}
                 ValueType::Reference(_) | ValueType::Composite(_) if original_check.is_err() => {
                     self.scope
                         .types

@@ -142,27 +142,23 @@ fn fixture_over(text: &str) -> Fixture {
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\
          model M = \"acme/orders\";\n{text}\n"
     );
-    let graph = assemble_with_models(source.as_bytes(), &packages)
-        .expect("unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the workflow checks: {refusals:?}"));
+    let (graph, owner) = check_prepared(
+        assemble_with_models(source.as_bytes(), &packages).expect("unit assembles"),
+        CheckMode::Linked,
+        CheckingLimits::default(),
+    )
+    .unwrap_or_else(|refusals| panic!("the workflow checks: {refusals:?}"));
     let selections = tc134_selections(&graph);
     let [protocol] = graph.protocols() else {
         panic!("one protocol");
     };
     let protocol = protocol.clone();
-    let package = CheckedPackage::link(graph);
+    let package =
+        CheckedPackage::link_prepared(graph, owner).expect("the original source owner links");
     let activation_rows = package.protocol_activation_relation();
-    let emission = crate::emit::emit_checked_with_temporal_selections(
-        &package,
-        &selections,
-        crate::EmitLimits::fixture(),
-    )
-    .expect("the package emits");
+    let emission =
+        super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
+            .expect("the package emits");
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(package_identity(&document()[..]), &document()[..])

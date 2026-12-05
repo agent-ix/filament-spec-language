@@ -9,7 +9,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use serde_json::Value;
 
 use super::{closed_object, member, unique_object, RationalObject, WireDefect, WireDefectKind};
-use crate::statistical::{ClaimForm, VerdictBound};
+use crate::statistical::claim::{ClaimForm, VerdictBound};
 use ix_trace_rs::implements;
 use verdict::BoundComparison;
 

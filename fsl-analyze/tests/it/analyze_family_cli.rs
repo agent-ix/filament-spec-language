@@ -1880,8 +1880,9 @@ fn analyze_with_unused_temporal(
 /// of the program's own emission, through the package settlement a package
 /// selection reaches. The same unit whose emission only its graph survives
 /// settles over the checked source with the same result and starts no strict
-/// read, so no source capability narrows. A hyper clause with a `match` row
-/// has no package form yet: it keeps settling over the checked source.
+/// read, so no source capability narrows. A hyper clause whose `match` row
+/// reads an operation's argument has no package form yet: it keeps settling
+/// over the checked source.
 #[trace("FR-940-AC-65", "FR-940-AC-66")]
 #[test]
 fn relation_refinement_and_hyper_items_settle_over_the_program_read_back() {
@@ -1904,11 +1905,20 @@ fn relation_refinement_and_hyper_items_settle_over_the_program_read_back() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
+    let (operation_match_unit, operation_match_model, operation_match_snapshots) =
+        request_files_over_starts(
+            Vault::Secure,
+            false,
+            &STARTS,
+            "hyper Matched using inf over behaviours (v: V::Vault) \
+             forall trace a of V forall trace b of V match { a.step.op = b.step.op } \
+             { always holds(v.l @ a = v.l @ a) }",
+        );
     let (relation_unit, relation_model, relation_snapshots) =
         request_files_over_starts(Vault::Secure, false, &STARTS, DETERMINISTIC);
     type Prepare<'a> = Box<dyn Fn(&Workspace) -> std::path::PathBuf + 'a>;
     // Each family, whether its admitted forms cover the item, and its request.
-    let families: [(&str, bool, Prepare<'_>); 4] = [
+    let families: [(&str, bool, Prepare<'_>); 5] = [
         (
             "refinement",
             true,
@@ -1931,6 +1941,19 @@ fn relation_refinement_and_hyper_items_settle_over_the_program_read_back() {
                     &whole_model,
                     std::slice::from_ref(&whole_snapshot),
                     json!({"items": [{"claim": "Whole"}]}),
+                )
+            }),
+        ),
+        (
+            "hyper-match-operation",
+            true,
+            Box::new(|ws| {
+                request_over(
+                    ws,
+                    &operation_match_unit,
+                    &operation_match_model,
+                    &operation_match_snapshots,
+                    json!({"items": [{"claim": "Matched"}]}),
                 )
             }),
         ),

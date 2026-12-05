@@ -4088,7 +4088,8 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// FR-196 "Delay" then "Read a position": the residual `source` of the
     /// state a move leaves, its obligation clocks moved by `elapsed` grid
-    /// ticks with expiry, then read at each position of `letters`, in normal
+    /// ticks with expiry (a drawn delay, whole base units; a region delay
+    /// arrives in `race_residual` from `residual::successor`), then read at each position of `letters`, in normal
     /// form. `reached` takes the residual, and its model clocks are packed
     /// with the obligation clocks: each fraction moved to its rank among
     /// them, so that grid and key agree on every class.
@@ -6682,16 +6683,7 @@ impl<'c> Builder<'_, '_, 'c> {
         if self.window_formula.is_some() {
             // FR-196 item 1: a window form's quiescent running state takes the
             // tail-entry move in place of the idle tail's delays.
-            if self.unit_delay(local, state)?.is_some() {
-                self.successor_delay(
-                    at,
-                    state,
-                    local,
-                    ProductAction::UnitDelay,
-                    Tail::Running,
-                    planned,
-                )?;
-            }
+            self.window_delay(at, state, local, planned)?;
             if local.quiescent {
                 let entry = self.enter_idle_tail(at, state, planned)?;
                 Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
@@ -6916,12 +6908,81 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    /// FR-922 for a window form: the delay to the time successor of the joint
+    /// region of the model clocks and the residual's obligation clocks, then
+    /// expiry (FR-196 "Delay"). The successor residual reaches the key through
+    /// `race_residual`, which `residual_after` normalizes with the model
+    /// clocks. Before any obligation exists the model region alone moves.
+    #[implements("FR-922-AC-10")]
+    fn window_delay(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Local,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        if local.urgent {
+            return Ok(());
+        }
+        let source = state
+            .residual
+            .clone()
+            .unwrap_or_else(|| Residual::constant(true));
+        let model_caps: Vec<u64> = self
+            .caps
+            .iter()
+            .map(|cap| u64::div_ceil(*cap, self.subdivisions))
+            .collect();
+        self.admit_source_buffer::<ClockPlace>(model_caps.len())?;
+        self.admit_source_buffer::<u64>(model_caps.len())?;
+        let places = self.tick_places(&state.clocks);
+        let (next_places, next) =
+            residual::successor(self.formula()?, &model_caps, &places, source.clone())
+                .ok_or_else(|| fault("window-successor"))?;
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        source.obligations(&mut before);
+        next.obligations(&mut after);
+        let unbounded = next_places == places
+            && before.len() == after.len()
+            && before
+                .iter()
+                .zip(&after)
+                .all(|(left, right)| left.place == right.place);
+        let clocks = self.place_ticks(&next_places, &self.caps);
+        let valuation = self.valuation(&clocks)?;
+        if !self.constraints_hold(&local.invariants, &valuation)? {
+            return Ok(());
+        }
+        if unbounded {
+            return Ok(());
+        }
+        self.race_residual = state.residual.is_some().then_some(next);
+        let moved = self.delay_move(DelayMove {
+            at,
+            state,
+            choice: ProductAction::UnitDelay,
+            delayed: (clocks, state.deadline),
+            corner: None,
+            tail: Tail::Running,
+            elapsed_ticks: 1,
+            planned,
+            omit_unchanged: true,
+        });
+        self.race_residual = None;
+        let moved = moved?;
+        if moved.target.key != self.nodes[at].key {
+            Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+            planned.push(moved);
+        }
+        Ok(())
+    }
+
     /// The region route's delay, taken to the time successor (FR-922): the
     /// first region the walk reaches that differs from the one `state` is in,
     /// both read under the tail `tail`.
     ///
     /// A walk over a finer grid, not the symbolic region MDP of
-    /// ADR-038 RL-3; it remains for the window forms (QSL-4210) and expected-time forms.
+    /// ADR-038 RL-3; it remains for the expected-time forms.
     #[implements("FR-922-AC-4")]
     fn successor_delay(
         &mut self,
@@ -6968,12 +7029,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 planned.push(moved);
                 break;
             }
-            // A window form's obligation clocks still move: an undecided
-            // residual holds one, so a later region follows within the grid.
-            if delayed.0 == cursor.clocks
-                && delayed.1 == cursor.deadline
-                && self.window_formula.is_none()
-            {
+            if delayed.0 == cursor.clocks && delayed.1 == cursor.deadline {
                 // No later region: waiting stays here, which is still a
                 // move for a state not yet under `tail`.
                 if state.tail != tail {
