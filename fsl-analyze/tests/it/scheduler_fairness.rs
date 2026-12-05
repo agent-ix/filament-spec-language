@@ -1220,16 +1220,16 @@ fn a_root_fairness_target_on_a_requiring_protocol_emits_and_owns_its_steps() {
 }
 
 /// FR-338: the independent closure checker re-admits the package-route
-/// fairness target and refuses a proof set missing a reached successor.
+/// branch fairness target and refuses a proof set missing a reached successor.
 #[trace("FR-212-AC-3", "FR-338-AC-1")]
 #[test]
-fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
+fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
     use fsl_replay::{check_protocol_closure, ProofCertificate, TemporalCertificateCheck};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-    let fairness = "fair weak whole Chatter;";
+    let fairness = "fair weak whole Chatter::Both::s;";
     let body = contracts("self.v = 0")
         + &eventually_with(fairness)
         + &protocol(
@@ -1349,7 +1349,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         check_protocol_closure(&request, &certificate, &limits, &Cancel::new())
             .expect("the package-route checker admits"),
         TemporalCertificateCheck::Accepted,
-        "the checker reconstructs the authored root fairness target from the package"
+        "the checker reconstructs the authored branch fairness target from the package"
     );
     let mut forged = certificate;
     assert!(
