@@ -119,9 +119,18 @@ pub(super) fn replay(
             replay => return Ok(replay),
         }
     }
+    let mut activated = activation_holds(
+        system,
+        claim,
+        activation,
+        binding.as_ref().map(|binding| &binding.reference),
+        current.discrete(),
+        cancel,
+    )?;
     if !key_matches_timed_state(
         system,
         claim,
+        activation.map(|reference| (reference, activated)),
         &evidence.initial_key,
         current,
         crate::DigitalTail::Running,
@@ -182,14 +191,6 @@ pub(super) fn replay(
         }
     }
     let mut current = current.clone();
-    let mut activated = activation_holds(
-        system,
-        claim,
-        activation,
-        binding.as_ref().map(|binding| &binding.reference),
-        current.discrete(),
-        cancel,
-    )?;
     let monitor_phase = String::from("pending");
     let mut mass = rational(1);
     let mut edges: usize = 0;
@@ -352,6 +353,7 @@ pub(super) fn replay(
         if !key_matches_timed_state(
             system,
             claim,
+            activation.map(|reference| (reference, activated)),
             &supplied.post_key,
             &current,
             current_tail,
@@ -403,6 +405,7 @@ pub(super) fn replay(
         || !key_matches_timed_state(
             system,
             claim,
+            activation.map(|reference| (reference, activated)),
             &witness.product_state,
             &current,
             current_tail,
@@ -984,6 +987,7 @@ fn same_model_state(
 fn key_matches_timed_state(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
+    activation: Option<(&filament_exact::ObjectReference, bool)>,
     key: &ProbabilityProductKey,
     state: &TimedState,
     tail: crate::DigitalTail,
@@ -1017,12 +1021,24 @@ fn key_matches_timed_state(
         })
         .transpose()?
         .unwrap_or(serde_json::Value::Null);
+    let activation_key = activation
+        .map(|(reference, _)| {
+            let text = fsl_eval::simulation::model::reference_canonical_text(reference)
+                .map_err(|_| ProbabilityWitnessError::Refused)?;
+            serde_json::from_str::<serde_json::Value>(&text)
+                .map_err(|_| ProbabilityWitnessError::Refused)
+        })
+        .transpose()?
+        .unwrap_or(serde_json::Value::Null);
+    let activation_phase = activation.map_or(serde_json::Value::Null, |(_, active)| {
+        serde_json::Value::String(String::from(if active { "active" } else { "waiting" }))
+    });
     let elapsed_measure = elapsed_quantile_predicates(claim).is_some();
     if root.get(0).and_then(serde_json::Value::as_str)
         != Some("filament.probability-product-key/v1")
         || root.get(1) != Some(&binding)
-        || root.get(2).is_none_or(|value| !value.is_null())
-        || root.get(3).is_none_or(|value| !value.is_null())
+        || root.get(2) != Some(&activation_key)
+        || root.get(3) != Some(&activation_phase)
         || root
             .get(4)
             .and_then(|model| model.get(1))
