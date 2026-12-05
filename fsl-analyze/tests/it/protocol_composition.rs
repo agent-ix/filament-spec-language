@@ -936,6 +936,28 @@ fn an_eventually_clause_satisfied_by_the_replayed_prefix_holds_under_the_infinit
     assert_eq!(item["record"]["steps"], 3, "{item}");
 }
 
+/// FR-636: finite replay supplies the incoming step identity to each clause
+/// position, including the first position entered by a send.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn finite_replay_reads_the_message_identity_at_the_position_entered_by_send() {
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let run = replay_item_over(
+        "step-identity-read",
+        &order_requiring(&[(
+            "R",
+            "always holds(not present(filament::protocol::message(Flow::Placed)))",
+        )]),
+        &trace_document("step-identity-read", &steps),
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(
+        item["counterexample"]["kind"]["where"]["position"], 1,
+        "{item}"
+    );
+}
+
 /// FR-225-AC-6 (TC-2986): `max_messages` also bounds each channel's occupancy,
 /// counted per channel, so over a protocol with no RA access it cuts the second send on the
 /// capacity-1 channel before its overflow policy applies; at 2 the overflow

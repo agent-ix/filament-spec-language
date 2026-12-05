@@ -3519,6 +3519,21 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
                 ))
             })
     }
+
+    /// Set the incoming protocol step for the position whose readings the
+    /// evaluator is about to request. Position zero has no incoming step.
+    #[implements("FSpec-FR-828-AC-3")]
+    fn at_step(&self, position: TemporalPosition) -> Result<(), LetterStop> {
+        let _ = self.state_at(position)?;
+        let transition = position
+            .index()
+            .checked_sub(1)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| self.prefix.get(index))
+            .map(|step| &step.transition);
+        self.letters.at_step(self.system.step_position(transition));
+        Ok(())
+    }
 }
 
 impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
@@ -3540,6 +3555,7 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
+        self.at_step(position)?;
         let state = self.state_at(position)?;
         let reading = self.letters.atom(
             atom,
@@ -3563,6 +3579,7 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
+        self.at_step(position)?;
         let state = self.state_at(position)?;
         let reading =
             self.letters
@@ -3578,6 +3595,7 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<CaptureReading, LetterStop> {
+        self.at_step(position)?;
         let state = self.state_at(position)?;
         let reading =
             self.letters
