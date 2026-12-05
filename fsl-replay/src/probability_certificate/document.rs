@@ -929,8 +929,8 @@ impl<N: Emit, M: Emit, O: Emit> Emit for WireIdentity<N, M, O> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "node_id", &self.node_id)?;
         member(writer, "model", &self.model)?;
+        member(writer, "node_id", &self.node_id)?;
         member(writer, "ordinal", &self.ordinal)?;
         writer.end_object()
     }
@@ -941,8 +941,8 @@ impl<N: Emit, D: Emit> Emit for WireRational<N, D> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "numerator", &self.numerator)?;
         member(writer, "denominator", &self.denominator)?;
+        member(writer, "numerator", &self.numerator)?;
         writer.end_object()
     }
 }
@@ -963,8 +963,8 @@ impl<St: Emit, R: Emit> Emit for WireRank<St, R> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "state", &self.state)?;
         member(writer, "rank", &self.rank)?;
+        member(writer, "state", &self.state)?;
         writer.end_object()
     }
 }
