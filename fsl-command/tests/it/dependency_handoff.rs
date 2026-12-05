@@ -618,7 +618,8 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
     );
     let mut changed: Value =
         serde_json::from_slice(&std::fs::read(directory.join("counter.json")).unwrap()).unwrap();
-    changed["types"][1]["fields"][0]["typeRef"] = json!("ix://test/counter/Counter");
+    changed["types"][0]["scalar"] = json!("boolean");
+    changed["types"][0]["constraints"] = json!([]);
     let changed = serde_json::to_vec(&changed).unwrap();
     fsl_model_intake::package_input([changed.as_slice()])
         .expect("the replacement passes outer validation before dependency selection");
