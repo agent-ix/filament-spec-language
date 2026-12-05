@@ -2305,6 +2305,27 @@ mod original_context_tests {
                 .pointer(),
             "/guarantees/0"
         );
+        let mut foreign_pool = request.clone();
+        foreign_pool["guarantees"][0]["request"]["claim"]["node"]["package"] =
+            json!("foreign/component");
+        assert_eq!(
+            read(&foreign_pool)
+                .expect_err("the pool cannot select an owner from its own node package")
+                .pointer(),
+            "/guarantees/0"
+        );
+        let no_owner = SettlementRequest::read_bound_source(
+            &fixture.source,
+            &DependencyGraphs::new(),
+            declaration.clone(),
+            &serde_json::to_vec(&request).unwrap(),
+            &ReadLimits::default(),
+            Budget::default(),
+        )
+        .expect_err(
+            "bound requests cannot fall back to the root graph when the component owner is absent",
+        );
+        assert_eq!(no_owner.pointer(), format!("/slots/{index}/result"));
     }
 
     #[trace("FSpec-FR-492-AC-19")]
