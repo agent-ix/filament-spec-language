@@ -5016,12 +5016,6 @@ impl PackageDeclarations {
                             source.clone(),
                         );
                     }
-                    fsl_forms::DeclarationForm::Induction(induction) => {
-                        source_owners.insert(
-                            super::induction::declaration_origin(&induction.name.name),
-                            source.clone(),
-                        );
-                    }
                     _ => {
                         if let Some(name) = form.declared_name() {
                             source_owners.insert(name.to_owned(), source.clone());
@@ -6394,6 +6388,12 @@ impl PackageDeclarations {
             .iter()
             .map(|enumeration| (enumeration.name.name.clone(), enumeration.name.span))
             .collect();
+        declared_type_spans.extend(stage_0.unit.inductions.iter().map(|induction| {
+            (
+                super::induction::declaration_origin(&induction.name.name),
+                induction.name.span,
+            )
+        }));
         declared_type_spans.extend(
             stage_0
                 .unit

@@ -200,7 +200,7 @@ fn a_member_with_the_wrong_parameters_is_refused() {
             &crate::reward_evaluator::ZeroRewardEvaluator,
         )
         .expect_err("wrong parameter type is refused");
-    let InductionRefusal::Shape { what, span, .. } = (match *refusals[0].cause {
+    let InductionRefusal::Shape { what, span, .. } = *(match *refusals[0].cause {
         CheckCause::Abstraction(cause) => match *cause {
             AbstractionRefusal::Induction(induction) => induction,
             other => panic!("not an induction refusal: {other:?}"),
@@ -228,6 +228,15 @@ fn an_induction_refusal_uses_the_source_unit_that_owns_the_declaration() {
         &[("primary", &primary), ("secondary", secondary)],
         &[&document],
     );
+    let location = filament_semantic_value::location::ExpressionLocation::root(
+        filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
+            name: "induction I".to_owned(),
+        },
+    );
+    let region = declarations
+        .region(&location)
+        .expect("the induction name has a source region");
+    assert_eq!(region.source().identity(), "secondary");
     let refusals = declarations
         .check(
             CheckMode::Linked,
@@ -238,8 +247,5 @@ fn an_induction_refusal_uses_the_source_unit_that_owns_the_declaration() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal: {refusals:?}");
     };
-    let region = declarations
-        .region(&refusal.location)
-        .expect("the refusal has a source region");
-    assert_eq!(region.source().identity(), "secondary");
+    assert_eq!(refusal.location, location);
 }
