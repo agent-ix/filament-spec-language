@@ -74,6 +74,7 @@ pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
+pub use outcome::{read_protocol_step, ProtocolWireStep};
 pub use reference_codec::admit_native_value_bytes;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
