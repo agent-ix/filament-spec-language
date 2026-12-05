@@ -338,6 +338,104 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     assert!(item["record"].get("obligations").is_none(), "{item}");
 }
 
+#[trace("FR-941-AC-8", "FSpec-FR-520-AC-20", "FR-850-AC-2")]
+#[test]
+fn bare_finite_replay_dispositions_preserve_trace_settlement() {
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    for (name, prefix) in [
+        ("empty", &steps[..0]),
+        ("prefix", &steps[..1]),
+        ("complete", &steps[..]),
+    ] {
+        let (source, package) = both_routes(
+            &format!("bare-disposition-{name}"),
+            json!([{"claim":"Flow", "kind":"finite-replay", "trace":{"authority":"test", "identity":name}}]),
+            &[("trace.json", trace_document(name, prefix))],
+        );
+        assert_equal(&source, &package);
+        let item = source.item(0);
+        assert_eq!(label(&item), "proved", "{item}");
+        assert_eq!(item["record"]["steps"], prefix.len(), "{item}");
+        assert_eq!(
+            item["disposition"],
+            json!({
+                "stage":"evaluate", "category":"success", "truth":true,
+                "outcome":{"kind":"completed", "value":{"kind":"boolean", "value":true}},
+                "basis":"closed-scope"
+            }),
+            "{item}"
+        );
+    }
+    let mut malformed = trace_document("malformed", &steps);
+    malformed["prefix"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("send_record");
+    for (name, trace, cause, fields) in [
+        (
+            "malformed",
+            malformed,
+            "missing-member",
+            json!({"position":"0", "path":"/prefix/0/send_record"}),
+        ),
+        (
+            "stale",
+            trace_document("stale", &steps[1..2]),
+            "invalid-value",
+            json!({"position":"0"}),
+        ),
+    ] {
+        let (source, package) = both_routes(
+            &format!("bare-disposition-{name}"),
+            json!([{"claim":"Flow", "kind":"finite-replay", "trace":{"authority":"test", "identity":name}}]),
+            &[("trace.json", trace)],
+        );
+        assert_equal(&source, &package);
+        let item = source.item(0);
+        assert_eq!(label(&item), "declined", "{item}");
+        assert_eq!(
+            item["disposition"],
+            json!({
+                "stage":"admit", "category":"refusal", "basis":"unavailable",
+                "refusal":{"code":"invalid_runtime_input", "cause":cause, "fields":fields}
+            }),
+            "{item}"
+        );
+        assert_eq!(item["record"]["diagnostic"]["cause"], cause, "{item}");
+    }
+}
+
+#[trace("FR-941-AC-8", "FSpec-FR-520-AC-20")]
+#[test]
+fn generic_undefined_finite_replay_disposition_round_trips() {
+    let mut document = fsl_replay::spine::item_run_result_value(
+        &fsl_replay::spine::ItemRunOutcome::Settled(false),
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    document["disposition"]["outcome"] = json!({"kind":"undefined", "reason":"division-by-zero"});
+    document["basis"] = json!("decisive-counterexample");
+    document["axes"]["settlement"] = json!("decisive-counterexample");
+    let bytes = serde_json::to_vec(&document).unwrap();
+    fsl_replay::read_native_run_result(&bytes).expect("generic undefined violation reads");
+    for (member, value) in [
+        ("category", json!("success")),
+        ("truth", json!(true)),
+        (
+            "refusal",
+            json!({"code":"invalid_runtime_input", "cause":"invalid-value"}),
+        ),
+    ] {
+        let mut changed = document.clone();
+        changed["disposition"][member] = value;
+        assert!(
+            fsl_replay::read_native_run_result(&serde_json::to_vec(&changed).unwrap()).is_err(),
+            "{member}: {changed}"
+        );
+    }
+}
+
 #[trace("FR-850-AC-2", "FR-941-AC-4")]
 #[test]
 fn a_required_formula_finite_replay_settles_as_the_source_route() {

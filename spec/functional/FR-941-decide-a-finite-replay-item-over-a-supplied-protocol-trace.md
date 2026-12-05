@@ -70,6 +70,20 @@ trace does not decide ("Formula claims"), or `declined` `invalid-input` with
 a diagnostic naming the defect. A claim with a formula carries the deciding
 clause's FSpec FR-352 `disposition.temporal`.
 
+Every supplied-trace decision also carries the mandatory generic or temporal
+`disposition` defined by FSpec
+[FR-520 "Finite-replay disposition"](ix://agent-ix/filament-specification/FR-520).
+For a bare success it is `evaluate`/`success`, truth `true`, completed Boolean
+`true`, basis `closed-scope`; for an invalid trace it is `admit`/`refusal`
+with the actual diagnostic and present position/path fields, basis
+`unavailable`; for an undefined protocol expression it is
+`evaluate`/`violation`, truth `false`, the actual undefined reason, basis
+`decisive-counterexample`. These three rows carry no `temporal` member.
+The required formula's actual reading retains its existing complete temporal
+disposition instead. The source and admitted-package routes use the same
+shared native-result writer, and the shared reader admits the generic
+undefined violation without accepting an undefined success or true violation.
+
 ## Behavior
 
 - **Read.** The item SHALL read the whole supplied document against FSpec
@@ -238,6 +252,8 @@ The order fixture is FR-636's.
 | FR-941-AC-5 | The order fixture with AC-4's `Kernel`-checked function `q`, the protocol capture `capture c: Integer = 0;` and the `Got` receive constraint `{ q(c) = 0 }`, over the supplied trace `Placed`, `Got`, `Ship` recorded from the fixture with constraint `{ true }`: the bare item settles `refuted`, cause `undefined-evaluation`, `where.position` 1, `where.locus` `protocol`, `cause` `division-by-zero`, with a counterexample of the one step `Placed` that replays to `reproduced-with-evaluated-witness`, never `declined`; the same trace with step 2's post-state key changed is still `refuted` at position 1; the same trace beginning with `Got` settles `declined` `invalid-input`, `invalid-value`, `details.position` 0. | Test (TC-2965) |
 | FR-941-AC-6 | The trace of AC-1 with step 1's `post_state.key` written `AB`, whose unused trailing bits are not zero, settles `declined` `invalid-input`, `invalid_runtime_input`/`invalid-value`, `details.position` 1, `details.path` `/prefix/1/post_state/key`; the same bad key in step 2 behind a stale step 0 reports the step-2 defect, not the stale step. | Test (TC-2621) |
 | FR-941-AC-7 | The worked canonical requirement selection, in both authored orders, reports the first `violated` or `undefined` clause in the admitted resolved-key order: with `K_F < K_U`, `Fails`'s position-0 `violated` disposition and formula counterexample, never `Undefined`'s diagnostic; with the opposite key order, `Undefined`'s position-0 undefined-evaluation locus and division-by-zero cause. Source and source-deleted package intakes select the same clause and evidence in each case; a preceding pending clause does not mask a later refutation, and all-holding requirements still settle `proved`. | Test |
+
+| FR-941-AC-8 | Source and admitted-package finite replay publish FSpec FR-520-AC-20's exact generic dispositions for empty, nonterminal and complete bare traces, malformed and stale traces, and undefined protocol expressions, without a synthetic temporal row. The shared reader round-trips the generic undefined violation and rejects the same undefined outcome as success, with truth true or with an added refusal. Required formulas retain their actual complete temporal disposition; terminal records, trace/step counts, counterexamples and replay status remain unchanged. | Test |
 
 ## Dependencies
 
