@@ -76,7 +76,10 @@ fn population(closure: &str, traces: Value) -> Value {
 fn trace(identity: &str, states: &[(u64, u64)]) -> Value {
     json!({
         "identity": identity,
-        "states": states.iter().map(|(inp, res)| json!({"inp": inp, "res": res})).collect::<Vec<_>>(),
+        "states": states
+            .iter()
+            .map(|(inp, res)| canonical_state(OBS_RUN_NAME, &inp.to_string(), &res.to_string()))
+            .collect::<Vec<_>>(),
     })
 }
 

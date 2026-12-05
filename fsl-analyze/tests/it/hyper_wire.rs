@@ -791,6 +791,18 @@ fn analyze_event_position_single_existential_is_proved_or_trapped() {
     }
 }
 
+/// A canonical tagged `Obs` record state (FSpec FR-739-AC-1).
+fn canon(inp: u64, res: u64) -> serde_json::Value {
+    json!({
+        "type": "record",
+        "name": {"node": "Obs", "package": "analyze-unit"}.to_string(),
+        "fields": [
+            {"name": "inp", "value": {"type": "integer", "value": inp.to_string()}},
+            {"name": "res", "value": {"type": "integer", "value": res.to_string()}},
+        ]
+    })
+}
+
 /// A finite-domain clause uses the admitted trace-population route, rather
 /// than the model-product adapter or its former finite-domain refusal.
 #[trace("TC-2535")]
@@ -829,7 +841,7 @@ fn analyze_hyper_over_an_explicit_finite_trace_set_uses_its_population() {
             "format": "filament.trace-population/1",
             "record_type": "Obs",
             "closure": "closed",
-            "traces": [{"identity": "a", "states": [{"inp": 0, "res": 1}]}]
+            "traces": [{"identity": "a", "states": [canon(0, 1)]}]
         })
         .to_string()
         .as_bytes(),
@@ -845,8 +857,8 @@ fn analyze_hyper_over_an_explicit_finite_trace_set_uses_its_population() {
             "record_type": "Obs",
             "closure": "closed",
             "traces": [
-                {"identity": "a", "states": [{"inp": 0, "res": 1}]},
-                {"identity": "b", "states": [{"inp": 0, "res": 2}]}
+                {"identity": "a", "states": [canon(0, 1)]},
+                {"identity": "b", "states": [canon(0, 2)]}
             ]
         })
         .to_string()
