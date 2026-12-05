@@ -157,7 +157,13 @@ pub fn write_on_each_window_document(
     let mut sources = Vec::with_capacity(document.roots.len());
     for root in &document.roots {
         let over = root.over.as_ref().map(text).transpose()?;
-        sources.push((root.initial_index, &root.initial, over, text(&root.instance)?, root));
+        sources.push((
+            root.initial_index,
+            &root.initial,
+            over,
+            text(&root.instance)?,
+            root,
+        ));
     }
     sources.sort_by(|left, right| {
         (left.0, left.1, &left.2, &left.3).cmp(&(right.0, right.1, &right.2, &right.3))
@@ -1399,6 +1405,7 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     Ok(OnEachOutcome::Holds { document })
 }
 
+#[implements("FR-875-AC-4")]
 fn reset_optimum_outcome(
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
@@ -1416,6 +1423,7 @@ fn reset_optimum_outcome(
     let mut any_activation = false;
     let mut reset_meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut reset_process = false;
+    let mut failing = None;
     for root in roots {
         let starts_waiting = root
             .walk
@@ -1468,6 +1476,13 @@ fn reset_optimum_outcome(
             .get(&walk.root)
             .is_some_and(|state| state.active)
         {
+            if failing.is_none()
+                && active_memo
+                    .get(&walk.root)
+                    .is_some_and(|value| !meets(subject.bound, value))
+            {
+                failing = Some(root);
+            }
             merge_root_rows(&mut post_values, active_memo)?;
             merge_root_rows(&mut post_ranks, active_ranks)?;
             any_activation = true;
@@ -1485,6 +1500,15 @@ fn reset_optimum_outcome(
             &mut reset_meter,
             cancel,
         )?;
+        if failing.is_none()
+            && result.reaches_activation
+            && result
+                .values
+                .get(&walk.root)
+                .is_some_and(|value| !meets(subject.bound, value))
+        {
+            failing = Some(root);
+        }
         merge_root_rows(&mut post_values, active_memo)?;
         merge_root_rows(&mut post_ranks, active_ranks)?;
         if result.reaches_activation {
@@ -1531,6 +1555,21 @@ fn reset_optimum_outcome(
         limits,
         cancel,
     )?;
+    if let Some(root) = failing {
+        let subsystem = ProbabilitySubsystemCertificate::from_bytes(&document, limits, cancel)?;
+        return Ok(OnEachOutcome::Fails {
+            evidence: Box::new(ProbabilisticCounterexample {
+                item: item.clone(),
+                binding: root.over.as_ref().map(|(_, reference)| reference.clone()),
+                instance: Some(root.reference.clone()),
+                initial: root.start.clone(),
+                initial_key: root.walk.root.clone(),
+                scheduler: Vec::new(),
+                paths: Vec::new(),
+                subsystem: Some(Box::new(subsystem)),
+            }),
+        });
+    }
     Ok(OnEachOutcome::Holds { document })
 }
 
@@ -2708,7 +2747,7 @@ pub fn replay_on_each_witness(
 }
 
 /// [`replay_on_each_witness`] using the item's shared work allowance.
-#[implements("FR-203-AC-32", "FR-875-AC-9", "FR-875-AC-10")]
+#[implements("FR-203-AC-32", "FR-875-AC-4", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
 pub fn replay_on_each_witness_with_work_scope(
     system: &ModelSystem<'_>,
@@ -2731,7 +2770,7 @@ pub fn replay_on_each_witness_with_work_scope(
         );
     }
     let subject = subject(system, claims, item, cancel)?;
-    if &evidence.item != item || evidence.subsystem.is_some() {
+    if &evidence.item != item {
         return Ok(ProbabilityWitnessReplay::Parity);
     }
     let Some(named) = &evidence.instance else {
@@ -2769,6 +2808,11 @@ pub fn replay_on_each_witness_with_work_scope(
     }) else {
         return Ok(ProbabilityWitnessReplay::Parity);
     };
+    if evidence.subsystem.is_some() {
+        return replay_on_each_optimum_subsystem(
+            system, claims, item, evidence, root, limits, cancel, work,
+        );
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
         meter: &mut meter,
@@ -2855,6 +2899,65 @@ pub fn replay_on_each_witness_with_work_scope(
     }
     Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
         ReproducedProbabilityWitness::reproduced(evidence.clone(), violating),
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-875-AC-4")]
+fn replay_on_each_optimum_subsystem(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    evidence: &ProbabilisticCounterexample,
+    root: &Root,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    if !evidence.paths.is_empty() || !evidence.scheduler.is_empty() {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    let Some(subsystem) = &evidence.subsystem else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    let checked = check_in_role(
+        system,
+        claims,
+        item,
+        subsystem.as_bytes(),
+        limits,
+        cancel,
+        work,
+        OnEachDocumentRole::Refutation,
+    )?;
+    let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    let (Some(values), Some(bindings), Some(instances)) = (
+        accepted.initial_values(),
+        accepted.initial_bindings(),
+        accepted.initial_instances(),
+    ) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let value = values.iter().zip(bindings).zip(instances).find_map(
+        |(((initial, value), binding), instance)| {
+            (usize::try_from(*initial).ok() == Some(root.initial_index)
+                && *binding == evidence.binding
+                && *instance == evidence.instance)
+                .then_some(value.as_ref())
+                .flatten()
+        },
+    );
+    let Some(value) = value else {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    };
+    let subject = subject(system, claims, item, cancel)?;
+    if meets(subject.bound, value) {
+        return Ok(ProbabilityWitnessReplay::Parity);
+    }
+    Ok(ProbabilityWitnessReplay::Reproduced(Box::new(
+        ReproducedProbabilityWitness::reproduced(evidence.clone(), rational(1)),
     )))
 }
 
@@ -4565,6 +4668,26 @@ fn charge_post_check(
         })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OnEachDocumentRole {
+    Claim,
+    Refutation,
+}
+
+#[implements("FR-875-AC-4")]
+pub(super) fn admit_on_each_optimum_subsystem(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<(), ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter(cancel);
+    let document = decode(bytes, limits, cancel, &mut meter)?;
+    if !matches!(document.mode, Mode::Optimum { .. }) {
+        return Err(ProbabilityDocumentError::MalformedMember("mode"));
+    }
+    Ok(())
+}
+
 struct OptimumCheckContext<'a, 's> {
     system: &'a ModelSystem<'s>,
     subject: &'a Subject<'s>,
@@ -4574,9 +4697,10 @@ struct OptimumCheckContext<'a, 's> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     meter: &'a mut filament_exact::Meter,
+    role: OnEachDocumentRole,
 }
 
-#[implements("FR-201-AC-54")]
+#[implements("FR-201-AC-54", "FR-875-AC-4")]
 fn check_optimum_document(
     context: OptimumCheckContext<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
@@ -4589,6 +4713,7 @@ fn check_optimum_document(
         limits,
         cancel,
         meter,
+        role,
     } = context;
     let Mode::Optimum { post, reset } = mode else {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
@@ -4951,7 +5076,7 @@ fn check_optimum_document(
             continue;
         }
         .ok_or(ProbabilityDocumentError::Malformed)?;
-        if !meets(subject.bound, value) {
+        if role == OnEachDocumentRole::Claim && !meets(subject.bound, value) {
             return Ok(reject(
                 ProbabilityCertificateRule::ThresholdMissed,
                 ProbabilityCertificateLocus::ProductPart {
@@ -5075,10 +5200,37 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_in_role(
+        system,
+        claims,
+        item,
+        bytes,
+        limits,
+        cancel,
+        work,
+        OnEachDocumentRole::Claim,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-30", "FR-875-AC-4")]
+fn check_in_role(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+    role: OnEachDocumentRole,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let document = decode(bytes, limits, cancel, &mut meter)?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    if role == OnEachDocumentRole::Refutation && !matches!(&document.mode, Mode::Optimum { .. }) {
+        return Err(ProbabilityDocumentError::MalformedMember("mode"));
     }
     // A `ratio` document offered for a claim under every scheduler or a free
     // delay is malformed at `mode`: the profile is a workload's (FR-201).
@@ -5129,6 +5281,7 @@ pub(super) fn check(
             limits,
             cancel,
             meter: &mut meter,
+            role,
         });
     }
     if rebuilt::has_cycle(&graph, cancel)? {

@@ -3415,6 +3415,71 @@ fn on_each_every_scheduler_certifies_both_conditioned_extrema() {
     }
 }
 
+#[trace("FR-875-AC-4")]
+#[test]
+fn on_each_optimum_refutation_rejects_changed_certificate_values_and_identity() {
+    let claim = on_each_form(
+        "E",
+        "inf",
+        "every scheduler",
+        "probability >= rational(97, 100) [ eventually holds(k.delivered) ]",
+    );
+    let world = World::new(&prob_world::link(&claim));
+    let claims = world.package.graph().probabilistic_model().claims();
+    let item = claim_identity(world.claim("E")).expect("checked claim identity");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let checker = world.checker();
+    let outcome = checker
+        .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
+        .expect("the missed optimum produces refutation evidence");
+    let fsl_replay::OnEachOutcome::Fails { evidence } = outcome else {
+        panic!("24/25 strictly misses 97/100");
+    };
+    let replay = |evidence: &fsl_replay::ProbabilisticCounterexample| {
+        checker.replay_on_each_witness(claims, &item, evidence, limits, 64, &Cancel::new())
+    };
+    assert!(matches!(
+        replay(&evidence),
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    let original: Value = serde_json::from_slice(
+        evidence
+            .subsystem
+            .as_ref()
+            .expect("optimum subsystem")
+            .as_bytes(),
+    )
+    .expect("canonical optimum document");
+    for member in ["value", "identity"] {
+        let mut document = original.clone();
+        if member == "value" {
+            document["conditional"]["post"]["values"][0]["value"] =
+                json!({"numerator": "0", "denominator": "1"});
+        } else {
+            document["identity"]["model"] = json!("foreign/model");
+        }
+        let mut changed = (*evidence).clone();
+        changed.subsystem = Some(Box::new(
+            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                &serde_json::to_vec(&document).expect("changed evidence bytes"),
+                limits,
+                &Cancel::new(),
+            )
+            .expect("unchecked evidence remains structurally admitted"),
+        ));
+        assert!(
+            !matches!(
+                replay(&changed),
+                Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+            ),
+            "changed {member} must not reproduce"
+        );
+    }
+}
+
 /// FR-875-AC-4: free-delay optima remain outside the admitted profile.
 #[trace("TC-3211", "FR-875-AC-4")]
 #[test]

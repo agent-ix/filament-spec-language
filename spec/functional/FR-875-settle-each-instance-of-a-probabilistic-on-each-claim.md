@@ -114,6 +114,12 @@ message never activates and does not count against the claim.
   under statistical evidence, carrying the instances' evidence in FR-741's
   result members.
 - The item SHALL NOT be settled `unsupported` for its activation.
+- A failing every-scheduler reachability instance SHALL be refuted by its
+  conditional `Optimum` document carried as subsystem evidence. Replay SHALL
+  check the document against the original claim and named instance, retaining
+  all independent post/reset checks, and require strict threshold violation;
+  an equal optimum never refutes. Proof-role documents still require the
+  original threshold to hold.
 - **Profile boundary.** FR-201's `on-each-reachability/v1` profile admits
   an exact, untimed, unbounded `eventually` reachability claim under a
   resolved workload that leaves no choice or under every scheduler, with no
