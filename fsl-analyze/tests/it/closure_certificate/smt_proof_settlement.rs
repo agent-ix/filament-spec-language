@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+// QSL-4021 W: held with its parent `mod` (`#[cfg(any())]` in closure_certificate.rs).
+// This inner attribute only lets the dependency-inventory file scan see the hold;
+// remove with QSL-4148 together with the parent hold.
+#![cfg(any())]
+
 use std::{ffi::OsString, num::NonZeroUsize, path::Path, time::Duration};
 
 use filament_contract_codegen::smt::temporal::{
