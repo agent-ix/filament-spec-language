@@ -2129,6 +2129,7 @@ mod tests {
             | Refusal::OperationContractRequiresBound { .. }
             | Refusal::RequiresFiniteHyperBound { .. }
             | Refusal::NotStatistical
+            | Refusal::UnboundProtocolCapacity(_)
             | Refusal::InvalidOptionValue { .. }
             | Refusal::NotEmitted
             | Refusal::UnsupportedConstruct(_)
