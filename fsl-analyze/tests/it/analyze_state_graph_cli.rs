@@ -311,4 +311,6 @@ fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
         item["accounting"],
         json!({"request_index":0,"settled_by":"disposition"})
     );
+    assert!(item["record"].get("accounting").is_none(), "{item}");
+    assert!(item["record"].get("record").is_none(), "{item}");
 }
