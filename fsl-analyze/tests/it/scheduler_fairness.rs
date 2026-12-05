@@ -1325,6 +1325,8 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         } => certificate.closure,
         other => panic!("the fair eventually claim produces a closure proof: {other:?}"),
     };
+    let claim_node = &chatter.checked.graph().temporal_clauses()[chatter.clause_index];
+    let claim = OccurrenceKey::new(claim_node.identity().clone(), claim_node.claim().clone());
     let request = fsl_analyze::model_check::protocol_certificate_request(
         package_subject(),
         &[],
@@ -1332,7 +1334,7 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_root_target() {
         None,
         None,
         None,
-        None,
+        Some(&claim),
     )
     .expect("the package route resolves the checked claim");
     assert_eq!(
