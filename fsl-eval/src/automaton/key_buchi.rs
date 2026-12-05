@@ -219,7 +219,6 @@ impl BuchiStates {
             max_bytes: self.max_bytes,
             subject: self.subject,
             boolean_obligations: true,
-            finite_acceptance: self.subject == SubjectKind::Protocol,
         };
         match tag {
             "buchi" if self.form == BuchiForm::Origin => {
