@@ -414,11 +414,11 @@ fn generic_undefined_finite_replay_disposition_round_trips() {
         None,
     )
     .unwrap();
+    fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&document).unwrap())
+        .expect("the Boolean fixture reads before its outcome is changed");
     document["disposition"]["outcome"] = json!({"kind":"undefined", "reason":"division-by-zero"});
-    document["basis"] = json!("decisive-counterexample");
-    document["axes"]["settlement"] = json!("decisive-counterexample");
     let bytes = serde_json::to_vec(&document).unwrap();
-    fsl_replay::read_native_run_result(&bytes).expect("generic undefined violation reads");
+    fsl_replay::spine::read_native_run_result(&bytes).expect("generic undefined violation reads");
     for (member, value) in [
         ("category", json!("success")),
         ("truth", json!(true)),
@@ -430,7 +430,8 @@ fn generic_undefined_finite_replay_disposition_round_trips() {
         let mut changed = document.clone();
         changed["disposition"][member] = value;
         assert!(
-            fsl_replay::read_native_run_result(&serde_json::to_vec(&changed).unwrap()).is_err(),
+            fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&changed).unwrap())
+                .is_err(),
             "{member}: {changed}"
         );
     }
