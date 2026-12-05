@@ -1173,7 +1173,7 @@ pub fn read_evaluation_package<'package>(
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     // A package that carries its original prepared source owner is emitted by
     // an explicit independent operation: this read supplies its own owner under
-    // `emit`, borrows the paid captures and pays its own traversal.
+    // `emit`, borrows the retained captures and pays its own traversal.
     let emitted = if package.has_original_source_operation() {
         let mut owner = crate::UseEmissionBudget::new(emit, &filament_exact::Cancel::new());
         package

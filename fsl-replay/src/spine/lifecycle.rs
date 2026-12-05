@@ -2818,7 +2818,7 @@ fn package_with_temporal_selections_impl(
             let protocol_emission = charged(cancel, &mut work.e4, || {
                 // E4 is an explicit independent request: it supplies its own
                 // owner under the caller's limits and cancellation, borrows the
-                // paid source captures, and pays its own traversal.
+                // retained source captures, and pays its own traversal.
                 let mut owner = pkg::UseEmissionBudget::new(limits.emit(), cancel);
                 let mut operation = checked.package.source_emission_operation(&mut owner)?;
                 #[cfg(feature = "test-support")]

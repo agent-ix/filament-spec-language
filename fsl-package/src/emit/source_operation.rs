@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! An explicit E4 operation over authenticated, source captures retained from its original check.
+//! An explicit E4 operation over authenticated source captures retained from its original check.
 
 use super::*;
 use ix_trace_rs::implements;
