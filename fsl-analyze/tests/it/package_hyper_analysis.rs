@@ -221,6 +221,7 @@ fn a_package_hyper_reference_literal_matches_source_and_replays() {
 
 /// A universe member absent initially needs an explicit trace component;
 /// an unindexed literal refuses on both routes before it can yield evidence.
+#[trace("FR-1000-AC-10", "FR-487-AC-13", "FR-940-AC-72")]
 #[test]
 fn an_unindexed_created_hyper_reference_is_refused_on_both_routes() {
     let ws = Workspace::new("package-hyper-unindexed-created-reference");

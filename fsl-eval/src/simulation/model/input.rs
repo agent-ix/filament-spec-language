@@ -3482,6 +3482,7 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
     what: "source checked form on the package route",
 };
 
+#[implements("FR-487-AC-13", "FR-1000-AC-10")]
 fn package_hyper_literal_restrictions(
     package: &BarePackage<'_>,
     clause: &CheckedHyperClause,

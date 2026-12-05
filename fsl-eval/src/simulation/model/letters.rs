@@ -428,6 +428,7 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
+    #[implements("FR-1000-AC-5")]
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
