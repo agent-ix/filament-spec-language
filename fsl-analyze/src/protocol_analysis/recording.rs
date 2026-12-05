@@ -778,6 +778,7 @@ fn assess_with_input(
     )
 }
 
+#[implements("FR-990-AC-12")]
 fn assess_admitted_input(
     package: &CheckedPackage<'_>,
     protocol: &CheckedProtocol<'_>,
@@ -915,7 +916,6 @@ fn assess_admitted_input(
     };
     // Publication order is applied only now, after every fact above is selected
     // (FR-990-AC-12); source and package adapters then agree.
-    let mut obligations = obligations;
     sort_for_publication(&mut obligations);
     Ok(RecordingAssessment {
         obligations,
@@ -936,6 +936,7 @@ fn assess_admitted_input(
 }
 
 /// Order obligations by their checked publication key; equal rows are all kept.
+#[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 pub(super) fn sort_for_publication(obligations: &mut [RecordingObligation]) {
     obligations.sort_by(|left, right| {
         left.publication_key.compare(

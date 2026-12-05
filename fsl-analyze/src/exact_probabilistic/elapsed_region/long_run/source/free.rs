@@ -75,22 +75,21 @@ where
             let windows = self.current_windows(ready)?;
             for window in windows.iter() {
                 self.work(1)?;
-                let declared = self
-                    .system
-                    .input()
-                    .probabilistic
-                    .delays()
-                    .iter()
-                    .any(|declaration| {
-                        let operation = declaration.operation();
-                        self.system
-                            .operation_text(operation.declaring().clone(), operation.name())
-                            == Some(window.identity.operation.as_str())
-                    });
+                let declared =
+                    self.system
+                        .input()
+                        .probabilistic
+                        .delays()
+                        .iter()
+                        .any(|declaration| {
+                            let operation = declaration.operation();
+                            self.system
+                                .operation_text(operation.declaring().clone(), operation.name())
+                                == Some(window.identity.operation.as_str())
+                        });
                 if !declared && window.regions.iter().any(|legal| legal == &region) {
                     return Err(
-                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage
-                            .into(),
+                        crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage.into(),
                     );
                 }
             }

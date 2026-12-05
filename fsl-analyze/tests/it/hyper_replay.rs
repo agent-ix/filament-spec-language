@@ -298,13 +298,8 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
         "hyper NonInterference using inf over behaviours (v: V::Vault) \
          forall trace a of V forall trace b of V {matched} {{ {body} }}"
     );
-    let world = World::new_with_kernel_function(
-        Vault::Leaky,
-        false,
-        &STARTS,
-        &clause,
-        KERNEL_MOD_FUNCTION,
-    );
+    let world =
+        World::new_with_kernel_function(Vault::Leaky, false, &STARTS, &clause, KERNEL_MOD_FUNCTION);
     assert!(
         !world.clause.copy_group().classes.is_empty(),
         "the clause admits copy-swap"
@@ -312,12 +307,18 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
 
     let counterexample = refuted(&world);
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
-        panic!("expected an undefined-evaluation counterexample, got {:?}", counterexample.kind);
+        panic!(
+            "expected an undefined-evaluation counterexample, got {:?}",
+            counterexample.kind
+        );
     };
     assert_eq!(counterexample.trace_position, 1);
     assert_eq!(undefined.position, 1);
     assert_eq!(undefined.locus, HyperLocus::Match { conjunct: 2 });
-    assert_eq!(undefined.cause, UndefinedCause::Kernel(Undefined::DivisionByZero));
+    assert_eq!(
+        undefined.cause,
+        UndefinedCause::Kernel(Undefined::DivisionByZero)
+    );
     assert_eq!(
         world.replay(&counterexample).expect("the replay settles"),
         ModelTraceSettlement::Reproduced {
