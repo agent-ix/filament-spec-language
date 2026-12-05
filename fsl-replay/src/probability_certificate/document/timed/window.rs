@@ -1639,6 +1639,20 @@ pub(super) fn key_activation_phase(
     })
 }
 
+/// FR-196's instance and activation members of a product key: the instance's
+/// canonical text and the phase's key spelling.
+#[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
+pub(in crate::probability_certificate) fn activation_members(
+    activation: &filament_exact::ObjectReference,
+    phase: crate::ActivationPhase,
+) -> Result<(serde_json::Value, serde_json::Value), ExactProbabilityGraphError> {
+    let text = fsl_eval::simulation::model::reference_canonical_text(activation)
+        .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
+    let each: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    Ok((each, serde_json::Value::from(phase.tag())))
+}
+
 #[implements("FR-204-AC-52", "FR-204-AC-57", "FR-875-AC-11")]
 pub(super) fn activation_key(
     key: &ProbabilityProductKey,
@@ -1650,10 +1664,7 @@ pub(super) fn activation_key(
     let members = product
         .as_array_mut()
         .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
-    let text = fsl_eval::simulation::model::reference_canonical_text(activation)
-        .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
-    let each: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let (each, phase) = activation_members(activation, phase)?;
     // FR-196: the instance and activation members of the key. The binding
     // member keeps the claim's `over` binding; the key being read is an
     // ordinary one, with both members null.
@@ -1661,7 +1672,7 @@ pub(super) fn activation_key(
         return Err(ExactProbabilityGraphError::InvalidDigitalKey);
     }
     members[2] = each;
-    members[3] = serde_json::Value::from(phase.tag());
+    members[3] = phase;
     let bytes = fsl_foundation::canonical_json::encode(&product)
         .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))

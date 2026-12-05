@@ -708,6 +708,35 @@ fn an_undefined_on_each_reset_ratio_predicate_replays_before_the_general_route()
     );
 }
 
+/// FR-875-AC-9: an `on each` activation guard that is undefined at the initial
+/// position (`6 mod 0`) is the stop locus. The timed replay reproduces that
+/// witness instead of refusing it for an instance that never activated.
+#[trace("FR-875-AC-9")]
+#[test]
+fn an_undefined_on_each_activation_guard_is_the_replayed_stop_locus() {
+    let world = timed_world::world_with_mode(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}\n function q using v(x: Integer): Integer pure {{ 6 mod x }}\n\
+         probabilistic Undefined using inf on M over (c: M::Call) under every scheduler \
+         on each (p: M::Call) when (q(p.phase) = 0) \
+         {{ long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 4) }}",
+            timed_world::DENSE
+        ),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let record = settle(&world, "Undefined");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{:?}",
+        record.settlement
+    );
+}
+
 #[trace("FR-204-AC-46", "FR-920-AC-9")]
 #[test]
 fn a_partly_reachable_on_each_guard_cannot_reuse_an_origin_certificate() {
@@ -797,9 +826,16 @@ fn a_schedulable_zero_time_full_reset_operation_prevents_the_stage() {
         extra,
         &claim("Zero", "on origin", ">= rational(1, 2)"),
     );
-    // The stage is prevented. The General route treats the reachable cycle of
-    // zero-duration races as a lock whose payoff is 0 (FR-204-AC-44), so the
-    // lower bound 1/2 is refuted rather than proved or left unavailable.
+    // The stage is prevented. Every identity enabled at a state races with a
+    // chosen delay inside its window and the least delay wins (FR-204 "Under a
+    // workload ... the scheduler chooses one delay in its window for every free
+    // identity. The least chosen delay wins"; the same FreeDelays row names
+    // every free racing identity). `again` is enabled at x = 0 with the window
+    // [0, 0], so it always wins at delay 0 and `up`, whose window starts after
+    // 1 ms, never fires: the reachable cycle of zero-duration races has no
+    // exit and is a time-lock (md "Zero-delay cycles": an end component with no
+    // exit is a time-lock) whose payoff is 0 (FR-204-AC-44), so the lower bound
+    // 1/2 is refuted rather than proved or left unavailable.
     let record = settle(&world, "Zero");
     assert!(is_refuted(&record), "{record:#?}");
     assert_restricted_r_requires_general(&world, "Zero", "zero-time full reset");
@@ -1318,6 +1354,39 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
             "setting {setting}: {record:#?}"
         );
         assert!(record.exact_probabilistic.is_none());
+    }
+}
+
+/// FR-204 "Time-locks": an unproved or strict unreachable lock boundary is never
+/// made a terminal state, whether or not the model has other operations. `Tick`
+/// is enabled only on `[1, 2) ms`, so over `[2, 3) ms` nothing leaves and time
+/// only approaches the strict bound 3. A run that waits there never lets time
+/// diverge, so it is no behaviour (FSpec FR-416); every behaviour fires `Tick`,
+/// which keeps `holds(true)` for its whole delay: the infimum is 1. A closed
+/// bound `x <= 3 ms` is attained: waiting to 3 is a locked terminal, which
+/// contributes 0 (FR-204-AC-44), so the infimum is 0.
+#[trace("FR-204-AC-44")]
+#[test]
+fn a_strict_boundary_beyond_the_only_operation_window_is_not_a_flow_to_lock() {
+    let package = timed_world::document(&["x"], &[("tick", &["x"])]);
+    for (invariant, expected) in [("<", 1), ("<=", 0)] {
+        let body = format!(
+            "{}\
+            pre Tick using v on M::Call::tick {{ self.x >= 1 ms and self.x < 2 ms }}\n\
+            post Ticked using v on M::Call::tick {{ self.x = 0 ms }}\n\
+            time invariant Bound when {{ true }} {{ self.x {invariant} 3 ms }}\n\
+            probabilistic Lower using inf on M over (c: M::Call) under every scheduler on origin \
+            {{ long_run_fraction holds(true) weighted by delay >= rational(1, 2) }}",
+            timed_world::DENSE
+        );
+        let world = timed_world::world(&package, PROFILES, &body);
+        let record = settle(&world, "Lower");
+        assert_eq!(
+            checked_value(&record),
+            ratio(expected, 1),
+            "invariant x {invariant} 3 ms: {record:#?}"
+        );
+        assert_eq!(is_refuted(&record), expected == 0, "x {invariant} 3 ms");
     }
 }
 

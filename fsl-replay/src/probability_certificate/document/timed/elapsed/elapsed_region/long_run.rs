@@ -1171,18 +1171,11 @@ impl SourceGraph {
         }
         let point = original.frame.physical(timed, scale, budget)?;
         budget.work(1)?;
-        let terminal = timed
-            .terminal_class(&point)
+        let lock = timed
+            .time_lock_attained(&point)
             .map_err(reset_long_run::timed_stop);
         budget.work(0)?;
-        if !matches!(
-            terminal?,
-            fsl_eval::simulation::model::TimedTerminalClass::TimeLock
-        ) || (timed.system().operations().is_empty()
-            && !timed
-                .delay_bound_attained(&point)
-                .map_err(reset_long_run::timed_stop)?)
-        {
+        if lock? != Some(true) {
             return Ok(false);
         }
         // Only a fully enumerated Free source position can end a finite

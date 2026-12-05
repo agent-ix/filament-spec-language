@@ -3951,6 +3951,21 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(ClockValuation::new(values))
     }
 
+    /// Whether node `at` is a physical time-lock whose delay bound time only
+    /// approaches: no step is enabled and the tightest invariant bound is
+    /// strict (FR-204-AC-44, the one rule of `TimedSystem::time_lock_attained`).
+    #[implements("FR-204-AC-44", "FR-204-AC-45")]
+    fn approaches_lock_bound(&self, at: usize) -> Step<bool> {
+        let state = self.copy_state(&self.nodes[at].state)?;
+        let valuation = self.valuation(&state.clocks)?;
+        let physical = TimedState::new(state.model, valuation);
+        Ok(self
+            .timed
+            .time_lock_attained(&physical)
+            .map_err(timed_refusal)?
+            == Some(false))
+    }
+
     #[implements("FR-204-AC-45")]
     fn digital(&self, valuation: &ClockValuation) -> Step<Vec<u64>> {
         if let Some(admission) = &self.caller_admission {

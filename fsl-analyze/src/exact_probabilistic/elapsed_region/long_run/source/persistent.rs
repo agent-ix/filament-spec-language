@@ -75,13 +75,11 @@ impl Source {
                 if let Some(finding) = expansion.refused {
                     return Err(Error::Timed(timed.refused_stop(finding)));
                 }
-                // With no operation to take, a strict bound is only approached:
-                // its flow ends at no attained endpoint (FR-204-AC-44).
+                // With no operation to take, the tightest bound is what stops
+                // time; a strict one is only approached, so its flow ends at no
+                // attained endpoint (FR-204-AC-44).
                 if expansion.steps.is_empty()
-                    && !invariants.iter().any(|bound| {
-                        bound.place() == place
-                            && matches!(bound.op(), ClockOp::LessOrEqual | ClockOp::Equal)
-                    })
+                    && !TimedSystem::upper_bound_attained(&invariants, place)
                 {
                     bad[at] = true;
                     continue;

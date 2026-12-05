@@ -256,6 +256,11 @@ pub enum TimedTerminalClass {
     Quiescent(TerminalClass),
 }
 
+/// Whether `interval` ends at an instant it includes.
+fn upper_included(interval: &DelayInterval) -> bool {
+    interval.upper.as_ref().is_some_and(|(_, included)| *included)
+}
+
 impl TimedSystem<'_, '_> {
     /// Every enabled concrete transition with its exact delay window at
     /// `state` (FR-253, SD-2). Each guard part remains a separate interval,
@@ -388,18 +393,44 @@ impl TimedSystem<'_, '_> {
         ))
     }
 
-    /// Whether the delay bound of `state` is attained: time can flow to its
-    /// last admissible instant. A strict invariant bound is approached and
-    /// never reached, so a flow to it ends at no lock.
+    /// Whether `state` is a time-lock, and if so whether its delay bound is
+    /// attained. `None` when a step is enabled at some admissible delay or the
+    /// state is quiescent. `Some(true)` when no step is enabled and time can
+    /// flow to the last admissible instant: a locked terminal. `Some(false)`
+    /// when no step is enabled and the bound is strict, so time only
+    /// approaches it: FR-204 "Time-locks" never makes such a boundary a
+    /// terminal state, whether or not the model has operations elsewhere.
+    /// Every site that classifies a physical lock reads this one rule.
     ///
     /// # Errors
     ///
-    /// As [`Self::admissible_delays`].
-    pub fn delay_bound_attained(&self, state: &TimedState) -> Result<bool, TimedStop> {
-        Ok(self
-            .admissible_delays(state)?
-            .upper
-            .is_some_and(|(_, included)| included))
+    /// As [`Self::terminal_class`].
+    #[implements("FR-204-AC-44")]
+    pub fn time_lock_attained(&self, state: &TimedState) -> Result<Option<bool>, TimedStop> {
+        if !matches!(self.terminal_class(state)?, TimedTerminalClass::TimeLock) {
+            return Ok(None);
+        }
+        Ok(Some(upper_included(&self.admissible_delays(state)?)))
+    }
+
+    /// Whether the tightest upper bound that `constraints` set on clock
+    /// `place` is attained (a closed bound); `false` for a strict bound or no
+    /// upper bound. The rule of [`Self::time_lock_attained`] for a clock whose
+    /// value is not fixed.
+    #[implements("FR-204-AC-44")]
+    #[must_use]
+    pub fn upper_bound_attained(constraints: &[PlaceConstraint], place: usize) -> bool {
+        let tightest = constraints
+            .iter()
+            .filter(|constraint| constraint.place == place)
+            .fold(DelayInterval::all(), |interval, constraint| {
+                interval.meet(&DelayInterval::of(
+                    &zero(),
+                    constraint.op,
+                    &constraint.bound,
+                ))
+            });
+        upper_included(&tightest)
     }
 
     /// FR-124's `deadlocked` over time: `state` is terminal after every

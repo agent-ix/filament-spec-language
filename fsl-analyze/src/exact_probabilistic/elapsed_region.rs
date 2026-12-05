@@ -44,8 +44,8 @@ pub(crate) struct SourceGraph {
     choices: Vec<Vec<Choice>>,
     ticks: SourceSet<(usize, usize)>,
     divergent: SourceSet<SourceKey>,
-    /// Keys from which some flow ends in a terminal region that only approaches an
-    /// excluded limit: no locked endpoint is attained.
+    /// Keys from which some flow ends at a time-lock whose strict bound is only
+    /// approached: no locked endpoint is attained.
     unattained: SourceSet<SourceKey>,
     source_grid: Option<long_run::Grid>,
     clock_identities: Vec<Vec<u8>>,
@@ -1198,32 +1198,13 @@ impl SourceGraph {
                     traversal_work(admission, Some(1))?;
                     accepting[state] = true;
                 }
-            } else {
-                // A terminal operation-free component that leaves a fresh
-                // (boundary) position is a flow that only approaches an excluded
-                // limit.
-                let mut terminal = true;
-                'successors: for &state in &component {
-                    for &next in &adjacency[state] {
-                        traversal_work(admission, Some(1))?;
-                        if traversal_sorted_find(admission, &component, next)?.is_err() {
-                            terminal = false;
-                            break 'successors;
-                        }
-                    }
-                }
-                let operation_free = component.iter().all(|&state| {
-                    choices[state]
-                        .iter()
-                        .all(|choice| !matches!(choice.action, ProductAction::Identity(_)))
-                });
-                if terminal && operation_free && component.iter().any(|&state| !fresh[state]) {
-                    for &state in &component {
-                        traversal_work(admission, Some(1))?;
-                        open_terminal[state] = true;
-                    }
-                }
             }
+        }
+        // A node that is a time-lock whose strict bound is only approached is
+        // no locked endpoint: the one rule of the timed owner, read per node.
+        for (at, open) in open_terminal.iter_mut().enumerate().take(source.nodes.len()) {
+            traversal_work(admission, Some(1))?;
+            *open = source.approaches_lock_bound(at)?;
         }
         let unattained = backwards_in(
             &adjacency,
