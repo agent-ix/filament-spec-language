@@ -3573,14 +3573,28 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
     let model = prob_world::link(&claim);
     let open = json!({"delivered": {"boolean": false}, "attempts": {"integer": "0"}});
     let done = json!({"delivered": {"boolean": true}, "attempts": {"integer": "1"}});
-    let world = World::symmetric_with_initials(
-        &model,
-        &["m", "n"],
-        &[
-            json!({"objects": {"m": done, "n": open}}),
-            json!({"objects": {"m": open, "n": done}}),
-        ],
+    let earlier = json!({"objects": {
+        "a": {"delivered": {"boolean": true}, "attempts": {"integer": "0"}},
+        "m": done, "n": open,
+    }});
+    let later = json!({"objects": {"a": done, "m": open, "n": done}});
+    let key_for = |snapshot: &Value| {
+        let one = World::symmetric_with_initials(&model, &["a", "m", "n"], &[snapshot.clone()]);
+        let system = ModelSystem::new(one.subject().simulation).expect("fixture system");
+        let initials = system.try_initial().expect("fixture initial");
+        system
+            .state_key(
+                &initials[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("independent model-state key")
+            .0
+    };
+    assert!(
+        key_for(&earlier) < key_for(&later),
+        "n's failing snapshot must be explored before m's"
     );
+    let world = World::symmetric_with_initials(&model, &["a", "m", "n"], &[earlier, later]);
     let claims = world.package.graph().probabilistic_model().claims();
     let item = claim_identity(world.claim("E")).expect("claim identity");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -3603,10 +3617,15 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
             .as_str(),
         "m"
     );
-    assert!(matches!(
-        checker.replay_on_each_witness(claims, &item, &evidence, limits, 64, &Cancel::new()),
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
+    let replayed =
+        checker.replay_on_each_witness(claims, &item, &evidence, limits, 64, &Cancel::new());
+    assert!(
+        matches!(
+            &replayed,
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "{replayed:?}"
+    );
 }
 
 /// FR-875-AC-4: free-delay optima remain outside the admitted profile.

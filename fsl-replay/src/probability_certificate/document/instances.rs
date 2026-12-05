@@ -5305,7 +5305,7 @@ fn check_in_role(
         .collect::<BTreeSet<_>>()
         .len();
     let root_indexed = reset_process && initial_count > 1;
-    let graph = if root_indexed {
+    let mut graph = if root_indexed {
         rebuilt::build_with_root_index(system, &subject, limits, cancel, true)?
     } else {
         preliminary
@@ -5314,6 +5314,31 @@ fn check_in_role(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if matches!(&document.mode, Mode::Optimum { .. }) {
+        // Vacuous instances have no conditioned value or reset policy. Prove
+        // their vacuity from the rebuilt graph before checking offered rows.
+        let mut retained = BTreeSet::new();
+        for root in std::mem::take(&mut graph.roots) {
+            if !rebuilt::reaches_activation(&graph, &root.key, cancel)? {
+                continue;
+            }
+            let mut stack = vec![root.key.clone()];
+            while let Some(key) = stack.pop() {
+                poll(cancel)?;
+                if !retained.insert(key.clone()) {
+                    continue;
+                }
+                let node = graph
+                    .nodes
+                    .get(&key)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                stack.extend(node.next.iter().map(|(next, _)| next.clone()));
+            }
+            graph.roots.push(root);
+        }
+        graph.nodes.retain(|key, _| retained.contains(key));
+        if graph.roots.is_empty() {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
         return check_optimum_document(OptimumCheckContext {
             system,
             subject: &subject,
