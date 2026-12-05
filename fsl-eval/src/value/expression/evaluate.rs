@@ -3568,10 +3568,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let value = match node.kind() {
             NodeKind::StepIdentityProject { member, .. } => {
                 let operand = self.pop()?;
-                let value =
-                    filament_eval::project_step_identity(&operand, *member, node.value_type())
-                        .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?;
-                outcome_into_stop(retain_composite(value, self.meter))?
+                filament_eval::project_step_identity(&operand, *member, node.value_type())
+                    .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?
             }
             NodeKind::TupleProject {
                 operand,
