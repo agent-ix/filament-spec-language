@@ -49,8 +49,9 @@ fn write_corpus(corpus: &Path, value: &Value) {
     .unwrap();
 }
 
-/// A host with the production analyze route and no negotiation: the fixture's
-/// analyze vectors carry no claim items.
+/// The public FSL analysis route. Protocol vectors inject a test-only
+/// negotiation of their exact singleton candidate; this does not qualify the
+/// Driver's separate CG negotiation. Other subjects retain refusal.
 struct Host;
 
 struct Refuse;
@@ -58,12 +59,22 @@ struct Refuse;
 impl fsl_analyze::analyze::document::Negotiate for Refuse {
     fn negotiate(
         &self,
-        _item: &fsl_analyze::analyze::ClaimItem,
-        _candidates: &fsl_route::CandidateOutcome,
+        item: &fsl_analyze::analyze::ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
     ) -> (
         fsl_route::routing::Disposition,
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
+        use fsl_semantics::check::Capability;
+        if matches!(item.kind, Capability::LocalProjection | Capability::Realizability) {
+            let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                panic!("protocol vector selects a known native analysis backend");
+            };
+            let [candidate] = set.candidates() else {
+                panic!("protocol vector selects exactly one native analysis candidate");
+            };
+            return (fsl_route::routing::Disposition::Supported(candidate.clone()), None);
+        }
         (fsl_route::routing::Disposition::InvalidRequest, None)
     }
 }

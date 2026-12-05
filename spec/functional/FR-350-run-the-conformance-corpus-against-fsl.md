@@ -90,6 +90,8 @@ the entry point a caller of that subject uses:
 | `language` | the compiler (S0 to S4 and the checked package) | `compile` |
 | `runtime` | the reference runtime, native analysis and the replay facade | `run`, `analyze`, `replay` |
 | `tool` | the formatter, native analysis and the prove route | `format`, `analyze`, `prove` |
+| `tool` (protocol analysis projection) | one public native local-projection or realizability outcome | `protocol-analysis` |
+| `tool` (concrete syntax) | the public lossless parser's round trip and recovery ownership | `parse-cst` |
 | `language` (export) | the explicit-export route | `export` |
 
 FSL reads capability applicability from each
