@@ -1618,10 +1618,12 @@ pub(super) fn rebuild(
     Ok((graph, terminals, activated))
 }
 
-/// The activation phase of an ordinary key of an `on each` window claim: an
-/// instance whose guard has not yet held has no monitor member, since the
-/// window starts at its first activating position (FR-196 "Activation of an
-/// `on each` instance"); one whose guard has held has a monitor.
+/// The activation phase of an ordinary key of an `on each` window claim.
+/// FR-196 "Activation of an `on each` instance" starts an instance waiting
+/// with its monitor and accumulator at their pre-read position-zero control;
+/// it does not spell the key member. That a waiting key carries a null monitor
+/// member, and an active one a monitor, is the convention the producer
+/// (`digital.rs` `truths_at`/`key_of`) and this replay graph share.
 pub(super) fn key_activation_phase(
     key: &ProbabilityProductKey,
 ) -> Result<crate::ActivationPhase, ExactProbabilityGraphError> {

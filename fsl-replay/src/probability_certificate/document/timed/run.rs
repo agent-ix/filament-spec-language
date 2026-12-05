@@ -1068,22 +1068,10 @@ fn digital_state_key(
         // Concrete run matching derives only non-window phases.
         None,
     )?;
-    // The instance and activation members are written last: the activation
-    // phase is read from the monitor member that the steps key sets.
-    let key = match &subject.steps {
-        Some(watch) => timed_steps_key(subject, reached, watch, key)?,
-        None => key,
-    };
-    match subject.activation_binding {
-        Some(instance) => {
-            let phase = super::window::key_activation_phase(&key)
-                .map_err(ProbabilityDocumentError::Graph)?;
-            super::window::activation_key(&key, instance, phase)
-                .map(Some)
-                .map_err(ProbabilityDocumentError::Graph)
-        }
-        None => Ok(Some(key)),
+    if let Some(watch) = &subject.steps {
+        return timed_steps_key(subject, reached, watch, key).map(Some);
     }
+    Ok(Some(key))
 }
 
 #[implements("FR-204-AC-52", "FR-204-AC-53", "FR-875-AC-11")]
