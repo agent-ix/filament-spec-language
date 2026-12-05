@@ -254,20 +254,21 @@ fn check_conditions_into(
             TemporalNodeForm::AggregateAtom(atom) => {
                 let at =
                     |part| temporal_location(clause, TemporalSite::Aggregate(id.index(), part));
-                let mut typed = |goal, expression, part, refused: &mut Vec<SemanticCheckRefusal>| {
-                    type_condition(
-                        goal,
-                        expression,
-                        &bound,
-                        &at(part),
-                        input,
-                        step_targets,
-                        &named,
-                        &mut nodes,
-                        cx,
-                        refused,
-                    )
-                };
+                let mut typed =
+                    |goal, expression, part, refused: &mut Vec<SemanticCheckRefusal>| {
+                        type_condition(
+                            goal,
+                            expression,
+                            &bound,
+                            &at(part),
+                            input,
+                            step_targets,
+                            &named,
+                            &mut nodes,
+                            cx,
+                            refused,
+                        )
+                    };
                 let value = atom
                     .term
                     .value
@@ -314,9 +315,12 @@ fn check_conditions_into(
                     .map(|filter| typed(Goal::Boolean, filter, AggregatePart::Filter, refused))
                     .transpose()?;
                 let predicate = match &atom.term.kind {
-                    fsl_forms::AggregateKindForm::Fraction(predicate) => {
-                        Some(typed(Goal::Boolean, predicate, AggregatePart::Predicate, refused)?)
-                    }
+                    fsl_forms::AggregateKindForm::Fraction(predicate) => Some(typed(
+                        Goal::Boolean,
+                        predicate,
+                        AggregatePart::Predicate,
+                        refused,
+                    )?),
                     fsl_forms::AggregateKindForm::Count
                     | fsl_forms::AggregateKindForm::Sum
                     | fsl_forms::AggregateKindForm::Min
@@ -331,9 +335,12 @@ fn check_conditions_into(
                     input.checking_limits.rational_bits(),
                     &at(AggregatePart::Threshold),
                 )? {
-                    Some((form, point)) => {
-                        typed(Goal::Declared(&point), &form, AggregatePart::Threshold, refused)?
-                    }
+                    Some((form, point)) => typed(
+                        Goal::Declared(&point),
+                        &form,
+                        AggregatePart::Threshold,
+                        refused,
+                    )?,
                     None => typed(
                         Goal::Threshold(aggregate_value_type.as_ref()),
                         &atom.threshold,
@@ -401,8 +408,10 @@ fn check_conditions_into(
 /// FR-337 "`on each` activation at S3": the activation is checked before the
 /// clause's body, so a guard defect refuses ahead of a body refusal. For a
 /// clause with a `when` guard whose binder types resolve alike, the refusal of
-/// typing the guard (the reads of a missing step first); empty when the clause has no guard, its binder types
-/// are refused by the clause check itself, or the guard types.
+/// typing the guard (the reads of a missing step first); empty when the
+/// clause has no guard, its binder types are refused by the clause check
+/// itself, or the guard types.
+#[implements("FSpec-FR-828-AC-10")]
 pub(crate) fn guard_refusal(
     clause: usize,
     form: &fsl_forms::TemporalClauseForm,
@@ -425,8 +434,10 @@ pub(crate) fn guard_refusal(
         .ok()
         .filter(|resolved| !matches!(resolved, ValueType::Population(_)))
     };
-    let (Some(over), Some(trigger)) = (resolve(&form.over.value_type), resolve(&parameter.value_type))
-    else {
+    let (Some(over), Some(trigger)) = (
+        resolve(&form.over.value_type),
+        resolve(&parameter.value_type),
+    ) else {
         return Vec::new();
     };
     if trigger != over || parameter.name.name == form.over.name.name {
@@ -565,6 +576,7 @@ fn is_integer_literal(node: crate::check::ir::CheckedNode<'_>) -> bool {
 
 /// Type `condition` against `goal` over `bound`, bound from slot 0, at
 /// `location`, and check its definedness over the current-state observation.
+#[implements("FSpec-FR-828-AC-10")]
 #[allow(clippy::too_many_arguments)]
 fn type_condition(
     goal: Goal<'_>,
@@ -617,7 +629,9 @@ fn type_condition(
                     }
                 }),
             Goal::Declared(declared) => typer.check_as(&condition.expression, declared, &location),
-            Goal::Any | Goal::Threshold(None) => typer.infer(&condition.expression, None, &location),
+            Goal::Any | Goal::Threshold(None) => {
+                typer.infer(&condition.expression, None, &location)
+            }
             Goal::Threshold(Some(value)) => {
                 typer.infer_in_unit_of(&condition.expression, value, &location)
             }
