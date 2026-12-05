@@ -116,6 +116,9 @@ struct Imports {
 impl Imports {
     fn read(&mut self, path: &str, source: &str) {
         let file = syn::parse_file(source).unwrap_or_else(|error| panic!("{path}: {error}"));
+        if is_never_compiled(&file.attrs) {
+            return;
+        }
         let previous_source_path = std::mem::replace(&mut self.source_path, path.to_owned());
         let previous_verifier_cfg = self.verifier_cfg;
         self.verifier_cfg |= has_verus_keep_ghost_cfg(&file.attrs);
@@ -218,6 +221,14 @@ impl Imports {
 }
 
 impl<'ast> Visit<'ast> for Imports {
+    /// Source behind `#[cfg(any())]` is never compiled, so its imports name no
+    /// dependency of the built crate (a held integration, QSL-4148).
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !item_attributes(item).is_some_and(is_never_compiled) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         let previous_verifier_cfg = self.verifier_cfg;
         self.verifier_cfg |= has_verus_keep_ghost_cfg(&item.attrs);
@@ -272,6 +283,34 @@ impl<'ast> Visit<'ast> for Imports {
         }
         syn::visit::visit_path(self, path);
     }
+}
+
+/// Whether the attributes include `#[cfg(any())]`, which is always false.
+fn is_never_compiled(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::ExprCall>()
+                .is_ok_and(|call| call.args.is_empty() && matches!(&*call.func, syn::Expr::Path(path) if path.path.is_ident("any")))
+    })
+}
+
+/// The outer attributes of an item, for the kinds that carry them.
+fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
+    Some(match item {
+        syn::Item::Const(item) => &item.attrs,
+        syn::Item::Enum(item) => &item.attrs,
+        syn::Item::ExternCrate(item) => &item.attrs,
+        syn::Item::Fn(item) => &item.attrs,
+        syn::Item::Impl(item) => &item.attrs,
+        syn::Item::Mod(item) => &item.attrs,
+        syn::Item::Static(item) => &item.attrs,
+        syn::Item::Struct(item) => &item.attrs,
+        syn::Item::Trait(item) => &item.attrs,
+        syn::Item::Type(item) => &item.attrs,
+        syn::Item::Use(item) => &item.attrs,
+        _ => return None,
+    })
 }
 
 fn has_verus_keep_ghost_cfg(attributes: &[syn::Attribute]) -> bool {

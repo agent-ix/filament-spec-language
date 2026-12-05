@@ -409,6 +409,10 @@ const LAYER_PERMITTED_MODULES: &[&str] = &[
     // Layer 3, `check` core itself.
     "check",
     "family",
+    // The crate-private fault mapping (QSL-4187): it only translates `check`
+    // error types into `InternalFault` values and imports from `check`, `model`
+    // and the K, SV crates, so it sits in the `check` core layer.
+    "fault",
 ];
 
 /// Whether `module` is exactly `entry` or a `::`-segment descendant of it

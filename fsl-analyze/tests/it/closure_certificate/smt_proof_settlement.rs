@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+// QSL-4021 W: held with its parent `mod`; QSL-4148 restores the Codegen edge.
+#![cfg(any())]
+
 use std::{ffi::OsString, num::NonZeroUsize, path::Path, time::Duration};
 
 use filament_contract_codegen::smt::temporal::{

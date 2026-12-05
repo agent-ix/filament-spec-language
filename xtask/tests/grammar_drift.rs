@@ -551,6 +551,16 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
         "FR-710-AC-3",
     ),
     (
+        "MapEntry",
+        "parser-internal helper: one `key -> value` pair of a source map literal, which the shared grammar does not define as a production (FSpec FR-144-AC-35 describes the form in prose); FSpec-FR-144-AC-35",
+        "FSpec-FR-144-AC-35",
+    ),
+    (
+        "MapValue",
+        "parser-internal helper: the source map literal `map[k -> v, ...]`, written in place inside primary by the standard without its own production (FR-600 Behavior); FSpec-FR-144-AC-35",
+        "FSpec-FR-144-AC-35",
+    ),
+    (
         "ModelUnit",
         "FSL-owned form (FR-710): a form of the domain-package model unit, which the shared grammar does not define; FR-710-AC-3",
         "FR-710-AC-3",
