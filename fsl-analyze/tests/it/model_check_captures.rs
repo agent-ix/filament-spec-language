@@ -879,9 +879,11 @@ fn fr_337_ac_12_keyable_capture_vectors_are_decided() {
         ),
         "{literal_outcome:?}"
     );
+    // TP-2 requires an explicit finite interval. The unqualified `always`
+    // clause is exercised under the infinite profile by AC-27 below.
     for captures in [
-        "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
-        "always holds(c.value >= 0)",
+        "capture n: Int[0, 3] = c.value; always[0,3] holds(c.value >= n)",
+        "always[0,3] holds(c.value >= 0)",
     ] {
         let origin = world(BOUNDED, "on origin", captures);
         let outcome = run(&origin, ModelCheckLimits::default()).expect("bounded origin runs");
