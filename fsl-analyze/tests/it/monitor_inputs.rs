@@ -1221,13 +1221,18 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
             .any(|(selection, _)| selection.identity == "test/counter"),
         "the strict-read refusal control must select the real counter model root"
     );
-    let emission = fsl_package::emit_checked_with_temporal_selections_and_cancel(
-        package,
-        &world.window.selections,
-        &Cancel::new(),
-        SpineLimits::default().package.emit(),
-    )
-    .expect("the selected model emits before testing invalid registries");
+    let cancel = Cancel::new();
+    let mut owner =
+        fsl_package::UseEmissionBudget::new(SpineLimits::default().package.emit(), &cancel);
+    let emission = package
+        .source_emission_operation(&mut owner)
+        .expect("the prepared source owns its emission")
+        .emit_with_temporal_selections_and_cancel(
+            &world.window.selections,
+            &cancel,
+            SpineLimits::default().package.emit(),
+        )
+        .expect("the selected model emits before testing invalid registries");
     let wire: serde_json::Value =
         serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");
     assert!(
