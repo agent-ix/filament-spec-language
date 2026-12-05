@@ -1585,6 +1585,7 @@ impl<'a> Graph<'a> {
     }
 
     #[implements("FR-204-AC-44", "FR-196-AC-16")]
+    #[implements("FR-204-AC-32")]
     fn build(
         product: &'a ProbProduct,
         terminal: &[Option<Rational>],
