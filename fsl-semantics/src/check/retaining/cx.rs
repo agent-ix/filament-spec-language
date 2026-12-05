@@ -246,6 +246,7 @@ pub(in crate::check) struct Cx<'a> {
     pub(in crate::check) temporal_subject_aliases: Late<BTreeMap<String, String>>,
     pub(in crate::check) type_spans: Late<BTreeMap<String, Span>>,
     pub(in crate::check) claims: Late<Vec<claims::ValueClaim>>,
+    pub(in crate::check) hybrid_claim_sites: Late<Vec<crate::check::ClauseSite>>,
     pub(in crate::check) clause_populations: Late<
         BTreeMap<NodeKey, std::collections::BTreeSet<crate::check::state_clause::PopulationDomain>>,
     >,

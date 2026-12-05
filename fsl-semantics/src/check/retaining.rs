@@ -5988,3 +5988,326 @@ pub(super) fn stage_claim_records(cx: &mut Cx<'_>) -> Result<(), Vec<SemanticChe
     checkin!(cx; binders,checked_protocols,checked_relations,checked_syntheses,limits,lowered_clause_keys,lowered_finite_hyper,lowered_hyper,lowered_relations,lowered_state_graph,lowered_syntheses,lowered_terminals,models,object_nodes,object_types,occurrences,probabilistic_model,protocol_bindings,protocol_places,scope,self_protocols,self_source_owners,semantic_graph,site_spans,terminals,type_spans,clause_populations,contract_populations,finite_hyper_nodes,hyper_nodes,requirements,state_clauses,state_graph_nodes,temporal_clauses);
     Ok(())
 }
+
+pub(super) fn stage_hybrid_and_requirement_records(
+    cx: &mut Cx<'_>,
+) -> Result<(), Vec<SemanticCheckRefusal>> {
+    checkout!(cx; attempt_locations,checked_hybrid_claim_list,checked_hybrid_models,checked_protocols,clause_populations,contract_populations,limits,lowered_clause_keys,lowered_hybrid_claims,models,object_nodes,object_types,occurrences,protocol_bindings,refinement_booleans,refinements,requirements,scope,self_hybrid_claims,self_protocols,self_time_sources,settled_attempts,settled_templates,state_clauses,template_locations);
+    // FR-447 "The provider request": one `temporal-satisfaction` record
+    // per checked hybrid claim, keyed by the claim's `claim` occurrence,
+    // carrying the hybrid-dynamics requirement every hybrid claim has
+    // (every checked hybrid model has a `Hybrid` variable).
+    let mut hybrid_claim_sites = Vec::with_capacity(lowered_hybrid_claims.len());
+    for (index, lowered) in lowered_hybrid_claims {
+        let location = lowering::hybrid_location(lowering::HybridSite::Claim(index));
+        let unkeyable = || {
+            vec![SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnkeyableRequirements,
+                ))),
+            }]
+        };
+        let claim = occurrences
+            .first_origin(&lowered.key, family::OccurrenceRole::Claim, |at| {
+                *at == location
+            })
+            .ok_or_else(unkeyable)?;
+        let checked_claim = checked_hybrid_claim_list.get(index).ok_or_else(unkeyable)?;
+        let declared = self_hybrid_claims.get(index).ok_or_else(unkeyable)?;
+        hybrid_claim_sites.push(ClauseSite {
+            identity: lowered.key.clone(),
+            claim: claim.clone(),
+            name: declared.form.name.name.clone(),
+            span: declared.span,
+        });
+        let bounded = checked_claim.horizon.is_some();
+        // The class S3 recorded for each variable; the request label is
+        // read from it, never classified again (FR-250).
+        let hybrid_dynamics = checked_hybrid_models
+            .get(checked_claim.model.get())
+            .ok_or_else(unkeyable)?
+            .variables
+            .iter()
+            .any(|variable| variable.class == hybrid::VariableClass::Hybrid);
+        let mut domains = std::collections::BTreeMap::new();
+        if !bounded {
+            domains.insert(
+                filament_semantic_value::bound::DomainKey::Node {
+                    node: claims::wire(lowered.key.clone()),
+                    path: Vec::new(),
+                },
+                fsl_foundation::bound::DomainKind::InfiniteTrace,
+            );
+        }
+        let requirement = crate::family::Requirements::new(
+            crate::check::Capability::TemporalSatisfaction,
+            crate::family::ClaimExtent::from_domains(domains),
+        );
+        let record = claims::RequirementRecord::unguarded(
+            if hybrid_dynamics {
+                requirement.with_hybrid_dynamics()
+            } else {
+                requirement
+            },
+            ValueType::Boolean,
+            claims::wire(lowered.boolean),
+            references::ModelReferences::new(Default::default(), [], None),
+        );
+        match requirements.entry(OccurrenceKey::new(claims::wire(lowered.key), claim.clone())) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(record);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+        }
+    }
+    // FR-144 "Requirement record and request": one `temporal-satisfaction`
+    // record per refinement the package emits, keyed by the `declaration`
+    // occurrence of its V2 node (FSpec FR-375), with the TP-5 form. A
+    // refinement the V2 slice does not emit is refused below unless a
+    // test asked for its package unwritten, and then has no node to key.
+    for checked in &mut refinements {
+        if !checked.v2_emittable() {
+            continue;
+        }
+        let location = root(Origin::TypeDeclaration {
+            name: refinement_origin(checked.name()),
+        });
+        let unkeyable = || {
+            vec![SemanticCheckRefusal {
+                location: location.clone(),
+                cause: Box::new(CheckCause::InternalFault(Box::new(
+                    KeyFault::UnkeyableRequirements,
+                ))),
+            }]
+        };
+        let emission = checked.v2_emission().map_err(|_| unkeyable())?;
+        let node = claims::wire(emission.identity.clone());
+        let boolean = refinement_booleans
+            .get(checked.name())
+            .cloned()
+            .ok_or_else(unkeyable)?;
+        let occurrence = OccurrenceKey::new(
+            node.clone(),
+            filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+        );
+        // FR-430: a refinement whose concrete model is `time dense` is
+        // EN-6's item. EN-6's refinement product reads only a dense
+        // concrete subject, so a `tick` refinement is not marked and
+        // goes to the explicit-state engines.
+        let concrete = models.iter().find(|model| {
+            model.alias() == Some(checked.concrete_model())
+                && model.selection() == checked.concrete_model_selection()
+        });
+        let dense = self_time_sources.iter().any(|source| {
+            concrete.is_some_and(|model| source.times(model))
+                && source.source == TimeSourceKind::Dense
+        });
+        let wanted = checked.requirements(node);
+        let record = claims::RequirementRecord::unguarded(
+            if dense { wanted.over_timed() } else { wanted },
+            ValueType::Boolean,
+            claims::wire(boolean.clone()),
+            references::ModelReferences::new(Default::default(), [], None),
+        );
+        // Two refinements of one meaning share one node and so one
+        // record; S4 refuses the pair naming both (FR-375).
+        match requirements.entry(occurrence.clone()) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(record);
+            }
+            std::collections::hash_map::Entry::Occupied(slot) if *slot.get() == record => {}
+            std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+        }
+        checked.requirement = Some(occurrence);
+        // FR-146: the per-step simulation records beside it, each keyed
+        // by its O-07 `generated` occurrence at the refinement node.
+        let object_node = |object: filament_exact::EffectiveId| {
+            object_node_of(&object_types, &object_nodes, object)
+        };
+        let inputs = step_simulation::ExtentInputs {
+            node: emission.identity,
+            boolean,
+            contracts: &contract_populations,
+            clauses: &clause_populations,
+            object_node: &object_node,
+            types: scope.types(),
+            position_limit: limits.nodes(),
+            location: &location,
+        };
+        let written = step_simulation::simulation_records(checked, &state_clauses, &inputs)
+            .map_err(|refusal| vec![refusal])?;
+        let mut entries = Vec::with_capacity(written.len());
+        for (entry, record) in written {
+            match requirements.entry(entry.occurrence().clone()) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(record);
+                }
+                std::collections::hash_map::Entry::Occupied(slot) if *slot.get() == record => {}
+                std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+            }
+            entries.push(entry);
+        }
+        checked.simulations = entries;
+    }
+    // FR-114 "Requirements": one `operation-contract` record
+    // per attempt's frame, keyed by the frame node's own occurrence,
+    // computed by the same `state_clause::frame_record` a `pre`/`post`
+    // clause's frame claim uses (SR-770 FND-003), so an attempt and a
+    // clause naming one operation always build equal records and the
+    // dedup below keeps one (FR-104-AC-5's rule extended to attempts,
+    // FR-114-AC-1: "exactly one operation-contract record for the
+    // frame"). FR-114 "Outputs": each attempt, fully checked -- its
+    // operation's anchor and frame node identity, and each `contracts`
+    // entry's own checked state-clause identity.
+    for (((bindings, lowered), locations), checked) in protocol_bindings
+        .iter()
+        .zip(&settled_attempts)
+        .zip(&attempt_locations)
+        .zip(checked_protocols.iter_mut())
+    {
+        let mut attempts = Vec::with_capacity(bindings.len());
+        let mut recommendations = Vec::new();
+        for ((bound, lowered_attempt), location) in bindings.iter().zip(lowered).zip(locations) {
+            let unkeyable = || {
+                vec![SemanticCheckRefusal {
+                    location: location.clone(),
+                    cause: Box::new(CheckCause::InternalFault(Box::new(
+                        KeyFault::UnkeyableRequirements,
+                    ))),
+                }]
+            };
+            let lowering::OperationBinding {
+                anchor,
+                frame,
+                frame_origin,
+            } = lowered_attempt.binding.clone();
+            let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> = bound
+                .frame_population
+                .clone()
+                .zip(lowered_attempt.population_object.clone())
+                .into_iter()
+                .collect();
+            let record = state_clause::frame_record(
+                &bound.operation,
+                frame.clone(),
+                &populations,
+                lowered_attempt.boolean.clone(),
+                scope.types(),
+                limits.nodes(),
+                location,
+            )
+            .map_err(|refusal| vec![refusal])?;
+            match requirements.entry(OccurrenceKey::new(
+                claims::wire(frame.clone()),
+                frame_origin,
+            )) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(record);
+                }
+                std::collections::hash_map::Entry::Occupied(existing)
+                    if *existing.get() == record => {}
+                std::collections::hash_map::Entry::Occupied(_) => return Err(unkeyable()),
+            }
+            let contracts = bound
+                .contracts
+                .iter()
+                .map(|&index| lowered_clause_keys.get(index).cloned())
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(unkeyable)?;
+            let form = self_protocols
+                .iter()
+                .find(|protocol| protocol.name.name == checked.name)
+                .and_then(|protocol| {
+                    protocol
+                        .attempts
+                        .iter()
+                        .find(|form| form.declaration == bound.declaration && form.recommendation)
+                });
+            if let Some(form) = form {
+                recommendations.push(protocol_clause::CheckedRecommendation {
+                    declaration: bound.declaration,
+                    role: form.role.name.clone(),
+                    operation: bound.operation.clone(),
+                    receiver: bound.receiver.clone(),
+                    anchor,
+                    contracts,
+                });
+                continue;
+            }
+            attempts.push(protocol_clause::CheckedAttempt {
+                declaration: bound.declaration,
+                operation: bound.operation.clone(),
+                receiver: bound.receiver.clone(),
+                anchor,
+                frame,
+                contracts,
+            });
+        }
+        checked.attempts = attempts;
+        checked.recommendations = recommendations;
+    }
+    // FR-381 "Compensation registration": each template bound to its
+    // operation's one anchor and frame node, with the one frame record
+    // FR-114 keys at the frame (equal for every attempt, clause and
+    // template naming the operation, so the entry is kept once).
+    for ((checked, lowered), locations) in checked_protocols
+        .iter_mut()
+        .zip(&settled_templates)
+        .zip(&template_locations)
+    {
+        let mut bindings = Vec::with_capacity(lowered.len());
+        for ((template, lowered_template), location) in checked
+            .obligations
+            .compensations
+            .iter()
+            .zip(lowered)
+            .zip(locations)
+        {
+            let lowering::OperationBinding {
+                anchor,
+                frame,
+                frame_origin,
+            } = lowered_template.binding.clone();
+            let populations: Vec<(state_clause::PopulationDomain, filament_exact::NodeKey)> =
+                template
+                    .frame_population
+                    .clone()
+                    .zip(lowered_template.population_object.clone())
+                    .into_iter()
+                    .collect();
+            let record = state_clause::frame_record(
+                &template.operation,
+                frame.clone(),
+                &populations,
+                lowered_template.boolean.clone(),
+                scope.types(),
+                limits.nodes(),
+                location,
+            )
+            .map_err(|refusal| vec![refusal])?;
+            match requirements.entry(OccurrenceKey::new(
+                claims::wire(frame.clone()),
+                frame_origin,
+            )) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(record);
+                }
+                std::collections::hash_map::Entry::Occupied(existing)
+                    if *existing.get() == record => {}
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    return Err(vec![SemanticCheckRefusal {
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::InternalFault(Box::new(
+                            KeyFault::UnkeyableRequirements,
+                        ))),
+                    }]);
+                }
+            }
+            bindings.push(protocol_clause::CheckedOperationNodes { anchor, frame });
+        }
+        checked.compensation_operations = bindings;
+    }
+    checkin!(cx; attempt_locations,checked_hybrid_claim_list,checked_hybrid_models,checked_protocols,clause_populations,contract_populations,limits,lowered_clause_keys,models,object_nodes,object_types,occurrences,protocol_bindings,refinement_booleans,refinements,requirements,scope,self_hybrid_claims,self_protocols,self_time_sources,settled_attempts,settled_templates,state_clauses,template_locations,hybrid_claim_sites);
+    Ok(())
+}
