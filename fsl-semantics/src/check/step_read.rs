@@ -113,6 +113,7 @@ pub(crate) fn identity_of_key(key: &NodeKey) -> Option<StepIdentityKind> {
 /// `Bytes` because the identity type has no declaration; every other value is
 /// borrowed unchanged: only an identity value, a few bytes, is rebuilt.
 #[must_use]
+#[implements("FSpec-FR-322-AC-481")]
 pub fn identity_equality_operand(
     value: &filament_exact::Value,
 ) -> std::borrow::Cow<'_, filament_exact::Value> {

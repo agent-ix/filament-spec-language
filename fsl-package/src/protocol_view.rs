@@ -2252,6 +2252,7 @@ mod stack_safety {
 /// The protocol clause nodes of `package` in package order, each with its
 /// execution view. The position in this list is the protocol index a step
 /// read and a step position share on the package route.
+#[implements("FSpec-FR-828-AC-3")]
 fn protocol_views(package: &CheckedPackageV2) -> impl Iterator<Item = ProtocolExecutionView<'_>> {
     package
         .resolved_graph()
