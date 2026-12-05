@@ -164,10 +164,13 @@ fn a_pair_on_a_causal_cycle_is_misordered() {
                 && verdict["obligation"]["node"] == "Flow::Main::Placed -> Flow::Main::Got"
         })
         .collect();
-    let [verdict] = misordered[..] else {
-        panic!("one misordered obligation: {item}");
+    // FR-990-AC-12: both the communication and the Message-edge causal-order
+    // rows remain, so the pair is published as two equal-looking rows.
+    let [first, second] = misordered[..] else {
+        panic!("two misordered obligations (communication and edge): {item}");
     };
-    assert_eq!(verdict["witness"], json!([0, 3]), "{item}");
+    assert_eq!(first["witness"], json!([0, 3]), "{item}");
+    assert_eq!(second, first, "{item}");
     assert_eq!(item["counterexample"]["trace_position"], 0, "{item}");
 }
 

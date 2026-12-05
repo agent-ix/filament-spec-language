@@ -2030,15 +2030,7 @@ pub(crate) fn recording_output(
 fn obligation_outputs(
     mut obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
-    obligations.sort_by(|left, right| {
-        left.publication_key.compare(
-            left.obligation.instance.as_deref(),
-            left.obligation.role_instance.as_ref(),
-            &right.publication_key,
-            right.obligation.instance.as_deref(),
-            right.obligation.role_instance.as_ref(),
-        )
-    });
+    super::recording::sort_for_publication(&mut obligations);
     obligations
         .into_iter()
         .map(|mut obligation| {
