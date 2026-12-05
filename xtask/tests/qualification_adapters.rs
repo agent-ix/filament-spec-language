@@ -2521,6 +2521,8 @@ fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
 
 #[test]
 #[trace("FR-350-AC-26")]
+    // `verification_plan`, `synthesis` and `model_based_test` select the
+    // specialized-run route (FR-350-AC-37, FR-350-AC-42), not an excluded family.
 fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
     for (member, value) in [
         ("items", json!([])),
