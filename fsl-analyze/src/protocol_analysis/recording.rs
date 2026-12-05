@@ -3294,11 +3294,13 @@ fn channel_premise_obligations(
         let mut violated = None;
         let mut witness = Vec::new();
         let mut undecided = false;
-        let occupancy_undecided = matches!(
-            channel.overflow,
+        let occupancy_undecided = match channel.overflow {
             filament_semantic_value::protocol::ChannelOverflow::Reject
-                | filament_semantic_value::protocol::ChannelOverflow::Loss(_)
-        );
+            | filament_semantic_value::protocol::ChannelOverflow::Block => {
+                document.closure.state != "closed"
+            }
+            filament_semantic_value::protocol::ChannelOverflow::Loss(_) => true,
+        };
         if let Some(pair) = document
             .correlations
             .iter()
@@ -3351,20 +3353,12 @@ fn channel_premise_obligations(
             }
         }
         if violated.is_none() {
-            if let Ordering::Fifo { key } = &channel.ordering {
+            if let Ordering::Fifo { binder, key } = &channel.ordering {
                 let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
                 for (send, delivered_receives) in &delivered {
-                    let value = evaluate_body_value(
-                        package,
-                        protocol,
-                        document,
-                        key,
-                        document.observations[*send].instance.as_deref(),
-                        &document.observations[*send].role,
-                        document.observations[*send].role_instance.as_ref(),
-                        *send,
-                    )
-                    .map(|value| format!("key:{value:?}"));
+                    let value =
+                        evaluate_fifo_channel_key(package, protocol, document, key, binder, *send)
+                            .map(|value| format!("key:{value:?}"));
                     let Some(value) = value else {
                         undecided = true;
                         continue;
@@ -3427,7 +3421,11 @@ fn channel_premise_obligations(
             }
         }
         if violated.is_none()
-            && channel.overflow == filament_semantic_value::protocol::ChannelOverflow::Reject
+            && matches!(
+                channel.overflow,
+                filament_semantic_value::protocol::ChannelOverflow::Reject
+                    | filament_semantic_value::protocol::ChannelOverflow::Block
+            )
         {
             if let Some(capacity) = resolved_capacity {
                 let receives_count = u64::try_from(receives.len()).unwrap_or(u64::MAX);
@@ -4016,6 +4014,38 @@ fn evaluate_body_value<'a>(
         before,
         &mut meter,
     )
+}
+
+/// Evaluate an admitted FIFO key against the payload recorded by one send.
+#[implements("FSpec-FR-059-AC-14")]
+fn evaluate_fifo_channel_key(
+    package: &CheckedPackage<'_>,
+    document: &RecordingDocument,
+    key: &Body<'_>,
+    binder: &fsl_semantics::check::CheckedBinder,
+    send: usize,
+) -> Option<Value> {
+    let CheckedPackage::Source(package) = package else {
+        return None;
+    };
+    let Body::Source(key) = key else {
+        return None;
+    };
+    let record = document.observations.get(send)?.record.as_ref()?;
+    let payload = recording_value(record, &binder.value_type, package.graph().scope().types())?;
+    let mut meter = recording_meter();
+    let evaluation = fsl_eval::value::evaluate_protocol_slot(
+        package,
+        key,
+        vec![Some(payload)],
+        &ObjectEnvironment::default(),
+        &mut meter,
+    )
+    .ok()?;
+    match evaluation.outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Some(value),
+        _ => None,
+    }
 }
 
 #[allow(

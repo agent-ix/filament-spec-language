@@ -178,7 +178,7 @@ fn complete_observations() -> Value {
 }
 
 /// Trace: FR-895-AC-1, FR-895-AC-3.
-#[trace("FR-895-AC-1", "FR-895-AC-3")]
+#[trace("FR-895-AC-1", "FR-895-AC-3", "FSpec-FR-059-AC-14")]
 #[test]
 fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     let package = protocol();
@@ -1205,8 +1205,7 @@ fn closed_compensation_without_forward_effect_is_misordered() {
     ]));
     run["closure"]["state"] = json!("closed");
     run["closure"]["premises"] = json!([
-        {"kind":"execution", "node":"Pay::Done"},
-        {"kind":"workflow", "node":"Pay::Main::Paid"}
+        {"kind":"execution", "node":"Pay::Done"}
     ]);
 
     let assessed =
@@ -1393,7 +1392,8 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
     let effect = |identity: &str, ordinal: u64| {
         json!({
             "kind":"effect", "node":"Pay::Main::Loop::Body::Paid", "role":"w",
-            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity, "registration":"reg-1"},
+            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity,
+                "registration":format!("reg-{ordinal}")},
             "occurrence":{"path":[], "ordinal":ordinal}
         })
     };
@@ -1428,7 +1428,8 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
     let effect = |identity: &str, ordinal: u64| {
         json!({
             "kind":"effect", "node":"Pay::Main::Loop::Body::Paid", "role":"w",
-            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity, "registration":"reg-1"},
+            "instance":"w-1", "keys":{"business_effect":identity, "attempt":identity,
+                "registration":format!("reg-{ordinal}")},
             "occurrence":{"path":[], "ordinal":ordinal}
         })
     };
@@ -1729,7 +1730,7 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
 }
 
 /// Trace: channel premises.
-#[trace("FR-895-AC-1")]
+#[trace("FR-895-AC-1", "FSpec-FR-059-AC-14")]
 #[test]
 fn fifo_channel_premise_detects_reversed_delivery_order() {
     let source = crate::analyze_cli_support::order_protocol(true)
