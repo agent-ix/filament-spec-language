@@ -957,6 +957,8 @@ mod package_intake_tests {
             captures: Vec::new(),
             populations: Vec::new(),
             fairness: Vec::new(),
+            protocol_fairness: Vec::new(),
+            fairness_order: Vec::new(),
             formula: vec![fsl_semantics::check::PackageFormulaNode::Constant(true)],
             temporal_intervals: Vec::new(),
         };

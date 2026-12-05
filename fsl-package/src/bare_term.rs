@@ -394,6 +394,7 @@ impl<'p> BarePackage<'p> {
             declaration,
             term,
             &mut work,
+            false,
             |context, name, identity, constraint, work| {
                 let node = match keys.try_key(context, work.budget, work.locus) {
                     Ok(node) => node,
@@ -431,16 +432,18 @@ impl<'p> BarePackage<'p> {
         term: &CheckedTerm,
         work: &mut W,
     ) -> Result<Vec<FairnessConstraint>, W::Error> {
-        self.read_clause_fairness_with(declaration, term, work, |_, _, _, constraint, _| {
+        self.read_clause_fairness_with(declaration, term, work, true, |_, _, _, constraint, _| {
             Ok(constraint)
         })
     }
 
+    #[implements("FR-212-AC-3")]
     fn read_clause_fairness_with<'a, W: FairnessWork, T>(
         &'a self,
         declaration: &CheckedNodeId,
         term: &CheckedTerm,
         work: &mut W,
+        allow_protocol: bool,
         mut retain: impl FnMut(
             &CheckedNodeId,
             &str,
@@ -482,6 +485,9 @@ impl<'p> BarePackage<'p> {
                 name,
             } = target
             else {
+                if allow_protocol {
+                    continue;
+                }
                 work.node(declaration)?;
                 return Err(BareClauseRefusal::Pending {
                     fact: "fairness-target",
@@ -521,6 +527,138 @@ impl<'p> BarePackage<'p> {
             fairness.push(retain(structural, name, declaring, constraint, work)?);
         }
         Ok(fairness)
+    }
+
+    #[implements("FR-212-AC-3")]
+    fn read_clause_protocol_fairness<W: FairnessWork>(
+        &self,
+        declaration: &CheckedNodeId,
+        term: &CheckedTerm,
+        span: fsl_foundation::Span,
+        work: &mut W,
+    ) -> Result<
+        (
+            Vec<(
+                fsl_semantics::check::CheckedProtocolFairness,
+                fsl_foundation::Span,
+            )>,
+            Vec<fsl_semantics::check::PackageFairnessMember>,
+        ),
+        W::Error,
+    > {
+        use fsl_semantics::check::{
+            CheckedProtocolFairness, CheckedProtocolTarget, PackageFairnessMember,
+        };
+
+        let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
+        let CheckedTerm::Application { arguments, .. } = term else {
+            return Err(malformed().into());
+        };
+        let [_, _, _, _, CheckedTerm::Aggregate { members, .. }, _] = arguments.as_slice() else {
+            return Err(malformed().into());
+        };
+        work.items(members.len())?;
+        let mut protocols = Vec::new();
+        let mut order = Vec::new();
+        let mut operations = 0;
+        for (source, member) in members.iter().enumerate() {
+            work.visit()?;
+            let CheckedTerm::Reference { target } = member else {
+                return Err(malformed().into());
+            };
+            let Some(CheckedTerm::Application { operation, .. }) = self.package().term(target)
+            else {
+                return Err(malformed().into());
+            };
+            let read = operation.read().map_err(|_| malformed())?;
+            let Some(CheckedOperationMember::Fairness {
+                fairness_kind,
+                granularity,
+                target,
+            }) = read.member
+            else {
+                return Err(malformed().into());
+            };
+            match target {
+                CheckedFairnessTarget::Operation { .. } => {
+                    order.push(PackageFairnessMember::Operation(operations));
+                    operations += 1;
+                }
+                CheckedFairnessTarget::ParallelBranch { parallel, branch } => {
+                    work.node(&parallel)?;
+                    work.text(&branch)?;
+                    let (protocol, parallel_id) = self
+                        .protocol_branch_owner(&parallel, &branch)
+                        .ok_or_else(malformed)?;
+                    let index = protocols.len();
+                    protocols.push((
+                        CheckedProtocolFairness {
+                            kind: match fairness_kind {
+                                CheckedFairnessKind::Weak => FairnessKind::Weak,
+                                CheckedFairnessKind::Strong => FairnessKind::Strong,
+                            },
+                            protocol,
+                            target: CheckedProtocolTarget::Branch {
+                                parallel: parallel_id,
+                                branch: branch.to_string(),
+                            },
+                            granularity: match granularity {
+                                CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
+                                CheckedFairnessGranularity::Each => FairnessGranularity::Each,
+                            },
+                        },
+                        span,
+                    ));
+                    order.push(PackageFairnessMember::Protocol {
+                        member: index,
+                        source,
+                    });
+                }
+                _ => {
+                    work.node(declaration)?;
+                    return Err(BareClauseRefusal::Pending {
+                        fact: "fairness-target",
+                        node: declaration.clone(),
+                    }
+                    .into());
+                }
+            }
+        }
+        Ok((protocols, order))
+    }
+
+    #[implements("FR-212-AC-3")]
+    fn protocol_branch_owner(
+        &self,
+        parallel: &CheckedNodeId,
+        branch: &str,
+    ) -> Option<(String, fsl_semantics::check::ProtocolNodeId)> {
+        use crate::protocol_view::{protocol_execution_view, ControlBody};
+
+        let mut found = None;
+        for node in &self.package().resolved_graph().nodes {
+            if self.package().node_kind(&node.node_id)
+                != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
+            {
+                continue;
+            }
+            let Ok(view) = protocol_execution_view(self.package(), &node.node_id) else {
+                continue;
+            };
+            for control in &view.controls {
+                if &control.node.node_id != parallel {
+                    continue;
+                }
+                let ControlBody::Parallel { branches, .. } = &control.body else {
+                    return None;
+                };
+                if !branches.iter().any(|(label, _)| *label == branch) || found.is_some() {
+                    return None;
+                }
+                found = Some((view.name.clone(), control.id));
+            }
+        }
+        found
     }
 
     /// The `holds` condition at use `position` of the `formula_graph()` of
@@ -2030,7 +2168,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-76", "FR-212-AC-3")]
     fn finish_temporal_clause_form<'n, W: FormWork>(
         &self,
         row: &filament_contract_model::TemporalClauseName,
@@ -2064,6 +2202,8 @@ impl<'p> BarePackage<'p> {
         let clock = clock.to_owned();
         // FSpec FR-322 "Clause declaration regions": the whole declaration.
         let span = region_span(&row.declaration_region);
+        let (protocol_fairness, fairness_order) =
+            self.read_clause_protocol_fairness(&node.node_id, &node.body, span, work)?;
         let mut binder =
             |id: &CheckedNodeId| -> Result<(String, filament_exact::ValueType), W::Error> {
                 work.visit()?;
@@ -2216,6 +2356,8 @@ impl<'p> BarePackage<'p> {
             formula,
             temporal_intervals: Vec::new(),
             fairness,
+            protocol_fairness,
+            fairness_order,
             populations: Vec::new(),
         })
     }
