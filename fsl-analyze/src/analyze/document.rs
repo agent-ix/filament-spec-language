@@ -4534,6 +4534,17 @@ impl ClaimItem {
                 }
                 ExtentClassification::Unbounded {
                     finite_bound_available,
+                } if matches!(self.form, Some(ItemForm::Composition(_))) => {
+                    crate::provider::unbounded_extent_wire(
+                        std::iter::empty(),
+                        finite_bound_available,
+                        |node| {
+                            serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone()))
+                        },
+                    )?
+                }
+                ExtentClassification::Unbounded {
+                    finite_bound_available,
                 } => json!({"classification": "unbounded",
                     "finite_bound_available": finite_bound_available}),
             },

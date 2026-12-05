@@ -1163,7 +1163,7 @@ fn with_package_settlement<R>(
                 let role = fsl_package::occurrence_role(item.claim.origin().role().as_str());
                 let row = owner.package().requirement_items().iter().find(|row| {
                     owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
-                        && Some(row.occurrence.role) == role
+                        && Some(&row.occurrence.role) == role.as_ref()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
                             == Some(&json!(item.kind.to_wire()))

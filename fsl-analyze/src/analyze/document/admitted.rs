@@ -97,7 +97,7 @@ mod native_limit_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-630-AC-12", "FSpec-FR-492-AC-19")]
+    #[trace("FSpec-FR-492-AC-19")]
     fn composition_native_denial_retains_original_spent_work_and_storage() {
         for (kind, setting) in [
             (
