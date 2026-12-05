@@ -14,6 +14,7 @@ use fsl_eval::temporal::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalPosition, TemporalTrace,
     UndefinedCause,
 };
+use ix_trace_rs::implements;
 
 fn position_of(index: usize) -> u64 {
     u64::try_from(index).unwrap_or(u64::MAX)
@@ -56,6 +57,7 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
     /// FR-828 "Values at a position"): the initial position and the terminal
     /// stutter position have none, and every other position is read at its
     /// prefix step.
+    #[implements("FSpec-FR-828-AC-3")]
     fn state_at(&self, position: TemporalPosition) -> Result<&Position<S::State>, LetterStop> {
         let index = usize::try_from(position.index()).ok();
         if self.reads_steps {
