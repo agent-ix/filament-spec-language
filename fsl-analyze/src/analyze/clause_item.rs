@@ -786,6 +786,15 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .is_some()
             .then(|| invocation.cloned())
             .flatten(),
+        observation: shape
+            .members
+            .function
+            .as_ref()
+            .and(invocation)
+            .map(|invocation| fsl_foundation::witness::ObservationIdentity {
+                authority: invocation.authority.clone(),
+                identity: invocation.identity.clone(),
+            }),
         source_invocation: shape
             .members
             .function
@@ -850,6 +859,7 @@ pub(super) fn request_and_envelope_model_subject<
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelTrace,
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
@@ -1001,6 +1011,14 @@ pub(crate) fn replay_protocol_over(
             .is_some()
             .then(|| inputs.invocation.cloned())
             .flatten(),
+        observation: members
+            .function
+            .as_ref()
+            .and(inputs.invocation)
+            .map(|invocation| fsl_foundation::witness::ObservationIdentity {
+                authority: invocation.authority.clone(),
+                identity: invocation.identity.clone(),
+            }),
         source_invocation: members
             .function
             .is_some()

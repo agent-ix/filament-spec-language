@@ -2045,6 +2045,7 @@ fn replay_instance(
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelGraph(Box::new(envelope)),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: obligation,
         backend: en1::BACKEND_ID.to_owned(),

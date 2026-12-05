@@ -224,6 +224,10 @@ pub fn replay_request(
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
         invocation: Some(invocation.clone()),
+        observation: Some(fsl_foundation::witness::ObservationIdentity {
+            authority: invocation.authority.clone(),
+            identity: invocation.identity.clone(),
+        }),
         source_invocation: Some(invocation.clone()),
         certificate: None,
         obligation_identity: site.site.obligation_identity().clone(),
@@ -461,6 +465,10 @@ impl ReplayProbeArtifact {
                 value: fsl_replay::WitnessValue::Integer(1),
             }]),
             invocation: Some(invocation.clone()),
+            observation: Some(fsl_foundation::witness::ObservationIdentity {
+                authority: invocation.authority.clone(),
+                identity: invocation.identity.clone(),
+            }),
             source_invocation: Some(invocation),
             certificate: None,
             obligation_identity: obligation,

@@ -923,6 +923,10 @@ fn context(fixture: &Fixture, limits: CallerLimits) -> PluginReplayContext {
         limits,
         invocation_ref("selected"),
         invocation_ref("selected"),
+        fsl_foundation::witness::ObservationIdentity {
+            authority: "fixture".to_owned(),
+            identity: "selected-observation".to_owned(),
+        },
     )
 }
 
