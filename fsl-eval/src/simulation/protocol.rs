@@ -42,6 +42,7 @@ pub use preparation::ProtocolPreparation;
 mod ra;
 mod race;
 mod reach;
+mod recording_view;
 mod roles;
 mod selection;
 mod settle;
@@ -117,6 +118,10 @@ use program::{Program, Rest, Terminal};
 pub use ra::{CarriedView, Ra, RaComponent};
 pub use race::{AccessRecord, Conflict, DataRace, EarlierKind};
 pub use reach::{ReachRefusal, Reachable, ReachedState};
+pub use recording_view::{
+    RecordingAttemptView, RecordingCaptureView, RecordingCompensationThreadView,
+    RecordingRegistrationView,
+};
 pub use selection::{
     MemorySelection, MemorySelectionRefusal, ResolvedMemory, ResolvedParallel, SubjectMemory,
 };
@@ -476,12 +481,18 @@ struct Entry {
 /// A compensation registration's status (ADR-027 CP-1 to CP-5, FSpec
 /// FR-427).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Status {
+pub enum Status {
+    /// The forward effect registered the template without activating it.
     Registered,
+    /// A trigger activated the registration's compensation lifecycle.
     Activated,
+    /// The selected commit closed the registration.
     Closed,
+    /// The native Boolean recovery predicate completed with true.
     Recovered,
+    /// The native Boolean recovery predicate completed with false.
     Unrecovered,
+    /// The native compensation lifecycle expired.
     TimedOut,
 }
 
