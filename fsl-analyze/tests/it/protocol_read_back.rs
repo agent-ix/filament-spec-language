@@ -14,7 +14,7 @@ use crate::analyze_family_cli::analyze_with_unused_temporal;
 /// A protocol `P` whose `Main` sequence is `run`, with the item `kind` over
 /// `claim`.
 fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::PathBuf {
-    let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
+    let function = "type B = Boolean;\nfunction f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }\n";
     let body =
         crate::fill::contracts("self.v = 0") + function + &crate::fill::protocol("P", "", run, "d");
     let mut documents = crate::fill::Documents::new();
@@ -114,7 +114,7 @@ fn loop_proof_items_settle_over_the_program_read_back() {
         (
             "unreadable-fold-invariant",
             bounded_repeat(
-                "fold<Boolean>(acc, x in sequence[true]: acc and x, identity: true)",
+                "fold<B>(acc, x in sequence[true]: acc and x, identity: true)",
             ),
             "P::Main::Retry",
             "loop-invariant",
