@@ -189,7 +189,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
     if !diagnostics.is_empty() {
         let refusals: Vec<_> = diagnostics
             .iter()
-            .map(|diagnostic| fcd_refusal(&parsed, diagnostic))
+            .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
             .collect();
         let mut refusal = fcd_validation_refusal(&diagnostics);
         refusal.code = refusals[0].code;
@@ -311,6 +311,11 @@ fn fcd_refusal(
 ) -> ModelRefusal {
     use fsl_semantics::model::refusal::MemberPath;
 
+    let document = if diagnostic.pointer.starts_with("/ir/") {
+        document.get("ir").unwrap_or(document)
+    } else {
+        document
+    };
     let package = document
         .get("package")
         .and_then(|package| package.get("identity"))
