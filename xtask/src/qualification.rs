@@ -395,9 +395,22 @@ struct CapabilityReport {
     outcome: CapabilityOutcome,
     deciding_vector_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    gaps: Vec<RequiredVectorGap>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     vectors: Vec<VectorReport>,
     vector_counts: BTreeMap<String, ClassVectorCounts>,
 }
+
+/// FR-311-AC-5 / FR-336-AC-18: a required vector class the capability lacks.
+#[derive(Debug, Serialize)]
+struct RequiredVectorGap {
+    capability: String,
+    class: &'static str,
+    code: &'static str,
+}
+
+/// The vector classes every `coverage.primary` capability requires.
+const REQUIRED_VECTOR_CLASSES: [&str; 2] = ["positive", "refusal"];
 
 #[derive(Debug, Default, Serialize)]
 struct ClassVectorCounts {
@@ -947,7 +960,14 @@ fn execute_prepared(
         let outcomes = vector_outcomes
             .remove(&cap.capability_id)
             .unwrap_or_default();
-        let outcome = settle(&outcomes);
+        let mut outcome = settle(&outcomes);
+        let class_counts = vector_counts
+            .remove(&cap.capability_id)
+            .unwrap_or_else(empty_vector_counts);
+        let gaps = required_vector_gaps(&corpus.vectors, &cap.capability_id);
+        if !gaps.is_empty() && outcome == CapabilityOutcome::Passed {
+            outcome = CapabilityOutcome::Incomplete;
+        }
         let deciding_vector_ids =
             if outcome == CapabilityOutcome::Passed || outcome == CapabilityOutcome::Uncovered {
                 Vec::new()
@@ -967,10 +987,9 @@ fn execute_prepared(
             capability_id: cap.capability_id.clone(),
             outcome,
             deciding_vector_ids,
+            gaps,
             vectors: details,
-            vector_counts: vector_counts
-                .remove(&cap.capability_id)
-                .unwrap_or_else(empty_vector_counts),
+            vector_counts: class_counts,
         });
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
@@ -1402,6 +1421,26 @@ fn settle_vector(expected: &Expected, actual: &Value) -> VectorOutcome {
     }
 }
 
+/// Report each required class for which the corpus authors no vector for the
+/// capability, whether or not any selected subject executes it. The gap is
+/// reported apart from the per-class counts.
+#[implements("FR-311-AC-5", "FR-311-AC-6", "FR-336-AC-18", "FR-350-AC-48")]
+fn required_vector_gaps(vectors: &[Vector], capability_id: &str) -> Vec<RequiredVectorGap> {
+    REQUIRED_VECTOR_CLASSES
+        .into_iter()
+        .filter(|class| {
+            !vectors
+                .iter()
+                .any(|vector| vector.capability_id == capability_id && vector.class == *class)
+        })
+        .map(|class| RequiredVectorGap {
+            capability: capability_id.to_owned(),
+            class,
+            code: "missing-required-vector",
+        })
+        .collect()
+}
+
 fn settle(outcomes: &[(String, VectorOutcome)]) -> CapabilityOutcome {
     if outcomes.is_empty() {
         return CapabilityOutcome::Uncovered;
@@ -1488,6 +1527,12 @@ fn render_text(report: &Report) -> String {
             capability.outcome,
             capability.deciding_vector_ids.join(", ")
         ));
+        for gap in &capability.gaps {
+            output.push_str(&format!(
+                "  gap {} {}: {}\n",
+                gap.capability, gap.class, gap.code
+            ));
+        }
         for (class, counts) in &capability.vector_counts {
             output.push_str(&format!(
                 "  class {class}: selected={} executed={} unexecuted={} passed={} failed={} unsupported={} incomplete={} tool-failure={}\n",
