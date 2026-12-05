@@ -427,18 +427,21 @@ fn identity_equality_uses_the_selected_protocol_on_both_routes() {
     let earlier = body[start..end].replace("Independent", "Earlier");
     let body = format!("{}{earlier}{}", &body[..start], &body[start..]);
     for protocol in ["Earlier", "Independent"] {
-        let body = body.replace(
-            "effect(Independent::Paid)",
-            &format!("effect({protocol}::Paid)"),
-        );
-        let (source, package) = both_routes_on(&body, protocol, json!({}));
-        for route in [source, package] {
-            assert_eq!(
-                route.item(0)["record"]["result"],
-                "refuted",
-                "{protocol}: {}",
-                route.document()
+        for (right, expected) in [("none", "refuted"), (read, "proved")] {
+            let body = body.replace(&format!("{read} = none"), &format!("{read} = {right}"));
+            let body = body.replace(
+                "effect(Independent::Paid)",
+                &format!("effect({protocol}::Paid)"),
             );
+            let (source, package) = both_routes_on(&body, protocol, json!({}));
+            for route in [source, package] {
+                assert_eq!(
+                    route.item(0)["record"]["result"],
+                    expected,
+                    "{protocol}, {right}: {}",
+                    route.document()
+                );
+            }
         }
     }
     // A shared constant protocol index must not make a different protocol's
