@@ -3238,7 +3238,7 @@ fn a_step_reading_claim_sees_every_protocol_step() {
 /// Production letters of a source clause that reads no step identity, over an
 /// `activation on each` protocol: the clause is not refused
 /// `StepReadInstanceScope` (a source clause reports an empty `Source`, which
-/// reads nothing). Fails if the on-each refusal treats any non-`Unread`
+/// reads nothing), nor is a reading clause (read per instance, QSL-4251). Fails if the on-each refusal treats any non-`Unread`
 /// report as a read.
 #[trace("FSpec-FR-828-AC-8")]
 #[test]
@@ -3280,7 +3280,12 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
         )
     };
     assert!(!refused("always holds(k.v = 0)"));
-    assert!(refused(READ_TAUTOLOGY), "the reading clause stays refused");
+    // FSpec FR-828-AC-8 (QSL-4251): a reading clause is read per obligation
+    // instance by the safety engine, so it is no longer refused either.
+    assert!(
+        !refused(READ_TAUTOLOGY),
+        "a reading clause is read per instance"
+    );
 }
 
 /// Production letters wrapped to count how often the engine fixes a protocol
