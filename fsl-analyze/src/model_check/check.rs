@@ -1404,13 +1404,15 @@ fn check_safety<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    let (mut item, automaton, certified) =
-        prepare(
+    let (mut item, automaton, certified) = match prepare(
         request.item,
         max_automaton_states,
         Counting::Every,
         Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
-    )?;
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
+    };
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -1771,13 +1773,15 @@ fn check_protocol_reading(
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
-    let (mut item, automaton, certified) =
-        prepare(
-            request.item,
-            max_automaton_states,
-            Counting::ByKind,
-            Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
-        )?;
+    let (mut item, automaton, certified) = match prepare(
+        request.item,
+        max_automaton_states,
+        Counting::ByKind,
+        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+    ) {
+        Ok(prepared) => prepared,
+        Err(refusal) => return prepare_stop(refusal),
+    };
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
     let meter = simulation.meter;
@@ -2502,12 +2506,14 @@ fn check_reduced<'a>(
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
-    prepare(
+    if let Err(refusal) = prepare(
         request.item,
         max_automaton_states,
         Counting::Every,
         Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
-    )?;
+    ) {
+        return prepare_stop(refusal).map(ModelCheckRun::without_system);
+    }
     let meter = request.subject.simulation.meter;
     let max_candidates = request.subject.simulation.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
@@ -2585,13 +2591,15 @@ fn check_reduced<'a>(
         let mut horizon = false;
         let mut applied = Vec::new();
         for plan in plans {
-            let (mut item, automaton, _) =
-                prepare(
+            let (mut item, automaton, _) = match prepare(
                 request.item,
                 max_automaton_states,
                 Counting::Every,
                 Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
-            )?;
+            ) {
+                Ok(prepared) => prepared,
+                Err(refusal) => return prepare_stop(refusal),
+            };
             if let Item::Clause { bindings, .. } = &mut item {
                 *bindings = plan.bindings;
             }
@@ -3416,6 +3424,36 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
         NotSimulated::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
         _ => fault("bounds-precheck-returns-only-requires-bound-or-extent"),
+    }
+}
+
+/// The outcome of a run whose translation was stopped by the caller's
+/// cancellation or by the work limit, which settles as the run's own stop and
+/// not as a refusal of the clause; any other refusal stays one.
+fn prepare_stop<T: SubjectTransition>(
+    refusal: ModelCheckRefusal,
+) -> Result<ModelCheckOutcome<T>, ModelCheckRefusal> {
+    match refusal {
+        ModelCheckRefusal::Translation(AutomatonError::Cancelled(source)) => {
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+                stats: RunStats::default(),
+            })
+        }
+        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit }) => {
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: limit_kind,
+                    },
+                    value: limit,
+                }),
+                stats: RunStats::default(),
+            })
+        }
+        other => Err(other),
     }
 }
 

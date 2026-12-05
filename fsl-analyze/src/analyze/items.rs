@@ -2128,6 +2128,50 @@ mod tests {
         );
     }
 
+    /// QSL-4271 FND-007: a translation the caller cancelled settles as the
+    /// cancelled `incomplete` of FR-127-AC-4, naming the handle's source, not as
+    /// an unsupported form or an internal fault. No owning AC: FR-127-AC-4
+    /// states the whole run's settlement, and this asserts only the mapping step.
+    #[test]
+    fn a_cancelled_translation_settles_as_incomplete_cancelled() {
+        let cancelled = fsl_eval::automaton::AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested,
+        );
+        for refusal in [
+            model_refusal(ModelCheckRefusal::Translation(cancelled)),
+            model_refusal(ModelCheckRefusal::Item(ItemRefusal::Automaton(cancelled))),
+        ] {
+            assert!(matches!(
+                refusal,
+                Refusal::Incomplete(IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested
+                })
+            ));
+        }
+    }
+
+    /// QSL-4271 FND-007: a translation the work limit stopped settles as the
+    /// `LimitReached` of the evaluation meter (FR-127-AC-4 names `work_units`
+    /// for a meter run), carrying the counter's bound. No owning AC (see above).
+    #[test]
+    fn a_work_stopped_translation_settles_as_the_evaluation_meter_limit() {
+        let work = fsl_eval::automaton::AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 7,
+        };
+        match model_refusal(ModelCheckRefusal::Translation(work)) {
+            Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter },
+                value,
+                ..
+            }) => {
+                assert_eq!(counter, filament_exact::LimitKind::WorkUnits);
+                assert_eq!(value, 7);
+            }
+            _ => panic!("not the evaluation-meter limit"),
+        }
+    }
+
     /// FR-281's table: only a refusal whose own code is `unsupported_*` is
     /// `unsupported`; liveness and hyper request or engine defects are
     /// `failed`.
