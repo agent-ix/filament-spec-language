@@ -626,3 +626,23 @@ fn invalid_protocol_request_subset_and_missing_closure_fail_before_host() {
         );
     }
 }
+
+#[test]
+#[trace("FR-350-AC-66", "FR-350-AC-67", "FR-567-AC-10")]
+fn protocol_analysis_subject_requires_host_before_input_io() {
+    let (fspec, corpus) = published_corpus();
+    let value = read_corpus(corpus.path());
+    let vector = value["vectors"].as_array().unwrap().iter()
+        .find(|vector| vector["id"] == "V1-PROT-027-positive").expect("published vector");
+    let source = vector["input"]["files"].as_array().unwrap().iter()
+        .find(|file| file["kind"] == "source").expect("source input");
+    fs::remove_file(corpus.path().join(source["path"].as_str().unwrap())).unwrap();
+    let result = xtask::qualification::execute_with_fspec(fspec.path(), &[
+        OsString::from("--corpus"), corpus.path().as_os_str().to_owned(),
+        OsString::from("--capability"), OsString::from("V1-PROT-027"),
+    ]);
+    assert!(matches!(result, Err(xtask::error::Error::QualificationHostRefusal {
+        cause: xtask::error::QualificationCause::MissingAnalysisHost,
+        locus: xtask::error::QualificationLocus::AnalysisHost,
+    })), "missing host must refuse before the removed source is read");
+}
