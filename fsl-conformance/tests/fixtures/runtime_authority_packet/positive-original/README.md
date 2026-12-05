@@ -20,6 +20,8 @@ FSL #4878 added the test against the R6 value on a base that lacked FSL #4901 (Q
 
 The two counters are owner-observed regression pins (see below), re-pinned to the owner's admitted run on these unchanged inputs; the independent-derivation columns below describe the R6 package and are not rederived. `consumed.storage` (6,079) and `last_success_delta` are unchanged.
 
+The counter drops (work 12,142,069 to 323,823; read storage 85,521,375 to 84,175,047) are caused by filament-contract-ir #1263 (commit 1fa65d39d, "Reuse paid source-occurrence tables in strict admission"; FR-038-AC-612 and FR-038-AC-663), not by the reader pin alone: with #1263 reverted the same package observes work 12,166,117 and read storage 85,927,175.
+
 ## Provenance
 
 Two facts about the R6 package that the paragraphs above do not state:
