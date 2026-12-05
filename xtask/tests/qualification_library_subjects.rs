@@ -335,9 +335,9 @@ fn vector_outcome(report: &Value, capability: &str, id: &str) -> String {
 /// For each new subject: the vector first settles `passed` against an
 /// authored expectation equal to the real route's output, then changing one
 /// member of that expectation settles the vector and its capability `failed`,
-/// not `unsupported` or `passed`. TOOL-002's refusal vector is a corpus-decode
-/// failure under the current FSpec fixture, so it cannot form a passing pair
-/// for this mutation check.
+/// not `unsupported` or `passed`. TOOL-002's published wrong-wire vector is a
+/// corpus-decode failure, so this test adds a separate native-prove request
+/// that reaches the production prove route's request validation.
 #[test]
 #[trace("FR-350-AC-47")]
 fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_passing_subject_pair() {
@@ -348,6 +348,11 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_passing_subj
             "/expected/value/category",
         ),
         (
+            "V1-TOOL-002",
+            "V1-TOOL-002-refusal-prove-invalid-subject",
+            "/expected/value/code",
+        ),
+        (
             "V1-BACK-025",
             "V1-BACK-025-positive",
             "/expected/value/kind",
@@ -356,7 +361,47 @@ fn a_passing_vector_with_one_mutated_member_settles_failed_for_each_passing_subj
     ] {
         let (fspec, corpus) = published_corpus();
         let mut value = read_corpus(corpus.path());
-        if capability == "V1-TOOL-010" {
+        if capability == "V1-TOOL-002" {
+            let mut prove = value["vectors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|vector| vector["id"] == "V1-TOOL-002-refusal-prove-wrong-wire")
+                .unwrap()
+                .clone();
+            prove["id"] = id.into();
+            prove["expected"] = json!({
+                "disposition": "refusal",
+                "code": "invalid_request",
+                "cause": "invalid_request"
+            });
+            prove["input"]["files"] = json!([
+                {"kind":"source", "path":"inputs/native.native"},
+                {"kind":"input", "path":"inputs/tool-prove-request.json"}
+            ]);
+            let request = json!({
+                "format":"native-prove/1",
+                "request":{
+                    "models":[],
+                    "documents":[],
+                    "program":{"source":{
+                        "authority":"agent-ix",
+                        "identity":"qualification/prove-mutation",
+                        "document":"ProveMutation",
+                        "formal_revision":1,
+                        "file":"native.native"
+                    }},
+                    "package":{"directory":"inputs/package"},
+                    "items":[{"claim":"WithinCapacity"}]
+                }
+            });
+            fs::write(
+                corpus.path().join("inputs/tool-prove-request.json"),
+                serde_json::to_vec(&request).unwrap(),
+            )
+            .unwrap();
+            value["vectors"].as_array_mut().unwrap().push(prove);
+        } else if capability == "V1-TOOL-010" {
             let mut refusal = value["vectors"]
                 .as_array()
                 .unwrap()
