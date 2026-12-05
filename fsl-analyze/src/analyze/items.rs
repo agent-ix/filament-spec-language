@@ -1899,7 +1899,13 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
             Err(_) => Refusal::Failed(INVALID_VALUE),
         },
         ProtocolSystemsRefusal::Package(PendingPackageForm::Operations(refusal)) => {
-            Refusal::Failed(refusal.catalog_code())
+            Refusal::Failed(
+                refusal
+                    .errors
+                    .first()
+                    .map(|error| error.cause.catalog_code())
+                    .unwrap_or(BROKEN),
+            )
         }
         ProtocolSystemsRefusal::Package(
             PendingPackageForm::Form { .. }

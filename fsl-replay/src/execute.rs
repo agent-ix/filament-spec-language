@@ -71,7 +71,13 @@ fn refinement_package_catalog(
             (Code::RuntimeInvariant, Some("established-invariant-broken"))
         }
         Input::Operations(refusal) => {
-            let catalog = refusal.catalog_code();
+            let Some(catalog) = refusal
+                .errors
+                .first()
+                .map(|error| error.cause.catalog_code())
+            else {
+                return (Code::RuntimeInvariant, Some("established-invariant-broken"));
+            };
             (
                 Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
                 Some(catalog.cause()),
@@ -80,12 +86,12 @@ fn refinement_package_catalog(
         Input::World(
             Selection::Unsupported(view)
             | Selection::FunctionParameterType { view, .. }
-            | Selection::FunctionResultType { view },
+            | Selection::FunctionResultType { view, .. },
         )
         | Input::Reward(
             Selection::Unsupported(view)
             | Selection::FunctionParameterType { view, .. }
-            | Selection::FunctionResultType { view },
+            | Selection::FunctionResultType { view, .. },
         ) => {
             let (code, cause) = view.catalog();
             (

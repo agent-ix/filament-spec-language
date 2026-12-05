@@ -24,6 +24,7 @@
 //! non-proof evaluation outcome such as `execute`.
 
 pub mod accounting;
+use filament_semantic_value::catalog::CatalogCoded;
 mod counterexample;
 mod refinement_replay;
 pub(crate) use counterexample::{
