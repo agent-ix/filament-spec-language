@@ -77,7 +77,9 @@ fn rows_of(clause: &str, admit: bool) -> usize {
     if clause.contains("temporal Components") {
         let document: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).unwrap();
-        let nodes = document["nodes"].as_array().expect("the package has nodes");
+        let nodes = document["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("the package has nodes");
         let mut members: Vec<_> = nodes
             .iter()
             .filter_map(|node| {
@@ -133,9 +135,9 @@ fn an_identity_equality_emits_reads_back_and_is_admitted() {
 fn delivery_components_emit_and_read_back_with_typed_members() {
     let clause = r#"
 temporal Components using T over (view: M::OrderView) clock "model-steps" on origin {
-  always[0,3] holds(if present(filament::protocol::delivery(OrderFlow::Received)) then
+  always[0,3] holds(if present(filament::protocol::delivery(OrderFlow::Received)) and present(filament::protocol::message(OrderFlow::Received)) then
     value(filament::protocol::delivery(OrderFlow::Received)).index + 1 >= 1 and
-    value(filament::protocol::delivery(OrderFlow::Received)).message = value(filament::protocol::delivery(OrderFlow::Received)).message
+    value(filament::protocol::delivery(OrderFlow::Received)).message = value(filament::protocol::message(OrderFlow::Received))
     else true)
 }
 "#;
