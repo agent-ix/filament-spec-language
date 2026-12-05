@@ -559,7 +559,9 @@ fn stop_locus(
         PredicateReading::Undefined {
             cause: undefined, ..
         } => Ok(names_activation && undefined == cause),
-        PredicateReading::True | PredicateReading::False | PredicateReading::Refused(_) => Ok(false),
+        PredicateReading::True | PredicateReading::False | PredicateReading::Refused(_) => {
+            Ok(false)
+        }
     }
 }
 
@@ -1483,11 +1485,19 @@ mod tests {
     fn an_activated_instance_stops_only_at_its_claim_predicate() {
         assert!(stop_locus(&PredicateReading::True, false, &division(), || Ok(true)).unwrap());
         assert!(!stop_locus(&PredicateReading::True, false, &division(), || Ok(false)).unwrap());
-        assert!(!stop_locus(&PredicateReading::True, true, &division(), claim_read_is_never_asked)
-            .unwrap());
-        assert!(
-            !stop_locus(&PredicateReading::False, true, &division(), claim_read_is_never_asked)
-                .unwrap()
-        );
+        assert!(!stop_locus(
+            &PredicateReading::True,
+            true,
+            &division(),
+            claim_read_is_never_asked
+        )
+        .unwrap());
+        assert!(!stop_locus(
+            &PredicateReading::False,
+            true,
+            &division(),
+            claim_read_is_never_asked
+        )
+        .unwrap());
     }
 }

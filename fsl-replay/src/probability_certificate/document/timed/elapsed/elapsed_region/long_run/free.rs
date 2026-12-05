@@ -86,7 +86,13 @@ fn finish(
 /// Retain exactly the Free prefixes that can complete a lawful original plan.
 /// All actual/committed stages, causal laws and original race inventories stay
 /// intact. An unestablished original start remains unavailable, never payoff zero.
-#[implements("FR-196-AC-29", "FR-196-AC-30", "FR-204-AC-44", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements(
+    "FR-196-AC-29",
+    "FR-196-AC-30",
+    "FR-204-AC-44",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16"
+)]
 pub(super) fn qualify_every(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,

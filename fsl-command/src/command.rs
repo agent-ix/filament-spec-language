@@ -686,6 +686,9 @@ struct FunctionRunData {
     extension_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_replay::spine::SpineLimits,
     call: fsl_replay::spine::Call,
+    /// The request's resolved E4 output ceiling, shared by emitted result
+    /// paths and fields. This is the caller's `emit.output_bytes` bound.
+    emit_output_bytes: u64,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     /// FR-960: the call's `requirements`; `None` settles no item.
     requirements: Option<requirements::Requirements>,
@@ -772,6 +775,8 @@ pub struct PreparedModelBasedTestRun {
 pub struct PreparedClauseRun {
     request: Box<fsl_replay::spine::ClauseRunRequest>,
     sources: crate::Sources,
+    work_units: u64,
+    emit_output_bytes: u64,
 }
 
 impl PreparedClauseRun {
@@ -1291,6 +1296,10 @@ pub enum RunCause {
     /// An analyze run faulted while writing its document.
     #[error("the analyze run faulted")]
     AnalyzeFault,
+    /// The plan's real output owner refused a projected field, value path or
+    /// trace materialization charge.
+    #[error("plan output admission failed: {0:?}")]
+    PlanOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// FSL FR-621 "Node ids in an item": the request's package, or a dependency
     /// an item is analyzed over, has no admitted emission, so the document's
     /// node ids cannot be held. The run stops with the limit or the reader's
@@ -1545,6 +1554,7 @@ impl RunCause {
                 .and_then(|diagnostic| Code::from_code(diagnostic.code()))
                 .unwrap_or(Code::RuntimeInvariant),
             Self::AnalyzeEmission(cause) => cause.code(),
+            Self::PlanOutputAdmission(_) => Code::ResourceExhausted,
             Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault | Self::MonitorCancelled => {
                 Code::RuntimeInvariant
             }
@@ -2682,12 +2692,19 @@ fn run_extracted_clause_bytes(
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides)?;
     let (extraction, map) = extraction_record(&request.source, &value)?;
     let selection = request.selection.clone();
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: request.accounting.work_units,
+            output_bytes: overrides::item_limits(overrides).emit.output_bytes,
+        },
+    );
     let report =
         fsl_replay::spine::run_clause(request).map_err(|error| RunCause::ClauseRequest {
             member: "clause".to_owned(),
             reason: error.to_string(),
         })?;
-    output::clause_report_with_extraction(report, &selection, extraction, &map).map(Some)
+    output::clause_report_with_extraction(report, &selection, extraction, &map, &mut output_owner)
+        .map(Some)
 }
 
 /// FR-661: handle the driver's in-process `version` invocation used by the
@@ -5390,8 +5407,7 @@ fn prepare_run_bytes_with_sources(
     // FR-100, FR-1039: a selected checked package runs from its own records,
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
-        let prepared =
-            package_run::prepare(
+        let prepared = package_run::prepare(
             directory,
             &request,
             package,
@@ -5753,6 +5769,7 @@ fn prepare_lowering(
         behaviours,
         source: text,
         sources,
+        emit_output_bytes: overrides::item_limits(overrides).emit.output_bytes,
     })))
 }
 
@@ -5875,6 +5892,8 @@ fn prepare_complete_run(
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         return Ok(PreparedRun::Clause(Box::new(PreparedClauseRun {
+            work_units: request.accounting.work_units,
+            emit_output_bytes: overrides::item_limits(overrides).emit.output_bytes,
             request: Box::new(request),
             sources,
         })));
@@ -6019,6 +6038,8 @@ fn prepare_complete_run(
             extension_catalog,
             limits: stage_limits,
             call: spine_call,
+            emit_output_bytes: overrides::stated_emit(overrides)
+                .unwrap_or_else(|| fsl_replay::spine::PackageLimits::default().output_bytes),
             integer_division,
             requirements,
             certification_override: analyze::read_certification_override(
@@ -6038,6 +6059,7 @@ pub struct PreparedLowering {
     behaviours: Option<(fsl_semantics::model::observation::DocumentRef, usize)>,
     source: String,
     sources: crate::Sources,
+    emit_output_bytes: u64,
 }
 
 /// Execute a prepared FR-931 TL lowering and retain the standard run error
@@ -6076,8 +6098,10 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
         behaviours,
         source,
         sources,
+        emit_output_bytes,
     } = prepared;
     let selection = request.selection.clone();
+    let work_units = request.accounting.work_units;
     let report = match &behaviours {
         Some((initial, max_steps)) => {
             fsl_replay::spine::run_temporal_behaviours(request, initial, *max_steps)
@@ -6109,7 +6133,13 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
                     )));
                 }
             }
-            return output::clause_report(report, &selection);
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units,
+                    output_bytes: emit_output_bytes,
+                },
+            );
+            return output::clause_report(report, &selection, &mut output_owner);
         }
     };
     let record = tl::lower(valuation, &source, &lowering)?;
@@ -6153,7 +6183,12 @@ fn execute_prepared(
             return transfer::execute(*prepared, settle);
         }
         PreparedRun::Clause(prepared) => {
-            let PreparedClauseRun { request, sources } = *prepared;
+            let PreparedClauseRun {
+                request,
+                sources,
+                work_units,
+                emit_output_bytes,
+            } = *prepared;
             let selection = request.selection.clone();
             // The source map is kept on every clause run: it is an Arc clone of the
             // emission's map, and JSON rendering never reads it, so only text
@@ -6163,7 +6198,13 @@ fn execute_prepared(
                     member: "clause".to_owned(),
                     reason: error.to_string(),
                 })?;
-            let mut result = output::clause_report(report, &selection)?;
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units,
+                    output_bytes: emit_output_bytes,
+                },
+            );
+            let mut result = output::clause_report(report, &selection, &mut output_owner)?;
             result.sources = sources.with_source_map(source_map);
             return Ok(result);
         }
@@ -6260,7 +6301,18 @@ fn execute_prepared(
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
         let outcome = run(Some(&prepared.extension_catalog)).map_err(compile_failure)?;
-        let mut result = output::spine_run_result(source, &prepared.call.function, outcome, None)?;
+        let mut result = output::spine_run_result(
+            source,
+            &prepared.call.function,
+            outcome,
+            None,
+            Some(fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: prepared.call.accounting.work_units,
+                    output_bytes: prepared.emit_output_bytes,
+                },
+            )),
+        )?;
         result.sources = crate::Sources::from_sources(
             std::iter::once(source.source().clone())
                 .chain(prepared.models.iter().map(|model| model.source().clone()))
@@ -6312,8 +6364,18 @@ fn execute_prepared(
         )
         .map_err(compile_failure)?;
     let (outcome, _) = ran.into_parts();
-    let mut result =
-        output::spine_run_result(source, &prepared.call.function, outcome, Some(settled?))?;
+    let mut result = output::spine_run_result(
+        source,
+        &prepared.call.function,
+        outcome,
+        Some(settled?),
+        Some(fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: prepared.call.accounting.work_units,
+                output_bytes: prepared.emit_output_bytes,
+            },
+        )),
+    )?;
     result.sources = crate::Sources::from_sources(
         std::iter::once(source.source().clone())
             .chain(prepared.models.iter().map(|model| model.source().clone()))

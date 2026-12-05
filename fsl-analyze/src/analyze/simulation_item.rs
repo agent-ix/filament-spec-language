@@ -191,7 +191,15 @@ pub(crate) enum SimulationFault {
     /// The original reference owner or output policy refused conversion.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// A family incomplete result reached output before its funded field projection.
-    IncompleteProjectionPending,
+    IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
+    /// The originating analyze output owner refused output materialization.
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Canonical typed path encoding refused after output-owner admission.
+    CauseCodec(fsl_replay::CauseCodecError),
+    /// The projection allocator failed after the owner funded its request.
+    IncompleteProjectionAllocation { requested: usize },
+    /// A projected native layout exceeded addressable capacity.
+    IncompleteProjectionCapacity { requested: usize },
     /// An internal invariant broke.
     Fault,
 }
@@ -320,6 +328,7 @@ pub(crate) fn simulate(
     limits: &AnalyzeLimits,
     item: &SimulationItem,
     cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(Value, Category), SimulationFault> {
     let own = item
         .subject
@@ -337,10 +346,26 @@ pub(crate) fn simulate(
     }
     let settings = &effective;
     match super::reference_output::with_system_context(&system, cancel, |scope| {
-        write_simulation(&system, settings, limits, item.index, cancel, Some(scope))
+        write_simulation(
+            &system,
+            settings,
+            limits,
+            item.index,
+            cancel,
+            Some(scope),
+            output_owner,
+        )
     }) {
         Ok(Some(result)) => result,
-        Ok(None) => write_simulation(&system, settings, limits, item.index, cancel, None),
+        Ok(None) => write_simulation(
+            &system,
+            settings,
+            limits,
+            item.index,
+            cancel,
+            None,
+            output_owner,
+        ),
         Err(cause) => Err(SimulationFault::ReferenceOutput(Box::new(cause))),
     }
 }
@@ -353,6 +378,7 @@ fn write_simulation(
     index: fsl_foundation::RequestIndex,
     cancel: &Cancel,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(Value, Category), SimulationFault> {
     let mut document = Map::new();
     document.insert("request_index".to_owned(), json!(index.get()));
@@ -366,6 +392,7 @@ fn write_simulation(
             cancel,
             &mut document,
             scope.as_deref_mut(),
+            output_owner,
         )?,
         SimulationMode::Sample => sample(
             system,
@@ -374,6 +401,7 @@ fn write_simulation(
             cancel,
             &mut document,
             scope.as_deref_mut(),
+            output_owner,
         )?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
@@ -416,6 +444,12 @@ struct Emission<'m> {
     limit: u64,
 }
 
+enum EmissionAccountFailure {
+    ItemLimit(Value),
+    OutputOwner(fsl_foundation::budget::OutputAdmissionFailure),
+    Encoding,
+}
+
 impl Emission<'_> {
     /// Admit a trace of `positions` states before it is built.
     fn admit(&mut self, positions: usize) -> Result<(), Value> {
@@ -426,15 +460,38 @@ impl Emission<'_> {
 
     /// Account for the built trace `trace`; refuse it when the item's
     /// written bytes would pass `emit.output_bytes`.
-    fn account(&mut self, trace: &Value) -> Result<(), Value> {
-        let bytes = u64::try_from(trace.to_string().len()).unwrap_or(u64::MAX);
+    fn account(
+        &mut self,
+        trace: &Value,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(), EmissionAccountFailure> {
+        struct Counter(usize);
+        impl std::io::Write for Counter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("simulation output size overflow"))?;
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut counter = Counter(0);
+        serde_json::to_writer(&mut counter, trace).map_err(|_| EmissionAccountFailure::Encoding)?;
+        let bytes = u64::try_from(counter.0).unwrap_or(u64::MAX);
         let written = self.written.saturating_add(bytes);
         if written > self.limit {
-            return Err(
+            return Err(EmissionAccountFailure::ItemLimit(
                 json!({"kind": "limit-reached", "limit": "emit.output_bytes",
                 "value": self.limit}),
-            );
+            ));
         }
+        output_owner
+            .admit_output_bytes(counter.0)
+            .map_err(EmissionAccountFailure::OutputOwner)?;
         self.written = written;
         Ok(())
     }
@@ -448,6 +505,7 @@ fn enumerate(
     cancel: &Cancel,
     document: &mut Map<String, Value>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Category, SimulationFault> {
     let bounds = EnumerationBounds {
         max_states: settings.max_states(),
@@ -455,7 +513,7 @@ fn enumerate(
         max_state_key_bytes: settings.max_state_key_bytes(),
     };
     let mut meter = Meter::new(limits.accounting);
-    let run = match enumerate_model(system, BOUND_POSITIONS, bounds, &mut meter, || {
+    let mut run = match enumerate_model(system, BOUND_POSITIONS, bounds, &mut meter, || {
         cancel.poll()
     }) {
         Ok(run) => run,
@@ -517,9 +575,16 @@ fn enumerate(
                 &format!("/traces/{}", traces.len()),
             )?;
         }
-        if let Err(cause) = emission.account(&trace) {
-            cut = Some(cause);
-            break;
+        match emission.account(&trace, output_owner) {
+            Ok(()) => {}
+            Err(EmissionAccountFailure::ItemLimit(cause)) => {
+                cut = Some(cause);
+                break;
+            }
+            Err(EmissionAccountFailure::OutputOwner(failure)) => {
+                return Err(SimulationFault::OutputAdmission(failure));
+            }
+            Err(EmissionAccountFailure::Encoding) => return Err(SimulationFault::Fault),
         }
         // FR-634: a state on several traces is reported at the first one.
         for (at, state) in positions.iter().enumerate() {
@@ -553,12 +618,10 @@ fn enumerate(
     reported.sort_unstable();
     let mut found = Vec::new();
     for (state, trace, at) in reported {
-        let findings = run
-            .states
-            .get(state)
-            .map_or(&[][..], |state| &state.findings[..]);
-        for finding in findings {
-            found.extend(finding_value(finding, trace, at)?);
+        if let Some(state) = run.states.get_mut(state) {
+            for finding in &mut state.findings {
+                found.extend(finding_value(finding, trace, at, output_owner)?);
+            }
         }
     }
     document.insert("findings".to_owned(), Value::Array(found));
@@ -573,9 +636,10 @@ fn enumerate(
 /// invariant's.
 #[implements("FR-634-AC-6")]
 fn finding_value(
-    finding: &ModelFinding,
+    finding: &mut ModelFinding,
     trace: usize,
     position: usize,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<Value>, SimulationFault> {
     let (kind, clause, object, evaluation) = match finding {
         ModelFinding::InvariantViolated {
@@ -608,13 +672,16 @@ fn finding_value(
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));
     if let Some(evaluation) = evaluation {
-        entry.insert("cause".to_owned(), clause_cause(evaluation)?);
+        entry.insert("cause".to_owned(), clause_cause(evaluation, output_owner)?);
     }
     Ok(Some(Value::Object(entry)))
 }
 
 /// The typed cause of an invariant clause evaluation that decided no Boolean.
-fn clause_cause(outcome: &ClauseOutcome) -> Result<Value, SimulationFault> {
+fn clause_cause(
+    outcome: &mut ClauseOutcome,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Value, SimulationFault> {
     if let Some(cause) = outcome.undefined_cause() {
         return Ok(
             json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)}),
@@ -633,19 +700,52 @@ fn clause_cause(outcome: &ClauseOutcome) -> Result<Value, SimulationFault> {
         }
         ClauseOutcome::Incomplete(incomplete) => meter_cause(incomplete),
         ClauseOutcome::FamilyIncomplete(cause) => {
+            cause
+                .project_fields(&mut |request| output_owner.admit_value_funding(request))
+                .map_err(|failure| match failure {
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                        filament_exact::ValueFundingError::Policy(failure),
+                    ) => SimulationFault::OutputAdmission(failure),
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                        filament_exact::ValueFundingError::Allocation { requested },
+                    ) => SimulationFault::IncompleteProjectionAllocation { requested },
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                        filament_exact::ValueFundingError::Capacity { requested },
+                    ) => SimulationFault::IncompleteProjectionCapacity { requested },
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
+                        SimulationFault::IncompleteProjection(
+                            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+                        )
+                    }
+                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => {
+                        SimulationFault::IncompleteProjection(
+                            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+                        )
+                    }
+                })?;
             let fields = cause
                 .projected_fields()
-                .map_err(|_| SimulationFault::IncompleteProjectionPending)?
-                .map(|fields| fields.iter().collect::<std::collections::BTreeMap<_, _>>());
+                .map_err(SimulationFault::IncompleteProjection)?
+                .map(|fields| fsl_replay::projected_fields_json(fields, output_owner))
+                .transpose()
+                .map_err(|error| match error {
+                    fsl_replay::CauseCodecError::OutputAdmission(failure) => {
+                        SimulationFault::OutputAdmission(failure)
+                    }
+                    other => SimulationFault::CauseCodec(other),
+                })?;
+            let value_path = cause
+                .source_value_path()
+                .map(|path| fsl_replay::runtime_value_path_json(path, Some(output_owner)))
+                .transpose()
+                .map_err(SimulationFault::CauseCodec)?;
             json!({
                 "kind": "family-semantic-incomplete",
                 "code": cause.code,
                 "cause": cause.cause,
                 "fields": fields,
                 "occurrence_index": cause.occurrence_index,
-                "value_path": cause.source_value_path()
-                    .map(fsl_replay::runtime_value_path_json)
-                    .transpose()?,
+                "value_path": value_path,
             })
         }
         ClauseOutcome::NotBoolean => json!({"kind": "not-boolean"}),
@@ -660,6 +760,7 @@ fn sample(
     cancel: &Cancel,
     document: &mut Map<String, Value>,
     mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Category, SimulationFault> {
     let seed = settings.seed.unwrap_or_default();
     document.insert("seed".to_owned(), json!(seed.to_string()));
@@ -671,28 +772,29 @@ fn sample(
         max_steps: settings.max_steps(),
     };
     let mut meter = Meter::new(limits.accounting);
-    let draw = match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, &mut meter, || {
-        cancel.poll()
-    }) {
-        Ok(draw) => draw,
-        Err(refused) => {
-            if let Some(requested) = refused.allocation_requested() {
-                return Err(SimulationFault::NativeConstruction(
-                    ClauseOutcome::Allocation {
-                        requested,
-                        location: None,
-                    },
-                ));
+    let mut draw =
+        match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, &mut meter, || {
+            cancel.poll()
+        }) {
+            Ok(draw) => draw,
+            Err(refused) => {
+                if let Some(requested) = refused.allocation_requested() {
+                    return Err(SimulationFault::NativeConstruction(
+                        ClauseOutcome::Allocation {
+                            requested,
+                            location: None,
+                        },
+                    ));
+                }
+                let (category, cause) = not_simulated(&refused);
+                document.insert("cause".to_owned(), cause);
+                document.insert("traces".to_owned(), json!([]));
+                document.insert("coverage".to_owned(), coverage_value(&Coverage::default()));
+                document.insert("findings".to_owned(), json!([]));
+                document.insert("frontier".to_owned(), json!([]));
+                return Ok(category);
             }
-            let (category, cause) = not_simulated(&refused);
-            document.insert("cause".to_owned(), cause);
-            document.insert("traces".to_owned(), json!([]));
-            document.insert("coverage".to_owned(), coverage_value(&Coverage::default()));
-            document.insert("findings".to_owned(), json!([]));
-            document.insert("frontier".to_owned(), json!([]));
-            return Ok(category);
-        }
-    };
+        };
     let mut emission = Emission {
         meter: &mut meter,
         written: 0,
@@ -735,9 +837,16 @@ fn sample(
                 &format!("/traces/{}", written.len()),
             )?;
         }
-        if let Err(cause) = emission.account(&trace) {
-            cut = Some(cause);
-            break;
+        match emission.account(&trace, output_owner) {
+            Ok(()) => {}
+            Err(EmissionAccountFailure::ItemLimit(cause)) => {
+                cut = Some(cause);
+                break;
+            }
+            Err(EmissionAccountFailure::OutputOwner(failure)) => {
+                return Err(SimulationFault::OutputAdmission(failure));
+            }
+            Err(EmissionAccountFailure::Encoding) => return Err(SimulationFault::Fault),
         }
         written.push(trace);
     }
@@ -790,8 +899,8 @@ fn sample(
             .and_then(|written| written["states"].as_array().map(Vec::len))
             .unwrap_or(0);
         for entry in trace.findings.iter().filter(|entry| entry.depth < states) {
-            for finding in &entry.findings {
-                found.extend(finding_value(finding, index, entry.depth)?);
+            for finding in &mut entry.findings {
+                found.extend(finding_value(finding, index, entry.depth, output_owner)?);
             }
         }
     }
@@ -808,7 +917,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    use super::{not_simulated, stopped_category, Emission};
+    use super::{not_simulated, stopped_category, Emission, EmissionAccountFailure};
     use filament_semantic_value::catalog::{CatalogCode, Category};
     use fsl_eval::simulation::protocol::{ProtocolRefusal, Unsupported};
     use fsl_eval::simulation::NotSimulated;
@@ -875,12 +984,18 @@ mod tests {
         assert_eq!(cause["value"], 5);
 
         let trace = json!({"states": [1, 2, 3], "steps": [4, 5]});
-        assert!(emission.account(&trace).is_ok());
-        let cause = emission
-            .account(&trace)
-            .expect_err("two traces pass 40 bytes");
-        assert_eq!(cause["limit"], "emit.output_bytes");
-        assert_eq!(cause["value"], 40);
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1,
+                output_bytes: 40,
+            },
+        );
+        assert!(emission.account(&trace, &mut owner).is_ok());
+        assert!(matches!(
+            emission.account(&trace, &mut owner),
+            Err(EmissionAccountFailure::ItemLimit(cause))
+                if cause["limit"] == "emit.output_bytes" && cause["value"] == 40
+        ));
     }
 }
 

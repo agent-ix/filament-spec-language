@@ -112,10 +112,10 @@ pub use refutation::SubsystemBoundKind;
 mod timed;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
-pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
 pub(in crate::probability_certificate) use timed::{
     activation_members, first_free_undefined_race, timed_prefix_without_operation,
 };
+pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
     replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,

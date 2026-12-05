@@ -242,6 +242,26 @@ pub(super) fn run(
         .map_err(request_refusal)
         .map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
+        let work_units = overrides
+            .accounting_over(scalar_limits(
+                &request,
+                super::call_accounting(&super::wire::Accounting::default()),
+            ))
+            .work_units;
+        let output_bytes = match stated_emit(overrides) {
+            Some(bound) => bound,
+            None => u64::try_from(intake.remaining).map_err(|_| {
+                method_failure(
+                    "the source intake byte allowance exceeds the native emit limit representation",
+                )
+            })?,
+        };
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes,
+            },
+        );
         return run_hybrid_plan(
             HybridPlanContext {
                 package_name,
@@ -255,6 +275,7 @@ pub(super) fn run(
             },
             &request,
             started,
+            &mut output_owner,
         );
     }
     let lengths = lengths(checked).map_err(super::synthesis::after_package_read)?;
@@ -305,6 +326,14 @@ pub(super) fn run(
         overrides,
     )?;
     let limits = effective.accounting.0;
+    let emit_output_bytes = match stated_emit(overrides) {
+        Some(bound) => bound,
+        None => u64::try_from(intake.remaining).map_err(|_| {
+            method_failure(
+                "the source intake byte allowance exceeds the native emit limit representation",
+            )
+        })?,
+    };
     let model_alias = checked
         .grammar_model()
         .ok_or_else(|| method_failure("the checked plan grammar has no model alias"))?;
@@ -326,14 +355,7 @@ pub(super) fn run(
             // is denied rather than borrowing a planner work counter.
             expansion: ExpansionLimits { max_candidates: 0 },
             meter: limits,
-            emit: fsl_package::EmitLimits::new(match stated_emit(overrides) {
-                Some(bound) => bound,
-                None => u64::try_from(intake.remaining).map_err(|_| {
-                    method_failure(
-                        "the source intake byte allowance exceeds the native emit limit representation",
-                    )
-                })?,
-            }).with_use_location_limits(
+            emit: fsl_package::EmitLimits::new(emit_output_bytes).with_use_location_limits(
                 effective.spine.package.use_location_work_units,
                 effective.spine.package.use_location_storage,
             ),
@@ -506,7 +528,7 @@ pub(super) fn run(
             reason: format!("a checked plan expression faulted: {fault}"),
         });
     }
-    let result = result.map_err(plan_failure)?;
+    let mut result = result.map_err(plan_failure)?;
 
     let objective = objective(package, package_name, checked)?;
     let rendered = render(package, &system, &rules, &result)?;
@@ -516,8 +538,18 @@ pub(super) fn run(
         objective: &objective,
         limits: &request.limits,
     };
-    let document =
-        plan_request::plan_outcome(header, &result, rendered.as_ref()).map_err(plan_failure)?;
+    let document = plan_request::plan_outcome(
+        header,
+        &result,
+        rendered.as_ref(),
+        Some(&mut fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.work_units,
+                output_bytes: emit_output_bytes,
+            },
+        )),
+    )
+    .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
 }
 
@@ -527,6 +559,7 @@ fn run_hybrid_plan(
     context: HybridPlanContext<'_>,
     request: &PlanRequest,
     started: std::time::Instant,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<(u8, Json)> {
     let HybridPlanContext {
         package_name,
@@ -589,7 +622,7 @@ fn run_hybrid_plan(
     let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid) {
         Ok(schedule) => schedule,
         Err(ScheduleFailure::GridExhausted) => {
-            let result = PlanResult {
+            let mut result = PlanResult {
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
@@ -602,27 +635,24 @@ fn run_hybrid_plan(
                 }),
                 negative_step: None,
             };
-            let outcome =
-                plan_request::plan_outcome(header, &result, None).map_err(plan_failure)?;
+            let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
+                .map_err(plan_failure)?;
             return Ok((plan_request::exit_code(result.status), outcome));
         }
         Err(ScheduleFailure::Unsupported) => {
-            let outcome = plan_request::plan_outcome(
-                header,
-                &PlanResult {
-                    status: PlanStatus::Inconclusive,
-                    plan: None,
-                    objective: None,
-                    bound: None,
-                    certificate: None,
-                    certified: false,
-                    explored: PlanExplored::default(),
-                    cause: None,
-                    negative_step: None,
-                },
-                None,
-            )
-            .map_err(plan_failure)?;
+            let mut result = PlanResult {
+                status: PlanStatus::Inconclusive,
+                plan: None,
+                objective: None,
+                bound: None,
+                certificate: None,
+                certified: false,
+                explored: PlanExplored::default(),
+                cause: None,
+                negative_step: None,
+            };
+            let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
+                .map_err(plan_failure)?;
             return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
         }
     };
@@ -656,7 +686,7 @@ fn run_hybrid_plan(
         ));
     }
     if let Some(cause) = cancel.cause() {
-        let result = PlanResult {
+        let mut result = PlanResult {
             status: PlanStatus::Incomplete,
             plan: None,
             objective: None,
@@ -667,7 +697,8 @@ fn run_hybrid_plan(
             cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
             negative_step: None,
         };
-        let outcome = plan_request::plan_outcome(header, &result, None).map_err(plan_failure)?;
+        let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
+            .map_err(plan_failure)?;
         return Ok((plan_request::exit_code(result.status), outcome));
     }
     let elapsed = schedule
@@ -682,22 +713,19 @@ fn run_hybrid_plan(
         | fsl_replay::HybridPlanVerdict::Unsupported(_) => false,
     };
     if !validated {
-        let outcome = plan_request::plan_outcome(
-            header,
-            &PlanResult {
-                status: PlanStatus::Inconclusive,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: PlanExplored::default(),
-                cause: None,
-                negative_step: None,
-            },
-            None,
-        )
-        .map_err(plan_failure)?;
+        let mut result = PlanResult {
+            status: PlanStatus::Inconclusive,
+            plan: None,
+            objective: None,
+            bound: None,
+            certificate: None,
+            certified: false,
+            explored: PlanExplored::default(),
+            cause: None,
+            negative_step: None,
+        };
+        let outcome = plan_request::plan_outcome(header, &mut result, None, Some(output_owner))
+            .map_err(plan_failure)?;
         return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
     }
     let initial_mode = model.initial[0].mode;
@@ -725,7 +753,7 @@ fn run_hybrid_plan(
         ],
     };
     let length = u64::try_from(schedule.dwells.len()).unwrap_or(u64::MAX);
-    let result = PlanResult {
+    let mut result = PlanResult {
         status: PlanStatus::Feasible,
         plan: Some(ReportedPlan {
             states: Vec::new(),
@@ -749,7 +777,8 @@ fn run_hybrid_plan(
     };
     let _ = elapsed;
     let outcome =
-        plan_request::plan_outcome(header, &result, Some(&rendered)).map_err(plan_failure)?;
+        plan_request::plan_outcome(header, &mut result, Some(&rendered), Some(output_owner))
+            .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), outcome))
 }
 

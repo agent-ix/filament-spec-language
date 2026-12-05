@@ -185,7 +185,8 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
             &Default::default(),
             &Cancel::new(),
         );
-        let outcome = OutcomeDocument::from_run(&result);
+        let outcome = OutcomeDocument::from_run(&mut result, None)
+            .expect("non-semantic run outcome serializes");
         assert_eq!(outcome.category().exit_code(), native.exit_code);
         let machine = document(&outcome);
         assert_eq!(machine["category"], expected_category);
@@ -803,7 +804,7 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
         &Default::default(),
         &Cancel::new(),
     );
-    OutcomeDocument::from_run(&result)
+    OutcomeDocument::from_run(&mut result, None).expect("non-semantic run outcome serializes")
 }
 
 /// FR-286-AC-1, FR-286-AC-5, FR-286-AC-6, TC-770: every lifecycle outcome

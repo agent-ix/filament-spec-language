@@ -1292,10 +1292,21 @@ fn with_package_settlement<R>(
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
+        let mut simulation_output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         if let Some(model) = model_input.as_ref() {
             for item in &simulations {
                 match super::super::simulation_item::simulate(
-                    model, &binding, &limits, item, cancel,
+                    model,
+                    &binding,
+                    &limits,
+                    item,
+                    cancel,
+                    &mut simulation_output_owner,
                 ) {
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
@@ -1309,6 +1320,21 @@ fn with_package_settlement<R>(
                     }
                     Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                         return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::OutputAdmission(failure)) => {
+                        return Err(AnalyzeDocumentError::OutputAdmission(failure).into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::CauseCodec(error)) => {
+                        return Err(AnalyzeDocumentError::CauseCodec(error).into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::IncompleteProjection(state)) => {
+                        return Err(AnalyzeDocumentError::IncompleteProjection(state).into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::IncompleteProjectionAllocation { requested }) => {
+                        return Err(AnalyzeDocumentError::IncompleteProjectionAllocation { requested }.into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::IncompleteProjectionCapacity { requested }) => {
+                        return Err(AnalyzeDocumentError::IncompleteProjectionCapacity { requested }.into());
                     }
                     Err(super::super::simulation_item::SimulationFault::Fault) => {
                         return Err(AnalyzeDocumentError::Fault.into());

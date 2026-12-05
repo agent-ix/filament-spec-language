@@ -269,7 +269,10 @@ pub(crate) fn fairness_wire(
 
 /// The FR-352 temporal outcome member on an FR-323 replay row, which omits
 /// counterexample evidence because the replay row describes its outcome.
-pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, CauseCodecError> {
+pub(crate) fn replay_outcome_wire(
+    outcome: &TemporalOutcome,
+    mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<Value, CauseCodecError> {
     let wire = match outcome {
         TemporalOutcome::Holds => TemporalWire::Holds,
         TemporalOutcome::Violated { at } => TemporalWire::Violated {
@@ -295,11 +298,11 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
         TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
             code: cause.code.clone(),
             cause: cause.cause.clone(),
-            fields: semantic_incomplete_fields(cause)?,
+            fields: semantic_incomplete_fields(cause, owner.as_deref_mut())?,
             occurrence_index: cause.occurrence_index,
             value_path: cause
                 .source_value_path()
-                .map(crate::runtime_value_path_json)
+                .map(|path| crate::runtime_value_path_json(path, owner.as_deref_mut()))
                 .transpose()?,
         },
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
@@ -317,16 +320,24 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
 
 fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
-) -> Result<Option<BTreeMap<String, String>>, CauseCodecError> {
-    let fields = cause
-        .projected_fields()
-        .map_err(CauseCodecError::IncompleteProjection)?;
-    Ok(fields.map(|fields| {
-        fields
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
-            .collect()
-    }))
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<Option<Value>, CauseCodecError> {
+    match cause.projected_fields() {
+        Ok(None) => Ok(None),
+        Ok(Some(fields)) => {
+            let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+            crate::projected_fields_json(fields, owner)
+        }
+        Err(state) => {
+            let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+            crate::incomplete_fields_json(cause, owner).map_err(|error| match error {
+                CauseCodecError::IncompleteProjection(_) => {
+                    CauseCodecError::IncompleteProjection(state)
+                }
+                other => other,
+            })
+        }
+    }
 }
 
 /// The FR-352 spelling for a replay parity's observed-evaluation locus.
@@ -664,6 +675,7 @@ pub(super) fn item_counterexample(
 pub(super) fn verdict_wire(
     verdict: &TemporalVerdict,
     counterexample: Option<&crate::ClauseRunCounterexample>,
+    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<(TemporalWire, Option<Outcome>), NativeRunResultError> {
     let checked = |at: u64, reason| checked_counterexample(counterexample, at, reason);
     Ok(match verdict {
@@ -735,11 +747,11 @@ pub(super) fn verdict_wire(
             TemporalWire::FamilyIncomplete {
                 code: cause.code.clone(),
                 cause: cause.cause.clone(),
-                fields: semantic_incomplete_fields(cause)?,
+                fields: semantic_incomplete_fields(cause, output_owner.as_deref_mut())?,
                 occurrence_index: cause.occurrence_index,
                 value_path: cause
                     .source_value_path()
-                    .map(crate::runtime_value_path_json)
+                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
                     .transpose()?,
             },
             None,
@@ -895,7 +907,7 @@ pub enum TemporalRecord {
         cause: String,
         /// Catalog-defined cause fields.
         #[serde(default, deserialize_with = "present")]
-        fields: Option<BTreeMap<String, String>>,
+        fields: Option<Value>,
         /// The original source occurrence, when the cause identifies one.
         #[serde(default, deserialize_with = "present")]
         occurrence_index: Option<usize>,
@@ -2326,6 +2338,7 @@ mod family_incomplete_reader_tests {
         };
         let (wire, outcome) = super::verdict_wire(
             &crate::spine::TemporalVerdict::FamilyIncomplete(cause.clone()),
+            None,
             None,
         )
         .expect("the temporal writer emits the family-incomplete row");

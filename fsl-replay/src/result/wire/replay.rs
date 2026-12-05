@@ -42,7 +42,11 @@ impl ReplayResult {
     /// # Errors
     ///
     /// [`CauseCodecError`] for a value the strict witness codec cannot encode.
-    pub fn to_function_json(&self) -> Result<String, CauseCodecError> {
+    pub fn to_function_json(
+        &self,
+        mut owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ) -> Result<String, CauseCodecError> {
+        let row_category = self.category().as_str();
         let (arm, settlement, value, regions, record) = match self {
             Self::Input(result) => (
                 "input",
@@ -66,10 +70,26 @@ impl ReplayResult {
                 result.resolved_regions(),
                 result.record(),
             ),
-            Self::ObservedTemporal(result) => return arms::observed(self, result),
-            Self::ModelGraph(result) => return arms::model_graph(self, result),
-            Self::ProtocolAnalysis(result) => return arms::protocol_analysis(self, result),
-            Self::Hybrid(result) => return arms::hybrid(result),
+            Self::ObservedTemporal(result) => {
+                let encoded = arms::observed(row_category, result, owner.as_deref_mut())?;
+                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+                return Ok(encoded);
+            }
+            Self::ModelGraph(result) => {
+                let encoded = arms::model_graph(row_category, result)?;
+                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+                return Ok(encoded);
+            }
+            Self::ProtocolAnalysis(result) => {
+                let encoded = arms::protocol_analysis(row_category, result)?;
+                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+                return Ok(encoded);
+            }
+            Self::Hybrid(result) => {
+                let encoded = arms::hybrid(result)?;
+                admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+                return Ok(encoded);
+            }
         };
         let wire = ReplayWire {
             arm,
@@ -93,8 +113,22 @@ impl ReplayResult {
             limit: self.limit().map(limit_wire),
             supplied: self.pre_call_limit().map(SuppliedWire::from),
         };
-        Ok(serde_json::to_string(&wire)?)
+        let encoded = serde_json::to_string(&wire)?;
+        admit_replay_output(owner.as_deref_mut(), encoded.len())?;
+        Ok(encoded)
     }
+}
+
+fn admit_replay_output(
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    bytes: usize,
+) -> Result<(), CauseCodecError> {
+    if let Some(owner) = owner {
+        owner
+            .admit_output_bytes(bytes)
+            .map_err(CauseCodecError::OutputAdmission)?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -527,8 +561,8 @@ mod tests {
                 },
             ))
             .with_pre_call(Box::new(stop));
-            let encoded = result.to_function_json().unwrap();
-            assert_eq!(encoded, result.to_function_json().unwrap());
+            let encoded = result.to_function_json(None).unwrap();
+            assert_eq!(encoded, result.to_function_json(None).unwrap());
             let wire: Value = serde_json::from_str(&encoded).unwrap();
             assert_eq!(wire["value"], Value::Null);
             assert_eq!(wire["settlement"], "inconclusive");

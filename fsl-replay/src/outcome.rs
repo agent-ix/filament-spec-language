@@ -55,7 +55,7 @@ use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-use serde::ser::SerializeStruct;
+use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -3356,7 +3356,7 @@ pub enum ExecuteResult {
         cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         /// The optional shared catalog fields.
-        fields: Option<std::collections::BTreeMap<String, String>>,
+        fields: Option<serde_json::Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
         /// The source occurrence index when the cause exposes one.
         occurrence_index: Option<usize>,
@@ -4822,7 +4822,7 @@ impl OutcomeDocument {
         match result {
             Ok(arm) => {
                 let row = arm
-                    .to_function_json()
+                    .to_function_json(None)
                     .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
                 Self::from_replay_row(arm, 0, row)
             }
@@ -4959,7 +4959,10 @@ impl OutcomeDocument {
     /// call carries its catalog code, cause and locus as one diagnostic; a
     /// completed or undefined call carries its `result`. An undefined call has category `undefined`, the one place that label
     /// appears.
-    pub fn from_call(outcome: &CallOutcome) -> Result<Self, crate::result::CauseCodecError> {
+    pub fn from_call(
+        outcome: &mut CallOutcome,
+        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ) -> Result<Self, crate::result::CauseCodecError> {
         let mut document = Self::new(
             Operation::Execute,
             match outcome {
@@ -4986,18 +4989,55 @@ impl OutcomeDocument {
                 }));
             }
             CallOutcome::FamilyIncomplete(cause) => {
-                let fields = cause
-                    .projected_fields()
-                    .map_err(crate::result::CauseCodecError::IncompleteProjection)?
-                    .map(|fields| {
-                        fields
-                            .iter()
-                            .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
-                            .collect()
+                let owner = output_owner
+                    .as_deref_mut()
+                    .ok_or(crate::result::CauseCodecError::OutputAdmissionUnavailable)?;
+                let projection =
+                    cause.project_fields(&mut |request| owner.admit_value_funding(request));
+                if let Err(failure) = projection {
+                    if !matches!(
+                        failure,
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable
+                    ) {
+                        return Err(match failure {
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
+                            crate::result::CauseCodecError::IncompleteProjection(
+                                fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+                            )
+                        }
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => unreachable!(),
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                            filament_exact::ValueFundingError::Policy(error),
+                        ) => crate::result::CauseCodecError::IncompleteProjectionAdmission(error),
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                            filament_exact::ValueFundingError::Allocation { requested },
+                        ) => crate::result::CauseCodecError::IncompleteProjectionNative(
+                            crate::result::IncompleteProjectionNativeFailure::Allocation {
+                                requested,
+                            },
+                        ),
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                            filament_exact::ValueFundingError::Capacity { requested },
+                        ) => crate::result::CauseCodecError::IncompleteProjectionNative(
+                            crate::result::IncompleteProjectionNativeFailure::Capacity {
+                                requested,
+                            },
+                        ),
                     });
+                    }
+                }
+                let fields = match cause.projected_fields() {
+                    Ok(fields) => fields
+                        .map(|fields| crate::projected_fields_json(fields, owner))
+                        .transpose()?,
+                    Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable) => None,
+                    Err(state @ fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
+                        return Err(crate::result::CauseCodecError::IncompleteProjection(state));
+                    }
+                };
                 let value_path = cause
                     .source_value_path()
-                    .map(crate::runtime_value_path_json)
+                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
                     .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
@@ -5026,10 +5066,13 @@ impl OutcomeDocument {
     /// `execute` document at the stage it reached with the refusal's
     /// category and every retained diagnostic; a cancel is incomplete; a
     /// fault is internal failure with its catalog code.
-    pub fn from_run(result: &Result<CallOutcome, Box<RunRefusal>>) -> Self {
+    pub fn from_run(
+        result: &mut Result<CallOutcome, Box<RunRefusal>>,
+        owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ) -> Result<Self, crate::result::CauseCodecError> {
         match result {
-            Ok(outcome) => Self::from_call(outcome),
-            Err(refusal) => Self::from_run_refusal(Operation::Execute, refusal),
+            Ok(outcome) => Self::from_call(outcome, owner),
+            Err(refusal) => Ok(Self::from_run_refusal(Operation::Execute, refusal)),
         }
     }
 
@@ -6361,7 +6404,8 @@ mod tests {
     #[test]
     fn filament_outcome_execute_completed_round_trips() {
         let outcome = run_source(FIXTURE, "seven", &Cancel::new());
-        let document = OutcomeDocument::from_run(&outcome);
+        let document = OutcomeDocument::from_run(&mut outcome, None)
+            .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6392,7 +6436,7 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let outcome = run(
+        let mut outcome = run(
             SourceIdentity::new("agent-ix", "test:outcome"),
             "fixture".to_owned(),
             "unit.native",
@@ -6405,8 +6449,8 @@ mod tests {
             &Cancel::new(),
         )
         .expect("the bounded call returns an incomplete outcome");
-        let document =
-            OutcomeDocument::from_call(&outcome).expect("non-semantic call outcome serializes");
+        let document = OutcomeDocument::from_call(&mut outcome, None)
+            .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6433,27 +6477,11 @@ mod tests {
     #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     #[test]
     fn filament_outcome_execute_semantic_incomplete_keeps_typed_path() {
+        use filament_semantic_value::incomplete::UnavailableObservation;
         use filament_semantic_value::value_path::{
             InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
             ValuePathStep, ValuePathSubject,
         };
-
-        #[derive(Debug)]
-        struct Cause(RuntimeValuePath);
-
-        impl filament_semantic_value::incomplete::IncompleteCoded for Cause {
-            fn catalog_code(&self) -> CatalogCode {
-                CatalogCode::new("incomplete_population", "unavailable-member")
-            }
-
-            fn occurrence_index(&self) -> Option<usize> {
-                Some(3)
-            }
-
-            fn value_path(&self) -> Option<&RuntimeValuePath> {
-                Some(&self.0)
-            }
-        }
 
         let observation = |identity: &str| ObservationIdentity {
             authority: "test".to_owned(),
@@ -6467,7 +6495,6 @@ mod tests {
             },
             steps: vec![
                 ValuePathStep::Member("settings".to_owned()),
-                ValuePathStep::Index(2),
                 ValuePathStep::MapKey(filament_exact::Value::Boolean(true)),
                 ValuePathStep::Reference(filament_exact::ObjectReference::new(
                     crate::fixture_universe(1),
@@ -6476,20 +6503,31 @@ mod tests {
                 )),
             ],
         };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 256,
+                output_bytes: 32_768,
+            },
+        );
+        let cause = UnavailableObservation::new(3)
+            .attach_value_path(path, 2, &mut |request| owner.admit_value_funding(request))
+            .expect("the source index is funded and appended to the typed prefix");
         let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
-            code: "incomplete_population".to_owned(),
-            cause: "unavailable-member".to_owned(),
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
             fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-            occurrence_index: Some(3),
+            occurrence_index: Some(cause.index()),
             value_path: None,
-            source: Some(Box::new(Cause(path))),
+            source: Some(Box::new(cause)),
         };
-        let document = OutcomeDocument::from_call(&CallOutcome::FamilyIncomplete(cause))
-            .expect("the semantic incomplete cause serializes");
+        let document =
+            OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner))
+                .expect("the semantic incomplete cause serializes");
         let wire = wire_value_of(&document);
 
         assert_eq!(wire["result"]["kind"], "incomplete");
-        assert_eq!(wire["result"]["code"], "incomplete_population");
+        assert_eq!(wire["result"]["code"], "unavailable_observation");
+        assert_eq!(wire["result"]["cause"], "missing-required-valuation");
         assert_eq!(wire["result"]["occurrence_index"], 3);
         assert_eq!(
             wire["result"]["value_path"]["root"]["observation"]["identity"],
@@ -6504,16 +6542,20 @@ mod tests {
             "parameter"
         );
         assert_eq!(
+            wire["result"]["value_path"]["root"]["observation"]["authority"],
+            "test"
+        );
+        assert_eq!(
             wire["result"]["value_path"]["steps"],
             json!([
                 {"tag": "member", "name": "settings"},
-                {"tag": "index", "index": 2},
-                {"tag": "map_key", "key": {"kind": "boolean", "value": true}}
+                {"tag": "map_key", "key": {"kind": "boolean", "value": true}},
+                {"tag": "reference", "object": {"universe": crate::id_text::universe_text(&crate::fixture_universe(1)).unwrap(), "type": crate::id_text::effective_text(&crate::fixture_effective(2)).unwrap(), "object_identity": "r1"}},
+                {"tag": "index", "index": 2}
             ])
         );
-        assert_eq!(wire["result"]["value_path"]["steps"][3]["tag"], "reference");
         assert_eq!(
-            wire["result"]["value_path"]["steps"][3]["object"]["object_identity"],
+            wire["result"]["value_path"]["steps"][2]["object"]["object_identity"],
             "r1"
         );
     }
@@ -6521,10 +6563,13 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
     #[test]
     fn filament_outcome_execute_undefined_round_trips() {
-        let document = OutcomeDocument::from_call(&CallOutcome::Undefined {
-            reason: "sum-out-of-domain",
-            location: None,
-        })
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::Undefined {
+                reason: "sum-out-of-domain",
+                location: None,
+            },
+            None,
+        )
         .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
@@ -6548,9 +6593,11 @@ mod tests {
             "code": "missing-relationship",
             "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
         })];
-        let document =
-            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()))
-                .expect("non-semantic call outcome serializes");
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::RelationshipIncomplete(reasons.clone()),
+            None,
+        )
+        .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6569,8 +6616,9 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
     #[test]
     fn filament_outcome_execute_incomplete_named_limit_round_trips() {
-        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"))
-            .expect("non-semantic call outcome serializes");
+        let document =
+            OutcomeDocument::from_call(&mut CallOutcome::RelationshipLimit("max_records"), None)
+                .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -8128,10 +8176,13 @@ mod tests {
                 })
             );
         }
-        let execute = OutcomeDocument::from_call(&CallOutcome::Undefined {
-            reason: "sum-out-of-domain",
-            location: None,
-        })
+        let execute = OutcomeDocument::from_call(
+            &mut CallOutcome::Undefined {
+                reason: "sum-out-of-domain",
+                location: None,
+            },
+            None,
+        )
         .expect("non-semantic call outcome serializes");
         assert_eq!(
             json_of(&execute),
@@ -8155,9 +8206,11 @@ mod tests {
             "code": "missing-relationship",
             "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
         })];
-        let document =
-            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()))
-                .expect("non-semantic call outcome serializes");
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::RelationshipIncomplete(reasons.clone()),
+            None,
+        )
+        .expect("non-semantic call outcome serializes");
         let value = json_of(&document);
         assert_eq!(value["last_stage"], Value::Null);
         assert_eq!(value["category"], "incomplete");
@@ -8166,8 +8219,9 @@ mod tests {
             json!({"kind": "incomplete", "reasons": reasons})
         );
 
-        let limited = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"))
-            .expect("non-semantic call outcome serializes");
+        let limited =
+            OutcomeDocument::from_call(&mut CallOutcome::RelationshipLimit("max_records"), None)
+                .expect("non-semantic call outcome serializes");
         let limited = json_of(&limited);
         assert_eq!(limited["category"], "incomplete");
         assert_eq!(
@@ -8200,7 +8254,7 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let outcome = run(
+            let mut outcome = run(
                 SourceIdentity::new("agent-ix", "test:outcome"),
                 "fixture".to_owned(),
                 "unit.native",
@@ -8214,7 +8268,7 @@ mod tests {
             )
             .expect("seven runs");
             json_of(
-                &OutcomeDocument::from_call(&outcome)
+                &OutcomeDocument::from_call(&mut outcome, None)
                     .expect("non-semantic call outcome serializes"),
             )["result"]
                 .clone()
@@ -8249,7 +8303,7 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let outcome = run(
+        let mut outcome = run(
             SourceIdentity::new("agent-ix", "test:outcome"),
             "fixture".to_owned(),
             "unit.native",
@@ -8264,7 +8318,7 @@ mod tests {
         .expect("seven runs");
         assert_eq!(
             json_of(
-                &OutcomeDocument::from_call(&outcome)
+                &OutcomeDocument::from_call(&mut outcome, None)
                     .expect("non-semantic call outcome serializes")
             ),
             json!({
@@ -8284,7 +8338,7 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let outcome = run(
+        let mut outcome = run(
             SourceIdentity::new("agent-ix", "test:outcome"),
             "fixture".to_owned(),
             "unit.native",
@@ -8299,7 +8353,7 @@ mod tests {
         .expect("seven runs");
         assert_eq!(
             json_of(
-                &OutcomeDocument::from_call(&outcome)
+                &OutcomeDocument::from_call(&mut outcome, None)
                     .expect("non-semantic call outcome serializes")
             ),
             json!({
@@ -8456,7 +8510,7 @@ mod tests {
             location: None,
         };
         let document = json_of(
-            &OutcomeDocument::from_call(&CallOutcome::Refused(refusal))
+            &OutcomeDocument::from_call(&mut CallOutcome::Refused(refusal), None)
                 .expect("non-semantic call outcome serializes"),
         );
         assert_eq!(document["category"], "refusal");
@@ -8536,7 +8590,7 @@ mod tests {
         );
         let row: Value = serde_json::from_str(
             &ReplayResult::Input(arm.clone())
-                .to_function_json()
+                .to_function_json(None)
                 .expect("a row"),
         )
         .expect("the row is JSON");
@@ -8641,9 +8695,10 @@ mod tests {
     #[test]
     fn from_run_documents_every_arm() {
         // Completed: the call's document.
-        let completed = run_source(FIXTURE, "seven", &Cancel::new());
-        let call_outcome = completed.as_ref().expect("seven runs");
-        let document = json_of(&OutcomeDocument::from_run(&completed));
+        let mut completed = run_source(FIXTURE, "seven", &Cancel::new());
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut completed, None).expect("completed outcome serializes"),
+        );
         assert_eq!(
             document,
             json!({
@@ -8657,20 +8712,14 @@ mod tests {
                 "result": {"kind": "completed", "value": {"integer": "7"}},
             })
         );
-        assert_eq!(
-            document["result"],
-            json_of(
-                &OutcomeDocument::from_call(call_outcome)
-                    .expect("non-semantic call outcome serializes")
-            )["result"]
-        );
-
         // Undefined: the call's undefined result.
-        let undefined = Ok(CallOutcome::Undefined {
+        let mut undefined = Ok(CallOutcome::Undefined {
             reason: "division-by-zero",
             location: None,
         });
-        let document = json_of(&OutcomeDocument::from_run(&undefined));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut undefined, None).expect("undefined outcome serializes"),
+        );
         assert_eq!(document["category"], "undefined");
         assert_eq!(
             document["result"],
@@ -8678,24 +8727,27 @@ mod tests {
         );
 
         // Refused call: its catalog code and cause as one diagnostic.
-        let refused = Ok(CallOutcome::Refused(CallRefusal::Family {
+        let mut refused = Ok(CallOutcome::Refused(CallRefusal::Family {
             code: CatalogCode::new("ill_typed", "type-mismatch"),
             location: None,
         }));
-        let document = json_of(&OutcomeDocument::from_run(&refused));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut refused, None).expect("refused outcome serializes"),
+        );
         assert_eq!(document["category"], "refusal");
         assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
         assert_eq!(document["diagnostics"][0]["cause"], "type-mismatch");
 
         // Compile refusal: the stage it reached and its own diagnostic.
-        let refusal = run_source(ILL_TYPED, "inv", &Cancel::new());
+        let mut refusal = run_source(ILL_TYPED, "inv", &Cancel::new());
         let Err(boxed) = &refusal else {
             panic!("the source does not type");
         };
         let RunRefusal::Compile(compile) = boxed.as_ref() else {
             panic!("a compile refusal");
         };
-        let document = json_of(&OutcomeDocument::from_run(&refusal));
+        let document =
+            json_of(&OutcomeDocument::from_run(&mut refusal, None).expect("refusal serializes"));
         assert_eq!(document["operation"], "execute");
         assert_eq!(document["last_stage"], "S3");
         assert_eq!(document["category"], "refusal");
@@ -8705,8 +8757,10 @@ mod tests {
         assert_eq!(document["diagnostics"][0]["message"], compile.to_string());
 
         // A call-stage refusal: S6a, its code.
-        let missing = run_source(FIXTURE, "nope", &Cancel::new());
-        let document = json_of(&OutcomeDocument::from_run(&missing));
+        let mut missing = run_source(FIXTURE, "nope", &Cancel::new());
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut missing, None).expect("missing outcome serializes"),
+        );
         assert_eq!(document["last_stage"], "S6a");
         assert_eq!(document["category"], "refusal");
         assert_eq!(document["diagnostics"][0]["code"], "missing_declaration");
@@ -8714,8 +8768,10 @@ mod tests {
         // Fault: internal failure with its catalog code, at no stage.
         let fault = InternalFault::new("call", "broken");
         let code = fault.catalog_code();
-        let faulted = Err(Box::new(RunRefusal::Fault(fault)));
-        let document = json_of(&OutcomeDocument::from_run(&faulted));
+        let mut faulted = Err(Box::new(RunRefusal::Fault(fault)));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut faulted, None).expect("faulted outcome serializes"),
+        );
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["last_stage"], Value::Null);
         assert_eq!(document["diagnostics"][0]["code"], code.code());
@@ -8724,12 +8780,14 @@ mod tests {
         // Cancelled: incomplete at no stage, naming the cause.
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let cancelled = run_source(FIXTURE, "seven", &cancel);
+        let mut cancelled = run_source(FIXTURE, "seven", &cancel);
         assert!(matches!(
             cancelled.as_ref().err().map(AsRef::as_ref),
             Some(RunRefusal::Cancelled(CancelCause::Requested))
         ));
-        let document = json_of(&OutcomeDocument::from_run(&cancelled));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut cancelled, None).expect("cancelled outcome serializes"),
+        );
         assert_eq!(document["category"], "incomplete");
         assert_eq!(document["last_stage"], Value::Null);
         assert_eq!(document["diagnostics"][0]["code"], "cancelled");

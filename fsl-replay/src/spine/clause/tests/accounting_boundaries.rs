@@ -54,11 +54,11 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
     assert_eq!(state["cause"]["kind"], "resource_exhausted");
 
     let record = reached();
-    let call =
-        crate::OutcomeDocument::from_call(&crate::spine::CallOutcome::Incomplete(CallIncomplete {
-            record: record.clone(),
-            location: None,
-        }))
+    let mut call_outcome = crate::spine::CallOutcome::Incomplete(CallIncomplete {
+        record: record.clone(),
+        location: None,
+    });
+    let call = crate::OutcomeDocument::from_call(&mut call_outcome, None)
         .expect("non-semantic call outcome serializes");
     let call: serde_json::Value = serde_json::to_value(call).expect("call outcome serializes");
 

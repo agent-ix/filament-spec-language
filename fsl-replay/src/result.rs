@@ -11,7 +11,9 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{compare_keys, Incomplete, ScalarLimits, Value};
+use filament_exact::{
+    compare_keys, Incomplete, NodeKey, NodeKeyView, PathSegmentView, ScalarLimits, Value,
+};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -22,6 +24,7 @@ use filament_semantic_value::value_path::{
 };
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::StopReport;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::witness::SeparationStep;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
@@ -34,6 +37,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 pub use wire::CauseCodecError;
+pub use wire::IncompleteProjectionNativeFailure;
 pub(crate) use wire::{
     decode_state_value, encode_state_value, validate_state_element, DecisiveWire,
     ProtocolWitnessWire, RecordWire,
@@ -44,8 +48,310 @@ pub(crate) use wire::{
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-207-AC-13", "FSpec-FR-331-AC-87")]
 pub fn runtime_value_path_json(
     path: &RuntimeValuePath,
+    owner: Option<&mut OutputAdmission>,
 ) -> Result<serde_json::Value, CauseCodecError> {
-    Ok(serde_json::to_value(wire::PathWire::of(path)?)?)
+    let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+    let work = path_output_work(path)?;
+    owner
+        .admit_work(work)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    // PathWire owns the identity strings, step vector and canonical MapKey
+    // RawValues. Reserve a conservative output-retention bound before those
+    // copies/encodings are made. The source value's retained bytes bound the
+    // counting pass; the exact encoded size is then charged as work before
+    // PathWire performs the encoding that creates each RawValue.
+    let text_bound = usize::try_from(work)
+        .ok()
+        .and_then(|work| work.checked_mul(6))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let identity_count = path_identity_count(path)?;
+    let structure_count = path
+        .steps
+        .len()
+        .checked_add(1)
+        .and_then(|count| count.checked_add(identity_count))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let structure_bytes = structure_count
+        .checked_mul(64)
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let structure_bound = wire::PathWire::materialized_structure_bytes(path)?
+        .checked_add(structure_bytes)
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let materialization_bound = text_bound
+        .checked_add(
+            path.steps
+                .len()
+                .checked_add(1)
+                .and_then(|count| count.checked_mul(256))
+                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
+        )
+        .and_then(|bytes| bytes.checked_add(structure_bound))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner
+        .admit_output_bytes(materialization_bound)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    let key_wire_bytes = wire::PathWire::map_key_wire_bytes(path)?;
+    let key_bound = path.steps.iter().try_fold(0_usize, |bytes, step| {
+        let ValuePathStep::MapKey(key) = step else {
+            return Ok(bytes);
+        };
+        bytes
+            .checked_add(
+                key.retained_bytes()
+                    .checked_mul(6)
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
+            )
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+    })?;
+    if key_wire_bytes > key_bound {
+        return Err(CauseCodecError::PathAdmissionSizeOverflow);
+    }
+    owner
+        .admit_work(
+            u64::try_from(key_wire_bytes)
+                .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+        )
+        .map_err(CauseCodecError::OutputAdmission)?;
+    let wire = wire::PathWire::of(path)?;
+    let output_bytes = wire.serialized_len()?;
+    owner
+        .admit_output_bytes(output_bytes)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    Ok(serde_json::to_value(wire)?)
+}
+
+struct ProjectedFieldsRef<'a>(&'a filament_semantic_value::catalog::projection::ProjectedFields);
+
+impl serde::Serialize for ProjectedFieldsRef<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (name, value) in self.0.iter() {
+            map.serialize_entry(name, value)?;
+        }
+        map.end()
+    }
+}
+
+/// Serialize owner-projected fields into a JSON object under the same
+/// request owner as the value path that accompanies them.
+pub fn projected_fields_json(
+    fields: &filament_semantic_value::catalog::projection::ProjectedFields,
+    owner: &mut OutputAdmission,
+) -> Result<serde_json::Value, CauseCodecError> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("projected field size overflow"))?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, &ProjectedFieldsRef(fields))?;
+    owner
+        .admit_output_bytes(counter.0)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
+}
+
+/// Project an original incomplete cause into JSON directly under its output owner.
+#[implements("FSpec-FR-331-AC-87")]
+pub fn incomplete_fields_json(
+    cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: &mut OutputAdmission,
+) -> Result<Option<serde_json::Value>, CauseCodecError> {
+    use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
+    let source = cause
+        .source
+        .as_ref()
+        .ok_or(CauseCodecError::IncompleteProjection(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+        ))?;
+    let fields = incomplete_fields_with_funding(source.as_ref(), &mut |request| {
+        owner
+            .admit_value_funding(request)
+            .map_err(CauseCodecError::IncompleteProjectionAdmission)
+    })
+    .map_err(|failure| match failure {
+        filament_exact::ValueFundingError::Policy(
+            CauseCodecError::IncompleteProjectionAdmission(failure),
+        ) => CauseCodecError::IncompleteProjectionAdmission(failure),
+        filament_exact::ValueFundingError::Policy(error) => error,
+        filament_exact::ValueFundingError::Allocation { requested } => {
+            CauseCodecError::IncompleteProjectionNative(
+                IncompleteProjectionNativeFailure::Allocation { requested },
+            )
+        }
+        filament_exact::ValueFundingError::Capacity { requested } => {
+            CauseCodecError::IncompleteProjectionNative(
+                IncompleteProjectionNativeFailure::Capacity { requested },
+            )
+        }
+    })?;
+    let fields = fields.map_err(|_| {
+        CauseCodecError::IncompleteProjection(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+        )
+    })?;
+    fields
+        .map(|fields| projected_fields_json(&fields, owner))
+        .transpose()
+}
+
+fn path_output_work(path: &RuntimeValuePath) -> Result<u64, CauseCodecError> {
+    let mut units = 1_usize
+        .checked_add(path.observation.authority.len())
+        .and_then(|units| units.checked_add(path.observation.identity.len()))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    match &path.subject {
+        ValuePathSubject::Object(object) => {
+            let (universe_text, universe_nodes) =
+                node_text_complexity(object.universe().root_type())?;
+            let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
+            units = add_path_work(units, universe_text)?;
+            units = add_path_work(units, type_text)?;
+            units = add_path_work(units, object.object().as_str().len())?;
+            units = add_path_work(units, universe_nodes.saturating_add(type_nodes))?;
+        }
+        ValuePathSubject::Invocation {
+            invocation,
+            binding,
+        } => {
+            let add_identity = |units, authority: &str, identity: &str| {
+                add_path_work(add_path_work(units, authority.len())?, identity.len())
+            };
+            units = match invocation {
+                InvocationIdentity::Observation(identity) => {
+                    add_identity(units, &identity.authority, &identity.identity)?
+                }
+                InvocationIdentity::Document(identity) => {
+                    let units = add_identity(units, &identity.authority, &identity.identity)?;
+                    add_path_work(
+                        add_path_work(units, identity.revision_namespace.len())?,
+                        identity.revision.len(),
+                    )?
+                }
+            };
+            if let InvocationBinding::Parameter(parameter) = binding {
+                units = add_path_work(units, parameter.len())?;
+            }
+        }
+        ValuePathSubject::Population(universe) => {
+            let (text, nodes) = node_text_complexity(universe.root_type())?;
+            units = add_path_work(add_path_work(units, text)?, nodes)?;
+        }
+        ValuePathSubject::Built(occurrence) => {
+            let (text, nodes) = node_text_complexity(occurrence.node())?;
+            units = add_path_work(add_path_work(units, text)?, nodes)?;
+            units = add_path_work(units, occurrence.origin().role().as_str().len())?;
+        }
+    }
+    for step in &path.steps {
+        units = units
+            .checked_add(1)
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+        match step {
+            ValuePathStep::Field(name) | ValuePathStep::Member(name) => {
+                units = units
+                    .checked_add(name.len())
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+            }
+            ValuePathStep::OptionValue | ValuePathStep::Index(_) => {}
+            ValuePathStep::MapKey(value) => {
+                units = units
+                    .checked_add(value.retained_bytes())
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+            }
+            ValuePathStep::Reference(object) => {
+                let (universe_text, universe_nodes) =
+                    node_text_complexity(object.universe().root_type())?;
+                let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
+                units = add_path_work(units, universe_text)?;
+                units = add_path_work(units, type_text)?;
+                units = add_path_work(units, object.object().as_str().len())?;
+                units = add_path_work(units, universe_nodes.saturating_add(type_nodes))?;
+            }
+        }
+    }
+    u64::try_from(units).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)
+}
+
+fn add_path_work(units: usize, amount: usize) -> Result<usize, CauseCodecError> {
+    units
+        .checked_add(amount)
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+}
+
+fn node_text_complexity(node: &NodeKey) -> Result<(usize, usize), CauseCodecError> {
+    fn visit(view: NodeKeyView<'_>) -> Result<(usize, usize), CauseCodecError> {
+        let mut text = view.package().len();
+        let mut nodes = 1_usize;
+        for segment in view.path() {
+            match segment {
+                PathSegmentView::Text(segment) => text = add_path_work(text, segment.len())?,
+                PathSegmentView::Node(node) => {
+                    let (nested_text, nested_nodes) = visit(node)?;
+                    text = add_path_work(text, nested_text)?;
+                    nodes = add_path_work(nodes, nested_nodes)?;
+                }
+            }
+        }
+        Ok((text, nodes))
+    }
+    visit(node.view())
+}
+
+fn effective_text_complexity(
+    identity: &filament_exact::EffectiveId,
+) -> Result<(usize, usize), CauseCodecError> {
+    let (text, count) =
+        identity
+            .owner_chain()
+            .iter()
+            .try_fold((0_usize, 0_usize), |(text, count), original| {
+                Ok::<_, CauseCodecError>((
+                    add_path_work(
+                        add_path_work(text, original.package().len())?,
+                        original.node().len(),
+                    )?,
+                    add_path_work(count, 1)?,
+                ))
+            })?;
+    Ok((text, count))
+}
+
+fn path_identity_count(path: &RuntimeValuePath) -> Result<usize, CauseCodecError> {
+    let mut count = match &path.subject {
+        ValuePathSubject::Object(object) => {
+            let (_, universe) = node_text_complexity(object.universe().root_type())?;
+            let (_, declarations) = effective_text_complexity(object.object_type())?;
+            add_path_work(universe, declarations)?
+        }
+        ValuePathSubject::Invocation { .. } => 1,
+        ValuePathSubject::Population(universe) => node_text_complexity(universe.root_type())?.1,
+        ValuePathSubject::Built(occurrence) => {
+            add_path_work(node_text_complexity(occurrence.node())?.1, 1)?
+        }
+    };
+    for step in &path.steps {
+        if let ValuePathStep::Reference(object) = step {
+            let (_, universe) = node_text_complexity(object.universe().root_type())?;
+            let (_, declarations) = effective_text_complexity(object.object_type())?;
+            count = add_path_work(count, add_path_work(universe, declarations)?)?;
+        }
+    }
+    Ok(count)
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
@@ -1082,7 +1388,7 @@ impl ObservedTemporalParity {
 /// FR-072's observed temporal replay result. It keeps the packet position,
 /// evaluator value (including insufficient-data and incomplete details),
 /// undefined locus, and replay-parity cause as typed members.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ObservedTemporalResult {
     settlement: ObservedTemporalSettlement,
     position: TemporalPosition,
@@ -1237,7 +1543,7 @@ impl ObservedTemporalResult {
 /// `Witness`-arm and `Input`-arm result types. No shared, arm-agnostic
 /// Boolean or flag represents agreement across both arms; a caller must
 /// match on the arm to read a settlement.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ReplayResult {
     /// The `Witness`-arm result.
     Witness(WitnessArmResult),
@@ -1557,7 +1863,37 @@ pub fn read_bounded(
 mod tests {
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
+    use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    fn runtime_path_materialization_refuses_before_wire_encoding_when_output_is_exhausted() {
+        let identity = |name: &str| ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: name.to_owned(),
+        };
+        let path = RuntimeValuePath {
+            observation: identity("q1"),
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Observation(identity("i1")),
+                binding: InvocationBinding::Result,
+            },
+            steps: vec![ValuePathStep::Member("field".to_owned())],
+        };
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000,
+            output_bytes: 1,
+        });
+
+        assert!(matches!(
+            runtime_value_path_json(&path, Some(&mut owner)),
+            Err(CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }
+            ))
+        ));
+        assert_eq!(owner.output_bytes(), 0);
+    }
 
     fn regions() -> Vec<SourceRegion> {
         use fsl_foundation::source::provenance::RawSourceRef;
@@ -1671,16 +2007,15 @@ mod tests {
 
         let exact = ReplayLimits::default()
             .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
-        assert!(read_bounded(result.clone(), exact).is_ok());
+        assert!(read_bounded(replay(), exact).is_ok());
         let one_short = ReplayLimits::default()
             .with_input_bytes(u64::try_from(measured - 1).expect("small family-incomplete result"));
-        assert_eq!(
-            read_bounded(result, one_short),
-            Err(BoundExceeded {
-                bound: one_short.input_bytes,
-                actual: u128::try_from(measured).expect("small family-incomplete result"),
-            })
-        );
+        assert!(matches!(
+            read_bounded(replay(), one_short),
+            Err(BoundExceeded { bound, actual })
+                if bound == one_short.input_bytes
+                    && actual == u128::try_from(measured).expect("small family-incomplete result")
+        ));
     }
 
     fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {

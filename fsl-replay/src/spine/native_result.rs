@@ -2700,6 +2700,7 @@ impl Disposition {
         counterexample: Option<&crate::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
         refused_at: Option<u64>,
+        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()), None);
         result.truth = value.truth();
@@ -3160,14 +3161,18 @@ impl Disposition {
                         .projected_fields()
                         .map_err(NativeRunResultError::IncompleteProjection)?
                         .map(|fields| {
-                            fields
-                                .iter()
-                                .map(|(name, value)| ((*name).to_owned(), value.to_owned()))
-                                .collect()
-                        });
+                            let owner = output_owner
+                                .as_deref_mut()
+                                .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
+                            crate::projected_fields_json(fields, owner)
+                        })
+                        .transpose()
+                        .map_err(NativeRunResultError::Witness)?;
                     let value_path = cause
                         .source_value_path()
-                        .map(crate::runtime_value_path_json)
+                        .map(|path| {
+                            crate::runtime_value_path_json(path, output_owner.as_deref_mut())
+                        })
                         .transpose()?;
                     result.outcome = Some(Outcome::FamilyIncomplete {
                         code: cause.code.clone(),
@@ -3207,7 +3212,8 @@ impl Disposition {
                 ));
             }
             ClauseDisposition::Temporal(verdict) => {
-                let (wire, outcome) = temporal::verdict_wire(verdict, counterexample)?;
+                let (wire, outcome) =
+                    temporal::verdict_wire(verdict, counterexample, output_owner.as_deref_mut())?;
                 // FR-267: an `Undefined` that is a violation does not hold.
                 if matches!(wire, temporal::TemporalWire::Undefined { .. }) {
                     result.truth = Some(false);
@@ -3517,7 +3523,7 @@ pub fn temporal_disposition_json(
                     )
                 }
                 _ => {
-                    let (wire, outcome) = temporal::verdict_wire(&verdict, None)?;
+                    let (wire, outcome) = temporal::verdict_wire(&verdict, None, None)?;
                     (
                         category,
                         basis,
@@ -3727,11 +3733,13 @@ pub fn same_clause_run_disposition(
             before.counterexample.as_ref(),
             selection,
             before.refused_at,
+            None,
         )? == Disposition::of(
             &after.disposition,
             after.counterexample.as_ref(),
             selection,
             after.refused_at,
+            None,
         )?)
 }
 
@@ -3761,7 +3769,21 @@ pub fn write_clause_run_result_for_with_extraction(
     extraction: Option<ExtractionRecord>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
     check_report(report, selection)?;
-    write_document(report, selection, extraction)
+    write_document(report, selection, extraction, None)
+}
+
+/// Write a clause result at its originating request's funded output boundary.
+///
+/// The caller supplies the request-scoped owner shared with field projection;
+/// this function charges canonical path and document bytes to that same owner.
+pub fn write_clause_run_result_for_with_admission(
+    report: &ClauseRunReport,
+    selection: Option<&super::ClauseRunSelection>,
+    extraction: Option<ExtractionRecord>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Vec<u8>, NativeRunResultError> {
+    check_report(report, selection)?;
+    write_document(report, selection, extraction, Some(output_owner))
 }
 
 /// The refusals every writer applies before it writes a clause run: a model
@@ -3826,6 +3848,7 @@ fn write_document(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,
     extraction: Option<ExtractionRecord>,
+    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
     let witness = report.witness.as_ref().map(RecordWire::of).transpose()?;
     let ledger = report
@@ -3854,6 +3877,7 @@ fn write_document(
             report.counterexample.as_ref(),
             selection,
             report.refused_at,
+            output_owner.as_deref_mut(),
         )?,
         usage: Usage {
             admission: AdmissionUsage {
@@ -3926,11 +3950,22 @@ fn write_document(
         evidence_ledger: correction.map(|correction| correction.ledger.clone()),
     };
     let json = serde_json::to_vec(&document)?;
+    if let Some(owner) = output_owner.as_deref_mut() {
+        owner
+            .admit_output_bytes(json.len())
+            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(NativeRunResultError::Witness)?;
+    }
     let parsed = filament_canonical::read(&json, u64::MAX)?;
-    Ok(filament_canonical::to_vec(
-        &parsed.root(),
-        filament_canonical::Limits::new(u64::MAX),
-    )?)
+    let canonical =
+        filament_canonical::to_vec(&parsed.root(), filament_canonical::Limits::new(u64::MAX))?;
+    if let Some(owner) = output_owner.as_deref_mut() {
+        owner
+            .admit_output_bytes(canonical.len())
+            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(NativeRunResultError::Witness)?;
+    }
+    Ok(canonical)
 }
 
 /// FR-641-AC-8: the limits member of a run over `selection`: a `model`

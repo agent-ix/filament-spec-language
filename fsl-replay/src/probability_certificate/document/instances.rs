@@ -157,7 +157,13 @@ pub fn write_on_each_window_document(
     let mut sources = Vec::with_capacity(document.roots.len());
     for root in &document.roots {
         let over = root.over.as_ref().map(text).transpose()?;
-        sources.push((root.initial_index, &root.initial, over, text(&root.instance)?, root));
+        sources.push((
+            root.initial_index,
+            &root.initial,
+            over,
+            text(&root.instance)?,
+            root,
+        ));
     }
     sources.sort_by(|left, right| {
         (left.0, left.1, &left.2, &left.3).cmp(&(right.0, right.1, &right.2, &right.3))

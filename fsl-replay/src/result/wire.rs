@@ -42,8 +42,8 @@ use filament_semantic_value::catalog::Category;
 mod replay;
 mod value;
 use value::{
-    decode_element, encode_element, reference_of, validate_boolean_element_shape,
-    validate_element_shape, Keys,
+    decode_element, encode_element, encoded_element_len, reference_of,
+    validate_boolean_element_shape, validate_element_shape, Keys,
 };
 
 /// Why a [`DisagreementCause`] did not encode or read.
@@ -93,6 +93,21 @@ pub enum CauseCodecError {
     /// A semantic-incomplete snapshot has not completed its owner-funded projection.
     #[error("semantic-incomplete fields are unavailable at the wire boundary: {0:?}")]
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
+    /// Owner-funded projection stopped at the request's output owner.
+    #[error("semantic-incomplete projection admission stopped: {0:?}")]
+    IncompleteProjectionAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Projection's native reserve/initialization failed after owner admission.
+    #[error("semantic-incomplete projection could not materialize native output: {0:?}")]
+    IncompleteProjectionNative(IncompleteProjectionNativeFailure),
+    /// A runtime value path reached an output boundary without its request owner.
+    #[error("runtime value path output has no request admission owner")]
+    OutputAdmissionUnavailable,
+    /// The request owner refused path-encoding work or retained output bytes.
+    #[error("runtime value path output admission stopped: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Path work or byte counts overflowed native addressable size.
+    #[error("runtime value path output size overflowed")]
+    PathAdmissionSizeOverflow,
     /// A member's membership in its declared type was not decided because
     /// the type environment could not reserve storage (`resource_exhausted`):
     /// never a [`Self::Value`] refusal.
@@ -115,6 +130,15 @@ pub enum CauseCodecError {
     /// This cause codec currently admits only the formula counterexample arm.
     #[error("the hybrid counterexample kind is not supported by this codec")]
     HybridKind,
+}
+
+/// A native failure distinct from an output-owner refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IncompleteProjectionNativeFailure {
+    /// The allocator denied an admitted reserve.
+    Allocation { requested: usize },
+    /// A projected native layout could not be represented.
+    Capacity { requested: usize },
 }
 
 /// A [`CauseCodecError::Shape`] refusal.
@@ -1081,6 +1105,57 @@ struct ObjectWire {
 }
 
 impl PathWire {
+    /// Bytes of owned wire structure allocated by `of`, before string payloads.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub(super) fn materialized_structure_bytes(
+        path: &RuntimeValuePath,
+    ) -> Result<usize, CauseCodecError> {
+        std::mem::size_of::<Self>()
+            .checked_add(
+                path.steps
+                    .len()
+                    .checked_mul(std::mem::size_of::<StepWire>())
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
+            )
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+    }
+
+    /// Count the canonical MapKey payloads before `of` allocates their RawValue storage.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub(super) fn map_key_wire_bytes(path: &RuntimeValuePath) -> Result<usize, CauseCodecError> {
+        path.steps.iter().try_fold(0_usize, |total, step| {
+            let ValuePathStep::MapKey(key) = step else {
+                return Ok(total);
+            };
+            total
+                .checked_add(encoded_element_len(key)?)
+                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+        })
+    }
+
+    /// Count the canonical JSON bytes without retaining a serialized buffer.
+    pub(super) fn serialized_len(&self) -> Result<usize, CauseCodecError> {
+        struct Counter(usize);
+
+        impl std::io::Write for Counter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("path output size overflow"))?;
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut counter = Counter(0);
+        serde_json::to_writer(&mut counter, self)?;
+        Ok(counter.0)
+    }
+
     /// Validate the path's package-independent identifiers at strict read.
     fn validate_shape(&self) -> Result<(), CauseCodecError> {
         match &self.root.subject {

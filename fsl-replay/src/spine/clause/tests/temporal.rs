@@ -1018,7 +1018,8 @@ fn observed_temporal_replay_checks_bounded_interval_and_position() {
     );
     let replayed = replay_observed(reproduced, crate::ReplayLimits::default())
         .expect("the bounded counterexample is admissible");
-    let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {
+    let replay = replayed;
+    let crate::ReplayResult::ObservedTemporal(replayed) = &replay else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
@@ -1206,8 +1207,8 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         replayed.undefined_locus().map(|locus| locus.index())
     );
     let charges = replayed.charges();
-    let row = crate::ReplayResult::ObservedTemporal(replayed.clone())
-        .to_function_json()
+    let row = replay
+        .to_function_json(None)
         .expect("the undefined-evaluation parity row serializes");
     let row: serde_json::Value = serde_json::from_str(&row).expect("the result row is JSON");
     assert_eq!(
