@@ -7,6 +7,7 @@
 
 use filament_canonical::Encode;
 use filament_exact::Value;
+use ix_trace_rs::implements;
 
 use super::program::Template;
 use super::{
@@ -187,6 +188,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// Each iterator entry preserves the existing template lookup refusal when
     /// its native registration does not name a template in this system.
+    #[implements("FSpec-FR-737-AC-7", "FSpec-FR-737-AC-8")]
     pub fn recording_registrations<'view>(
         &'view self,
         state: &'view ProtocolState<M>,
@@ -216,6 +218,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `None` distinguishes an absent instance from a known untriggered one.
     /// This query calls the lifecycle owner's classifier without decoding a
     /// state key or treating missing recording evidence as Pending.
+    #[implements("FSpec-FR-736-AC-3")]
     pub fn recording_recovery_summary(
         &self,
         state: &ProtocolState<M>,
