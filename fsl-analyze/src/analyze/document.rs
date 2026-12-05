@@ -4534,7 +4534,9 @@ impl ClaimItem {
                 }
                 ExtentClassification::Unbounded {
                     finite_bound_available,
-                } if matches!(self.form, Some(ItemForm::Composition(_))) => {
+                } if self.kind == Capability::Composition
+                    && matches!(self.form, Some(ItemForm::Composition(_))) =>
+                {
                     crate::provider::unbounded_extent_wire(
                         std::iter::empty(),
                         finite_bound_available,
@@ -6031,8 +6033,12 @@ fn negotiate_items(
         let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
-        if let Some(extent) = (reads.extent)(&item).map_err(|_| AnalyzeDocumentError::Fault)? {
-            echo["extent"] = extent;
+        if !(item.kind == Capability::Composition
+            && matches!(item.form, Some(ItemForm::Composition(_))))
+        {
+            if let Some(extent) = (reads.extent)(&item).map_err(|_| AnalyzeDocumentError::Fault)? {
+                echo["extent"] = extent;
+            }
         }
         let owning = match &owner {
             Some(owner) => owner.owning_model.clone(),

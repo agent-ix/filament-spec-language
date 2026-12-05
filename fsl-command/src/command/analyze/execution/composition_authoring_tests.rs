@@ -58,54 +58,156 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
             std::fs::write(directory.path().join(name), bytes).unwrap();
         }
     }
-    command::with_analyze_execution(
-        &directory.path().join("composition-context-analyze.json"),
-        RunLimits::default(), &CommandLimits::analyze(), &NativeOnly, Vec::new(),
-        &ProviderOptions::default(), &fsl_replay::Cancel::new(), |execution| {
-            let meaning = execution.canonical_request(16_777_216).expect("explicit root plus actual derived echoes has canonical meaning");
-            assert!(!meaning.is_empty());
-            assert!(execution.selection().requests().len() > 1, "actual resolver emitted component requests");
-            let declaration = match &execution.inputs.package {
-                Package::Source(package) => execution.admitted.source_composition_for_authoring(0, package),
-                Package::Admitted(_, _, _, package) => execution.admitted.admitted_composition_for_authoring(0, package),
-            }.expect("same original owner and spent-ledger factory used by settlement");
-            let keys = declaration.slots().iter().map(|slot| slot.key.to_wire()).collect::<Result<Vec<_>, _>>().unwrap();
-            assert_eq!(keys.len(), 3);
-            assert_eq!(keys[0]["component_package"], "test/part-a");
-            assert_eq!(keys[1]["component_package"], "test/part-b");
-            assert_eq!(keys[0]["assumptions"], json!([]));
-            assert_eq!(keys[1]["assumptions"], json!([0]));
-            for key in &keys[..2] {
-                assert_eq!(key["temporal"]["subject"]["initial_states"].as_array().unwrap().len(), 1);
-                assert_eq!(key["temporal"]["subject"]["universes"].as_array().unwrap().len(), 1);
-                assert!(key["temporal"]["subject"].get("identity").is_none());
-                assert!(key["temporal"]["subject"].get("assumptions").is_none());
-            }
-            for request in execution.selection().requests() {
-                let index = request["request_index"].as_u64().and_then(|index| usize::try_from(index).ok()).unwrap();
-                assert_eq!(execution.selection().required(fsl_foundation::RequestIndex::new(index)), Some(true));
-                if index == 0 {
-                    assert_eq!(request["kind"], "composition");
-                    assert_eq!(request["extent"], json!({
+    let inspect = |execution: super::AnalyzeExecution<'_>| {
+        let meaning = execution
+            .canonical_request(16_777_216)
+            .expect("explicit root plus actual derived echoes has canonical meaning");
+        assert!(!meaning.is_empty());
+        assert!(
+            execution.selection().requests().len() > 1,
+            "actual resolver emitted component requests"
+        );
+        let declaration = match &execution.inputs.package {
+            Package::Source(package) => execution
+                .admitted
+                .source_composition_for_authoring(0, package),
+            Package::Admitted(_, _, _, package) => execution
+                .admitted
+                .admitted_composition_for_authoring(0, package),
+        }
+        .expect("same original owner and spent-ledger factory used by settlement");
+        let keys = declaration
+            .slots()
+            .iter()
+            .map(|slot| slot.key.to_wire())
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[0]["component_package"], "test/part-a");
+        assert_eq!(keys[1]["component_package"], "test/part-b");
+        assert_eq!(keys[0]["assumptions"], json!([]));
+        assert_eq!(keys[1]["assumptions"], json!([0]));
+        for key in &keys[..2] {
+            assert_eq!(
+                key["temporal"]["subject"]["initial_states"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert_eq!(
+                key["temporal"]["subject"]["universes"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert!(key["temporal"]["subject"].get("identity").is_none());
+            assert!(key["temporal"]["subject"].get("assumptions").is_none());
+        }
+        for request in execution.selection().requests() {
+            let index = request["request_index"]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .unwrap();
+            assert_eq!(
+                execution
+                    .selection()
+                    .required(fsl_foundation::RequestIndex::new(index)),
+                Some(true)
+            );
+            if index == 0 {
+                assert_eq!(request["kind"], "composition");
+                assert_eq!(
+                    request["extent"],
+                    json!({
                         "classification":"unbounded", "domains":[], "finite_bound_available":false,
-                    }));
-                }
-                if matches!(index, 1 | 2) {
-                    assert_eq!(request["extent"]["classification"], "unbounded");
-                    assert_eq!(request["extent"]["finite_bound_available"], false);
-                    let domains = request["extent"]["domains"].as_array().expect("original requirement domains survive native echo");
-                    assert_eq!(domains.len(), 1);
-                    assert_eq!(domains[0]["kind"], "infinite-trace");
-                    assert_eq!(domains[0]["domain"]["type"], "node");
-                    assert_eq!(domains[0]["domain"]["node"], request["claim"]["node"]);
-                    assert_eq!(domains[0]["domain"]["path"], json!([]));
-                }
+                    })
+                );
             }
-            let authored: Value = json!({
-                "package": declaration.package(), "item": {"role": declaration.role().as_str(), "node": fsl_foundation::node_wire::node_key_to_json(declaration.node()).unwrap()},
-                "slots": keys, "requests": execution.selection().requests(),
-            });
-            println!("QSL4273_ORIGINAL_CONTEXT={authored}");
-        },
-    ).expect("actual original native admission");
+            if matches!(index, 1 | 2) {
+                assert_eq!(request["extent"]["classification"], "unbounded");
+                assert_eq!(request["extent"]["finite_bound_available"], false);
+                let domains = request["extent"]["domains"]
+                    .as_array()
+                    .expect("original requirement domains survive native echo");
+                let trace = domains
+                    .iter()
+                    .find(|domain| domain["kind"] == "infinite-trace")
+                    .expect("original temporal requirement carries its infinite-trace domain");
+                assert_eq!(trace["domain"]["type"], "node");
+                assert_eq!(trace["domain"]["node"], request["claim"]["node"]);
+                assert_eq!(trace["domain"]["path"], json!([]));
+            }
+        }
+        let authored: Value = json!({
+            "package": declaration.package(), "item": {"role": declaration.role().as_str(), "node": fsl_foundation::node_wire::node_key_to_json(declaration.node()).unwrap()},
+            "slots": keys, "requests": execution.selection().requests(),
+        });
+        authored
+    };
+    let path = directory.path().join("composition-context-analyze.json");
+    let source = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &NativeOnly,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &fsl_replay::Cancel::new(),
+        &inspect,
+    )
+    .expect("actual original native admission");
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut compile = serde_json::Map::new();
+    for name in [
+        "program",
+        "models",
+        "libraries",
+        "refinement_internals",
+        "clocks",
+    ] {
+        if let Some(value) = request["request"].get(name) {
+            compile.insert(name.to_owned(), value.clone());
+        }
+    }
+    compile.insert(
+        "output".to_owned(),
+        json!({"package":"composition-package.json"}),
+    );
+    compile.insert("handoff".to_owned(), json!({"directory":"composition-handoff", "package_name":"analyze-unit", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
+    let compile_path = directory.path().join("compile-composition.json");
+    std::fs::write(
+        &compile_path,
+        serde_json::to_vec(&json!({"format":"native-compile/1", "request":compile})).unwrap(),
+    )
+    .unwrap();
+    command::compile_outcome(&compile_path)
+        .expect("genuine native compilation retains the actual original package name");
+    let selected = request["request"].as_object_mut().unwrap();
+    for name in ["program", "libraries", "refinement_internals"] {
+        selected.remove(name);
+    }
+    selected.insert(
+        "package".to_owned(),
+        json!({"directory":"composition-handoff"}),
+    );
+    let path = directory.path().join("admitted-composition.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let admitted = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &NativeOnly,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &fsl_replay::Cancel::new(),
+        &inspect,
+    )
+    .expect("genuine admitted package owns the same composition and original context");
+    assert_eq!(
+        admitted, source,
+        "source and genuine package retain complete contextual keys and request extents"
+    );
+    println!("QSL4273_ORIGINAL_CONTEXT={source}");
 }

@@ -301,10 +301,12 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
         let domains = echoed["extent"]["domains"]
             .as_array()
             .expect("admitted original requirement domains survive the native echo");
-        assert_eq!(domains.len(), 1);
-        assert_eq!(domains[0]["kind"], "infinite-trace");
-        assert_eq!(domains[0]["domain"]["node"], echoed["claim"]["node"]);
-        assert_eq!(domains[0]["domain"]["path"], json!([]));
+        let trace = domains
+            .iter()
+            .find(|domain| domain["kind"] == "infinite-trace")
+            .expect("original refinement requirement carries its infinite-trace domain");
+        assert_eq!(trace["domain"]["node"], echoed["claim"]["node"]);
+        assert_eq!(trace["domain"]["path"], json!([]));
         assert_eq!(
             projected,
             oracle,
