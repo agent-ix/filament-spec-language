@@ -9,6 +9,7 @@ use std::fs;
 use filament_eval_corpus::{
     Bundle, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord, DivergenceKind, NoRecord, Pair,
 };
+use ix_trace_rs::trace;
 
 use super::evaluator_harness::fixed::{self, count_work_units, Expected};
 use super::evaluator_harness::runner::{
@@ -44,6 +45,7 @@ fn lines(report: &filament_eval_corpus::Report) -> String {
 /// The checked-in bundle is exactly the 22 authored fixed cases, byte for
 /// byte, and loads and admits whole.
 #[test]
+#[trace("FR-402-AC-8")]
 fn checked_in_bundle_is_the_authored_fixed_cases() {
     let authored = bundle_bytes(&fixed_records());
     write_checked_in_when_asked(&authored);
@@ -60,6 +62,7 @@ fn checked_in_bundle_is_the_authored_fixed_cases() {
 /// Every fixed case has the outcome derived from the spec by hand, on the std
 /// reference and on the `no_std` interpreter alike.
 #[test]
+#[trace("FR-402-AC-6")]
 fn fixed_cases_have_their_hand_derived_outcomes() {
     let bundle = Bundle::load("checked-in", &checked_in_dir()).expect("the bundle loads");
     let admitted = AdmittedSet::admit(std::slice::from_ref(&bundle)).expect("admits");
@@ -120,6 +123,7 @@ fn fixed_cases_have_their_hand_derived_outcomes() {
 /// both sides spend exactly `w` on the unlimited `count`, `-exact` completes
 /// and `-short` stops at `work_units`.
 #[test]
+#[trace("FR-262-AC-1", "FR-402-AC-6")]
 fn fixed_case_limits() {
     assert_eq!(count_work_units(3), 42);
     assert_eq!(count_work_units(100_000), 1_200_006);
@@ -168,6 +172,7 @@ fn fixed_case_limits() {
 /// sides and the compared records, outcome and charge log, are equal. The
 /// records of `fr402/count-3` carry the charge log.
 #[test]
+#[trace("FR-402-AC-9")]
 fn corpus_cases_give_equal_outcome_and_charge_log() {
     let report = run_bundles(&[("checked-in", checked_in_dir().as_path())], &no_std)
         .expect("the checked-in bundle loads and admits");
@@ -206,9 +211,66 @@ fn corpus_cases_give_equal_outcome_and_charge_log() {
     }
 }
 
+/// The same case id in two named bundles remains two distinct run entries.
+#[test]
+#[trace("FR-402-AC-8")]
+fn an_external_bundle_can_reuse_a_case_id() {
+    let checked_in = Bundle::load("checked-in", &checked_in_dir()).expect("the checked-in bundle");
+    let admitted = AdmittedSet::admit(std::slice::from_ref(&checked_in)).expect("admits");
+    let case = checked_in
+        .cases
+        .iter()
+        .find(|case| case.case_id() == "fr402/count-3")
+        .expect("fr402/count-3");
+    let key = CaseKey {
+        bundle: "checked-in",
+        case_id: case.case_id(),
+    };
+    let expected = StdSide::new(&admitted)
+        .evaluate(key, case)
+        .expect("the std record");
+    let mut wrong_expected = expected.as_value().clone();
+    wrong_expected["consumed"]["work_units"] = serde_json::Value::String("0".to_owned());
+    let wrong_expected = ComparedRecord::from_value(wrong_expected)
+        .expect("the changed expected record remains well formed");
+
+    let mut external_members = case.members().clone();
+    external_members.expected = Some(wrong_expected);
+    let external_case = CaseRecord::new(external_members);
+    let external = tempfile::tempdir().expect("an external bundle directory");
+    fs::write(
+        external.path().join("cases.jsonl"),
+        bundle_bytes(&[external_case]),
+    )
+    .expect("write the external case");
+    let report = run_bundles(
+        &[
+            ("checked-in", checked_in_dir().as_path()),
+            ("external", external.path()),
+        ],
+        &no_std,
+    )
+    .expect("both bundles load and admit");
+    assert_eq!(report.cases_run, 23);
+    let divergence = report
+        .divergences
+        .iter()
+        .find(|divergence| divergence.bundle == "external")
+        .expect("the external expected record diverges");
+    assert_eq!(divergence.case_id, "fr402/count-3");
+    assert!(matches!(
+        divergence.kind,
+        DivergenceKind::Differs {
+            pair: Pair::ExpectedStd,
+            ..
+        }
+    ));
+}
+
 /// FR-402: a generated unit that admission refuses is a generator defect, not a
 /// skipped case. Every generated unit compiles.
 #[test]
+#[trace("FR-402-AC-8")]
 fn every_generated_unit_compiles() {
     let refused: Vec<String> = generator::cases()
         .iter()
@@ -225,6 +287,7 @@ fn every_generated_unit_compiles() {
 /// The 256 generated cases: the same seed yields the same bytes, every unit
 /// admits, and both sides agree on every record.
 #[test]
+#[trace("FR-402-AC-8", "FR-402-AC-9")]
 fn generated_packages_give_equal_outcome_and_charge_log() {
     let first = bundle_bytes(&generated_records());
     let second = bundle_bytes(&generated_records());
@@ -266,6 +329,7 @@ fn wrong_no_std<'a>(admitted: &'a AdmittedSet) -> Box<dyn CaseEvaluator + 'a> {
 /// names the first differing case and the first differing JSON pointer, and
 /// still runs every other case. This is the real loader, runner and comparator.
 #[test]
+#[trace("FR-402-AC-7")]
 fn wrong_evaluator_stub_names_the_first_differing_case() {
     let report = run_bundles(&[("checked-in", checked_in_dir().as_path())], &wrong_no_std)
         .expect("the checked-in bundle loads and admits");

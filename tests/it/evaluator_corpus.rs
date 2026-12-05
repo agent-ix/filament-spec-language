@@ -6,6 +6,7 @@ use std::fs;
 
 use filament_eval::interp::clause::Regime;
 use filament_eval_corpus::{Bundle, CaseEvaluator, LoadCode};
+use ix_trace_rs::trace;
 
 use super::evaluator_harness::runner::{
     run_bundles, run_entry, AdmittedSet, Entry, NoStdSide, RunFailure,
@@ -19,6 +20,7 @@ fn no_std<'a>(admitted: &'a AdmittedSet) -> Box<dyn CaseEvaluator + 'a> {
 /// An absent required corpus is a failure of the real harness entry, through
 /// `filament_eval_corpus::load`: not an empty corpus and not a skipped test.
 #[test]
+#[trace("FR-402-AC-4")]
 fn a_missing_corpus_fails_the_test() {
     let empty = tempfile::tempdir().expect("a scratch directory");
     for directory in [empty.path().to_owned(), empty.path().join("absent")] {
@@ -42,6 +44,7 @@ fn a_missing_corpus_fails_the_test() {
 /// corpus reads no object field, so they must agree) equals the std
 /// reference's record and equals the `no_std` Value entry's record.
 #[test]
+#[trace("FR-406-AC-2")]
 fn clause_entry_matches_the_reference_evaluator() {
     let directory = tempfile::tempdir().expect("a scratch bundle directory");
     fs::write(

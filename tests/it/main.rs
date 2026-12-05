@@ -31,6 +31,7 @@ const TEST_PACKAGE_NAME: &str = "root-integration-tests";
 mod command_harness;
 mod compile_command;
 pub(crate) mod examples;
+mod evaluator_admission;
 mod evaluator_corpus;
 mod evaluator_differential;
 mod evaluator_harness;
