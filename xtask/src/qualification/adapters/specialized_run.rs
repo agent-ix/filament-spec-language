@@ -12,11 +12,14 @@ use super::{Execution, Failure, InputFile, Inputs};
 
 pub(super) use fsl_conformance::specialized_run_input::selects;
 
-#[implements("FR-567-AC-14")]
+#[implements("FR-567-AC-14", "FR-350-AC-36")]
 pub(in crate::qualification) fn requires_host(
     vector: &super::Vector,
     root: &std::path::Path,
 ) -> bool {
+    if super::native_monitor::requires_host(vector, root) {
+        return true;
+    }
     Inputs::read(vector, root).is_ok_and(|inputs| {
         super::native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)
             .is_ok_and(|request| {
