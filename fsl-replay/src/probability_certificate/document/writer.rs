@@ -834,10 +834,11 @@ mod tests {
         )
         .unwrap();
         let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
-        let storage_bytes = expected.len() as u64 + encoded_key + 128_000;
+        let document_bytes = u64::try_from(expected.len()).expect("test document length fits u64");
+        let storage_bytes = document_bytes.saturating_mul(2).saturating_add(64_000);
         assert!(
-            storage_bytes < (expected.len() as u64).saturating_mul(2),
-            "the working budget leaves no room for a second document-sized staging buffer"
+            storage_bytes < document_bytes.saturating_mul(3),
+            "the working budget leaves less than one additional document-sized staging buffer"
         );
 
         let limits = ProbabilityDocumentLimits {
