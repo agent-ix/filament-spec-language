@@ -55,8 +55,11 @@ impl Default for Budget {
 /// Why a settlement could not run. These are caller defects, not requests
 /// the planner refuses: a request from [`super::read_settlement_request`]
 /// against the same declaration never hits [`Self::Mismatch`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SettleRefusal {
+    /// The original admitted operation stopped or denied cumulative native work.
+    #[error(transparent)]
+    Contextual(#[from] super::RequestRefusal),
     /// The request does not belong to the declaration (slot count, roles or
     /// item node differ).
     #[error("the request does not belong to the declaration")]
@@ -348,6 +351,7 @@ pub(crate) fn settle_declared_under(
     budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<PlannerResult, SettleRefusal> {
+    request.account_step("planner_settlement")?;
     let mut result = settle_declared(declaration, request, budget)?;
     let (value, cause, certification) = under_policy(
         policy,
@@ -412,6 +416,7 @@ pub(crate) fn settle_declared(
     let mut slots = Vec::with_capacity(declaration.slots.len());
     for (index, (derived, request_slot)) in declaration.slots.iter().zip(&request.slots).enumerate()
     {
+        request.account_step("planner_slot_settlement")?;
         // One work unit per slot read.
         if u64::try_from(index).unwrap_or(u64::MAX) >= max_work {
             return Ok(PlannerResult {

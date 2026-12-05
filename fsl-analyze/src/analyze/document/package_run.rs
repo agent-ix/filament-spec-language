@@ -1417,6 +1417,7 @@ fn with_package_settlement<R>(
         admitted_routes,
         required,
         Some((reference_budget, reference_identity)),
+        Some(cancel.clone()),
         None,
         Some(package),
         certification,

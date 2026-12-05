@@ -1968,7 +1968,8 @@ impl RunError {
                     .with_details(
                         refusal
                             .native_limit()
-                            .map(|limit| package_read_limit_details(limit, None)),
+                            .map(|limit| package_read_limit_details(limit, None))
+                            .or_else(||refusal.cancelled().map(|source| serde_json::json!({"source": match source {filament_exact::CancelCause::Requested=>"requested",filament_exact::CancelCause::Deadline=>"deadline"}}))),
                     ),
                 ])
             }

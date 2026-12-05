@@ -27,7 +27,8 @@ use filament_contract_model::{
     CheckedOperandEntry, HeldIdRefusal, HeldIn, NativeJoinBudget, NativeJoinChargeKind,
     NativeJoinDeniedCharge, NativeJoinLocus,
 };
-use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
+use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 
@@ -402,6 +403,9 @@ pub enum StructuralKeyMaterializationError {
 
 trait KeyProvision {
     type Error: From<WireIdError>;
+    fn retain(&mut self, _amount: u128) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn work(&mut self) -> Result<(), Self::Error>;
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error>;
     fn text(&mut self, value: &str) -> Result<String, Self::Error>;
@@ -470,6 +474,9 @@ impl MeteredKey<'_> {
 
 impl KeyProvision for MeteredKey<'_> {
     type Error = StructuralKeyMaterializationError;
+    fn retain(&mut self, amount: u128) -> Result<(), Self::Error> {
+        self.storage(amount)
+    }
     fn work(&mut self) -> Result<(), Self::Error> {
         self.charge(NativeJoinChargeKind::Work, 1)
     }
@@ -732,6 +739,18 @@ pub enum OperandIndexError {
 /// Why a checked-package document or JSON id has no graph or id conversion.
 #[derive(Debug, thiserror::Error)]
 pub enum WireGraphError {
+    /// The original cumulative native allowance refused materialization.
+    #[error(transparent)]
+    Materialization(#[from] StructuralKeyMaterializationError),
+    /// The original invocation stop handle was observed.
+    #[error("identity projection cancelled: {0:?}")]
+    Cancelled(CancelCause),
+    /// A structural identity exceeded the invocation's identity byte bound.
+    #[error(transparent)]
+    IdentityLimit(filament_canonical::LimitExceeded),
+    /// The shared canonical encoder refused an admitted projection.
+    #[error(transparent)]
+    Canonical(filament_canonical::Error),
     /// Component metadata does not name the claim's authenticated owner.
     #[error("component package differs from the claim owner")]
     ComponentPackage,
@@ -771,14 +790,41 @@ fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, WireGraphErro
     CheckedNodeId::deserialize(value).map_err(WireGraphError::NodeIdRead)
 }
 
-/// The index segments `id` holds anywhere in its path, in path order.
-fn index_segments(id: &CheckedNodeId) -> Vec<u64> {
+fn admit_id<P: KeyProvision>(id: &CheckedNodeId, provision: &mut P) -> Result<(), P::Error> {
+    provision.work()?;
+    provision.retain(2 + id.package.len() as u128 + id.path.len() as u128)?;
+    for segment in &id.path {
+        provision.work()?;
+        match segment {
+            CheckedNodePathSegment::Name(text) => provision.retain(1 + text.len() as u128)?,
+            CheckedNodePathSegment::Dependency { package, .. } => {
+                provision.retain(1 + package.len() as u128)?
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn index_segments_with<P: KeyProvision>(
+    id: &CheckedNodeId,
+    provision: &mut P,
+) -> Result<Vec<u64>, P::Error> {
     let mut found = Vec::new();
-    let mut pending = vec![id.path.iter()];
+    let mut pending = Vec::new();
+    provision.room(&mut pending)?;
+    pending.push(id.path.iter());
     while let Some(segments) = pending.last_mut() {
+        provision.work()?;
         match segments.next() {
-            Some(CheckedNodePathSegment::Index(index)) => found.push(*index),
-            Some(CheckedNodePathSegment::Node(nested)) => pending.push(nested.path.iter()),
+            Some(CheckedNodePathSegment::Index(index)) => {
+                provision.room(&mut found)?;
+                found.push(*index);
+            }
+            Some(CheckedNodePathSegment::Node(nested)) => {
+                provision.room(&mut pending)?;
+                pending.push(nested.path.iter());
+            }
             Some(
                 CheckedNodePathSegment::Name(_)
                 | CheckedNodePathSegment::Operand(_)
@@ -789,7 +835,7 @@ fn index_segments(id: &CheckedNodeId) -> Vec<u64> {
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// The checked-package document `wire` with every operand slot a node holds
@@ -1271,6 +1317,32 @@ pub fn component_key_structural(
         .map_err(ComponentKeyRefusal::Unresolved)
 }
 
+/// Resolve a component key under its original accounting, identity and stop
+/// authority. Package and source-assumption checks precede operand resolution.
+///
+/// # Errors
+/// The original native or stop refusal, metadata mismatch or graph refusal.
+pub fn component_key_structural_accounted(
+    graph: &WireGraph,
+    package: Option<&str>,
+    key: &serde_json::Value,
+    assumptions: &[usize],
+    native: &mut NativeJoinBudget,
+    identity: IdentityLimits,
+    cancel: &Cancel,
+) -> Result<serde_json::Value, WireGraphError> {
+    let mut provision = AccountedGraph {
+        native,
+        identity,
+        cancel,
+    };
+    provision.encode(key, u64::MAX)?;
+    check_component_key_package(package, key).map_err(|_| WireGraphError::ComponentPackage)?;
+    check_component_assumptions(key, assumptions)?;
+    // The shared resolver checks every held operand against this exact graph.
+    graph.identity_value(key, None, IdentityView::Structural, Some(&mut provision))
+}
+
 /// FSpec FR-322 "Scope": the document-held form of the `component-guarantee`
 /// key `key` (structural), its ids written against `graph`, the graph of the
 /// slot's component package. The subject's `assumptions` stay the owning
@@ -1359,6 +1431,315 @@ impl std::fmt::Debug for WireGraph {
     }
 }
 
+/// Admission for graph reconstruction and the shared canonical projection.
+struct AccountedGraph<'a> {
+    native: &'a mut NativeJoinBudget,
+    cancel: &'a Cancel,
+    identity: IdentityLimits,
+}
+
+impl AccountedGraph<'_> {
+    fn poll(&self) -> Result<(), WireGraphError> {
+        if self.cancel.poll() {
+            return Err(WireGraphError::Cancelled(
+                self.cancel.cause().unwrap_or(CancelCause::Requested),
+            ));
+        }
+        Ok(())
+    }
+    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), WireGraphError> {
+        self.poll()?;
+        MeteredKey {
+            budget: self.native,
+            locus: graph_locus(),
+        }
+        .charge(kind, amount)?;
+        Ok(())
+    }
+    fn bytes(&mut self, bytes: &[u8]) -> Result<(), WireGraphError> {
+        self.poll()?;
+        for chunk in bytes.chunks(4096) {
+            self.charge(NativeJoinChargeKind::Work, chunk.len() as u128)?;
+            self.charge(NativeJoinChargeKind::Storage, chunk.len() as u128)?;
+        }
+        Ok(())
+    }
+
+    fn encode<T: filament_canonical::Encode + ?Sized>(
+        &mut self,
+        value: &T,
+        bound: u64,
+    ) -> Result<Vec<u8>, WireGraphError> {
+        struct Admission<'a, 'b, 'c> {
+            owner: &'a std::cell::RefCell<&'b mut AccountedGraph<'c>>,
+            failure: &'a std::cell::RefCell<Option<WireGraphError>>,
+        }
+        impl filament_canonical::Reservation for Admission<'_, '_, '_> {
+            fn reserve(
+                &mut self,
+                bytes: usize,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
+                self.request(filament_canonical::ReservationRequest::Capacity { bytes })
+            }
+            fn request(
+                &mut self,
+                request: filament_canonical::ReservationRequest,
+            ) -> Result<(), filament_canonical::ReservationDenied> {
+                let (kind, amount) = match request {
+                    filament_canonical::ReservationRequest::Work { units, .. } => {
+                        (NativeJoinChargeKind::Work, units)
+                    }
+                    filament_canonical::ReservationRequest::Initialized { bytes, .. }
+                    | filament_canonical::ReservationRequest::Capacity { bytes } => {
+                        (NativeJoinChargeKind::Storage, bytes)
+                    }
+                    _ => return Ok(()),
+                };
+                match self.owner.borrow_mut().charge(kind, amount as u128) {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        *self.failure.borrow_mut() = Some(error);
+                        Err(filament_canonical::ReservationDenied)
+                    }
+                }
+            }
+        }
+        struct Output<'a, 'b, 'c> {
+            admission: Admission<'a, 'b, 'c>,
+            bytes: Vec<u8>,
+        }
+        impl filament_canonical::Sink for Output<'_, '_, '_> {
+            fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+                use filament_canonical::Reservation;
+                self.admission.reserve(bytes.len()).map_err(|_| {
+                    filament_canonical::Error::ReservationDenied {
+                        requested: bytes.len(),
+                    }
+                })?;
+                self.bytes.write_bytes(bytes)
+            }
+        }
+        self.poll()?;
+        let owner = std::cell::RefCell::new(self);
+        let failure = std::cell::RefCell::new(None);
+        let mut output = Output {
+            admission: Admission {
+                owner: &owner,
+                failure: &failure,
+            },
+            bytes: Vec::new(),
+        };
+        let mut admission = Admission {
+            owner: &owner,
+            failure: &failure,
+        };
+        let result = filament_canonical::encode_with_reservation(
+            &mut output,
+            value,
+            filament_canonical::Limits::new(bound),
+            &mut admission,
+        );
+        if let Some(error) = failure.borrow_mut().take() {
+            return Err(error);
+        }
+        match result {
+            Ok(_) => Ok(output.bytes),
+            Err(filament_canonical::Error::Limit(limit)) => {
+                Err(WireGraphError::IdentityLimit(limit))
+            }
+            Err(error) => Err(WireGraphError::Canonical(error)),
+        }
+    }
+
+    fn structural_json(&mut self, key: &NodeKey) -> Result<serde_json::Value, WireGraphError> {
+        struct Node<'a>(&'a NodeKey);
+        impl filament_canonical::Encode for Node<'_> {
+            fn encode_into<S: filament_canonical::Sink + ?Sized>(
+                &self,
+                writer: &mut filament_canonical::Writer<'_, S>,
+            ) -> Result<(), filament_canonical::Error> {
+                fsl_foundation::node_wire::encode_node_key(self.0, writer)
+            }
+        }
+        self.encode(&Node(key), self.identity.input_bytes)?;
+        let mut sink = IdentityValue {
+            owner: self,
+            frames: Vec::new(),
+            result: None,
+        };
+        fsl_foundation::node_wire::project_node_key(key, &mut sink)?;
+        sink.result.take().ok_or(WireGraphError::NodeWire(
+            fsl_foundation::node_wire::NodeWireError::Shape,
+        ))
+    }
+}
+
+/// JSON storage for events produced by the shared identity projection.
+struct IdentityValue<'a, 'b> {
+    owner: &'a mut AccountedGraph<'b>,
+    frames: Vec<(serde_json::Value, Option<&'static str>)>,
+    result: Option<serde_json::Value>,
+}
+
+impl Drop for IdentityValue<'_, '_> {
+    fn drop(&mut self) {
+        for (value, _) in self.frames.drain(..) {
+            fsl_foundation::node_wire::discard_node_json(value);
+        }
+        if let Some(value) = self.result.take() {
+            fsl_foundation::node_wire::discard_node_json(value);
+        }
+    }
+}
+
+impl IdentityValue<'_, '_> {
+    fn push(&mut self, value: serde_json::Value) -> Result<(), WireGraphError> {
+        let admission = (|| {
+            self.owner.work()?;
+            self.owner.retain(1)?;
+            if let Some((serde_json::Value::Array(items), _)) = self.frames.last_mut() {
+                self.owner.room(items)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = admission {
+            fsl_foundation::node_wire::discard_node_json(value);
+            return Err(error);
+        }
+        match self.frames.last_mut() {
+            Some((serde_json::Value::Object(object), name)) => {
+                if let Some(name) = name.take() {
+                    object.insert(name.to_owned(), value);
+                } else {
+                    fsl_foundation::node_wire::discard_node_json(value);
+                    return Err(WireGraphError::NodeWire(
+                        fsl_foundation::node_wire::NodeWireError::Shape,
+                    ));
+                }
+            }
+            Some((serde_json::Value::Array(items), _)) => items.push(value),
+            None => self.result = Some(value),
+            Some(_) => {
+                fsl_foundation::node_wire::discard_node_json(value);
+                return Err(WireGraphError::NodeWire(
+                    fsl_foundation::node_wire::NodeWireError::Shape,
+                ));
+            }
+        }
+        Ok(())
+    }
+    fn close(&mut self) -> Result<(), WireGraphError> {
+        let (value, _) = self.frames.pop().ok_or(WireGraphError::NodeWire(
+            fsl_foundation::node_wire::NodeWireError::Shape,
+        ))?;
+        self.push(value)
+    }
+}
+
+impl fsl_foundation::node_wire::NodeIdentitySink for IdentityValue<'_, '_> {
+    type Error = WireGraphError;
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        self.owner.work()
+    }
+    fn begin_object(&mut self) -> Result<(), Self::Error> {
+        self.owner.room(&mut self.frames)?;
+        self.frames
+            .push((serde_json::Value::Object(serde_json::Map::new()), None));
+        Ok(())
+    }
+    fn name(&mut self, name: &'static str) -> Result<(), Self::Error> {
+        self.owner.retain(1 + name.len() as u128)?;
+        if let Some((_, field)) = self.frames.last_mut() {
+            *field = Some(name);
+        }
+        Ok(())
+    }
+    fn ordinal(&mut self, ordinal: u64) -> Result<(), Self::Error> {
+        self.push(serde_json::Value::Number(ordinal.into()))
+    }
+    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
+        let text = self.owner.text(text)?;
+        self.push(serde_json::Value::String(text))
+    }
+    fn begin_array(&mut self) -> Result<(), Self::Error> {
+        self.owner.room(&mut self.frames)?;
+        self.frames
+            .push((serde_json::Value::Array(Vec::new()), None));
+        Ok(())
+    }
+    fn end_array(&mut self) -> Result<(), Self::Error> {
+        self.close()
+    }
+    fn end_object(&mut self) -> Result<(), Self::Error> {
+        self.close()
+    }
+    fn push_path<'a>(
+        &mut self,
+        stack: &mut Vec<filament_exact::NodePathIter<'a>>,
+        path: filament_exact::NodePathIter<'a>,
+    ) -> Result<(), Self::Error> {
+        self.owner.room(stack)?;
+        stack.push(path);
+        Ok(())
+    }
+}
+
+fn graph_locus() -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::Package,
+        form: "composition_graph_identity",
+    }
+}
+
+impl KeyProvision for AccountedGraph<'_> {
+    type Error = WireGraphError;
+    fn retain(&mut self, amount: u128) -> Result<(), Self::Error> {
+        self.charge(NativeJoinChargeKind::Storage, amount)
+    }
+    fn work(&mut self) -> Result<(), Self::Error> {
+        self.charge(NativeJoinChargeKind::Work, 1)
+    }
+    fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
+        self.poll()?;
+        if list.len() == list.capacity() {
+            let additional = list.len().max(1);
+            self.retain(1 + list.len() as u128 + additional as u128)?;
+            list.try_reserve_exact(additional)
+                .map_err(StructuralKeyMaterializationError::Allocation)?;
+        }
+        Ok(())
+    }
+    fn text(&mut self, value: &str) -> Result<String, Self::Error> {
+        self.poll()?;
+        Ok(MeteredKey {
+            budget: self.native,
+            locus: graph_locus(),
+        }
+        .text(value)?)
+    }
+    fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error> {
+        self.poll()?;
+        Ok(MeteredKey {
+            budget: self.native,
+            locus: graph_locus(),
+        }
+        .cache_room(cache)?)
+    }
+    fn key(
+        &mut self,
+        package: String,
+        path: Vec<PathSegment>,
+        ordinal: u64,
+    ) -> Result<NodeKey, Self::Error> {
+        self.poll()?;
+        Ok(MeteredKey {
+            budget: self.native,
+            locus: graph_locus(),
+        }
+        .key(package, path, ordinal)?)
+    }
+}
+
 impl WireGraph {
     /// Rebuild the key of each node whose own `node_id` is `ids`, in graph
     /// order. Each index segment names a node of this same graph, which may
@@ -1369,7 +1750,20 @@ impl WireGraph {
     /// [`WireIdError::IndexOutOfRange`], [`WireIdError::Cycle`] when a node's
     /// key is defined in terms of itself, or [`WireIdError::Key`].
     pub fn new<'a>(ids: impl IntoIterator<Item = &'a CheckedNodeId>) -> Result<Self, WireIdError> {
-        let ids: Vec<&CheckedNodeId> = ids.into_iter().collect();
+        Self::new_with(ids, &mut UnmeteredKey)
+    }
+
+    fn new_with<'a, P: KeyProvision>(
+        ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+        provision: &mut P,
+    ) -> Result<Self, P::Error> {
+        let mut collected = Vec::new();
+        for id in ids {
+            provision.work()?;
+            provision.room(&mut collected)?;
+            collected.push(id);
+        }
+        let ids = collected;
         let len = ids.len();
         let position = |index: u64| {
             usize::try_from(index)
@@ -1377,6 +1771,7 @@ impl WireGraph {
                 .filter(|at| *at < len)
                 .ok_or(WireIdError::IndexOutOfRange { index, len })
         };
+        provision.retain(1 + len as u128 * 4)?;
         let mut keys: Vec<Option<NodeKey>> = vec![None; len];
         let pending_id = Arc::new(CheckedNodeId {
             package: "".into(),
@@ -1391,8 +1786,11 @@ impl WireGraph {
                 continue;
             }
             open[root] = true;
-            let mut stack = vec![(root, index_segments(ids[root]), 0_usize)];
+            let mut stack = Vec::new();
+            provision.room(&mut stack)?;
+            stack.push((root, index_segments_with(ids[root], provision)?, 0_usize));
             while let Some((node, operands, next)) = stack.last_mut() {
+                provision.work()?;
                 let node = *node;
                 if let Some(&operand) = operands.get(*next) {
                     *next += 1;
@@ -1401,23 +1799,28 @@ impl WireGraph {
                         continue;
                     }
                     if open[at] {
-                        return Err(WireIdError::Cycle { node: at });
+                        return Err(WireIdError::Cycle { node: at }.into());
                     }
                     open[at] = true;
-                    stack.push((at, index_segments(ids[at]), 0));
+                    let segments = index_segments_with(ids[at], provision)?;
+                    provision.room(&mut stack)?;
+                    stack.push((at, segments, 0));
                     continue;
                 }
                 // Every operand is resolved before its holder, so the keys the
                 // holder names are in `resolved`.
+                admit_id(ids[node], provision)?;
                 let held = resolve_held_id(ids[node], HeldIn::Document { keys: &resolved })
                     .map_err(|refusal| held_error(ids[node], refusal, len, None))?;
-                let key = cache.key(&held)?;
+                let key = cache.key_with(&held, provision)?;
+                provision.retain(1)?;
                 resolved[node] = Arc::new(held);
                 keys[node] = Some(key);
                 open[node] = false;
                 stack.pop();
             }
         }
+        provision.retain(1 + len as u128 * 2)?;
         let keys: Vec<NodeKey> = keys.into_iter().flatten().collect();
         let index = keys
             .iter()
@@ -1443,34 +1846,58 @@ impl WireGraph {
         ids: &[CheckedNodeId],
         rows: &[Vec<CheckedOperandEntry>],
     ) -> Result<Self, WireIdError> {
+        Self::with_operand_rows_with(ids, rows, &mut UnmeteredKey)
+    }
+
+    fn with_operand_rows_with<P: KeyProvision>(
+        ids: &[CheckedNodeId],
+        rows: &[Vec<CheckedOperandEntry>],
+        provision: &mut P,
+    ) -> Result<Self, P::Error> {
         if ids.len() != rows.len() {
             return Err(WireIdError::OperandRowCount {
                 nodes: ids.len(),
                 rows: rows.len(),
-            });
+            }
+            .into());
         }
-        let resolved = ids
-            .iter()
-            .zip(rows)
-            .map(|(id, row)| {
-                resolve_held_id(
-                    id,
-                    HeldIn::NodeIndex {
-                        row,
-                        nodes: ids.len(),
-                    },
-                )
-                .map_err(|refusal| held_error(id, refusal, ids.len(), Some(row)))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut graph = Self::new(&resolved)?;
+        let mut resolved = Vec::new();
+        for (id, row) in ids.iter().zip(rows) {
+            provision.work()?;
+            admit_id(id, provision)?;
+            provision.room(&mut resolved)?;
+            let held = resolve_held_id(
+                id,
+                HeldIn::NodeIndex {
+                    row,
+                    nodes: ids.len(),
+                },
+            )
+            .map_err(|refusal| held_error(id, refusal, ids.len(), Some(row)))?;
+            resolved.push(held);
+        }
+        let mut graph = Self::new_with(&resolved, provision)?;
+        provision.retain(1 + rows.len() as u128)?;
+        for row in rows {
+            provision.work()?;
+            provision.retain(1 + row.len() as u128)?;
+            for entry in row {
+                provision.work()?;
+                if let CheckedOperandEntry::Dependency(dependency) = entry {
+                    provision.retain(dependency.package.len() as u128)?;
+                }
+            }
+        }
         graph.rows = rows.to_vec();
         for (position, id) in ids.iter().enumerate() {
+            provision.work()?;
             if id
                 .path
                 .iter()
                 .any(|segment| matches!(segment, CheckedNodePathSegment::Operand(_)))
             {
+                admit_id(id, provision)?;
+                provision.retain(1)?;
                 graph
                     .slots
                     .entry(id.clone())
@@ -1563,6 +1990,40 @@ impl WireGraph {
         }
     }
 
+    /// Read the existing graph shape under the original cumulative native
+    /// ledger and stop handle, admitting parse storage before parsing and each
+    /// graph/key allocation before retaining it.
+    ///
+    /// # Errors
+    /// The original native denial, cancellation, identity or graph refusal.
+    pub fn read_package_bytes_accounted(
+        bytes: &[u8],
+        native: &mut NativeJoinBudget,
+        identity: IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<Self, WireGraphError> {
+        let mut provision = AccountedGraph {
+            native,
+            identity,
+            cancel,
+        };
+        provision.bytes(bytes)?;
+        let envelope: PackageGraphEnvelope =
+            serde_json::from_slice(bytes).map_err(WireGraphError::Document)?;
+        let graph = envelope.semantic_graph.ok_or(WireGraphError::NoNodes)?;
+        let nodes = graph.nodes.ok_or(WireGraphError::NoNodes)?;
+        let mut ids = Vec::new();
+        for node in nodes {
+            provision.work()?;
+            provision.room(&mut ids)?;
+            ids.push(node.node_id.ok_or(WireGraphError::NodeWithoutId)?);
+        }
+        match graph.operand_rows {
+            Some(rows) => Self::with_operand_rows_with(&ids, &rows, &mut provision),
+            None => Self::new_with(&ids, &mut provision),
+        }
+    }
+
     /// The graph of the checked-package document `envelope`, already parsed.
     ///
     /// # Errors
@@ -1630,7 +2091,7 @@ impl WireGraph {
         &self,
         value: &serde_json::Value,
     ) -> Result<serde_json::Value, WireGraphError> {
-        self.identity_value(value, None, IdentityView::Structural)
+        self.identity_value(value, None, IdentityView::Structural, None)
     }
 
     /// Convert a node-held JSON value using its holder's operand row.
@@ -1643,7 +2104,7 @@ impl WireGraph {
         holder: usize,
         value: &serde_json::Value,
     ) -> Result<serde_json::Value, WireGraphError> {
-        self.identity_value(value, Some(holder), IdentityView::Structural)
+        self.identity_value(value, Some(holder), IdentityView::Structural, None)
     }
 
     /// Inspect a node-held JSON value with its local operand slots written
@@ -1658,7 +2119,7 @@ impl WireGraph {
         holder: usize,
         value: &serde_json::Value,
     ) -> Result<serde_json::Value, WireGraphError> {
-        self.identity_value(value, Some(holder), IdentityView::Document)
+        self.identity_value(value, Some(holder), IdentityView::Document, None)
     }
 
     /// `value`, a JSON value a result document holds, with every node id in
@@ -1676,7 +2137,55 @@ impl WireGraph {
         &self,
         value: &serde_json::Value,
     ) -> Result<serde_json::Value, WireGraphError> {
-        self.identity_value(value, None, IdentityView::Document)
+        self.identity_value(value, None, IdentityView::Document, None)
+    }
+
+    /// Resolve document-held identities with the original accounting and stop
+    /// authority. Structural expansion observes the original identity byte limit.
+    ///
+    /// # Errors
+    /// The original native denial, cancellation, identity or graph refusal.
+    pub fn structural_value_accounted(
+        &self,
+        value: &serde_json::Value,
+        native: &mut NativeJoinBudget,
+        identity: IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<serde_json::Value, WireGraphError> {
+        self.identity_value(
+            value,
+            None,
+            IdentityView::Structural,
+            Some(&mut AccountedGraph {
+                native,
+                identity,
+                cancel,
+            }),
+        )
+    }
+
+    /// Write identities in their document-held form using the same original
+    /// authority as structural projection.
+    ///
+    /// # Errors
+    /// The original native denial, cancellation, identity or graph refusal.
+    pub fn document_value_accounted(
+        &self,
+        value: &serde_json::Value,
+        native: &mut NativeJoinBudget,
+        identity: IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<serde_json::Value, WireGraphError> {
+        self.identity_value(
+            value,
+            None,
+            IdentityView::Document,
+            Some(&mut AccountedGraph {
+                native,
+                identity,
+                cancel,
+            }),
+        )
     }
 
     fn identity_value(
@@ -1684,10 +2193,19 @@ impl WireGraph {
         value: &serde_json::Value,
         holder: Option<usize>,
         view: IdentityView,
+        mut provision: Option<&mut AccountedGraph<'_>>,
     ) -> Result<serde_json::Value, WireGraphError> {
+        if let Some(owner) = provision.as_deref_mut() {
+            // Admit the input copy through the existing canonical event walker;
+            // identity limits apply to each expanded identity below.
+            owner.encode(value, u64::MAX)?;
+        }
         let mut value = value.clone();
         let mut pending = vec![(&mut value, holder)];
         while let Some((current, mut holder)) = pending.pop() {
+            if let Some(owner) = provision.as_deref_mut() {
+                owner.work()?;
+            }
             if current
                 .as_object()
                 .is_some_and(|object| foreign_id_container(object) || certificate_identity(object))
@@ -1696,7 +2214,10 @@ impl WireGraph {
             }
             if holder.is_none() && !self.rows.is_empty() && current.get("node_tag").is_some() {
                 let id = id_of_value(&current["node_id"])?;
-                let key = self.key(&id)?;
+                let key = match provision.as_deref_mut() {
+                    Some(owner) => self.key_accounted(&id, owner)?,
+                    None => self.key(&id)?,
+                };
                 holder = self
                     .index_of(&key)
                     .and_then(|index| usize::try_from(index).ok());
@@ -1708,9 +2229,18 @@ impl WireGraph {
                     && object.contains_key("ordinal")
             });
             if is_id {
+                if let Some(owner) = provision.as_deref_mut() {
+                    owner.encode(current, owner.identity.input_bytes)?;
+                }
                 if matches!(view, IdentityView::Document) && is_nested_structural(current) {
-                    let key = fsl_foundation::node_wire::node_key_from_json(current)
-                        .map_err(WireGraphError::NodeWire)?;
+                    let key = match provision.as_deref_mut() {
+                        Some(owner) => {
+                            let id = id_of_value(current)?;
+                            StructuralKeys::default().key_with(&id, owner)?
+                        }
+                        None => fsl_foundation::node_wire::node_key_from_json(current)
+                            .map_err(WireGraphError::NodeWire)?,
+                    };
                     *current = self.wire_value(&key)?;
                     continue;
                 }
@@ -1729,10 +2259,16 @@ impl WireGraph {
                     *current = serde_json::to_value(&id).map_err(WireGraphError::IdWrite)?;
                     continue;
                 }
-                let key = self.key(&id)?;
+                let key = match provision.as_deref_mut() {
+                    Some(owner) => self.key_accounted(&id, owner)?,
+                    None => self.key(&id)?,
+                };
                 *current = match view {
-                    IdentityView::Structural => fsl_foundation::node_wire::node_key_to_json(&key)
-                        .map_err(WireGraphError::NodeWire)?,
+                    IdentityView::Structural => match provision.as_deref_mut() {
+                        Some(owner) => owner.structural_json(&key)?,
+                        None => fsl_foundation::node_wire::node_key_to_json(&key)
+                            .map_err(WireGraphError::NodeWire)?,
+                    },
                     IdentityView::Document => self.wire_value(&key)?,
                 };
                 continue;
@@ -1748,6 +2284,43 @@ impl WireGraph {
             }
         }
         Ok(value)
+    }
+
+    fn key_accounted(
+        &self,
+        id: &CheckedNodeId,
+        provision: &mut AccountedGraph<'_>,
+    ) -> Result<NodeKey, WireGraphError> {
+        provision.work()?;
+        if let Some(Some(position)) = self.slots.get(id) {
+            return Ok(self.keys[*position].clone());
+        }
+        admit_id(id, provision)?;
+        let held = resolve_held_id(
+            id,
+            HeldIn::Document {
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
+        let mut cache = StructuralKeys::default();
+        for (segment, resolved) in id.path.iter().zip(&held.path) {
+            provision.work()?;
+            if let (CheckedNodePathSegment::Index(index), CheckedNodePathSegment::Node(operand)) =
+                (segment, resolved)
+            {
+                if let Some(key) = usize::try_from(*index)
+                    .ok()
+                    .and_then(|index| self.keys.get(index))
+                {
+                    provision.cache_room(&mut cache)?;
+                    cache
+                        .by_operand
+                        .insert(Arc::as_ptr(operand), (Arc::clone(operand), key.clone()));
+                }
+            }
+        }
+        cache.key_with(&held, provision)
     }
 
     /// The rebuilt keys, in graph order.
@@ -2708,6 +3281,87 @@ mod tests {
                 WireIdError::NoGraph { index: 2 }
             ))
         ));
+    }
+}
+
+#[cfg(test)]
+mod accounted_graph_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn bytes(depth: usize) -> Vec<u8> {
+        let mut nodes =
+            vec![serde_json::json!({"node_id": {"package":"p", "path":["leaf"], "ordinal":0}})];
+        for index in 1..=depth {
+            nodes.push(serde_json::json!({"node_id": {"package":"p", "path":["fork", {"node":index-1}, {"node":index-1}], "ordinal":0}}));
+        }
+        serde_json::to_vec(&serde_json::json!({"semantic_graph":{"nodes":nodes}})).unwrap()
+    }
+
+    #[trace("FSpec-FR-492-AC-19", "FR-621-AC-35")]
+    #[test]
+    fn accounted_graph_expansion_stops_at_identity_bound_before_exponential_copy() {
+        let cancel = Cancel::new();
+        let identity = IdentityLimits::default().with_input_bytes(256);
+        let mut native = NativeJoinBudget::new(1_000_000, 1_000_000);
+        let graph =
+            WireGraph::read_package_bytes_accounted(&bytes(28), &mut native, identity, &cancel)
+                .expect("shared graph is linear");
+        let held = serde_json::json!({"package":"p", "path":["held", {"node":28}], "ordinal":0});
+        let before = native.consumed();
+        let error = graph
+            .structural_value_accounted(&held, &mut native, identity, &cancel)
+            .expect_err("expanded identity exceeds 256 bytes");
+        assert!(
+            matches!(error, WireGraphError::IdentityLimit(limit) if limit.bound == 256 && limit.required > 256)
+        );
+        assert!(
+            native.consumed().work - before.work < 10_000,
+            "refusal precedes the billion-node expansion"
+        );
+        assert!(
+            native.first_unpaid().is_none(),
+            "the identity ceiling, not native exhaustion, stopped expansion"
+        );
+    }
+
+    #[trace("FSpec-FR-492-AC-19", "FR-621-AC-35", "FR-620-AC-21")]
+    #[test]
+    fn accounted_graph_roundtrip_retains_original_denial_and_cancel_cause() {
+        let cancel = Cancel::new();
+        let identity = IdentityLimits::default();
+        let mut native = NativeJoinBudget::new(1_000_000, 1_000_000);
+        let graph =
+            WireGraph::read_package_bytes_accounted(&bytes(2), &mut native, identity, &cancel)
+                .unwrap();
+        let held = serde_json::json!({"package":"p", "path":["held", {"node":2}], "ordinal":0});
+        let structural = graph
+            .structural_value_accounted(&held, &mut native, identity, &cancel)
+            .unwrap();
+        assert_eq!(structural, graph.structural_value(&held).unwrap());
+        assert_eq!(
+            graph
+                .document_value_accounted(&structural, &mut native, identity, &cancel)
+                .unwrap(),
+            held
+        );
+        let paid = native.consumed();
+        assert!(paid.work > 0 && paid.storage > 0);
+        let mut exhausted = NativeJoinBudget::new(0, 1_000_000);
+        let error =
+            WireGraph::read_package_bytes_accounted(&bytes(2), &mut exhausted, identity, &cancel)
+                .unwrap_err();
+        assert!(
+            matches!(error, WireGraphError::Materialization(StructuralKeyMaterializationError::Budget {denied, configured_bound:0, locus:Some(_)} ) if Some(denied) == exhausted.first_unpaid())
+        );
+        let mut stopped = NativeJoinBudget::new(1_000_000, 1_000_000);
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(
+            graph.structural_value_accounted(&held, &mut stopped, identity, &cancel),
+            Err(WireGraphError::Cancelled(CancelCause::Requested))
+        ));
+        assert_eq!(stopped.consumed().work, 0);
+        assert_eq!(stopped.consumed().storage, 0);
     }
 }
 

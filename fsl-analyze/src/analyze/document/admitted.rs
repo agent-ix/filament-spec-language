@@ -51,6 +51,12 @@ impl CompositionSettlementRefusal {
         use fsl_replay::planner::{
             AdmittedDeclarationRefusal, PackageCompositionRefusal, RequestRefusal,
         };
+        let attempted = match &self {
+            Self::Request(RequestRefusal::Native {
+                attempted_total, ..
+            }) => Some(*attempted_total),
+            _ => None,
+        };
         let denied = match &self {
             Self::Request(RequestRefusal::Native { denied, .. })
             | Self::AdmittedDeclaration(AdmittedDeclarationRefusal::Composition(
@@ -75,8 +81,16 @@ impl CompositionSettlementRefusal {
             limit: fsl_foundation::diagnostic::LimitExceeded::new(
                 setting,
                 bound,
-                u128::from(consumed).saturating_add(denied.amount),
+                attempted.unwrap_or_else(|| u128::from(consumed).saturating_add(denied.amount)),
             ),
+        }
+    }
+
+    /// The unchanged original cancellation or deadline cause.
+    pub fn cancelled(&self) -> Option<filament_exact::CancelCause> {
+        match self {
+            Self::Request(fsl_replay::planner::RequestRefusal::Cancelled(cause)) => Some(*cause),
+            _ => None,
         }
     }
 
@@ -123,6 +137,11 @@ mod native_limit_tests {
             let request = CompositionSettlementRefusal::Request(
                 fsl_replay::planner::RequestRefusal::Native {
                     denied,
+                    attempted_total: u128::from(match kind {
+                        NativeJoinChargeKind::Work => original.consumed().work,
+                        NativeJoinChargeKind::Storage => original.consumed().storage,
+                    })
+                    .saturating_add(denied.amount),
                     locus: original.first_unpaid_locus(),
                     configured_bound: 10,
                 },
@@ -235,6 +254,7 @@ impl<'a> AnalyzeSelection<'a> {
 pub struct AdmittedAnalyze<'a, E> {
     selection: AnalyzeSelection<'a>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    cancel: Option<filament_exact::Cancel>,
     source_owner: Option<&'a fsl_package::CheckedPackage>,
     admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
     certification: fsl_replay::CertificationPolicy,
@@ -242,11 +262,144 @@ pub struct AdmittedAnalyze<'a, E> {
 }
 
 impl<'a, E> AdmittedAnalyze<'a, E> {
+    fn context_refusal(
+        &self,
+        error: fsl_replay::planner::RequestRefusal,
+    ) -> CompositionSettlementRefusal {
+        let refusal = CompositionSettlementRefusal::Request(error);
+        match self
+            .reference_budget
+            .as_ref()
+            .and_then(|(budget, _)| budget.lock().ok())
+        {
+            Some(native) => refusal.with_original_budget(&native),
+            None => refusal,
+        }
+    }
+
+    fn original_context(
+        &self,
+    ) -> Result<
+        (
+            &fsl_eval::simulation::model::ReferenceBudget,
+            &filament_exact::Cancel,
+        ),
+        CompositionSettlementRefusal,
+    > {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
+        let cancel = self
+            .cancel
+            .as_ref()
+            .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
+        if cancel.poll() {
+            return Err(fsl_replay::planner::RequestRefusal::Cancelled(
+                cancel
+                    .cause()
+                    .unwrap_or(filament_exact::CancelCause::Requested),
+            )
+            .into());
+        }
+        Ok((original, cancel))
+    }
+
+    /// Original source dependency graphs, bounded before rebuilding identities.
+    ///
+    /// # Errors
+    /// Refuses foreign owners and preserves native accounting and stop causes.
+    pub fn source_composition_dependency_graphs(
+        &self,
+        request_index: u64,
+        package: &fsl_package::CheckedPackage,
+    ) -> Result<fsl_replay::planner::DependencyGraphs, CompositionSettlementRefusal> {
+        if !self
+            .source_owner
+            .is_some_and(|owner| std::ptr::eq(owner, package))
+        {
+            return Err(CompositionSettlementRefusal::Selection);
+        }
+        let (original, cancel) = self.original_context()?;
+        self.composition_node(request_index)?;
+        let mut graphs = fsl_replay::planner::DependencyGraphs::new();
+        for identity in package.dependencies().keys() {
+            let emission = package
+                .dependency_emission(identity)
+                .ok_or(CompositionSettlementRefusal::Selection)?;
+            let graph = fsl_replay::planner::read_context_dependency_graph(
+                emission.package().bytes(),
+                original,
+                cancel,
+            )
+            .map_err(|error| self.context_refusal(error))?;
+            graphs.insert(identity.as_str().to_owned(), graph);
+        }
+        Ok(graphs)
+    }
+
+    /// Original admitted dependency bytes, read under the same original allowance.
+    ///
+    /// # Errors
+    /// Refuses foreign owners and preserves native accounting and stop causes.
+    pub fn admitted_composition_dependency_graphs(
+        &self,
+        request_index: u64,
+        package: &fsl_package::BarePackage<'_>,
+        bytes: &[u8],
+        artifacts: &[fsl_package::DependencyArtifact],
+    ) -> Result<fsl_replay::planner::DependencyGraphs, CompositionSettlementRefusal> {
+        if !self
+            .admitted_owner
+            .is_some_and(|owner| std::ptr::eq(owner, package))
+        {
+            return Err(CompositionSettlementRefusal::Selection);
+        }
+        let (original, cancel) = self.original_context()?;
+        self.composition_node(request_index)?;
+        let mut graphs = fsl_replay::planner::DependencyGraphs::new();
+        graphs.insert(
+            package.package().name().to_owned(),
+            fsl_replay::planner::read_context_dependency_graph(bytes, original, cancel)
+                .map_err(|error| self.context_refusal(error))?,
+        );
+        for artifact in artifacts {
+            graphs.insert(
+                artifact.identity.clone(),
+                fsl_replay::planner::read_context_dependency_graph(
+                    &artifact.bytes,
+                    original,
+                    cancel,
+                )
+                .map_err(|error| self.context_refusal(error))?,
+            );
+        }
+        Ok(graphs)
+    }
+
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     fn composition_node(
         &self,
         request_index: u64,
     ) -> Result<filament_exact::NodeKey, CompositionSettlementRefusal> {
+        let (original, cancel) = self.original_context()?;
+        for request in self.selection.requests() {
+            let mut native = original
+                .0
+                .lock()
+                .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?;
+            if cancel.poll() {
+                return Err(fsl_replay::planner::RequestRefusal::Cancelled(
+                    cancel
+                        .cause()
+                        .unwrap_or(filament_exact::CancelCause::Requested),
+                )
+                .into());
+            }
+            fsl_replay::planner::charge_original_json(request, &mut native, None, cancel).map_err(
+                |error| CompositionSettlementRefusal::Request(error).with_original_budget(&native),
+            )?;
+        }
         let mut requests = self
             .selection
             .requests
@@ -278,16 +431,46 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
+        let request = self.read_source_composition_bound(
+            request_index,
+            package,
+            dependencies,
+            bytes,
+            limits,
+            budget,
+        )?;
+        request
+            .settle_bound(budget, self.certification)
+            .map_err(|error| match error {
+                fsl_replay::planner::SettleRefusal::Contextual(error) => {
+                    self.context_refusal(error)
+                }
+                other => other.into(),
+            })
+    }
+
+    fn read_source_composition_bound(
+        &self,
+        request_index: u64,
+        package: &fsl_package::CheckedPackage,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
+        bytes: &[u8],
+        limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
         let declaration = self.bound_source_declaration(request_index, package, dependencies)?;
-        let request = fsl_replay::planner::SettlementRequest::read_bound_source(
+        let (original, cancel) = self.original_context()?;
+        fsl_replay::planner::SettlementRequest::read_bound_source(
             package,
             dependencies,
             declaration,
             bytes,
             limits,
             budget,
-        )?;
-        Ok(request.settle_bound(budget, self.certification)?)
+            original,
+            cancel,
+        )
+        .map_err(|error| self.context_refusal(error))
     }
 
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
@@ -320,6 +503,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     dependencies,
                     &mut native,
                     *identity_limits,
+                    self.cancel
+                        .as_ref()
+                        .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
                 )
                 .map_err(|refusal| {
                     CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
@@ -344,16 +530,46 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
+        let request = self.read_admitted_composition_bound(
+            request_index,
+            package,
+            dependencies,
+            bytes,
+            limits,
+            budget,
+        )?;
+        request
+            .settle_bound(budget, self.certification)
+            .map_err(|error| match error {
+                fsl_replay::planner::SettleRefusal::Contextual(error) => {
+                    self.context_refusal(error)
+                }
+                other => other.into(),
+            })
+    }
+
+    fn read_admitted_composition_bound(
+        &self,
+        request_index: u64,
+        package: &fsl_package::BarePackage<'_>,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
+        bytes: &[u8],
+        limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
         let declaration = self.bound_admitted_declaration(request_index, package, dependencies)?;
-        let request = fsl_replay::planner::SettlementRequest::read_bound_admitted(
+        let (original, cancel) = self.original_context()?;
+        fsl_replay::planner::SettlementRequest::read_bound_admitted(
             package,
             dependencies,
             declaration,
             bytes,
             limits,
             budget,
-        )?;
-        Ok(request.settle_bound(budget, self.certification)?)
+            original,
+            cancel,
+        )
+        .map_err(|error| self.context_refusal(error))
     }
 
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
@@ -393,6 +609,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                     dependencies,
                     &mut native,
                     *identity_limits,
+                    self.cancel
+                        .as_ref()
+                        .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?,
                 )
                 .map_err(|refusal| {
                     CompositionSettlementRefusal::Request(refusal).with_original_budget(&native)
@@ -400,6 +619,64 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             declaration
         };
         Ok(declaration)
+    }
+
+    /// Snapshot cumulative counters without exposing mutable authority.
+    #[cfg(feature = "test-support")]
+    pub fn composition_consumed_for_authoring(
+        &self,
+    ) -> Result<filament_contract_model::NativeJoinCharge, CompositionSettlementRefusal> {
+        let original = self
+            .reference_budget
+            .as_ref()
+            .ok_or(CompositionSettlementRefusal::BudgetUnavailable)?;
+        Ok(original
+            .0
+            .lock()
+            .map_err(|_| CompositionSettlementRefusal::BudgetPoisoned)?
+            .consumed())
+    }
+
+    /// Admit through the original source factory without executing settlement.
+    #[cfg(feature = "test-support")]
+    pub fn read_source_composition_for_authoring(
+        &self,
+        request_index: u64,
+        package: &fsl_package::CheckedPackage,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
+        bytes: &[u8],
+        limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
+        self.read_source_composition_bound(
+            request_index,
+            package,
+            dependencies,
+            bytes,
+            limits,
+            budget,
+        )
+    }
+
+    /// Admit through the original admitted factory without executing settlement.
+    #[cfg(feature = "test-support")]
+    pub fn read_admitted_composition_for_authoring(
+        &self,
+        request_index: u64,
+        package: &fsl_package::BarePackage<'_>,
+        dependencies: &fsl_replay::planner::DependencyGraphs,
+        bytes: &[u8],
+        limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
+        self.read_admitted_composition_bound(
+            request_index,
+            package,
+            dependencies,
+            bytes,
+            limits,
+            budget,
+        )
     }
 
     /// Author structural keys from the same original source-bound factory as settlement.
@@ -441,6 +718,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
         required: BTreeMap<RequestIndex, bool>,
         reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+        cancel: Option<filament_exact::Cancel>,
         source_owner: Option<&'a fsl_package::CheckedPackage>,
         admitted_owner: Option<&'a fsl_package::BarePackage<'a>>,
         certification: fsl_replay::CertificationPolicy,
@@ -448,6 +726,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ) -> Self {
         Self {
             reference_budget,
+            cancel,
             source_owner,
             admitted_owner,
             certification,
@@ -492,6 +771,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             Vec::new(),
             BTreeMap::new(),
             BTreeMap::new(),
+            None,
             None,
             None,
             None,

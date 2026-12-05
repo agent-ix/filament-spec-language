@@ -34,7 +34,7 @@ impl super::AnalyzeExecution<'_> {
         limits: &fsl_replay::planner::ReadLimits,
         budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, Box<crate::command::RunError>> {
-        let dependencies = self.composition_dependency_graphs()?;
+        let dependencies = self.composition_dependency_graphs(request_index)?;
         let fail = |refusal| {
             Box::new(crate::command::RunError {
                 cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
@@ -70,44 +70,22 @@ impl super::AnalyzeExecution<'_> {
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     fn composition_dependency_graphs(
         &self,
+        request_index: u64,
     ) -> Result<fsl_replay::planner::DependencyGraphs, Box<crate::command::RunError>> {
-        let fail = || {
+        let result = match &self.inputs.package {
+            Package::Source(package) => self
+                .admitted
+                .source_composition_dependency_graphs(request_index, package),
+            Package::Admitted(_, bytes, artifacts, package) => self
+                .admitted
+                .admitted_composition_dependency_graphs(request_index, package, bytes, artifacts),
+        };
+        result.map_err(|refusal| {
             Box::new(crate::command::RunError {
-                cause: crate::command::RunCause::AnalyzeComposition(Box::new(
-                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Selection,
-                )),
+                cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
                 sources: self.sources.clone(),
             })
-        };
-        let graph_error = |_| fail();
-        let mut dependencies = fsl_replay::planner::DependencyGraphs::new();
-        match &self.inputs.package {
-            Package::Source(package) => {
-                for identity in package.dependencies().keys() {
-                    let emission = package.dependency_emission(identity).ok_or_else(&fail)?;
-                    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
-                        emission.package().bytes(),
-                    )
-                    .map_err(graph_error)?;
-                    dependencies.insert(identity.as_str().to_owned(), graph);
-                }
-            }
-            Package::Admitted(_, original, artifacts, package) => {
-                dependencies.insert(
-                    package.package().name().to_owned(),
-                    fsl_semantics::check::wire_id::WireGraph::of_package_bytes(original)
-                        .map_err(graph_error)?,
-                );
-                for artifact in *artifacts {
-                    dependencies.insert(
-                        artifact.identity.clone(),
-                        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(&artifact.bytes)
-                            .map_err(graph_error)?,
-                    );
-                }
-            }
-        }
-        Ok(dependencies)
+        })
     }
 }
 

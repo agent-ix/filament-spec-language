@@ -110,34 +110,66 @@ pub(crate) enum Parsed {
 /// Parse `bytes` as one JSON document, reporting the first duplicate member
 /// in document order. `serde_json::Value` alone drops duplicates.
 pub(crate) fn parse_strict(bytes: &[u8]) -> Parsed {
+    parse_strict_accounted(bytes, None).unwrap_or(Parsed::Malformed)
+}
+
+pub(super) fn parse_strict_accounted(
+    bytes: &[u8],
+    context: Option<&super::accounting::Context>,
+) -> Result<Parsed, super::RequestRefusal> {
+    if let Some(context) = context {
+        context.bytes(bytes, "planner_request_parse")?;
+    }
     let duplicate = RefCell::new(None);
+    let failure = RefCell::new(None);
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     let seed = Seed {
         path: String::new(),
         duplicate: &duplicate,
+        context,
+        failure: &failure,
     };
     let value = match seed.deserialize(&mut deserializer) {
         Ok(value) => value,
-        Err(_) => return Parsed::Malformed,
+        Err(_) => {
+            return match failure.into_inner() {
+                Some(error) => Err(error),
+                None => Ok(Parsed::Malformed),
+            }
+        }
     };
     if deserializer.end().is_err() {
-        return Parsed::Malformed;
+        return Ok(Parsed::Malformed);
     }
-    match duplicate.into_inner() {
+    Ok(match duplicate.into_inner() {
         Some(pointer) => Parsed::Duplicate(pointer),
         None => Parsed::Document(value),
-    }
+    })
 }
 
 struct Seed<'a> {
     path: String,
     duplicate: &'a RefCell<Option<String>>,
+    context: Option<&'a super::accounting::Context>,
+    failure: &'a RefCell<Option<super::RequestRefusal>>,
 }
 
 impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = Value;
 
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        if let Some(context) = self.context {
+            if let Err(error) = context.charge(
+                1,
+                std::mem::size_of::<Value>() as u128,
+                "planner_json_value",
+            ) {
+                *self.failure.borrow_mut() = Some(error);
+                return Err(serde::de::Error::custom(
+                    "original planner allowance stopped",
+                ));
+            }
+        }
         deserializer.deserialize_any(self)
     }
 }
@@ -189,6 +221,8 @@ impl<'de> Visitor<'de> for Seed<'_> {
             let seed = Seed {
                 path: format!("{}/{}", self.path, items.len()),
                 duplicate: self.duplicate,
+                context: self.context,
+                failure: self.failure,
             };
             match seq.next_element_seed(seed)? {
                 Some(item) => items.push(item),
@@ -200,10 +234,24 @@ impl<'de> Visitor<'de> for Seed<'_> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut members = Map::new();
         while let Some(name) = map.next_key::<String>()? {
+            if let Some(context) = self.context {
+                if let Err(error) = context.charge(
+                    1,
+                    (std::mem::size_of::<String>() + name.len()) as u128,
+                    "planner_json_member",
+                ) {
+                    *self.failure.borrow_mut() = Some(error);
+                    return Err(serde::de::Error::custom(
+                        "original planner allowance stopped",
+                    ));
+                }
+            }
             let path = child(&self.path, &name);
             let value = map.next_value_seed(Seed {
                 path: path.clone(),
                 duplicate: self.duplicate,
+                context: self.context,
+                failure: self.failure,
             })?;
             if members.contains_key(&name) {
                 let mut first = self.duplicate.borrow_mut();

@@ -5165,6 +5165,7 @@ pub fn with_admitted_analyze<'a, R>(
                 routes,
                 required,
                 Some(reference_budget),
+                Some(cancel.clone()),
                 Some(source_owner),
                 None,
                 certification,
