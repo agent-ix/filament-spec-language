@@ -53,7 +53,7 @@ fn recording_view_distinguishes_absent_instances_from_known_empty_ones() {
 fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     let fixture = fixture_for_template_with_event(1, None, "Refund", true);
     let system = system(&fixture);
-    let (_, effects) = bounded_step_successors(&system, StepKind::Effect)
+    let (_, effects) = bounded_step_successors(&system, StepKind::Event)
         .expect("the source fixture reaches its forward effect");
     let (effect, registered) = effects.first().expect("the effect has a native successor");
     let occurrence = effect
@@ -76,9 +76,11 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
         Some("untriggered")
     );
 
-    let (_, triggers) = bounded_step_successors(&system, StepKind::Event)
-        .expect("the source fixture reaches its targeted trigger event");
+    let triggers = system
+        .successors(registered)
+        .expect("the native registered state expands");
     let (trigger, activated) = triggers
+        .successors
         .iter()
         .find(|(transition, state)| {
             let instance = transition
@@ -93,7 +95,10 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
                 })
         })
         .expect("a true trigger genuinely activates the registration");
-    assert_eq!(trigger.binder_record(), Some(&Value::Boolean(true)));
+    assert!(matches!(
+        trigger.binder_record(),
+        Some(Value::Boolean(true))
+    ));
     let instance = trigger
         .thread()
         .expect("the trigger has a native thread")
@@ -107,7 +112,7 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     let captures: Vec<_> = registration.captures().collect();
     assert_eq!(captures.len(), 1);
     assert_eq!(captures[0].name(), "activated");
-    assert_eq!(captures[0].value(), Some(&Value::Boolean(false)));
+    assert!(matches!(captures[0].value(), Some(Value::Boolean(false))));
     assert_eq!(encoded(captures[0].encoding())["value"], false);
     let threads: Vec<_> = registration.live_compensation_threads().collect();
     assert_eq!(threads.len(), 1);
