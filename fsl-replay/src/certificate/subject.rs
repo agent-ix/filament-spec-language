@@ -20,6 +20,7 @@ use fsl_eval::simulation::model::{
     ClauseLetters, ExpansionLimits, LettersRefusal, ModelCheckInput, ModelSimulationRequest,
     ModelSystem, PackageModelInput, PopulationUniverse,
 };
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
 use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode};
@@ -181,6 +182,15 @@ impl OwnClause<'_> {
         match self {
             Self::Source(node) => node.clause(),
             Self::Package { clause, .. } => clause,
+        }
+    }
+
+    /// The step identities the clause reads (FR-205-AC-17), which the
+    /// checker's protocol system keys its cycles by, as the search's does.
+    pub(crate) fn step_reads(&self, model: &ModelSystem<'_>) -> StepReads {
+        match self {
+            Self::Source(node) => StepReads::Source(node.step_reads()),
+            Self::Package { node, .. } => model.package_clause_step_reads(node),
         }
     }
 

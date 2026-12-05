@@ -2,27 +2,27 @@
 //! FR-205: the step identities a checked item reads, which its protocol
 //! system's cycle key keeps apart.
 
-use fsl_eval::simulation::protocol::CycleReads;
+use fsl_eval::simulation::protocol::StepReads;
 use fsl_replay::ModelCheckItem;
+use ix_trace_rs::implements;
 
-/// The identity reads of `item`, as the cycle key of the protocol system that
-/// checks it keeps them.
+/// The identity reads of `item`, as its protocol system resolves them into
+/// the cycle key.
 ///
-/// An item that reads no step identity reads none, so every message, delivery
-/// and effect ordinal canonicalizes (FR-205-AC-12, FR-205-AC-16). A clause can
-/// express no step read today: the `filament::protocol::{message, delivery,
-/// effect}` terms (FSpec FR-828) are not yet a form of the checked clause. So
-/// each item gives [`CycleReads::unread`], and this is the one place where the
-/// reads derived from a clause's checked step reads enter the cycle key. The
-/// match is exhaustive so that a new kind of item must state what it reads.
+/// A clause reads the step identities its `filament::protocol::{message,
+/// delivery, effect}` terms name (FSpec FR-828), which its letters report.
+/// Every other item reads no step identity, so every message, delivery and
+/// effect ordinal canonicalizes (FR-205-AC-12, FR-205-AC-16). The match is
+/// exhaustive so that a new kind of item must state what it reads.
 #[must_use]
-pub(super) fn of_item(item: &ModelCheckItem<'_>) -> CycleReads {
+#[implements("FR-205-AC-17")]
+pub(super) fn of_item(item: &ModelCheckItem<'_>) -> StepReads {
     match item {
-        ModelCheckItem::Clause { .. }
-        | ModelCheckItem::DeadlockFreedom
+        ModelCheckItem::Clause { letters, .. } => letters.step_reads(),
+        ModelCheckItem::DeadlockFreedom
         | ModelCheckItem::RaceFreedom
         | ModelCheckItem::Invariant { .. }
         | ModelCheckItem::LoopInvariant { .. }
-        | ModelCheckItem::LoopTermination { .. } => CycleReads::unread(),
+        | ModelCheckItem::LoopTermination { .. } => StepReads::Unread,
     }
 }
