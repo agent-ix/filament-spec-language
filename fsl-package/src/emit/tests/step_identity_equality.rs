@@ -6,6 +6,7 @@
 
 use super::protocol_requirements::fixture_w::{document, PROFILES_W, W};
 use super::*;
+use filament_checked::node::CheckedLiteral;
 use filament_contract_model::NativeJoinBudget;
 use filament_semantic_value::checking::CheckMode;
 
@@ -292,12 +293,8 @@ fn a_step_identity_read_refuses_a_target_without_a_control_position() {
     );
 }
 
-/// The bytes route projects the same opaque identity type and protocol
-/// position as the source route before an evaluator consumes the atom.
-#[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
-#[test]
-fn a_step_identity_option_equality_projects_on_the_package_route() {
-    let (emission, document) = emitted(CLAUSE);
+fn with_projected_atom(clause: &str, inspect: impl FnOnce(&crate::ReaderProtocolProjection, &str)) {
+    let (emission, document) = emitted(clause);
     let mut evidence = read_evidence(&emission);
     evidence
         .insert_domain_package_document(package_identity(&document), &document)
@@ -346,15 +343,65 @@ fn a_step_identity_option_equality_projects_on_the_package_route() {
         .project_holds(&key, position)
         .expect("identity atom projects");
     let projection = term.projection();
-    let read = projection
-        .nodes
-        .iter()
-        .find(|node| matches!(node.kind, filament_checked::node::NodeKind::StepRead { .. }))
-        .expect("projected identity read");
-    let expected = fsl_semantics::source::step_identity_value_type(
-        filament_contract_model::StepIdentityKind::Message,
-        admitted.name(),
-    )
-    .expect("canonical identity type");
-    assert_eq!(read.value_type, ValueType::option(expected));
+    inspect(projection, admitted.name());
+}
+
+fn projected_nodes(projection: &crate::ReaderProtocolProjection) -> Vec<usize> {
+    let mut pending = vec![projection.root()];
+    let mut nodes = Vec::new();
+    while let Some(node) = pending.pop() {
+        nodes.push(node);
+        pending.extend_from_slice(projection.children(node).expect("projected children"));
+    }
+    nodes
+}
+
+/// The bytes route projects both an opaque identity read and the `none`
+/// literal it is compared with, retaining the same option payload type.
+#[ix_trace_rs::trace("FSpec-TC-2068", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
+#[test]
+fn a_step_identity_option_equality_projects_on_the_package_route() {
+    let clause = option_clause("filament::protocol::message(OrderFlow::Requested) = none");
+    with_projected_atom(&clause, |projection, package| {
+        let nodes = projected_nodes(projection);
+        let read = nodes
+            .iter()
+            .copied()
+            .find(|node| {
+                matches!(
+                    projection.kind(*node),
+                    Some(filament_checked::node::NodeKind::StepRead { .. })
+                )
+            })
+            .expect("projected identity read");
+        let expected = fsl_semantics::source::step_identity_value_type(
+            filament_contract_model::StepIdentityKind::Message,
+            package,
+        )
+        .expect("canonical identity type");
+        let expected = ValueType::option(expected);
+        assert_eq!(projection.value_type(read), Some(&expected));
+        let none = nodes.iter().copied().find(|node| matches!(projection.kind(*node),
+        Some(filament_checked::node::NodeKind::Literal(CheckedLiteral(filament_exact::Value::Option(value))))
+        if value.payload().is_none())).expect("projected none literal");
+        assert_eq!(projection.value_type(none), Some(&expected));
+    });
+}
+
+#[ix_trace_rs::trace("FR-940-AC-70")]
+#[test]
+fn a_step_identity_literal_fix_also_projects_a_plain_option_none() {
+    let clause = r#"temporal Same using T over (view: M::OrderView) clock "model-steps" on origin {
+        capture flag: Option<Boolean> = none;
+        always[0,3] holds(flag = none)
+    }"#;
+    with_projected_atom(clause, |projection, _| {
+        let none = projected_nodes(projection).into_iter().find(|node| matches!(projection.kind(*node),
+            Some(filament_checked::node::NodeKind::Literal(CheckedLiteral(filament_exact::Value::Option(value))))
+            if value.payload().is_none())).expect("plain option none literal");
+        assert_eq!(
+            projection.value_type(none),
+            Some(&ValueType::option(ValueType::Boolean))
+        );
+    });
 }

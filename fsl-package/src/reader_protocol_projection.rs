@@ -5706,10 +5706,10 @@ fn literal_value(
     use filament_contract_model::CheckedLiteralValue as Literal;
     Some(match value {
         Literal::None => {
-            let ValueType::Option(payload) = project_literal_type(type_id, index)? else {
+            let ValueType::Option(ref payload) = project_literal_type(type_id, index)? else {
                 return None;
             };
-            filament_exact::OptionValue::none((*payload).clone())
+            filament_exact::OptionValue::none((**payload).clone())
         }
         Literal::Boolean(value) => Value::Boolean(value),
         Literal::Integer(value) => Value::Integer(value.to_string().parse().ok()?),
