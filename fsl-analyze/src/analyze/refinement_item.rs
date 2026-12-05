@@ -371,7 +371,11 @@ impl<'a> PackageRefinementSubject<'a> {
                             ProtocolRoleModel::WholeModel(identity) => {
                                 selected.selection != identity
                             }
-                            ProtocolRoleModel::Type(_) => true,
+                            ProtocolRoleModel::Type(model) => {
+                                owner.protocol_role_model(model).map_or(true, |identity| {
+                                    identity.original().package() != selected.selection
+                                })
+                            }
                         }
                 })
             })

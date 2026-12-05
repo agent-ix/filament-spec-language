@@ -2957,8 +2957,11 @@ fn resolve_one_at_occurrence(
                         || protocol.roles.iter().any(|role| {
                             selection.roles.get(&role.name).is_none_or(|selected| {
                                 selected.kind != "model-binding"
-                                    || role.model_selection.as_deref()
-                                        != Some(selected.selection.as_str())
+                                    || role.model_selection.as_deref().or_else(|| {
+                                        role.context
+                                            .as_ref()
+                                            .map(|context| context.original().package())
+                                    }) != Some(selected.selection.as_str())
                             })
                         })
                     {
