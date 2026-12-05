@@ -124,6 +124,44 @@ fn rows_of(clause: &str, admit: bool) -> usize {
     identities_of(clause, admit).len()
 }
 
+#[ix_trace_rs::trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
+#[test]
+fn delivery_components_emit_and_read_back_with_typed_members() {
+    let clause = r#"
+temporal Components using T over (view: M::OrderView) clock "model-steps" on origin {
+  always[0,3] holds(let d = filament::protocol::delivery(OrderFlow::Received) in
+    let m = filament::protocol::message(OrderFlow::Received) in
+    if present(d) and present(m) then
+    value(d).index + 1 >= 1 and value(d).message = value(m)
+    else true)
+}
+"#;
+    assert!(rows_of(clause, true) > rows_of("", false));
+    let (emission, _) = emitted(clause);
+    let document: serde_json::Value =
+        serde_json::from_slice(emission.package().bytes()).expect("the emitted document parses");
+    let mut members: Vec<_> = document["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the package has nodes")
+        .iter()
+        .filter_map(|node| {
+            let operation = &node["body"]["operation"];
+            (operation["identity"] == "filament.op.step_identity.project").then(|| {
+                operation["member"]["name"]
+                    .as_str()
+                    .expect("a named component")
+                    .to_owned()
+            })
+        })
+        .collect();
+    members.sort_unstable();
+    members.dedup();
+    assert_eq!(members, ["index", "message"]);
+    assert!(added_identities(clause, true)
+        .iter()
+        .any(|identity| identity == "filament.op.step_identity.eq"));
+}
+
 /// The operations the clause adds over the same unit without it.
 fn added_identities(clause: &str, admit: bool) -> Vec<String> {
     let mut remaining = identities_of("", false);
