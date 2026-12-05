@@ -596,8 +596,30 @@ fn restore_error(
     }
 }
 
+/// Restore one named key. Its parse, re-encoding and rebuilt key are working
+/// storage: the caller charges what it keeps, so a restored key leaves the
+/// storage count where it found it.
 #[allow(clippy::too_many_arguments)]
 fn restore_named(
+    system: &ModelSystem<'_>,
+    plan: &Plan<'_>,
+    binding: Option<&ObjectReference>,
+    key: &ProbabilityProductKey,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<(ModelSimState, MonitorState, Accumulator, Option<Resolution>), ProbabilityDocumentError>
+{
+    let mark =
+        ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel).storage_mark();
+    let restored = restore_named_reserving(system, plan, binding, key, limits, cancel, meter, storage);
+    ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel).release_to(mark);
+    restored
+}
+
+#[allow(clippy::too_many_arguments)]
+fn restore_named_reserving(
     system: &ModelSystem<'_>,
     plan: &Plan<'_>,
     binding: Option<&ObjectReference>,
@@ -1568,6 +1590,9 @@ pub(super) fn preflight_document(
         poll(cancel)?;
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        // The parse of one key is working storage freed before the next key:
+        // preflight keeps nothing of it.
+        let mark = admission.storage_mark();
         let parsed =
             filament_canonical::read_with_reservation(key.as_bytes(), limits.bytes, &mut admission)
                 .map_err(|error| match error {
@@ -1605,6 +1630,7 @@ pub(super) fn preflight_document(
             &mut admission,
         )
         .map_err(|error| restore_error(error, &mut admission, cancel))?;
+        admission.release_to(mark);
     }
     Ok(())
 }
@@ -3428,7 +3454,7 @@ mod deep_conditional_tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn leaf() -> MeasureProbabilityDocument {
+    pub(super) fn leaf() -> MeasureProbabilityDocument {
         assemble_measure_probability_document(
             ObligationIdentity::new(
                 filament_exact::NodeKey::new(
@@ -3483,5 +3509,96 @@ mod deep_conditional_tests {
             .expect("the thread starts")
             .join()
             .expect("the walk does not overflow the stack");
+    }
+}
+
+#[cfg(test)]
+mod key_parse_refund_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn limits() -> ProbabilityDocumentLimits {
+        ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: u64::MAX,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        }
+    }
+
+    fn key(index: usize) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(
+            format!(
+                "[\"filament.probability-product-key/v1\",null,null,null,[\"m\",\"k{index:06}\"],[\"measure\",\"3\",\"inactive\"],[\"steps\",false,\"0\"],null]"
+            )
+            .into_bytes(),
+        )
+    }
+
+    fn objective() -> MeasureObjective {
+        MeasureObjective {
+            kind: "steps",
+            window: 3,
+            reward: None,
+            comparison: None,
+            threshold: None,
+            level: None,
+            optimization: ProbabilityObjective::Minimum,
+            fairness: Vec::new(),
+            timed: None,
+        }
+    }
+
+    /// Storage reserved after preflight of `count` distinct, valid keys.
+    fn preflight_storage(count: usize, storage_bytes: u64) -> Result<u64, ProbabilityDocumentError> {
+        let mut limits = limits();
+        limits.storage_bytes = storage_bytes;
+        let mut document = deep_conditional_tests::leaf();
+        document.ranking = (0..count).map(|index| (key(index), 0)).collect();
+        let plan = Plan {
+            control: MeasurePlan::Measure {
+                reward: None,
+                threshold: super::super::rational(0),
+                within: 3,
+            },
+            predicates: Vec::new(),
+            objective: objective(),
+            payoff: MeasurePayoff::Activated,
+            bound: Bound::AtMost(super::super::rational(0)),
+            strict: false,
+        };
+        let cancel = Cancel::new();
+        let mut meter = filament_exact::Meter::new(limits.accounting);
+        let mut storage = 0;
+        preflight_document(&document, &plan, limits, &cancel, &mut meter, &mut storage)?;
+        Ok(storage)
+    }
+
+    /// Distinct keys parse one at a time and retain nothing, so the storage
+    /// reserved does not grow with their count (QSL-4298).
+    #[trace("FR-196-AC-9")]
+    #[test]
+    fn preflight_of_distinct_keys_refunds_each_transient_parse() {
+        let one = preflight_storage(1, u64::MAX).unwrap();
+        assert!(one > 0);
+        for count in [64, 256, 1024] {
+            let storage = preflight_storage(count, u64::MAX).unwrap();
+            assert!(
+                storage <= 2 * one,
+                "{count} keys reserved {storage} bytes, one key peaks at {one}"
+            );
+        }
+        // A bound just above one key's peak still admits every key, and one
+        // byte under that peak still refuses the first.
+        assert!(preflight_storage(1024, one + 1024).is_ok());
+        assert!(matches!(
+            preflight_storage(1, one - 1),
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
     }
 }
