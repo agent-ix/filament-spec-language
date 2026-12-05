@@ -93,7 +93,6 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
     let scenario = descending_population_scenario();
     let package = package_with_instances_function(&scenario);
     let limits = ExecuteLimits {
-        accounting: SCALAR_UNLIMITED,
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
@@ -109,6 +108,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             backend: ExecutionBackendChoice::Interpreter,
         };
         let cancel = filament_exact::Cancel::new();
+        let mut meter = Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone());
         let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
             filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             cancel.clone(),
@@ -119,6 +119,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             &request,
             &SuppliedBackends::default(),
             &limits,
+            &mut meter,
             &mut run,
             &cancel,
         )?;
@@ -204,7 +205,6 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         backend: ExecutionBackendChoice::Interpreter,
     };
     let limits = ExecuteLimits {
-        accounting: SCALAR_UNLIMITED,
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits::default(),
     };
@@ -218,6 +218,7 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         &request,
         &SuppliedBackends::default(),
         &limits,
+        &mut Meter::new(SCALAR_UNLIMITED),
         &mut run,
         &filament_exact::Cancel::new(),
     ) {
@@ -834,7 +835,6 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
     let environment = population_environment(&scenario);
     let expression = Expression::call("F".to_owned(), vec![Expression::name("p".to_owned())]);
     let limits = ExecuteLimits {
-        accounting: SCALAR_UNLIMITED,
         prepare: fsl_eval::execution::PrepareLimits::default(),
         session: SessionLimits {
             live_occurrences: 0,
@@ -867,6 +867,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             &request,
             &SuppliedBackends::default(),
             &limits,
+            &mut Meter::new(SCALAR_UNLIMITED),
             &mut supplied_run,
             &filament_exact::Cancel::new(),
         )
@@ -934,6 +935,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
+        &mut Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
         &mut supplied_run,
         &cancel,
     );
@@ -971,6 +973,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
+        &mut Meter::new(SCALAR_UNLIMITED),
         &mut supplied_run,
         &filament_exact::Cancel::new(),
     );

@@ -958,6 +958,7 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
             value_occurrences: 2,
             work_units,
             result_units,
+            projection_bytes: 0,
         };
     let div_source = |mode: &str| {
         limited_function(
@@ -1829,6 +1830,7 @@ fn float_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase
         value_occurrences,
         work_units,
         result_units,
+        projection_bytes: 0,
     };
     let ieee = [
         ChargePoint::IeeeOperands,
@@ -4041,6 +4043,7 @@ fn f32_negation_source_vectors_cover_each_profile_and_meter_boundary() {
         value_occurrences,
         work_units,
         result_units,
+        projection_bytes: 0,
     };
     let patterns = [
         (0x0000_0000_u32, 0x8000_0000_u32),

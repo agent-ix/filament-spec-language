@@ -56,7 +56,7 @@ struct Run {
     outcome: Outcome<Value>,
     charges: Vec<ChargePoint>,
     flags: Vec<IeeeFlag>,
-    consumed: [u64; 10],
+    consumed: [u64; LimitKind::ALL.len()],
 }
 
 /// A function body that reads the node's operands and does nothing else: the
@@ -86,8 +86,9 @@ fn run(
         row.value_occurrences,
         row.work_units,
         row.result_units,
+        row.projection_bytes,
     ];
-    let mut sum = [0_u64; 10];
+    let mut sum = [0_u64; LimitKind::ALL.len()];
     for (slot, (row, before)) in sum.iter_mut().zip(row_kinds.iter().zip(before.consumed)) {
         *slot = row + before;
     }
@@ -104,7 +105,7 @@ fn run(
     at_node
 }
 
-fn limits_of(kinds: [u64; 10]) -> ScalarLimits {
+fn limits_of(kinds: [u64; LimitKind::ALL.len()]) -> ScalarLimits {
     ScalarLimits {
         integer_bits: kinds[0],
         decimal_digits: kinds[1],
@@ -116,7 +117,7 @@ fn limits_of(kinds: [u64; 10]) -> ScalarLimits {
         value_occurrences: kinds[7],
         work_units: kinds[8],
         result_units: kinds[9],
-        projection_bytes: kinds[9],
+        projection_bytes: kinds[10],
     }
 }
 

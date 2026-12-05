@@ -194,8 +194,9 @@ fn only(kind: LimitKind, bound: u64) -> ScalarLimits {
 }
 
 /// The size an admitted charge requested against the high-water counter
-/// `kind`; `None` for a charge that made no such request and for the two
-/// cumulative counters, which the log does not record.
+/// `kind`; `None` for a charge that made no such request and for the three
+/// cumulative counters and session-level live occurrences, which the log
+/// does not record.
 fn requested(charge: &AdmittedCharge, kind: LimitKind) -> Option<u64> {
     match kind {
         LimitKind::IntegerBits => charge.integer_bits,
@@ -206,7 +207,10 @@ fn requested(charge: &AdmittedCharge, kind: LimitKind) -> Option<u64> {
         LimitKind::NormalizedScalars => charge.normalized_scalars,
         LimitKind::UnitEdges => charge.unit_edges,
         LimitKind::ValueOccurrences => charge.value_occurrences,
-        LimitKind::WorkUnits | LimitKind::ResultUnits | LimitKind::LiveOccurrences => None,
+        LimitKind::WorkUnits
+        | LimitKind::ResultUnits
+        | LimitKind::ProjectionBytes
+        | LimitKind::LiveOccurrences => None,
     }
 }
 
