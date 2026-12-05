@@ -31,7 +31,7 @@ pub(in super::super) enum Diagnostic<'a> {
 }
 
 impl Scope<'_, '_> {
-    #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-14")]
+    #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
     pub(in super::super) fn replay(
         &self,
         source: &TimedSystem<'_, '_>,
@@ -59,7 +59,7 @@ impl Scope<'_, '_> {
         })
     }
 
-    #[implements("FR-237-AC-14")]
+    #[implements("FR-237-AC-16")]
     fn source_ceilings(
         &self,
         source: &TimedSystem<'_, '_>,

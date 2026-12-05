@@ -179,8 +179,8 @@ pub fn check_contract(
             "route-input-refusal-was-not-selected",
         )));
     }
-    let replay = replay_request(&request)?;
     let (concrete, abstract_system) = open(&request, package, simulation)?;
+    let replay = replay_request(&request)?;
     let target = match if let Some(simulation) = simulation {
         simulation_target(
             request.claim.clone(),
@@ -320,8 +320,8 @@ pub(crate) fn read_received(
             .as_ref()
             .map(|simulation| simulation as &dyn ContractSimulationInput),
     };
-    let replay = replay_request(&request)?;
     let (concrete, abstract_system) = open(&request, package, simulation)?;
+    let replay = replay_request(&request)?;
     let target = match if let Some(simulation) = simulation {
         simulation_target(
             request.claim.clone(),

@@ -1059,7 +1059,7 @@ mod simulation {
         assert!(counterexample.executions[0].operation.is_none());
     }
 
-    #[trace("FSpec-FR-485-AC-9", "FSpec-FR-485-AC-18", "FR-1051-AC-4")]
+    #[trace("FSpec-FR-485-AC-9", "FSpec-FR-485-AC-18")]
     #[test]
     fn the_native_simulation_handoff_reproduces_an_initial_mapping_failure() {
         let world = Cas::with(

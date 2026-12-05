@@ -77,7 +77,7 @@ fn zero() -> Rational {
 /// FR-237: settle `payload` over the timed subject `timed`; `exploration`
 /// bounds the fresh exploration of a finite violation's endpoint and of a
 /// non-local time-lock.
-#[implements("FR-237-AC-15")]
+#[implements("FR-237-AC-17")]
 pub(super) fn settle(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -819,7 +819,7 @@ fn timed_undefined(
 /// transition identity is a local time-lock and reproduces; any other
 /// state takes the non-local arm, whose fresh exploration reproduces when
 /// it completes with no time-divergent continuation.
-#[implements("FR-237-AC-15")]
+#[implements("FR-237-AC-17")]
 fn time_lock(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -865,7 +865,7 @@ fn time_lock(
 /// stands only where the last replayed state has a time-divergent
 /// continuation; one with none settles `inconclusive`, and a limit stops
 /// the replay.
-#[implements("FR-237-AC-15")]
+#[implements("FR-237-AC-17")]
 fn admitted(
     timed: &TimedSystem<'_, '_>,
     last: &TimedState,

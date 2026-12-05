@@ -35,9 +35,7 @@ use fsl_semantics::CheckedGraph;
 mod locus;
 mod process_request;
 mod provider;
-pub use locus::{
-    hybrid_counterexample_locus, hybrid_locus_site, hybrid_locus_wire, hybrid_term_at_locus,
-};
+pub use locus::{hybrid_locus_site, hybrid_locus_wire};
 pub use process_request::{
     AdmittedHybridProcessItem, AdmittedHybridProcessRequest, HybridProcessDependency,
     HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,

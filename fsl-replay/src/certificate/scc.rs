@@ -2342,7 +2342,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-130-AC-3", "FR-145-AC-9")]
+    #[trace("FR-130-AC-3")]
     fn own_fair_cycle_observes_late_original_cancellation_after_a_fair_component() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, OnceLock};

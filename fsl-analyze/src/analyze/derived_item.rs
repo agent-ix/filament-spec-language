@@ -115,7 +115,7 @@ pub(super) fn deadlock_item<'a>(
 /// provision, which [`super::derived_model_item`] settles against the
 /// request item; `None` when the derived replay target is not formed.
 #[implements("FR-1051-AC-4")]
-#[implements("FR-128-AC-19")]
+#[implements("FR-128-AC-20")]
 #[implements("FR-1051-AC-4", "FR-071-AC-34")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
@@ -407,7 +407,7 @@ impl<'a> PackageDeadlockSubject<'a> {
     /// supply, in the envelope that names the item by its anchor: the request
     /// carries the package and the subject's documents and no source
     /// provision.
-    #[implements("FR-128-AC-19")]
+    #[implements("FR-128-AC-20")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,

@@ -357,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-487-AC-5", "FR-172-AC-10")]
+    #[trace("FR-487-AC-4")]
     fn own_package_match_evaluates_its_conjunct_and_refuses_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
         let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();

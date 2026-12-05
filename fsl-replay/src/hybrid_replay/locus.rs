@@ -17,6 +17,7 @@ use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
 
 /// Resolve any emitted term locus in one hybrid counterexample's claim or
 /// model expression back to its checked expression path.
+#[implements("FR-1051-AC-2")]
 pub(crate) fn counterexample_locus(
     graph: &CheckedGraph,
     wire: &WireGraph,
@@ -111,6 +112,7 @@ pub(crate) fn counterexample_locus(
 }
 
 /// The checked expression term at a resolved locus.
+#[implements("FR-1051-AC-2")]
 pub(crate) fn term_at_locus<'a>(
     graph: &'a CheckedGraph,
     claim_index: usize,

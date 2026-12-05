@@ -90,7 +90,7 @@ struct Replay<'k, 's, 'a, 'r, R> {
 /// Refutation settlement (one miss before loop entry) belongs to the caller.
 /// `post_keys` contains the actual wire steps; a synthetic final terminal
 /// marker alone may have no recorded post-state.
-#[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-14")]
+#[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
 pub(in super::super) fn replay<R: ReplayResources>(
     source: &TimedSystem<'_, '_>,
     plan: &TaskProductPlan<'_>,

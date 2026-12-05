@@ -805,7 +805,7 @@ mod plan_schedule_tests {
     }
 
     #[test]
-    #[trace("FR-1021-AC-3", "FR-1021-AC-4")]
+    #[trace("FR-1021-AC-4")]
     fn exact_plan_checker_rejects_each_forged_schedule_member() {
         let checked = checked_plan("h = 0");
         let schedule = HybridPlanSchedule {
@@ -883,7 +883,7 @@ mod plan_schedule_tests {
     }
 
     #[test]
-    #[trace("FR-1021-AC-3", "FR-1021-AC-4")]
+    #[trace("FR-1021-AC-4")]
     fn exact_plan_checker_rederives_the_original_initial_point_and_guard() {
         let checked = checked_plan("h = 2");
         let proof = super::HybridPlanCertificate {

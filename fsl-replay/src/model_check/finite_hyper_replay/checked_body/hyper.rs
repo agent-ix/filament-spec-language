@@ -94,7 +94,6 @@ impl<'a> Context<'a> {
             .absent
             .iter()
             .find(|(_, _, key)| key == reference)
-            .or_else(|| self.absent.first())
             .ok_or_else(|| fault("guard-provenance-without-absent-parameter"))?;
         Ok(Halt::Family(FamilyResult::Undefined(Box::new(
             StateModelUndefined::AbsentKey {

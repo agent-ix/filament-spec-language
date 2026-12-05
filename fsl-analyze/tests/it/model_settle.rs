@@ -1037,7 +1037,7 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
 
 /// Automatic readmission forwards the live caller handle into its real replay;
 /// cancellation at that boundary cannot publish the engine's candidate as refuted.
-#[trace("FR-128-AC-19")]
+#[trace("FR-128-AC-20")]
 #[test]
 fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
     use fsl_analyze::analyze::{analyze_items, Engines};

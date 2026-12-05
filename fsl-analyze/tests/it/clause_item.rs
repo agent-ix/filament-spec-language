@@ -1537,7 +1537,7 @@ fn every_replay_request_site_carries_the_runs_stage_limits() {
 
 /// Both public caller routes retain the original requested/deadline cause;
 /// an honest witness still reproduces under the corresponding live handle.
-#[trace("FR-128-AC-19")]
+#[trace("FR-128-AC-20")]
 #[test]
 fn source_and_package_model_replay_preserve_the_original_cancellation() {
     let world = world();
@@ -1600,7 +1600,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
 
 /// Cancellation precedes real producer emission and package-byte admission;
 /// live calls still return their original typed factory denials.
-#[trace("FR-128-AC-19")]
+#[trace("FR-128-AC-20")]
 #[test]
 fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     let world = world();

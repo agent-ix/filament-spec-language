@@ -503,7 +503,7 @@ struct ProductNode {
 
 #[implements("FR-181-AC-13")]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-128-AC-19")]
+#[implements("FR-128-AC-20")]
 fn replay_product_trap(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,

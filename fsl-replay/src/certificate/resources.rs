@@ -70,7 +70,7 @@ impl<'m, 'c> Scope<'m, 'c> {
             .unwrap_or_else(|| Self::fault("denied-charge-has-a-cause"))
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn borrow(
         resources: &'m mut CheckerResources<'c>,
     ) -> Result<Self, CheckerResourceRefusal> {
@@ -96,7 +96,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         first.get_or_insert(error).clone()
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn poll(&self) -> Result<(), CheckerResourceRefusal> {
         self.cancel.poll();
         if let Some(cause) = self.cancel.tripped() {
@@ -108,18 +108,18 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(())
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn work(&self, units: u64) -> Result<(), CheckerResourceRefusal> {
         self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), CheckerResourceRefusal> {
         let bytes = u64::try_from(bytes).map_err(|_| CheckerResourceRefusal::SizeOverflow)?;
         self.charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes))
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn completed<T>(&self, result: Outcome<T>) -> Result<T, CheckerResourceRefusal> {
         self.poll()?;
         match result {
@@ -147,7 +147,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(())
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn integer_text(&self, value: &Integer) -> Result<String, CheckerResourceRefusal> {
         self.charge(
             Charge::new(ChargePoint::GraphResultRetain)
@@ -195,7 +195,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         }
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn arithmetic(
         &self,
         operation: RationalArithmetic<'_>,
@@ -209,7 +209,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         self.completed(result)
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn compare(
         &self,
         left: &Rational,
@@ -242,7 +242,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(output)
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn copy_rational(
         &self,
         value: &Rational,
@@ -296,12 +296,12 @@ impl<'m, 'c> Scope<'m, 'c> {
         }
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn charge(&self, charge: Charge) -> Result<(), CheckerResourceRefusal> {
         self.charge_meter(&mut **self.meter.borrow_mut(), charge)
     }
 
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn charge_meter(
         &self,
         meter: &mut Meter,
@@ -318,7 +318,7 @@ impl<'m, 'c> Scope<'m, 'c> {
     }
 
     /// Encode already computed fields under the original identity and admission.
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     pub(crate) fn canonical_encode<T: Encode + ?Sized>(
         &self,
         value: &T,
@@ -412,7 +412,7 @@ pub(crate) struct Budget<'s, 'm, 'c> {
 }
 
 impl Budget<'_, '_, '_> {
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
         self.scope
             .charge_meter(&mut **self.meter, charge)
@@ -421,7 +421,7 @@ impl Budget<'_, '_, '_> {
 }
 
 impl Reservation for Budget<'_, '_, '_> {
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         let bytes = u64::try_from(bytes).map_err(|_| {
             self.scope.stop(CheckerResourceRefusal::SizeOverflow);
@@ -431,13 +431,13 @@ impl Reservation for Budget<'_, '_, '_> {
     }
 }
 impl IntegerDecimalBudget for Budget<'_, '_, '_> {
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
     }
 }
 impl ModelKeyBudget for Budget<'_, '_, '_> {
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         self.charge(
             Charge::new(ChargePoint::GraphResultRetain)
@@ -446,7 +446,7 @@ impl ModelKeyBudget for Budget<'_, '_, '_> {
     }
 }
 impl ModelRestoreBudget for Budget<'_, '_, '_> {
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn meter(&mut self) -> &mut Meter {
         &mut **self.meter
     }
@@ -456,7 +456,7 @@ impl ModelRestoreBudget for Budget<'_, '_, '_> {
 // charge; neither holds the exclusive native-restore meter guard.
 struct CanonicalReservation<'s, 'm, 'c>(&'s Scope<'m, 'c>);
 impl filament_canonical::Reservation for CanonicalReservation<'_, '_, '_> {
-    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-14")]
+    #[implements("FR-163-AC-14", "FR-183-AC-14", "FR-237-AC-16")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.0
             .retain(bytes)

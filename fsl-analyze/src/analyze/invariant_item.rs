@@ -32,7 +32,7 @@ use crate::model_check::ModelCheckRequest;
 /// `state_clause` node and `claim` occurrence) over the binding, with the
 /// budgets of `form`; `None` when `claim` names no checked invariant.
 #[implements("FR-1051-AC-4")]
-#[implements("FR-128-AC-19")]
+#[implements("FR-128-AC-20")]
 pub(super) fn invariant_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -284,7 +284,7 @@ impl<'a> PackageInvariantSubject<'a> {
 
     /// FR-128's replay of `payload` over the package bytes and the handoff
     /// supply, naming the invariant as its `state_clause` target.
-    #[implements("FR-128-AC-19")]
+    #[implements("FR-128-AC-20")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,

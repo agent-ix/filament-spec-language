@@ -109,6 +109,10 @@ Classes are by file, except the items of checker code listed under Checker code 
   (never a producer-built value), and it belongs to at least one route. The
   methods of a checker subject are check entries, and producer code may name
   a subject constructor and its methods as it names a check entry.
+- Further paths settle a proof as `proved`, `Uncertified` with no FR-282
+  checker: an SMT outcome without a certificate (`model_check/settle.rs`), a
+  held state-graph item (`state_graph_item.rs`) and a hybrid claim
+  (`hybrid.rs`).
 - Three paths settle a proof with no FR-282 checker. `protocol_analysis/settle.rs`
   settles a protocol-analysis `Proved` as `proved`, `Uncertified`, and the
   execute bounded shadow (`execute/composite_parity.rs`) settles
@@ -516,7 +520,7 @@ the shared storage does not grant a caller's readers or systems authority.
   of the protocol assumption witness the replay checks) and `UndefinedCause`
   (a member of the contract counterexample the replay checks).
 
-The exact-plan certificate entry independently validates the original native schedule and certificate; its initial-point derivation is private checker code. The schedule writer and producer derivation remain producer code. This role correction does not qualify original cancellation inside exact-plan checking: `HybridPlanSolveRequest` and `HybridPlanAnswer::check_exact_certificate` currently carry no caller handle, and `CertificateRefusal` has no cancellation-cause result. That interface gap remains open; cancellation is not a malformed-certificate refusal. The legacy request's synthesis NodeKey binding is also unqualified against the current checked hybrid-synthesis representation; component proof tests do not qualify that public binding.
+The exact-plan certificate entry independently validates the original native schedule and certificate; its initial-point derivation is private checker code. The schedule writer and producer derivation remain producer code. Exact-plan checking carries no caller handle, and `CertificateRefusal` has no cancellation-cause result; a cancellation SHALL NOT be reported as a malformed-certificate refusal.
 
 ### Route parity and admission
 
@@ -593,15 +597,11 @@ The exact-plan certificate entry independently validates the original native sch
 
 ### Removal order and call-site counts
 
-- QSL-3501 is the umbrella for the exception rows. Each row group (S, P and
-  O) SHALL have its own removal ticket and a named owner, filed under
-  QSL-3501; a row group with no owned ticket is a defect of this requirement.
-  The remaining groups are owned by titan:QSL:cons-checkers (Peter), dated
-  2026-12-02: QSL-4066 removes O-2 through O-6, QSL-4067 removes the remaining
-  S-1 and S-3 through S-14, and QSL-4068 removes the remaining P-6 through
-  P-14. Their implementation is one coherent block per repository, starting
-  with O-2's counterexample readers. Completed historical slices stay
-  removed; the parked AC-20 through AC-22 work is excluded from this block.
+- Each exception row group (S, P and O) SHALL have its own removal ticket and
+  a named owner; a row group with no owned ticket is a defect of this
+  requirement. The exception table below lists exactly the rows that remain:
+  S-1, S-5, S-6, S-8, S-9, S-12 and P-11. A row that is not in the table is
+  removed and SHALL NOT be named by checker code outside the trusted base.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
   and `dyn RefinementWorld` request fields out of `check_simulation_certificate`
