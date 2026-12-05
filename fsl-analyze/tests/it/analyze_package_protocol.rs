@@ -721,12 +721,11 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let envelope = |payload| {
         crate::model_settle_support::envelope_at(payload, node.clone(), occurrence.clone())
     };
-    let letters = crate::counter::Letters { atom: |_| None };
     let legitimate = crate::model_intake_support::replay_protocol_trace(
         wire.clone(),
         &trace_subject,
         &envelope(valid.clone()),
-        &letters,
+        None,
         ReplayLimits::default(),
     )
     .expect("the real source witness replays");
@@ -763,7 +762,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
                 wire.clone(),
                 &trace_subject,
                 &envelope(payload.clone()),
-                &letters,
+                None,
                 ReplayLimits::default(),
             ))
         })
@@ -2783,12 +2782,11 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             max_messages: None,
             max_live_instances: None,
         };
-        let letters = crate::counter::Letters { atom: |_| None };
         let from_source = crate::model_intake_support::replay_protocol_trace(
             wire.clone(),
             &subject,
             &envelope,
-            &letters,
+            None,
             fsl_replay::ReplayLimits::default(),
         );
         let directory = ws.path(crate::analyze_cli_support::HANDOFF);
