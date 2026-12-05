@@ -11,6 +11,15 @@ use serde_json::Value;
 
 use super::{Execution, Failure, InputFile, InputKind, Inputs};
 
+/// Whether `label` names a native run or analyze request, whichever mode a
+/// vector selects.
+pub(super) fn is_native_request_label(label: &str) -> bool {
+    use fsl_foundation::wire_format::WireFormat;
+    [WireFormat::RunRequest, WireFormat::AnalyzeRequest]
+        .iter()
+        .any(|mode| mode.as_str() == label)
+}
+
 #[implements("FR-350-AC-26", "FR-350-AC-27")]
 #[ix_trace_rs::string_edge]
 pub(super) fn request<'a>(
@@ -26,7 +35,7 @@ pub(super) fn request<'a>(
             .map_err(|message| Failure::decode(&file.path, message))?;
         let selected = document.get("format").and_then(Value::as_str);
         if selected != Some(format.as_str()) {
-            if matches!(selected, Some("native-run/1" | "native-analyze/1")) {
+            if selected.is_some_and(is_native_request_label) {
                 return Err(Failure::decode(
                     "/input/files",
                     "native request mode does not match the vector operation",
