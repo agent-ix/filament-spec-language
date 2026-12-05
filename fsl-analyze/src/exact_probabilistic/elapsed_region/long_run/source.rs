@@ -3969,6 +3969,13 @@ mod tests {
     }
 
     fn planner_source_with_declarations(operations: &[(&str, &str)], declarations: &str) -> Source {
+        planner_source_result(operations, declarations).expect("whole original free source")
+    }
+
+    fn planner_source_result(
+        operations: &[(&str, &str)],
+        declarations: &str,
+    ) -> Result<Source, Error> {
         let names = operations
             .iter()
             .map(|(name, _)| (*name, &[][..]))
@@ -4035,7 +4042,32 @@ mod tests {
             &cancel,
             admission,
         )
-        .expect("whole original free source")
+    }
+
+    /// Under every scheduler `again`'s window [0, 0] may close unfired, and
+    /// `up` fires later. The producer's own source stops: it never emits a
+    /// graph from which a zero-time lock could be read (FR-204-AC-44). With
+    /// `up` alone, waiting past every window is no dead corner.
+    #[trace("FR-204-AC-44", "FR-204-AC-45")]
+    #[test]
+    fn a_dead_corner_behind_a_mandatory_free_proposal_stops_the_producer() {
+        let declarations = "\ntime invariant Bound when { true } { self.x <= 3 ms }\n";
+        let refused = planner_source_result(
+            &[("again", "self.x = 0 ms"), ("up", "self.x > 1 ms")],
+            declarations,
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(Error::Kernel(
+                    crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage
+                ))
+            ),
+            "{:?}",
+            refused.map(|source| source.product.states.len())
+        );
+        let kept = planner_source_result(&[("up", "self.x > 1 ms")], declarations);
+        assert!(kept.is_ok(), "no racer is legal past the sole window");
     }
 
     #[trace("FR-196-AC-29", "FR-204-AC-45")]

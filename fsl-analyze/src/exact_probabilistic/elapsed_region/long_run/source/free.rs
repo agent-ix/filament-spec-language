@@ -69,7 +69,9 @@ where
             }
             let ready = Self::known_id(&self.known, &mut self.admission, ready.as_bytes())?
                 .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
-            let region = self.source.positions[at].geometry.region.clone();
+            // A Free position carries the commit timer as one extra entry; the
+            // windows are regions of the live clocks alone.
+            let region = self.source.positions[at].geometry.region.without_timer();
             let windows = self.current_windows(ready)?;
             for window in windows.iter() {
                 self.work(1)?;
@@ -155,7 +157,6 @@ where
                 eligible[edge.from.index()] = true;
             }
         }
-        self.refuse_dead_corner_behind_mandatory_proposal(&eligible)?;
         let positions = &self.source.positions;
         let eligible = support_predecessors(
             &self.source.product,
@@ -177,6 +178,7 @@ where
             },
             &mut self.admission,
         )?;
+        self.refuse_dead_corner_behind_mandatory_proposal(&eligible)?;
         let mut reachable = Vec::new();
         Self::reserve_capacity(&mut self.admission, &mut reachable, count)?;
         Self::collection_work(&mut self.admission, Some(count))?;
