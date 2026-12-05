@@ -1327,6 +1327,7 @@ fn set_limit(limits: &mut ScalarLimits, kind: LimitKind, bound: u64) {
         LimitKind::ValueOccurrences => limits.value_occurrences = bound,
         LimitKind::WorkUnits => limits.work_units = bound,
         LimitKind::ResultUnits => limits.result_units = bound,
+        LimitKind::ProjectionBytes => limits.projection_bytes = bound,
         LimitKind::LiveOccurrences => {}
     }
 }

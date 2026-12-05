@@ -204,6 +204,7 @@ pub(crate) fn scalar_limits(case: &BTreeMap<LimitKind, u64>) -> ScalarLimits {
             LimitKind::ValueOccurrences => &mut limits.value_occurrences,
             LimitKind::WorkUnits => &mut limits.work_units,
             LimitKind::ResultUnits => &mut limits.result_units,
+            LimitKind::ProjectionBytes => &mut limits.projection_bytes,
             // `load` refuses it: it is no `filament.value.accounting/v1` counter.
             LimitKind::LiveOccurrences => continue,
         };

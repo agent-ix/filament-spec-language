@@ -247,9 +247,9 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
         &[int(32)],
         &Default::default(),
         &CallLimits {
-            accounting: UNLIMITED,
             session: Default::default(),
         },
+        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(pre_cancel.clone()),
         &mut pre_cancel_run,
         &pre_cancel,
     );
@@ -287,9 +287,9 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
         &[int(1_000_000)],
         &Default::default(),
         &CallLimits {
-            accounting: UNLIMITED,
             session: Default::default(),
         },
+        &mut filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
     );

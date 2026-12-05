@@ -516,12 +516,13 @@ fn evaluate_package_step_predicate(
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
     let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
-    let projection = package
-        .project_hyper_match(&claim, condition)
-        .map_err(|failure| match failure {
-            fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
-            fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
-        })?;
+    let projection =
+        package
+            .project_hyper_match(&claim, condition)
+            .map_err(|failure| match failure {
+                fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
+                fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
+            })?;
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
@@ -2423,6 +2424,7 @@ mod tests {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
 
     fn package() -> fsl_package::CheckedPackage {

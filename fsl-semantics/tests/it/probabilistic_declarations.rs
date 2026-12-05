@@ -3928,6 +3928,7 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
             catalog: CatalogCode::new("undefined_expression", "unproved-nonzero"),
             fields: vec![("reason", "division-by-zero".to_owned())],
             semantic_incomplete: None,
+            meter_incomplete: None,
         })
     }
 }

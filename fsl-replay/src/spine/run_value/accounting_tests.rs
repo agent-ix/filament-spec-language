@@ -128,8 +128,8 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         },
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
     };
+    let accounting = crate::spine::default_accounting(1_000_000);
     let execution = ExecuteLimits {
-        accounting: crate::spine::default_accounting(1_000_000),
         prepare: PrepareLimits::default(),
         session: filament_eval::SessionLimits::default(),
     };
@@ -139,6 +139,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &request,
         &SuppliedBackends::default(),
         &execution,
+        &mut filament_exact::Meter::new(accounting),
         &mut execution_only,
         &cancel,
     )
@@ -154,6 +155,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &request,
         &SuppliedBackends::default(),
         &execution,
+        &mut filament_exact::Meter::new(accounting),
         &mut execution_only,
         &cancel,
     )
@@ -179,6 +181,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &request,
         &SuppliedBackends::default(),
         &execution,
+        &mut filament_exact::Meter::new(accounting),
         &mut combined,
         &cancel,
     )

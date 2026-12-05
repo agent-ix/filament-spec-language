@@ -1342,6 +1342,7 @@ mod envelope_tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 

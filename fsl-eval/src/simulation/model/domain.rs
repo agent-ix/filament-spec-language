@@ -2292,6 +2292,7 @@ pub(super) fn admitted_text_value(text_type: &TextType, text: &str) -> Option<Va
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     match admit_text(&payload, text_type, &mut Meter::new(unlimited)) {
         Outcome::Completed(value) => Some(Value::Text(value)),

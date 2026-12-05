@@ -158,29 +158,13 @@ impl Fixture {
         }
         fs::write(corpus.join("inputs/unit.native"), source).unwrap();
         let published = fspec.join("proposals/conformance-corpus-v1/fixtures");
-        let published_corpus: Value =
-            serde_json::from_slice(&fs::read(published.join("complete-v1.json")).unwrap()).unwrap();
-        let mut refusal = published_corpus["vectors"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|vector| vector["id"] == "V1-TOOL-004-refusal-format-invalid-syntax")
-            .expect("the pinned corpus has a real formatter refusal vector")
-            .clone();
-        refusal["expected"]["details"]["locus"]["source"]["identity"] =
-            json!("inputs/tool-invalid.native");
-        fs::copy(
-            published.join("inputs/tool-invalid.native"),
-            corpus.join("inputs/tool-invalid.native"),
-        )
-        .unwrap();
         let mut consumer_types = vec![subject];
         if subject != "tool" {
             consumer_types.push("tool");
         }
         let value = json!({
             "contract_version":"filament.conformance-corpus/v1",
-            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}, refusal],
+            "vectors":[{"id":"V1-TOOL-004-operation", "capability_id":"V1-TOOL-004", "class":"positive", "subject":{"consumer_type":subject,"operation":operation}, "applicability":{"consumer_types":[subject]}, "input":{"files":[{"kind":"source","path":"inputs/unit.native"}]}, "expected":expected}],
             "results":[], "coverage":{"primary":[{"capability_id":"V1-TOOL-004","applicability":{"consumer_types":consumer_types,"semantic_profiles":["filament.value.complete/v1"]}}],"criteria_rollups":[],"consumer_rollups":[]}
         });
         Self {

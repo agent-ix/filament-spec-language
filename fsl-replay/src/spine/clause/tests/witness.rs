@@ -3568,10 +3568,12 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         frame_depth: 0,
         peak_live_occurrences: 0,
     };
+    let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits::default());
     let reason = stopped_reason(
         evaluation,
         unit.compiled.package.graph(),
         std::slice::from_ref(&unit.compiled.source),
+        &mut meter,
     )
     .expect("the mapping settles");
     let Some(SeparationReason::UndefinedEvaluation { expression, cause }) = reason else {

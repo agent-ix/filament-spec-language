@@ -9,8 +9,11 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
     UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{Cancel, CancelCause, Integer, Meter, ScalarLimits, Value};
+use filament_exact::{Charge, ChargePoint, Cancel, CancelCause, Integer, LimitKind, Meter, ScalarLimits, Value};
 use filament_semantic_value::catalog::{Category, InternalFault};
+use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
@@ -26,6 +29,92 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+#[derive(Debug)]
+struct RunFieldCause;
+
+impl IncompleteCoded for RunFieldCause {
+    fn catalog_code(&self) -> CatalogCode {
+        CatalogCode::new("incomplete_population", "missing-required-artifact")
+    }
+
+    fn project_incomplete_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("member", "sender")?;
+        Ok(Some(()))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RunFieldBackend;
+
+struct RunFieldPrepared;
+
+impl ExecutionBackend for RunFieldBackend {
+    type Prepared<'p> = RunFieldPrepared;
+
+    fn prepare<'p>(
+        &self,
+        _package: &'p fsl_package::CheckedPackage,
+        _entries: &[EntrySelection],
+        _limits: &PrepareLimits,
+        cancel: &Cancel,
+    ) -> Result<Self::Prepared<'p>, PrepareFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
+        }
+        Ok(RunFieldPrepared)
+    }
+}
+
+impl PreparedEntries for RunFieldPrepared {
+    fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)] {
+        &[]
+    }
+
+    fn call(
+        &self,
+        _entry: &QualifiedName,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &CallLimits,
+        meter: &mut Meter,
+        _run: &mut SuppliedRun,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        meter
+            .charge(
+                Charge::new(ChargePoint::TextResultRetain)
+                    .work(Integer::zero())
+                    .exact_projection_bytes(Integer::one()),
+            )
+            .expect("the test call funds its one-byte projection prefix");
+        Ok(Evaluation {
+            outcome: filament_eval::FamilyOutcome::FamilyEvaluated(
+                filament_eval::FamilyResult::Incomplete(Box::new(RunFieldCause)),
+            ),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        })
+    }
+
+    fn evaluate(
+        &self,
+        _clause: &QualifiedName,
+        _input: &AdmittedObservations,
+        _meter: &mut Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Fault(InternalFault::new(
+            "execution-test",
+            "unexpected-clause-entry",
+        )))
+    }
+}
 
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/spine-run.native");
 
@@ -92,7 +181,6 @@ fn request(
 
 fn limits() -> ExecuteLimits {
     ExecuteLimits {
-        accounting: default_accounting(DEFAULT_WORK_UNITS),
         prepare: PrepareLimits::default(),
         session: Default::default(),
     }
@@ -198,6 +286,7 @@ impl PreparedEntries for StubPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -210,14 +299,14 @@ impl PreparedEntries for StubPrepared<'_> {
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner
-            .call(entry, arguments, environment, limits, run, cancel)
+            .call(entry, arguments, environment, limits, meter, run, cancel)
     }
 
     fn evaluate(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        accounting: &ScalarLimits,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some((_, unsupported)) = self
@@ -228,7 +317,7 @@ impl PreparedEntries for StubPrepared<'_> {
             return Err(CallFailure::Unsupported(unsupported.clone()));
         }
         self.interpreted.set(self.interpreted.get() + 1);
-        self.inner.evaluate(clause, input, accounting, cancel)
+        self.inner.evaluate(clause, input, meter, cancel)
     }
 
     fn evaluate_expression(
@@ -237,6 +326,7 @@ impl PreparedEntries for StubPrepared<'_> {
         arguments: &[Value],
         environment: &ObjectEnvironment,
         limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some((_, unsupported)) = self
@@ -248,7 +338,7 @@ impl PreparedEntries for StubPrepared<'_> {
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner
-            .evaluate_expression(expression, arguments, environment, limits, cancel)
+            .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
     }
 }
 
@@ -287,6 +377,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
             ),
             &SuppliedBackends::default(),
             &limits(),
+            &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("default supplied limits initialize"),
             &cancel,
@@ -307,6 +398,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         ),
         &SuppliedBackends::default(),
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -323,6 +415,7 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         &request("id", vec![integer(12)], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -427,20 +520,26 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             &Cancel::new(),
         )
         .expect("the request completes or stops incomplete");
-        let mut execute_limits = limits();
-        execute_limits.accounting = default_accounting(work_units);
+        let execute_limits = limits();
+        let mut accounting_meter = Meter::new(default_accounting(work_units));
         let evaluation = fsl_eval::execution::execute(
             unit.package(),
             &request(function, values, ExecutionBackendChoice::Interpreter),
             &SuppliedBackends::default(),
             &execute_limits,
+            &mut accounting_meter,
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("existing supplied limits initialize"),
             &cancel,
         )
         .expect("the interpreter completes or reports incomplete");
-        let rendered = convert_outcome(evaluation, unit.package().graph(), &sources)
-            .expect("the evaluation renders");
+        let rendered = convert_outcome(
+            evaluation,
+            unit.package().graph(),
+            &sources,
+            &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+        )
+        .expect("the evaluation renders");
         assert_eq!(
             document_outcome(&ran),
             document_outcome(&rendered),
@@ -473,6 +572,7 @@ fn a_compile_work_units_stop_exits_22() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -511,6 +611,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -546,6 +647,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
         &request("seven", vec![], ExecutionBackendChoice::Aot),
         &backends,
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -580,6 +682,7 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
             &request("seven", vec![], ExecutionBackendChoice::Aot),
             &backends,
             &limits(),
+            &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("default supplied limits initialize"),
             &cancel,
@@ -610,6 +713,7 @@ fn supplied_limits_reach_the_function_call() {
                 &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
                 &SuppliedBackends::default(),
                 &execute_limits,
+                &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
                 &mut run,
                 &cancel,
             )
@@ -636,6 +740,7 @@ fn supplied_limits_reach_the_function_call() {
         &request("id", vec![integer(4)], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -688,14 +793,15 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
         let supplied = SuppliedLimits::default();
         let mut run = SuppliedRun::new(supplied, cancel.clone())
             .expect("existing supplied limits initialize");
+        let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS));
         prepared.call(
             entry.name().expect("selected call entries are named"),
             arguments,
             &ObjectEnvironment::default(),
             &CallLimits {
-                accounting: default_accounting(DEFAULT_WORK_UNITS),
                 session: Default::default(),
             },
+            &mut meter,
             &mut run,
             &cancel,
         )
@@ -746,9 +852,9 @@ fn a_cancelled_handle_stops_prepare_and_call() {
         &[],
         &ObjectEnvironment::default(),
         &CallLimits {
-            accounting: default_accounting(DEFAULT_WORK_UNITS),
             session: Default::default(),
         },
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
     );
@@ -1274,6 +1380,76 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
     );
 }
 
+/// FR-090-AC-27: the execution-produced call path retains funded fields and
+/// returns the typed projection denial when its single Call meter is exhausted.
+#[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+#[test]
+fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
+    let backend = RunFieldBackend;
+    let backends = SuppliedBackends {
+        aot: None,
+        jit: Some(&backend),
+    };
+    let run = |projection_bytes| {
+        let stage_limits = crate::StageLimits::default()
+            .with_named("accounting.projection_bytes", projection_bytes)
+            .expect("projection byte accounting is a request setting");
+        let accounting = crate::CallerLimits::for_request(
+            &stage_limits,
+            default_accounting(DEFAULT_WORK_UNITS),
+            crate::ReplayLimits::default(),
+        )
+        .accounting
+        .0;
+        let mut call = Call::new(
+            "id".to_owned(),
+            vec![CallArgument {
+                parameter: "x".to_owned(),
+                value: integer(7),
+            }],
+            accounting,
+            Default::default(),
+        );
+        call.backend = ExecutionBackendChoice::Jit;
+        run_with_backends(
+            SourceIdentity::new("agent-ix", "execution-seam"),
+            "fixture".to_owned(),
+            "spine-run.native",
+            FIXTURE.as_bytes(),
+            &fsl_semantics::model::intake::PackageInput::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &call,
+            &ObjectEnvironment::default(),
+            &backends,
+            &PrepareLimits::default(),
+            None,
+            None,
+            &Cancel::new(),
+        )
+    };
+
+    let funded = run(u64::MAX).expect("the Call meter funds prefix and snapshot");
+    let CallOutcome::FamilyIncomplete(funded) = funded else {
+        panic!("expected the original family incomplete, got {funded:?}");
+    };
+    assert_eq!(funded.code, "incomplete_population");
+    assert_eq!(funded.cause, "missing-required-artifact");
+    assert_eq!(
+        funded.fields,
+        Some([("member".to_owned(), "sender".to_owned())].into())
+    );
+    assert_eq!(funded.occurrence_index, None);
+
+    let exhausted = run(1).expect("evaluation prefix fits; snapshot projection is denied");
+    let CallOutcome::Incomplete(exhausted) = exhausted else {
+        panic!("expected typed projection incomplete, got {exhausted:?}");
+    };
+    assert_eq!(exhausted.record.limit_kind, LimitKind::ProjectionBytes);
+    assert_eq!(exhausted.record.limit, 1);
+    assert_eq!(exhausted.record.consumed, 1);
+}
+
 /// FR-294, FR-279: the native result's refusal record carries the
 /// untranslatable construct's `backend`, `construct`, `construct_name` and
 /// `location`, and a reached prepare limit's `setting`, `bound` and `actual`.
@@ -1365,6 +1541,7 @@ fn the_interpreter_runs_seven_by_default() {
         &request("seven", vec![], ExecutionBackendChoice::Interpreter),
         &SuppliedBackends::default(),
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1410,6 +1587,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &SuppliedBackends::default(),
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1480,6 +1658,7 @@ fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &backends,
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
@@ -1531,6 +1710,7 @@ fn only_the_chosen_supplied_backend_prepares() {
         &request("seven", vec![], ExecutionBackendChoice::Jit),
         &backends,
         &limits(),
+        &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,

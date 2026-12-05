@@ -504,6 +504,7 @@ pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 pub(crate) const ZERO: ScalarLimits = ScalarLimits {
@@ -517,6 +518,7 @@ pub(crate) const ZERO: ScalarLimits = ScalarLimits {
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 /// The subject over `package` from `initial` with universe `keys`.

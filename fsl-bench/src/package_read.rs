@@ -34,6 +34,7 @@ const CALL_LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 4096,
     work_units: 10_000,
     result_units: 16_384,
+    projection_bytes: 16_384,
 };
 
 struct Seed {

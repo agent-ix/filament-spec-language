@@ -568,6 +568,7 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     };
     let AllInstancesOutcome::Completed(selected) = all_instances(
         &binding,

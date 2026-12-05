@@ -32,6 +32,7 @@ pub enum Verdict {
 pub fn verdict(
     outcome: &FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
+    meter: &mut filament_exact::Meter,
 ) -> Verdict {
     if let FamilyOutcome::Evaluated(kernel) = outcome {
         return match kernel {
@@ -55,9 +56,9 @@ pub fn verdict(
             FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
-            FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(
-                crate::semantic_incomplete::snapshot(cause.as_ref()),
-            ),
+            FamilyResult::Incomplete(cause) => {
+                ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, location.cloned())
+            }
         });
     }
     Verdict::Undecided(ClauseOutcome::NotBoolean)
@@ -223,6 +224,7 @@ fn visit_invariants(
             let verdict = verdict(
                 &evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
+                &mut walk.meter(),
             );
             if let Verdict::Undecided(outcome) = &verdict {
                 if let Some(stop) = outcome.allocation_stop() {
@@ -341,15 +343,20 @@ pub(super) fn operation_conjunction(
             break;
         }
         let evaluator_clause = clause.evaluator_view();
+        let mut meter = walk.meter();
         let evaluation = crate::value::evaluate_operation_contract(
             package,
             &evaluator_clause,
             observations,
-            &mut walk.meter(),
+            &mut meter,
         )
         .map_err(|_| stop(BROKEN))?;
         let name = || format!("{:?} {:?}", clause.operation(), clause.member());
-        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+        match verdict(
+            &evaluation.outcome,
+            evaluation.location.as_ref(),
+            &mut meter,
+        ) {
             Verdict::True => {}
             Verdict::False => {
                 if !matches!(combined, Conjunction::False(_)) {
@@ -414,11 +421,12 @@ pub(super) fn conjunction(
         ClauseSetOutcome::Incomplete => {
             let counter = evaluation
                 .results
-                .iter()
+                .iter_mut()
                 .find_map(|entry| {
                     match verdict(
                         &entry.evaluation.evaluation.outcome,
                         entry.evaluation.evaluation.location.as_ref(),
+                        &mut entry.meter,
                     ) {
                         Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
                             Some(incomplete.limit_kind)
@@ -434,11 +442,13 @@ pub(super) fn conjunction(
             let entry = evaluation
                 .results
                 .iter()
+                .iter_mut()
                 .find(|entry| {
                     matches!(
                         verdict(
                             &entry.evaluation.evaluation.outcome,
-                            entry.evaluation.evaluation.location.as_ref()
+                            entry.evaluation.evaluation.location.as_ref(),
+                            &mut entry.meter
                         ),
                         Verdict::False
                     )
@@ -453,10 +463,11 @@ pub(super) fn conjunction(
         }
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
-            for entry in &evaluation.results {
+            for entry in &mut evaluation.results {
                 if let Verdict::Undecided(outcome) = verdict(
                     &entry.evaluation.evaluation.outcome,
                     entry.evaluation.evaluation.location.as_ref(),
+                    &mut entry.meter,
                 ) {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);

@@ -155,6 +155,7 @@ fn meter() -> Meter {
         value_occurrences: large,
         work_units: 100_000,
         result_units: large,
+        projection_bytes: large,
     })
 }
 

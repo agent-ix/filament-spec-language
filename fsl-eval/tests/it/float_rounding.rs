@@ -26,6 +26,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// binary64 `1.0`, `1.5 * 2^-53` (three quarters of an ulp of `1.0`) and

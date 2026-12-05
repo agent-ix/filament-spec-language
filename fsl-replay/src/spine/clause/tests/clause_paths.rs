@@ -291,6 +291,7 @@ fn sum_out_of_domain_report() -> ClauseRunReport {
         },
         compiled.package.graph(),
         std::slice::from_ref(&compiled.source),
+        &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
     )
     .expect("a typed undefined outcome maps to a clause outcome");
     report(ClauseDisposition::Evaluate(mapped))

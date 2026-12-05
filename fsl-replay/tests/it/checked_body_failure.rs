@@ -364,6 +364,7 @@ fn run(fixture: &Fixture, action: Action) -> (Result<Evaluation, CallFailure>, M
         value_occurrences: u64::MAX,
         work_units: 1_000,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     });
     let result = registry
         .begin_call_default(

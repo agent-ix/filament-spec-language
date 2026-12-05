@@ -862,7 +862,11 @@ impl ModelSystem<'_> {
         {
             return Ok(value.clone());
         }
-        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+        match verdict(
+            &evaluation.outcome,
+            evaluation.location.as_ref(),
+            &mut meter,
+        ) {
             Verdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
                 Err(super::ProbabilityAdmissionFailure::NativeConstruction(
                     ExpansionStop::allocation(requested),

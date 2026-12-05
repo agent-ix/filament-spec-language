@@ -2847,6 +2847,7 @@ fn requirement_obligations(
                     value_occurrences: u64::MAX,
                     work_units: u64::MAX,
                     result_units: u64::MAX,
+                    projection_bytes: u64::MAX,
                 },
                 max_window_values: crate::monitor::DEFAULT_MAX_WINDOW_VALUES,
                 retained_positions: crate::monitor::DEFAULT_RETAINED_POSITIONS,
@@ -3650,6 +3651,7 @@ fn recording_meter() -> Meter {
         value_occurrences: u64::MAX,
         work_units: u64::MAX,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     })
 }
 

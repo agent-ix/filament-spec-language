@@ -5198,10 +5198,23 @@ impl RequestOverrides<'_> {
         request: filament_exact::ScalarLimits,
     ) -> filament_exact::ScalarLimits {
         let mut limits = fsl_replay::AccountingLimits(request);
-        for (setting, bound) in self.accounting.into_iter().flatten() {
-            limits.set_bound(*setting, *bound);
+        for (setting, bound) in self.accounting_stage_limits().accounting_entries() {
+            limits.set_bound(setting, bound);
         }
         limits.0
+    }
+
+    /// The caller's accounting overrides at the same StageLimits boundary
+    /// consumed by replay requests.
+    fn accounting_stage_limits(&self) -> fsl_replay::StageLimits {
+        self.accounting.into_iter().flatten().fold(
+            fsl_replay::StageLimits::default(),
+            |limits, (setting, bound)| {
+                limits
+                    .with_named(setting.name(), *bound)
+                    .expect("an AccountingSetting has a StageLimits name")
+            },
+        )
     }
 }
 
@@ -5390,8 +5403,7 @@ fn prepare_run_bytes_with_sources(
     // FR-100, FR-1039: a selected checked package runs from its own records,
     // refusing every member that would restate them before any file is read.
     if let Some(package) = &request.package {
-        let prepared =
-            package_run::prepare(
+        let prepared = package_run::prepare(
             directory,
             &request,
             package,
@@ -6483,6 +6495,44 @@ mod tests {
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 
+    /// FR-255-AC-32: the command accounting override enters StageLimits,
+    /// replaces the request counter, and funds the same Call meter.
+    #[trace("FR-255-AC-32")]
+    #[test]
+    fn command_projection_override_reaches_the_call_meter() {
+        let mut request: wire::Request = serde_json::from_str(
+            r#"{"models":[],"call":{"function":"f","arguments":[],"accounting":{"projection_bytes":3}}}"#,
+        )
+        .expect("a valid native-run request");
+        let accounting = [(fsl_foundation::AccountingSetting::ProjectionBytes, 5)]
+            .into_iter()
+            .collect();
+        let overrides = RequestOverrides {
+            accounting: Some(&accounting),
+            ..RequestOverrides::default()
+        };
+        apply_accounting_override(&mut request, &overrides);
+        let call = read_call(request.call.as_ref().expect("the call member"), &request)
+            .expect("the command reader produces the Call");
+        assert_eq!(call.accounting.projection_bytes, 5);
+
+        let mut meter = filament_exact::Meter::new(call.accounting);
+        meter
+            .charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
+                    .work(filament_exact::Integer::zero())
+                    .exact_projection_bytes(filament_exact::Integer::from(5)),
+            )
+            .expect("the override funds the exact projected byte count");
+        assert!(meter
+            .charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::TextResultRetain)
+                    .work(filament_exact::Integer::zero())
+                    .exact_projection_bytes(filament_exact::Integer::one()),
+            )
+            .is_err());
+    }
+
     /// FSpec FR-805-AC-13 refuses a plan request's reader limit (exit 20);
     /// package-run, export and package synthesis keep the catalog's
     /// `stage_limit_exceeded` category (exit 22).
@@ -6821,6 +6871,7 @@ mod tests {
                 value_occurrences: 8,
                 work_units: 9,
                 result_units: 10,
+                projection_bytes: 10,
             }
         );
         let one = limits(r#"{"function":"f","arguments":[],"accounting":{"work_units":7}}"#);

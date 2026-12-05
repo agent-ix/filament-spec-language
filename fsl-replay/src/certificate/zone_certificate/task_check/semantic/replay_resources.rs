@@ -315,6 +315,7 @@ mod tests {
             value_occurrences: 1000,
             work_units,
             result_units: 1000,
+            projection_bytes: 1000,
         }
     }
 

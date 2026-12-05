@@ -338,6 +338,7 @@ function f using v(x: Integer): Integer pure { x }\n";
                     value_occurrences: u64::MAX,
                     work_units: u64::MAX,
                     result_units: u64::MAX,
+                    projection_bytes: u64::MAX,
                 },
                 stage_limits: std::collections::BTreeMap::new(),
                 supplied_limits: None,

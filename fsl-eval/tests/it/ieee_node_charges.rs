@@ -34,6 +34,7 @@ fn limits(integer_bits: u64, occurrences: u64, work: u64, results: u64) -> Scala
         value_occurrences: occurrences,
         work_units: work,
         result_units: results,
+        projection_bytes: results,
     }
 }
 
@@ -48,6 +49,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 struct Run {
@@ -114,6 +116,7 @@ fn limits_of(kinds: [u64; 10]) -> ScalarLimits {
         value_occurrences: kinds[7],
         work_units: kinds[8],
         result_units: kinds[9],
+        projection_bytes: kinds[9],
     }
 }
 

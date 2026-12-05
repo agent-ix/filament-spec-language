@@ -42,6 +42,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// The F17/F18 tuple.
@@ -56,6 +57,7 @@ const F17: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 2,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 /// The F19 tuple.
@@ -613,6 +615,7 @@ fn f17_f18_classified_paths_charge_only_operands_and_retention() {
             RoundingMode::NearestEven,
             &mut Meter::new(ScalarLimits {
                 result_units: 0,
+                projection_bytes: 0,
                 ..F17
             })
         ),

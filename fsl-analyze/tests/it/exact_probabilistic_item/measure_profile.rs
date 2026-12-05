@@ -714,6 +714,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         },
         filament_exact::ScalarLimits {
             result_units: 0,
+            projection_bytes: 0,
             ..limits.accounting
         },
     ] {

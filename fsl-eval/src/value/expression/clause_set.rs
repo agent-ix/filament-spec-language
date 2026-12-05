@@ -21,6 +21,8 @@ pub struct ClauseSetEntry {
     pub name: QualifiedName,
     /// The clause's evaluation.
     pub evaluation: ClauseEvaluation,
+    /// The live owner used to fund semantic result projection.
+    pub meter: Meter,
 }
 
 /// The conjunction of a clause set's entries (FR-120).
@@ -143,6 +145,7 @@ fn run_group<H: ClauseHost + ?Sized>(
         results.push(ClauseSetEntry {
             name: (*name).clone(),
             evaluation,
+            meter,
         });
         seen.push(verdict);
         if allocation_failed

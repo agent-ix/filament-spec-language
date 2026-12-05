@@ -127,6 +127,7 @@ fn meter() -> Meter {
         value_occurrences: 1024,
         work_units: 100_000,
         result_units: 100_000,
+        projection_bytes: 100_000,
     })
 }
 

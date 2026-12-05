@@ -75,6 +75,7 @@ impl AccountingLimits {
             Counter::ValueOccurrences => AccountingSetting::ValueOccurrences,
             Counter::WorkUnits => AccountingSetting::WorkUnits,
             Counter::ResultUnits => AccountingSetting::ResultUnits,
+            Counter::ProjectionBytes => AccountingSetting::ProjectionBytes,
             Counter::LiveOccurrences => {
                 panic!("LiveOccurrences is configured outside AccountingSetting")
             }
@@ -135,6 +136,7 @@ impl AccountingLimits {
             ),
             (AccountingSetting::WorkUnits, limits.work_units),
             (AccountingSetting::ResultUnits, limits.result_units),
+            (AccountingSetting::ProjectionBytes, limits.projection_bytes),
         ]
     }
 
@@ -152,6 +154,7 @@ impl AccountingLimits {
             AccountingSetting::ValueOccurrences => &mut limits.value_occurrences,
             AccountingSetting::WorkUnits => &mut limits.work_units,
             AccountingSetting::ResultUnits => &mut limits.result_units,
+            AccountingSetting::ProjectionBytes => &mut limits.projection_bytes,
         };
         *field = bound;
     }

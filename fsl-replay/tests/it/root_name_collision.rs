@@ -226,6 +226,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         value_occurrences: 1 << 20,
         work_units: 1 << 20,
         result_units: 1 << 20,
+        projection_bytes: 1 << 20,
     };
     let envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),

@@ -4149,6 +4149,7 @@ mod tests {
             value_occurrences: 100,
             work_units: 100,
             result_units: 100,
+            projection_bytes: 100,
         };
         let doc = ScalarLimits {
             integer_bits: 60,
@@ -4161,6 +4162,7 @@ mod tests {
             value_occurrences: 60,
             work_units: 60,
             result_units: 60,
+            projection_bytes: 60,
         };
         let cancel = Cancel::new();
         let scope = WorkScope::new(caller);

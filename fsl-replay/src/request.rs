@@ -1561,6 +1561,7 @@ mod tests {
             value_occurrences: seed,
             work_units: seed,
             result_units: seed,
+            projection_bytes: seed,
         }
     }
 
@@ -2703,6 +2704,7 @@ mod tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         });
         packet.declared_domains = Some(Vec::new());
         packet.family_payload = Some(crate::NoPayload);

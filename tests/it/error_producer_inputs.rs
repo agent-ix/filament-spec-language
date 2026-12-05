@@ -806,6 +806,7 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         value_occurrences: 1024,
         work_units: 10_000,
         result_units: 4096,
+        projection_bytes: 4096,
     });
     let AllInstancesOutcome::Refused(refusal) =
         all_instances(&binding, &population_fixture::key("Counter"), &mut scalar)

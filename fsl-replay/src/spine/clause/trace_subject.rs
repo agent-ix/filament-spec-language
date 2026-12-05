@@ -24,6 +24,26 @@ use fsl_semantics::check::{
     UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
+use ix_trace_rs::implements;
+
+#[implements("FR-090-AC-27")]
+fn snapshot_letter(
+    cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
+    meter: &mut Meter,
+) -> LetterStop {
+    match fsl_eval::semantic_incomplete::snapshot(cause, meter) {
+        Ok(snapshot) => LetterStop::FamilyIncomplete(snapshot),
+        Err(fsl_eval::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
+            LetterStop::Incomplete(incomplete)
+        }
+        Err(fsl_eval::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
+            LetterStop::NativeConstruction(fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location: None,
+            })
+        }
+    }
+}
 
 use super::{
     front_end, ClauseDisposition, ClauseRunRefusal, ClauseRunReport, ClauseRunSource,
@@ -484,8 +504,13 @@ pub(super) fn run_subject_observing(
             &BTreeMap::new(),
             usage,
         );
-        report.disposition =
-            super::temporal::refused_disposition(evaluation, package.graph(), run.sources);
+        report.disposition = super::temporal::refused_disposition(
+            evaluation,
+            package.graph(),
+            run.sources,
+            &mut meter,
+        );
+        report.usage = ClauseRunUsage::from_meter(&meter, Default::default());
         report.basis = super::undecided_basis(&report.disposition);
         report.refused_at = Some(at.index());
         return report;
@@ -1126,9 +1151,7 @@ impl TraceSubjectLetters<'_> {
                 Err(LetterStop::Incomplete(incomplete))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                Err(LetterStop::FamilyIncomplete(
-                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
-                ))
+                Err(snapshot_letter(cause.as_ref(), meter))
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
@@ -1434,9 +1457,7 @@ impl SubjectWindowSource<'_> {
                 Err(LetterStop::Incomplete(incomplete))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                Err(LetterStop::FamilyIncomplete(
-                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
-                ))
+                Err(snapshot_letter(cause.as_ref(), meter))
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
@@ -1500,9 +1521,57 @@ impl WindowSource for SubjectWindowSource<'_> {
 mod tests {
     use super::super::tests::receiver_frames::fixture as model_fixture;
     use super::*;
-    use filament_exact::FieldValue;
+    use filament_exact::{FieldValue, LimitKind, ScalarLimits};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::intake::PackageInput;
+
+    struct FieldCause;
+
+    impl IncompleteCoded for FieldCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "missing-required-artifact")
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[test]
+    fn trace_subject_snapshot_preserves_funded_fields() {
+        let mut meter = Meter::new(ScalarLimits::default());
+        let LetterStop::FamilyIncomplete(snapshot) = snapshot_letter(&FieldCause, &mut meter)
+        else {
+            panic!("funded trace-subject projection preserves fields");
+        };
+        assert_eq!(
+            snapshot.fields,
+            Some([("member".to_owned(), "sender".to_owned())].into())
+        );
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[test]
+    fn trace_subject_projection_exhaustion_stays_typed() {
+        let mut meter = Meter::new(ScalarLimits {
+            projection_bytes: 0,
+            ..ScalarLimits::default()
+        });
+        let LetterStop::Incomplete(incomplete) = snapshot_letter(&FieldCause, &mut meter) else {
+            panic!("trace-subject projection exhaustion remains typed");
+        };
+        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
+        assert_eq!(incomplete.limit, 0);
+    }
 
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

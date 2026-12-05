@@ -312,6 +312,7 @@ fn budget(work: u64) -> Budget {
             value_occurrences: u64::MAX,
             work_units: u64::MAX,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
         &filament_exact::Cancel::new(),
     )

@@ -304,6 +304,7 @@ fn source_and_strict_bare_emission_bounds_preserve_the_original_meter_prefix() {
             for limit in [0, expected.len() - 1, expected.len(), expected.len() + 1] {
                 let limits = ScalarLimits {
                     result_units: u64::try_from(limit).unwrap(),
+                    projection_bytes: u64::try_from(limit).unwrap(),
                     ..fsl_semantics::check::SCALAR_LIMITS_UNLIMITED
                 };
                 let mut meter = Meter::new(limits).with_cancel(cancel.clone());

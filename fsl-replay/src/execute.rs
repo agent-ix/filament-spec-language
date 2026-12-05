@@ -3683,6 +3683,7 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
         value_occurrences: 0,
         work_units: 0,
         result_units: 0,
+        projection_bytes: 0,
     };
     for (kind, amount) in consumed {
         let counter = match kind {
@@ -3696,6 +3697,7 @@ fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits
             LimitKind::ValueOccurrences => &mut charges.value_occurrences,
             LimitKind::WorkUnits => &mut charges.work_units,
             LimitKind::ResultUnits => &mut charges.result_units,
+            LimitKind::ProjectionBytes => &mut charges.projection_bytes,
             // Evaluation-session high-water state is not an FR-255 scalar
             // accounting counter and has no replay charge field.
             LimitKind::LiveOccurrences => continue,

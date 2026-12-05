@@ -74,7 +74,6 @@ fn accounting() -> ScalarLimits {
 
 fn limits() -> ExecuteLimits {
     ExecuteLimits {
-        accounting: accounting(),
         prepare: PrepareLimits::default(),
         session: Default::default(),
     }
@@ -122,6 +121,7 @@ fn execute_a_clause_returns_what_evaluate_clause_returns() {
             &clause_request("ParentOrder", input.clone()),
             &SuppliedBackends::default(),
             &limits(),
+            &mut filament_exact::Meter::new(accounting()),
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("existing supplied limits initialize"),
             &cancel,
@@ -324,6 +324,7 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
             jit: Some(&jit),
         },
         &limits(),
+        &mut filament_exact::Meter::new(accounting()),
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("existing supplied limits initialize"),
         &cancel,

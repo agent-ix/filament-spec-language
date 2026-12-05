@@ -5,9 +5,11 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{
     BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Value,
 };
+use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{
     CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
 };
+use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::refusal::ModelRefusalCause;
@@ -1934,6 +1936,99 @@ fn evaluation(outcome: FamilyOutcome<Value>) -> filament_eval::Evaluation {
     }
 }
 
+#[derive(Debug)]
+struct ProjectedIncomplete;
+
+impl IncompleteCoded for ProjectedIncomplete {
+    fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        filament_semantic_value::catalog::CatalogCode::new(
+            "incomplete_population",
+            "missing-required-artifact",
+        )
+    }
+
+    fn project_incomplete_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("member", "sender")?;
+        Ok(Some(()))
+    }
+}
+
+/// FSpec FR-461: replay outcome conversion preserves funded semantic fields.
+#[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+#[test]
+fn convert_outcome_preserves_funded_incomplete_fields() {
+    let compiled = compose(
+        source(),
+        "tc-452-f.native",
+        FIXTURE_F.as_bytes(),
+        &fsl_semantics::model::intake::PackageInput::new(),
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .unwrap();
+    let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits::default());
+    let outcome = convert_outcome(
+        evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(ProjectedIncomplete),
+        ))),
+        compiled.package.graph(),
+        &[],
+        &mut meter,
+    )
+    .expect("funded projection maps to a semantic family incomplete");
+    let CallOutcome::FamilyIncomplete(snapshot) = outcome else {
+        panic!("expected semantic family incomplete, got {outcome:?}");
+    };
+    assert_eq!(
+        snapshot.fields,
+        Some(BTreeMap::from([("member".to_owned(), "sender".to_owned())]))
+    );
+    assert!(meter.consumed(filament_exact::LimitKind::ProjectionBytes) > 0);
+}
+
+/// FSpec FR-461: a denied projection is returned as the original typed meter incomplete.
+#[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+#[test]
+fn convert_outcome_returns_typed_projection_exhaustion() {
+    let compiled = compose(
+        source(),
+        "tc-452-f.native",
+        FIXTURE_F.as_bytes(),
+        &fsl_semantics::model::intake::PackageInput::new(),
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .unwrap();
+    let mut limits = filament_exact::ScalarLimits::default();
+    limits.projection_bytes = 0;
+    let mut meter = filament_exact::Meter::new(limits);
+    let outcome = convert_outcome(
+        evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(ProjectedIncomplete),
+        ))),
+        compiled.package.graph(),
+        &[],
+        &mut meter,
+    )
+    .expect("projection exhaustion stays an incomplete result");
+    let CallOutcome::Incomplete(incomplete) = outcome else {
+        panic!("expected typed incomplete, got {outcome:?}");
+    };
+    assert_eq!(
+        incomplete.record.limit_kind,
+        filament_exact::LimitKind::ProjectionBytes
+    );
+    assert_eq!(incomplete.record.limit, 0);
+    assert!(incomplete.record.next_charge > filament_exact::Integer::zero());
+    assert_eq!(
+        meter.consumed(filament_exact::LimitKind::ProjectionBytes),
+        0
+    );
+}
+
 /// FR-100-AC-9 (TC-452 step 4): the outcome mapping converts every S6a
 /// outcome category the mapping table names, over the literal fixture unit
 /// `F`.
@@ -1958,8 +2053,14 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )
     .unwrap()];
 
-    let convert =
-        |outcome: FamilyOutcome<Value>| convert_outcome(evaluation(outcome), graph, &sources);
+    let convert = |outcome: FamilyOutcome<Value>| {
+        convert_outcome(
+            evaluation(outcome),
+            graph,
+            &sources,
+            &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+        )
+    };
 
     // Completed: each value kind.
     for (value, expected) in [
@@ -2593,7 +2694,13 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             Some(&sum_node),
             "{elements:?}: located at the sum node"
         );
-        let outcome = convert_outcome(evaluation, package.graph(), &[]).unwrap();
+        let outcome = convert_outcome(
+            evaluation,
+            package.graph(),
+            &[],
+            &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+        )
+        .unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
         match outcome {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, "sum-out-of-domain"),
@@ -2601,7 +2708,13 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(evaluate(q(vec![4])), package.graph(), &[]).unwrap();
+    let completed = convert_outcome(
+        evaluate(q(vec![4])),
+        package.graph(),
+        &[],
+        &mut filament_exact::Meter::new(filament_exact::ScalarLimits::default()),
+    )
+    .unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
         CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),

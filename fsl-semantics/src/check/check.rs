@@ -3123,6 +3123,7 @@ pub(super) const NO_CHARGE: filament_exact::ScalarLimits = filament_exact::Scala
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 fn refuse(location: &Location, cause: CheckCause) -> SemanticCheckRefusal {

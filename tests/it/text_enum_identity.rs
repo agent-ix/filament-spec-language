@@ -38,6 +38,7 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 use ComparisonOperator::{Equal, GreaterOrEqual, Less, NotEqual};
@@ -266,6 +267,7 @@ const T11: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 6,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 fn consumed(meter: &Meter) -> Vec<u64> {
@@ -602,6 +604,7 @@ fn enum_accounting_exact_bounds_and_named_denials() {
         value_occurrences: 2,
         work_units: 3,
         result_units: 1,
+        projection_bytes: 1,
     };
     let status = fixture_declaration(["Example", "Status"], true, &["READY", "DONE"]);
     let (ready, done) = (member(&status, "READY"), member(&status, "DONE"));
@@ -910,6 +913,7 @@ const T16: ScalarLimits = ScalarLimits {
     value_occurrences: 1,
     work_units: 5,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 /// A T16 admission: text, profile, the refusing limits and their charges, then
@@ -1034,6 +1038,7 @@ const T14: ScalarLimits = ScalarLimits {
     value_occurrences: 2,
     work_units: 3,
     result_units: 1,
+    projection_bytes: 1,
 };
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-4", "FSpec-FR-141-AC-6")]
@@ -1091,6 +1096,7 @@ const ZERO: ScalarLimits = ScalarLimits {
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-3", "FSpec-FR-141-AC-5")]

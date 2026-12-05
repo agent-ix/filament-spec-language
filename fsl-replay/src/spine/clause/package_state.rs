@@ -193,6 +193,7 @@ pub fn run_package_state_clause(
                                         .flatten()
                                 },
                                 request.sources,
+                                &mut meter,
                             ) {
                                 Ok(outcome) => ClauseDisposition::Evaluate(outcome),
                                 Err(refusal) => match *refusal {

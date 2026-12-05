@@ -543,6 +543,7 @@ mod tests {
             value_occurrences: 7,
             work_units: 4_096,
             result_units: 64,
+            projection_bytes: 64,
         }
     }
 

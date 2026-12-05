@@ -319,7 +319,8 @@ pub(super) fn run_model(
         );
     }
     let undefined = undefined_evaluation(&outcome, undefined);
-    let (disposition, _) = observed_disposition(None, outcome, run.package.graph(), run.sources);
+    let (disposition, _) =
+        observed_disposition(None, outcome, run.package.graph(), run.sources, &mut meter);
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })

@@ -740,6 +740,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
                 value_occurrences: cap,
                 work_units: cap,
                 result_units: cap,
+                projection_bytes: cap,
             },
             max_candidates: cap,
         };

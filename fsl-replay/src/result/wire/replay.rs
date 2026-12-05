@@ -524,6 +524,7 @@ mod tests {
                     value_occurrences: 0,
                     work_units: 0,
                     result_units: 0,
+                    projection_bytes: 0,
                 },
             ))
             .with_pre_call(Box::new(stop));

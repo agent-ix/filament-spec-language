@@ -1180,6 +1180,7 @@ impl<'a> ClauseState<'a> {
             self.node,
             observed,
             usage,
+            meter,
             || {
                 TraceInput::Finite(
                     self.seen

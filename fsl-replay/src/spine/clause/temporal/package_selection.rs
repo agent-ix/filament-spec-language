@@ -31,11 +31,11 @@ use ix_trace_rs::implements;
 use super::super::model_trace::{
     behaviour_payload, claim_instances, expansion_stop, replay_refusal, universes,
 };
-use crate::model_check::trace_engine::evaluate_model_trace;
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
 use super::{refused, resolve_over_in, with_counterexample, OverObject, TraceInput};
 use crate::model_check::replay::{ModelTraceEnd, ModelTraceRun};
+use crate::model_check::trace_engine::evaluate_model_trace;
 
 /// A run the package route reads no verdict for, and why.
 #[derive(Debug)]
@@ -390,20 +390,20 @@ fn evaluate_snapshots(
     let (disposition, refused_at) = match observed.stopped {
         Some(fsl_eval::temporal::HoldsStop::Use(reason)) => return Err(context.use_failure(reason)),
         Some(fsl_eval::temporal::HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation)?, Some(at.index()))
+            (context.refused(evaluation, &mut meter)?, Some(at.index()))
         }
         Some(fsl_eval::temporal::HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot)?,
+            context.refused_at_slot(evaluation, &slot, &mut meter)?,
             Some(at.index()),
         ),
         Some(fsl_eval::temporal::HoldsStop::UseAt { failure, slot }) => {
             return Err(context.use_failure_at_slot(failure, &slot));
         }
-        stopped => super::package_disposition(stopped, observed.result, inactive),
+        stopped => super::package_disposition(stopped, observed.result, inactive, &mut meter),
     };
     let violated = matches!(
         disposition,
@@ -648,7 +648,7 @@ fn run_model(
         ));
     }
     let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
-    let (disposition, _) = super::package_disposition(None, outcome, false);
+    let (disposition, _) = super::package_disposition(None, outcome, false, &mut meter);
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })

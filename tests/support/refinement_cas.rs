@@ -56,6 +56,7 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
     value_occurrences: 1 << 20,
     work_units: 1 << 30,
     result_units: 1 << 30,
+    projection_bytes: 1 << 30,
 };
 
 /// A budget that admits no charge.
@@ -70,6 +71,7 @@ pub const ZERO: ScalarLimits = ScalarLimits {
     value_occurrences: 0,
     work_units: 0,
     result_units: 0,
+    projection_bytes: 0,
 };
 
 fn ident(package: &str, suffix: &str) -> String {

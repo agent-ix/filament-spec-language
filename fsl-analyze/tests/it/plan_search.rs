@@ -1957,6 +1957,7 @@ fn finite_payload_retention_stops_after_a_real_completed_invocation() {
     let system = world_system(&world);
     let limits = ScalarLimits {
         result_units: 10,
+        projection_bytes: 10,
         ..UNLIMITED
     };
     system.begin_plan_replay(limits);
@@ -2049,6 +2050,7 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
     // units. At twenty-one units only its separate payload retention is denied.
     system.begin_plan_replay(ScalarLimits {
         result_units: 21,
+        projection_bytes: 21,
         ..UNLIMITED
     });
     let mut rules = finite_payload_rules(&world, &system);
@@ -2076,6 +2078,7 @@ fn finite_payload_replay_and_checker_preserve_retention_stops() {
 
     system.begin_plan_replay(ScalarLimits {
         result_units: 10,
+        projection_bytes: 10,
         ..UNLIMITED
     });
     let mut rules = finite_payload_rules(&world, &system);
@@ -3621,6 +3624,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
             "result_units",
             ScalarLimits {
                 result_units: 0,
+                projection_bytes: 0,
                 ..UNLIMITED
             },
         ),
@@ -3707,6 +3711,7 @@ fn positive_source_policy_instances_preserve_order_and_original_denials() {
                     over,
                     &mut Meter::new(ScalarLimits {
                         result_units: 0,
+                        projection_bytes: 0,
                         ..UNLIMITED
                     }),
                 )
@@ -4056,6 +4061,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
             },
             _ => ScalarLimits {
                 result_units: bound,
+                projection_bytes: bound,
                 ..UNLIMITED
             },
         };

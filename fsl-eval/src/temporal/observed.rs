@@ -1169,6 +1169,7 @@ impl ObservedLetters<'_> {
         position: TemporalPosition,
         evaluation: Result<Evaluation, CallFailure>,
         [failed, boolean]: [&'static str; 2],
+        meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
         let stop =
             |code: &'static str| LetterStop::Fault(InternalFault::new("temporal.observed", code));
@@ -1215,7 +1216,20 @@ impl ObservedLetters<'_> {
                 Err(LetterStop::Incomplete(incomplete))
             }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
-                LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+                match crate::semantic_incomplete::snapshot(cause.as_ref(), meter) {
+                    Ok(snapshot) => LetterStop::FamilyIncomplete(snapshot),
+                    Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
+                        LetterStop::Incomplete(incomplete)
+                    }
+                    Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
+                        LetterStop::NativeConstruction(
+                            crate::simulation::model::ClauseOutcome::Allocation {
+                                requested,
+                                location: None,
+                            },
+                        )
+                    }
+                },
             ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
@@ -1289,7 +1303,7 @@ impl TemporalLetters for ObservedLetters<'_> {
             meter,
             &claim,
         );
-        let reading = Self::reading(&mut self.stopped, position, evaluation, HOLDS_CODES)?;
+        let reading = Self::reading(&mut self.stopped, position, evaluation, HOLDS_CODES, meter)?;
         if let AtomReading::Undefined(cause) = &reading {
             self.note(|| ObservedLocus::Atom(atom), position, cause);
         }
@@ -1376,7 +1390,13 @@ impl TemporalLetters for ObservedLetters<'_> {
                 meter,
                 &claim,
             );
-            Self::reading(&mut self.stopped, position, evaluation, ACTIVATION_CODES)?
+            Self::reading(
+                &mut self.stopped,
+                position,
+                evaluation,
+                ACTIVATION_CODES,
+                meter,
+            )?
         };
         self.activated |= matches!(reading, AtomReading::True);
         if let AtomReading::Undefined(cause) = &reading {
@@ -1578,8 +1598,13 @@ impl ObservedLetters<'_> {
                 values.push(value.clone());
                 continue;
             }
-            return match Self::reading(&mut self.stopped, position, Ok(evaluation), CAPTURE_CODES)?
-            {
+            return match Self::reading(
+                &mut self.stopped,
+                position,
+                Ok(evaluation),
+                CAPTURE_CODES,
+                meter,
+            )? {
                 AtomReading::Undefined(cause) => {
                     self.note(|| ObservedLocus::Capture(name.to_owned()), position, &cause);
                     Ok(CaptureReading::Undefined {
@@ -1861,10 +1886,96 @@ pub fn descend_positions(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CheckedInvariantCause, Refusal};
+    use filament_exact::{CheckedInvariantCause, LimitKind, Meter, Refusal, ScalarLimits};
+    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_semantic_value::incomplete::IncompleteCoded;
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[derive(Debug)]
+    struct ProjectedCause;
+
+    impl IncompleteCoded for ProjectedCause {
+        fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+            filament_semantic_value::catalog::CatalogCode::new(
+                "incomplete_population",
+                "missing-required-artifact",
+            )
+        }
+
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            output.text("member", "sender")?;
+            Ok(Some(()))
+        }
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    fn observed_condition_snapshot_preserves_funded_fields() {
+        let mut stopped = None;
+        let evaluation = Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+                ProjectedCause,
+            ))),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        };
+        let mut meter = Meter::new(ScalarLimits::default());
+        let result = ObservedLetters::reading(
+            &mut stopped,
+            TemporalPosition::new(1),
+            Ok(evaluation),
+            HOLDS_CODES,
+            &mut meter,
+        );
+        assert_eq!(
+            result,
+            Err(LetterStop::FamilyIncomplete(
+                crate::semantic_incomplete::SemanticIncomplete {
+                    code: "incomplete_population".to_owned(),
+                    cause: "missing-required-artifact".to_owned(),
+                    fields: Some([("member".to_owned(), "sender".to_owned())].into()),
+                    occurrence_index: None,
+                }
+            ))
+        );
+        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    fn observed_condition_projection_exhaustion_is_meter_incomplete() {
+        let mut stopped = None;
+        let evaluation = Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+                ProjectedCause,
+            ))),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        };
+        let mut limits = ScalarLimits::default();
+        limits.projection_bytes = 0;
+        let mut meter = Meter::new(limits);
+        assert!(matches!(
+            ObservedLetters::reading(
+                &mut stopped,
+                TemporalPosition::new(1),
+                Ok(evaluation),
+                HOLDS_CODES,
+                &mut meter,
+            ),
+            Err(LetterStop::Incomplete(incomplete))
+                if incomplete.limit_kind == LimitKind::ProjectionBytes && incomplete.limit == 0
+        ));
+    }
 
     /// FR-327-AC-6: a condition whose S6a evaluation is the kernel
     /// `Refusal::CheckedInvariant` at position 1 is kept whole as a refused
@@ -1889,6 +2000,7 @@ mod tests {
             TemporalPosition::new(1),
             Ok(evaluation),
             HOLDS_CODES,
+            &mut Meter::new(Default::default()),
         );
         assert_eq!(reading, Err(LetterStop::Refused));
         let Some(HoldsStop::Refused { at, evaluation }) = stopped else {
@@ -1939,6 +2051,7 @@ mod tests {
             TemporalPosition::new(2),
             Ok(evaluation),
             HOLDS_CODES,
+            &mut Meter::new(Default::default()),
         );
         assert_eq!(reading, Err(LetterStop::Refused));
         let Some(HoldsStop::Refused { at, evaluation }) = stopped else {
@@ -2058,9 +2171,10 @@ fn package_reading(
     position: TemporalPosition,
     evaluation: Result<Evaluation, CallFailure>,
     codes: [&'static str; 2],
+    meter: &mut Meter,
     slot: Option<fsl_package::CheckedUseLocationSlot>,
 ) -> Result<AtomReading, LetterStop> {
-    let result = ObservedLetters::reading(stopped, position, evaluation, codes);
+    let result = ObservedLetters::reading(stopped, position, evaluation, codes, meter);
     if result.is_err() {
         if let Some(slot) = slot {
             *stopped = match stopped.take() {
@@ -2470,6 +2584,7 @@ impl TemporalLetters for PackageLetters<'_> {
             position,
             evaluation,
             HOLDS_CODES,
+            meter,
             self.context.map(|_| consuming_slot),
         )?;
         if let AtomReading::Undefined(cause) = &reading {
@@ -2527,6 +2642,7 @@ impl TemporalLetters for PackageLetters<'_> {
             position,
             evaluation,
             ACTIVATION_CODES,
+            meter,
             self.context.map(|_| consuming_slot),
         )?;
         if let AtomReading::Undefined(cause) = &reading {
@@ -2611,6 +2727,7 @@ impl TemporalLetters for PackageLetters<'_> {
                 position,
                 evaluation,
                 CAPTURE_CODES,
+                meter,
                 self.context.map(|_| consuming_slot),
             )?;
             match reading {
