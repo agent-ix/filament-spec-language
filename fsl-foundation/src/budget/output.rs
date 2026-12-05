@@ -158,6 +158,12 @@ impl OutputAdmission {
     pub const fn output_limit(&self) -> u64 {
         self.limits.output_bytes
     }
+
+    /// The originating request's comparison and output-preparation work ceiling.
+    #[must_use]
+    pub const fn work_limit(&self) -> u64 {
+        self.limits.work_units
+    }
 }
 
 #[cfg(test)]
