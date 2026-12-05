@@ -440,10 +440,14 @@ impl World {
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {
-        let nodes = translate(&self.clauses[index].evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let nodes = translate(
+            &self.clauses[index].evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         (Letters::new(self, index, atoms), nodes)
     }
 
@@ -939,10 +943,14 @@ impl Letters {
     /// and their footprints derived from the checked conditions.
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.clauses[index];
-        let holds = translate(&clause.evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let holds = translate(
+            &clause.evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         let system = world.system();
         let node = &world.package.graph().temporal_clauses()[index];

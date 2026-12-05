@@ -10370,7 +10370,6 @@ fn listed_clock_value(listed: &[JsonValue], identity: &JsonValue, scale: u64) ->
 #[cfg(test)]
 mod digital_key_clock_tests {
     use super::*;
-    use ix_trace_rs::trace;
 
     fn identity(name: &str) -> JsonValue {
         json!(["declaring", name, "receiver"])
@@ -10380,23 +10379,29 @@ mod digital_key_clock_tests {
         json!([identity(name), ticks])
     }
 
-    /// FR-921: a clock is placed by its identity in the model's place order,
-    /// never by its position in the key, so a non-canonical (reversed) listing
-    /// names the same valuation.
+    /// A clock is placed by its identity in the model's place order, never by
+    /// its position in the key, so a non-canonical (reversed) listing names the
+    /// same valuation. No owning AC: FR-921-AC-2 states the route, scale and cap
+    /// refusals and FR-196-AC-9 the retention of clocks, neither the lookup.
     #[test]
-    #[trace("FR-921-AC-2", "FR-196-AC-9")]
     fn a_listed_clock_is_found_by_identity_whatever_the_key_order() {
         let straight = [clock("a", "1"), clock("x", "3")];
         let reversed = [clock("x", "3"), clock("a", "1")];
         for listed in [&straight, &reversed] {
             let value = |name: &str| listed_clock_value(listed, &identity(name), 2);
-            assert_eq!(value("a"), Rational::new(Integer::from(1i64), Integer::from(2i64)).ok());
-            assert_eq!(value("x"), Rational::new(Integer::from(3i64), Integer::from(2i64)).ok());
+            assert_eq!(
+                value("a"),
+                Rational::new(Integer::from(1i64), Integer::from(2i64)).ok()
+            );
+            assert_eq!(
+                value("x"),
+                Rational::new(Integer::from(3i64), Integer::from(2i64)).ok()
+            );
         }
     }
 
+    /// No owning AC (see above).
     #[test]
-    #[trace("FR-921-AC-2", "FR-196-AC-9")]
     fn a_missing_duplicated_or_fractional_clock_names_no_value() {
         let listed = [clock("a", "1"), clock("a", "2"), clock("b", "1.5")];
         assert_eq!(listed_clock_value(&listed, &identity("a"), 1), None);

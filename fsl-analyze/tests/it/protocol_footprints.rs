@@ -186,10 +186,14 @@ fn bounded(
     state: &ProtocolState<Sc>,
 ) -> ClaimReads {
     let clause = &unit.checked.graph().temporal_clauses()[0];
-    let atoms = translate(&clause.clause().evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+    let atoms = translate(
+        &clause.clause().evaluator_view(),
+        1 << 20,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+    )
+    .expect("the clause translates")
+    .atoms()
+    .to_vec();
     system
         .claim_reads(clause, &atoms, &instance(over), state)
         .expect("the atoms have footprints")

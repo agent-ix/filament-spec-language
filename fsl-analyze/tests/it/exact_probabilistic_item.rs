@@ -237,7 +237,8 @@ fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
 // checks the stop phase and native outcome under smaller cumulative grants.
 #[cfg(feature = "test-support")]
 // QSL-4271 FND-007: 14_364 plus the two GraphExpand units the coin claim's
-// property automaton now charges (its initial configuration and one expansion).
+// property automaton now charges: one at its build and one for the expansion
+// of its single (initial) state; a run that expands n states pays 1 + n.
 const COIN_PRODUCT_WORK: u64 = 14_366;
 #[cfg(feature = "test-support")]
 const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;

@@ -1423,31 +1423,26 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 })
             } else {
                 // FR-240: any other clause, on the liveness product.
-                let mut automaton =
-                    match position_automaton(
+                let mut automaton = match position_automaton(
                     &evaluator_clause,
                     limits.max_automaton_states,
                     Meter::new(crate::spine::default_accounting(u64::MAX))
                         .with_cancel(cancel.clone()),
                 ) {
-                        Ok(automaton) => automaton,
-                        Err(AutomatonError::StateLimit { limit }) => {
-                            return Ok(automaton_stop(limit))
-                        }
-                        Err(AutomatonError::Cancelled(source)) => {
-                            return Ok(ZoneCertificateVerdict::Stopped(
-                                IncompleteCause::Cancelled { source },
-                            ))
-                        }
-                        Err(
-                            AutomatonError::ProfileNotTranslated { .. }
-                            | AutomatonError::RepeatedPunctualInterval
-                            | AutomatonError::ClockLimit { .. },
-                        ) => return Err(ZoneCertificateRefusal::UnsupportedItem),
-                        Err(_) => {
-                            return Err(ZoneCertificateRefusal::Fault(CheckerFault::Automaton))
-                        }
-                    };
+                    Ok(automaton) => automaton,
+                    Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),
+                    Err(AutomatonError::Cancelled(source)) => {
+                        return Ok(ZoneCertificateVerdict::Stopped(
+                            IncompleteCause::Cancelled { source },
+                        ))
+                    }
+                    Err(
+                        AutomatonError::ProfileNotTranslated { .. }
+                        | AutomatonError::RepeatedPunctualInterval
+                        | AutomatonError::ClockLimit { .. },
+                    ) => return Err(ZoneCertificateRefusal::UnsupportedItem),
+                    Err(_) => return Err(ZoneCertificateRefusal::Fault(CheckerFault::Automaton)),
+                };
                 let start = match automaton.initial() {
                     Ok(start) => start,
                     Err(AutomatonError::StateLimit { limit }) => return Ok(automaton_stop(limit)),

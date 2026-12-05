@@ -2134,9 +2134,8 @@ mod tests {
     /// states the whole run's settlement, and this asserts only the mapping step.
     #[test]
     fn a_cancelled_translation_settles_as_incomplete_cancelled() {
-        let cancelled = fsl_eval::automaton::AutomatonError::Cancelled(
-            filament_exact::CancelCause::Requested,
-        );
+        let cancelled =
+            fsl_eval::automaton::AutomatonError::Cancelled(filament_exact::CancelCause::Requested);
         for refusal in [
             model_refusal(ModelCheckRefusal::Translation(cancelled)),
             model_refusal(ModelCheckRefusal::Item(ItemRefusal::Automaton(cancelled))),

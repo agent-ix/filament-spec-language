@@ -162,10 +162,14 @@ mod tests {
 
     impl<'w> Letters<'w> {
         fn new(world: &'w World) -> Self {
-            let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-                .expect("the clause translates")
-                .atoms()
-                .to_vec();
+            let atoms = fsl_eval::automaton::translate(
+                &world.clauses[0].evaluator_view(),
+                1 << 20,
+                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            )
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
             let [atom] = atoms.as_slice() else {
                 panic!("one atom, got {atoms:?}");
             };

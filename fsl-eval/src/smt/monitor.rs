@@ -95,7 +95,8 @@ impl MonitorTable {
         max_atoms: u64,
         max_states: u64,
     ) -> Result<Self, SmtEncodingRefusal> {
-        let automaton = translate_body(body, profile, max_states, Self::meter()).map_err(Self::translation)?;
+        let automaton =
+            translate_body(body, profile, max_states, Self::meter()).map_err(Self::translation)?;
         Self::tabulate(automaton, max_atoms, max_states)
     }
 

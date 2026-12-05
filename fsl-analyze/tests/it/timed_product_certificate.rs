@@ -1450,13 +1450,13 @@ fn a_timed_witness_with_another_binding_is_refused() {
     }
 }
 
-/// FR-921: the clock valuation a digital key names is placed by clock identity
-/// in the model's place order, never by the position of the clock in the key.
-/// The same two-clock key with its clocks listed in the opposite order names
-/// the same valuation, and each value is the one its clock holds.
-#[trace("TC-2490", "FR-921-AC-2", "FR-196-AC-9")]
+/// FR-196-AC-9: a timed model key retains every declared digital clock and the
+/// claim's deadline fact, and the two clocks of the world differ in some key.
+/// (The order-independent placement of clocks is covered in the crate by
+/// `digital_key_clock_tests`, which has no owning AC.)
+#[trace("FR-196-AC-9")]
 #[test]
-fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
+fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     let world = retx_over(
         &["x", "a"],
         &[("send", &["late", "x", "a"])],
@@ -1474,8 +1474,6 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
         .claim("Deadline")
         .expect("the claim checks");
     let system = world.system();
-    // The test reads the valuation itself, placing each clock by its field
-    // name and never by its position in the key.
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
         .expect("a timed subject");
     let places: Vec<String> = timed
@@ -1543,31 +1541,6 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
                 .expect("whole ticks")
         };
         distinct |= whole("x") != whole("a");
-        let mut reversed = key.clone();
-        reversed[4][1][4] = Value::Array(clocks.iter().rev().cloned().collect());
-        let valuation = |key: &Value| -> Vec<Rational> {
-            let listed = key[4][1][4].as_array().expect("clocks");
-            places
-                .iter()
-                .map(|name| {
-                    let ticks: i64 = listed
-                        .iter()
-                        .find(|clock| clock[0][1] == name.as_str())
-                        .and_then(|clock| clock[1].as_str())
-                        .expect("the clock is keyed")
-                        .parse()
-                        .expect("whole ticks");
-                    ratio(ticks, scale)
-                })
-                .collect()
-        };
-        let straight = valuation(&key);
-        assert_eq!(straight, valuation(&reversed));
-        let held: Vec<_> = places
-            .iter()
-            .map(|name| ratio(whole(name), scale))
-            .collect();
-        assert_eq!(straight, held, "each place holds its own clock's ticks");
     }
     assert!(distinct, "some state must tell the two clocks apart");
 }

@@ -567,10 +567,14 @@ pub(crate) struct Versions<'w> {
 
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
-        let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let atoms = fsl_eval::automaton::translate(
+            &world.clauses[0].evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         assert_eq!(atoms.len(), reads.len(), "one read per atom");
         Self {
             world,

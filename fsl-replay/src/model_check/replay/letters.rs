@@ -2,11 +2,11 @@
 //! Checker temporal letters over replayed subject states (the checker-owned copy;
 //! the producer reads its own in `trace_engine`).
 
-use super::Position;
 use super::refused;
+use super::ModelTraceRefusal;
+use super::Position;
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{Lasso, TemporalCounterexample, UndefinedLocus};
-use super::ModelTraceRefusal;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
@@ -80,7 +80,12 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
     /// The lasso `lasso` over a prefix of `positions` positions, as the
     /// evaluator reads it, with the terminal stutter position appended when
     /// the letters read it.
-    pub(super) fn trace_of(&self, lasso: Lasso, closure: bool, positions: usize) -> fsl_eval::temporal::TemporalTrace {
+    pub(super) fn trace_of(
+        &self,
+        lasso: Lasso,
+        closure: bool,
+        positions: usize,
+    ) -> fsl_eval::temporal::TemporalTrace {
         let steps = positions.saturating_sub(1);
         let appended = usize::from(self.stutter_position);
         fsl_eval::temporal::TemporalTrace::Lasso {
@@ -90,16 +95,6 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
             } else {
                 position_of(steps.saturating_sub(lasso.entry))
             },
-        }
-    }
-
-    /// The replayed position that `index` reads: the terminal stutter
-    /// position reads the last state.
-    pub(super) fn replayed_index(&self, index: usize) -> usize {
-        if self.stutter_position && index == self.positions.len() {
-            index - 1
-        } else {
-            index
         }
     }
 }

@@ -248,10 +248,14 @@ struct CountingLetters {
 
 impl CountingLetters {
     fn new(clause: &fsl_semantics::check::CheckedTemporalClause) -> Self {
-        let atoms = translate(&clause.evaluator_view(), 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-            .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        let atoms = translate(
+            &clause.evaluator_view(),
+            1 << 20,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates")
+        .atoms()
+        .to_vec();
         Self {
             atoms,
             evaluations: Mutex::new(BTreeMap::new()),
@@ -1336,7 +1340,12 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         .clause_letters(node)
         .expect("the production letters build");
     let evaluator_clause = node.clause().evaluator_view();
-    let automaton = translate(&evaluator_clause, 1 << 20, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))).expect("the clause translates");
+    let automaton = translate(
+        &evaluator_clause,
+        1 << 20,
+        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+    )
+    .expect("the clause translates");
     let source_atoms: Vec<_> = automaton
         .atoms()
         .iter()

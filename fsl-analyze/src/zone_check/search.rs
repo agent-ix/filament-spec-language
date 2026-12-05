@@ -913,7 +913,19 @@ pub fn check_timed_model<S: Clone>(
     let mut total = ZoneStats::default();
     let mut spent = Spent::default();
     for plan in plans {
-        let (judged, window, live) = judge_plan(&request, plan.instances, cancel)?;
+        let (judged, window, live) = match judge_plan(&request, plan.instances, cancel) {
+            Ok(judged) => judged,
+            // A cancel that fires while the claim's automaton is translated stops
+            // the run, as one that fires in the search does.
+            Err(ZoneCheckRefusal::Automaton(AutomatonError::Cancelled(_))) => {
+                let _ = fold.push(InstanceVerdict::RunStop {
+                    outcome: PlanEnd::Stopped(ZoneStop::Cancelled),
+                    cancel: true,
+                });
+                break;
+            }
+            Err(refusal) => return Err(refusal),
+        };
         let automaton_constants = live
             .as_ref()
             .map_or_else(Vec::new, PositionAutomaton::all_constants);
@@ -1213,8 +1225,7 @@ fn judge_plan<'r, S>(
                 // more clocks than the construction builds is no form EN-6
                 // decides: both are `UnsupportedForm`, as the FR-245
                 // checker reads them (`UnsupportedItem`).
-                let automaton =
-                    position_automaton(
+                let automaton = position_automaton(
                     &evaluator_clause,
                     request.limits.max_automaton_states,
                     Meter::new(fsl_replay::spine::default_accounting(u64::MAX))

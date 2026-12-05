@@ -610,3 +610,23 @@ fn a_liveness_certificate_states_its_non_zeno() {
         }
     }
 }
+
+/// QSL-4271 FND-007: a cancel that fires while the liveness claim's position
+/// automaton is translated stops the run as `Stopped(Cancelled)`, not as a
+/// refusal. No owning AC: FR-239 states the stop, this asserts only the route.
+#[test]
+fn a_cancel_during_the_liveness_translation_stops_the_run() {
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let outcome = claim(&response(4, ""), ZoneCheckLimits::default(), &cancel);
+    assert!(
+        matches!(
+            outcome,
+            ZoneCheckOutcome::Stopped {
+                cause: fsl_analyze::zone_check::ZoneStop::Cancelled,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+}

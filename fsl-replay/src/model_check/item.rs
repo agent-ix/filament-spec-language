@@ -538,20 +538,16 @@ impl ModelCheckItem<'_> {
                             tp4.filter(|_| clause.property_form() == Some(PropertyForm::Liveness))
                         {
                             let automaton = match tp4.subject_kind {
-                                SubjectKind::Ordinary => {
-                                    translate(
-                                        &evaluator_clause,
-                                        tp4.max_automaton_states,
-                                        automaton_meter(cancel),
-                                    )
-                                }
-                                SubjectKind::Protocol => {
-                                    translate_counted(
-                                        &evaluator_clause,
-                                        tp4.max_automaton_states,
-                                        automaton_meter(cancel),
-                                    )
-                                }
+                                SubjectKind::Ordinary => translate(
+                                    &evaluator_clause,
+                                    tp4.max_automaton_states,
+                                    automaton_meter(cancel),
+                                ),
+                                SubjectKind::Protocol => translate_counted(
+                                    &evaluator_clause,
+                                    tp4.max_automaton_states,
+                                    automaton_meter(cancel),
+                                ),
                             }
                             .map_err(ItemRefusal::Automaton)?;
                             if automaton.kind() == AutomatonKind::Liveness {

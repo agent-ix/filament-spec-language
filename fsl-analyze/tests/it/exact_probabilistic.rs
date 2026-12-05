@@ -282,9 +282,16 @@ fn a_timed_undefined_read_keeps_its_complete_pre_read_product_key() {
         .certificate_state
         .as_ref()
         .expect("the product key carries its independently checkable timed state");
+    // The key reads through the public typed item and carries one clock for each
+    // place of the timed subject (the check `digital_key_clocks` made, which now
+    // belongs to the checker; the placement by identity is covered in-crate).
+    let input = fsl_replay::DigitalProductKeyInput::read(timed_key)
+        .expect("the pre-read key is a digital product key");
+    let system = world.system();
+    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias)
+        .expect("a timed subject");
     assert!(
-        fsl_replay::DigitalProductKeyInput::read(timed_key)
-            .is_some_and(|input| !input.clocks.is_empty()),
+        !input.clocks.is_empty() && input.clocks.len() == timed.places().len(),
         "the pre-read key carries the delayed clock valuation"
     );
 }

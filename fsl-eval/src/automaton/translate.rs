@@ -111,8 +111,8 @@ pub struct PropertyAutomaton {
     /// For each generator of the body's atom symmetry, where it takes each
     /// node the translation uses.
     exchanges: Vec<BTreeMap<NodeId, NodeId>>,
-    /// The caller's meter, charged one `GraphExpand` work unit for each
-    /// configuration built (see [`charge_configuration`]) and polling the
+    /// The caller's meter, charged one `GraphExpand` work unit at the build and
+    /// one for each state expanded (see [`charge_configuration`]) and polling the
     /// caller's cancellation handle at each.
     meter: Meter,
 }
@@ -1039,10 +1039,12 @@ pub(crate) const UNMETERED: filament_exact::ScalarLimits = filament_exact::Scala
 };
 
 /// The Work charge point of the translation: one `ChargePoint::GraphExpand`
-/// work unit for each configuration the construction builds. The initial
-/// configuration is charged by `translate_formula` before the automaton is
-/// returned; every other one is charged when `PropertyAutomaton::expand` computes its
-/// successors, once per state, however many guarded targets it has. A charge
+/// work unit at the build of the initial configuration (`translate_formula`,
+/// before the automaton is returned) and one each time
+/// `PropertyAutomaton::expand` computes a state's successors, once per state
+/// however many guarded targets it has. The initial state's successors are
+/// such an expansion too, so the initial configuration pays twice: a run that
+/// expands `n` states charges `1 + n` units. A charge
 /// polls the meter's cancellation handle, so a fired handle stops the
 /// translation at its next configuration.
 ///

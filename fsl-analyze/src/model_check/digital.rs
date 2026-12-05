@@ -217,7 +217,9 @@ pub fn check_digital<L: ModelLetters>(
                 outcome: ModelCheckOutcome::Stopped {
                     cause: IncompleteCause::ResourceExhausted,
                     limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::EvaluationMeter { counter: limit_kind },
+                        limit: ModelCheckLimit::EvaluationMeter {
+                            counter: limit_kind,
+                        },
                         value: limit,
                     }),
                     stats: RunStats::default(),
@@ -513,7 +515,9 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             }
             AutomatonError::Cancelled(_) => self.cancelled(),
             AutomatonError::Work { limit_kind, limit } => self.limit(
-                ModelCheckLimit::EvaluationMeter { counter: limit_kind },
+                ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
                 limit,
             ),
             _ => DigitalRefusal::UnsupportedForm.into(),

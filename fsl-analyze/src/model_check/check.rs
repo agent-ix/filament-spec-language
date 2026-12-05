@@ -1441,6 +1441,9 @@ fn check_safety<'a>(
                 Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
                     (Vec::new(), Some(cause))
                 }
+                Err(refusal @ ItemRefusal::Automaton(_)) => {
+                    return prepare_stop(ModelCheckRefusal::Item(refusal));
+                }
                 Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
                 Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
             }
@@ -1851,6 +1854,9 @@ fn check_protocol_reading(
             Ok(instances) => (instances, None),
             Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
                 (Vec::new(), Some(cause))
+            }
+            Err(refusal @ ItemRefusal::Automaton(_)) => {
+                return prepare_stop(ModelCheckRefusal::Item(refusal));
             }
             Err(ItemRefusal::Unbounded(refusal)) => return Err(not_simulated(refusal)),
             Err(refusal) => return Err(ModelCheckRefusal::Item(refusal)),
@@ -3440,25 +3446,28 @@ fn prepare_stop<T: SubjectTransition>(
     refusal: ModelCheckRefusal,
 ) -> Result<ModelCheckOutcome<T>, ModelCheckRefusal> {
     match refusal {
-        ModelCheckRefusal::Translation(AutomatonError::Cancelled(source)) => {
+        ModelCheckRefusal::Translation(AutomatonError::Cancelled(source))
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(source))) => {
             Ok(ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
                 stats: RunStats::default(),
             })
         }
-        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit }) => {
-            Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: limit_kind,
-                    },
-                    value: limit,
-                }),
-                stats: RunStats::default(),
-            })
-        }
+        ModelCheckRefusal::Translation(AutomatonError::Work { limit_kind, limit })
+        | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+            limit_kind,
+            limit,
+        })) => Ok(ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: limit_kind,
+                },
+                value: limit,
+            }),
+            stats: RunStats::default(),
+        }),
         other => Err(other),
     }
 }
@@ -6905,4 +6914,36 @@ pub fn every_protocol_step_is_visible_for_test(
             ..
         }
     ))
+}
+
+#[cfg(test)]
+mod prepare_stop_tests {
+    use super::*;
+
+    /// QSL-4271 FND-007: a cancel or work stop of a TP-4 instance translation
+    /// settles as the run's own stop, like `prepare`'s. No owning AC.
+    #[test]
+    fn an_instance_translation_stop_settles_as_the_runs_stop() {
+        let cancelled = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(
+            filament_exact::CancelCause::Requested,
+        )));
+        assert!(matches!(
+            prepare_stop::<ModelTransition>(cancelled),
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { .. },
+                ..
+            })
+        ));
+        let work = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
+            limit_kind: filament_exact::LimitKind::WorkUnits,
+            limit: 3,
+        }));
+        assert!(matches!(
+            prepare_stop::<ModelTransition>(work),
+            Ok(ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                ..
+            })
+        ));
+    }
 }

@@ -1305,7 +1305,10 @@ fn the_package_route_refuses_an_authored_protocol_target_as_unknown() {
 #[trace("FR-1051-AC-20", "FR-1051-AC-21")]
 fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
     use filament_exact::Cancel;
-    use fsl_replay::{check_protocol_closure, ClosureCertificate, ModelCheckItem, ModelCheckLimits};
+    use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
+    use fsl_replay::{
+        check_protocol_closure, ClosureCertificate, ModelCheckItem, ModelCheckLimits,
+    };
 
     let members = "channel Order from w to w carries Boolean ordering unordered
                    delivery exactly-once-premise capacity symbolic(Bound) overflow block;";
@@ -1333,34 +1336,34 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
                     None,
                 )
                 .expect("the protocol item names its package");
-                seen.push(format!(
-                    "{:?}",
-                    check_protocol_closure(
-                        &request,
-                        &ClosureCertificate { states: Vec::new() },
-                        &ModelCheckLimits::default(),
-                        &Cancel::new(),
-                    )
-                ));
+                let result = check_protocol_closure(
+                    &request,
+                    &ClosureCertificate { states: Vec::new() },
+                    &ModelCheckLimits::default(),
+                    &Cancel::new(),
+                );
+                seen.push(match result {
+                    Err(fsl_replay::ClosureRefusal::Protocol(ProtocolRefusal::Capacity(
+                        CapacityRefusal::Missing { name },
+                    ))) => format!("missing:{name}"),
+                    Ok(check) => format!("accepted:{check:?}"),
+                    Err(other) => format!("other:{other:?}"),
+                });
             }
         });
         seen
     };
-    let unbound = outcomes(&[]);
-    assert!(
-        unbound[0].starts_with("Err("),
-        "the source route refuses the unbound capacity: {}",
-        unbound[0]
-    );
+    // Outside the rule: both routes refuse the unbound capacity by name.
     assert_eq!(
-        unbound[1], unbound[0],
-        "the package route refuses with the same refusal"
+        outcomes(&[]),
+        ["missing:Bound", "missing:Bound"],
+        "both routes refuse the unbound capacity with the same refusal"
     );
+    // Inside the rule: both routes admit the honest binding, and agree.
     let bound = outcomes(&[("Bound", 2)]);
     assert!(
-        !bound[0].contains("Capacity"),
-        "an honest binding is not refused for its capacity: {}",
-        bound[0]
+        bound.iter().all(|seen| seen.starts_with("accepted:")),
+        "an honest binding is admitted on both routes: {bound:?}"
     );
-    assert_eq!(bound[1], bound[0], "the honest control agrees across routes");
+    assert_eq!(bound[1], bound[0], "the two routes agree");
 }

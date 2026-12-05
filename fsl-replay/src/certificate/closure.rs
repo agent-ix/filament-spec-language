@@ -68,7 +68,6 @@
 //! kernels poll `cancel`. Remaining work: QSL-878 gives that search its own
 //! typed auxiliary-exhaustion limit (FR-338-AC-6).
 
-
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -91,9 +90,9 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
-    CapacityRefusal, MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ResolvedMemory,
-    ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem, Sc, StepReads,
-    SubjectMemory,
+    CapacityRefusal, MemoryModel, PackageProtocolProgram, ProtocolFairnessError,
+    ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem,
+    ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
@@ -571,24 +570,31 @@ pub(crate) fn admit_capacity_rule(
     let capacities = Capacities::admit_input(input, protocol, bindings).map_err(Protocol)?;
     // A subject without a capacity its clause names lacks `capacities`.
     if let Some(unbound) = capacities.unbound().first() {
-        return Err(Protocol(ProtocolRefusal::Capacity(CapacityRefusal::Missing {
-            name: unbound.name.clone(),
-        })));
+        return Err(Protocol(ProtocolRefusal::Capacity(
+            CapacityRefusal::Missing {
+                name: unbound.name.clone(),
+            },
+        )));
     }
-    let definition = input
-        .protocol_definition(protocol)
-        .ok_or_else(|| {
-            Protocol(ProtocolRefusal::UnknownProtocol {
-                protocol: protocol.to_owned(),
-            })
-        })?;
+    let definition = input.protocol_definition(protocol).ok_or_else(|| {
+        Protocol(ProtocolRefusal::UnknownProtocol {
+            protocol: protocol.to_owned(),
+        })
+    })?;
     // A source protocol's activation is read from its checked form; a
     // package protocol's from its admitted trigger.
     let on_each = match &definition {
-        ProtocolDefinition::Source(source) => {
-            on_each_activation(&source.obligations.activation)
-        }
-        ProtocolDefinition::Package(_) => input.protocol_activates_on_each(&definition),
+        ProtocolDefinition::Source(source) => on_each_activation(&source.obligations.activation),
+        ProtocolDefinition::Package(form) => input
+            .admitted_package()
+            .and_then(|package| {
+                fsl_package::protocol_view::clause_activation_trigger(
+                    package,
+                    form.protocol.clause(),
+                )
+                .ok()
+            })
+            .is_some_and(|trigger| trigger.is_some()),
     };
     match definition {
         ProtocolDefinition::Source(source) => {
@@ -2039,11 +2045,9 @@ impl<S: ClauseConstraints> Check<'_, S> {
             fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. } => {
                 ClosureRefusal::Encoding.into()
             }
-            fsl_eval::automaton::AutomatonError::Cancelled(source) => {
-                Halt::Check(TemporalCertificateCheck::Stopped(
-                    IncompleteCause::Cancelled { source },
-                ))
-            }
+            fsl_eval::automaton::AutomatonError::Cancelled(source) => Halt::Check(
+                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source }),
+            ),
             _ => fault("automaton-transition").into(),
         }
     }

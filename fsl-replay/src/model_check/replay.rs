@@ -31,8 +31,9 @@
 //! `stale_dependency`/`content-mismatch`. Replay needs no model checker and
 //! no solver, and reads no path, environment variable or clock.
 
-use letters::{replayed_letters, ReplayedLetters};
+use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_exact::NodeKey;
+use letters::{replayed_letters, ReplayedLetters};
 use std::collections::BTreeMap;
 
 use crate::certificate::fairness::{check_loop, enablement_constraint};
@@ -40,7 +41,6 @@ use crate::certificate::protocol_fairness::{fairness_set, protocol_constraints, 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Cancel, Meter, Rational, ScalarLimits, ValueType};
-use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -50,19 +50,18 @@ use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelCheckInput, ModelSimState,
-    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ProtocolDefinition,
-    ReferenceBudget, TerminalClass,
+    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
+    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ReferenceBudget,
+    TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
-    CapacityRefusal, CarriedComponent, MemoryModel, PackageProtocolProgram, ProtocolFairness,
-    ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
-    ProtocolSystem, ProtocolTransition, ResolvedMemory, Sc, SendRecord, StepKind, SubjectMemory,
+    live_instance_bound, CarriedComponent, MemoryModel, ProtocolFairness, ProtocolFairnessError,
+    ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal, ProtocolSystem,
+    ProtocolTransition, ResolvedMemory, Sc, SendRecord, StepKind, SubjectMemory,
 };
 use fsl_eval::simulation::{
     ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem, SubjectTransition,
-    TransitionSystem, BOUND_POSITIONS,
+    TransitionSystem,
 };
 use fsl_eval::temporal::{
     evaluate_open_prefix, evaluate_with_enabledness, TemporalOutcome, TemporalTrace, UndefinedCause,
@@ -728,7 +727,9 @@ impl ModelTraceRefusal {
             Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
                 "insufficient-next-charge"
             }
-            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => "caller-cancelled",
+            Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
+                "caller-cancelled"
+            }
             Self::Automaton(_) => "established-invariant-broken",
             Self::InitialState { .. }
             | Self::UntimedDelay { .. }

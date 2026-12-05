@@ -1972,8 +1972,12 @@ pub(crate) struct CellAtoms {
 
 impl CellAtoms {
     pub(crate) fn of(clause: &CheckedTemporalClause, reads: &[fn(i64) -> bool]) -> Self {
-        let automaton = fsl_eval::automaton::translate(&clause.evaluator_view(), 256, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)))
-            .expect("the clause translates");
+        let automaton = fsl_eval::automaton::translate(
+            &clause.evaluator_view(),
+            256,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -2106,7 +2110,12 @@ fn walked_before_violation(
         .expect("translates");
     let evaluator_clause = clause.evaluator_view();
     let mut monitor = Monitor::bad_prefix(
-        translate_counted(&evaluator_clause, 256, filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))).expect("translates"),
+        translate_counted(
+            &evaluator_clause,
+            256,
+            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        )
+        .expect("translates"),
         256,
     )
     .expect("a safety automaton");
@@ -3456,6 +3465,15 @@ fn checker_refusal_over(
     case: &Case,
     subject: ProtocolSubject<'_>,
 ) -> Result<TemporalCertificateCheck, fsl_replay::ClosureRefusal> {
+    checker_refusal_with(case, subject, &ClosureCertificate { states: Vec::new() })
+}
+
+/// [`checker_refusal_over`] for the closure certificate `certificate`.
+fn checker_refusal_with(
+    case: &Case,
+    subject: ProtocolSubject<'_>,
+    certificate: &ClosureCertificate,
+) -> Result<TemporalCertificateCheck, fsl_replay::ClosureRefusal> {
     let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
         .expect("the subject admits");
     let letters = model
@@ -3476,7 +3494,7 @@ fn checker_refusal_over(
             Some(&claim),
         )
         .expect("the protocol item names its package"),
-        &ClosureCertificate { states: Vec::new() },
+        certificate,
         &ModelCheckLimits::default(),
         &Cancel::new(),
     )
@@ -3767,4 +3785,72 @@ fn only_a_clause_that_reads_a_step_has_a_position_fixed() {
     };
     assert_eq!(positions("always holds(k.v = 0)"), 0);
     assert!(positions(READ_TAUTOLOGY) > 0);
+}
+
+/// QSL-4271: the closure checker bounds an `activation on each` protocol by
+/// its live instances on the package route as on the source route (ADR-027
+/// AE-4). Deadlock freedom reads no clause, so nothing refuses it as an
+/// unscoped step read: over an `on each` protocol its closure is
+/// `InstanceBoundReached` on both routes, never an acceptance. No owning AC:
+/// this asserts the instance bound the package route now gets.
+#[test]
+fn the_closure_checker_bounds_an_on_each_protocol_on_both_routes() {
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", CHARGE_RUN, "d")
+            .replace("on origin {", "on each (x: M::Cell) when (true) {");
+    let case = Case::new(&unit);
+    let mut seen = Vec::new();
+    crate::package_protocol_forms::with_routes(
+        &case.checked,
+        || case.subject("Charge"),
+        "Charge",
+        |source, package, clocks| {
+            for route in [source, package] {
+                let request = fsl_analyze::model_check::protocol_certificate_request(
+                    crate::package_protocol_forms::copied_subject(route),
+                    if route.model.simulation.source_package().is_some() {
+                        clocks
+                    } else {
+                        &[]
+                    },
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package");
+                let mut certificate = ClosureCertificate { states: Vec::new() };
+                let settled = loop {
+                    let checked = check_protocol_closure(
+                        &request,
+                        &certificate,
+                        &ModelCheckLimits::default(),
+                        &Cancel::new(),
+                    )
+                    .unwrap_or_else(|refusal| panic!("route {}: {refusal:?}", seen.len()));
+                    match checked {
+                        TemporalCertificateCheck::Rejected(CertificateRejection {
+                            rule:
+                                CertificateRule::InitialMissing | CertificateRule::SuccessorMissing,
+                            at: CertificateLocus::ProductState(at),
+                        }) => certificate.states.push(at),
+                        other => break other,
+                    }
+                    assert!(certificate.states.len() < 500, "the certificate converges");
+                };
+                seen.push(format!("{settled:?}"));
+            }
+        },
+    );
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen[0].contains("InstanceBoundReached"),
+        "the source route is bounded by its instances: {}",
+        seen[0]
+    );
+    assert_eq!(
+        seen[1], seen[0],
+        "the package route is bounded the same way"
+    );
 }

@@ -98,7 +98,8 @@ pub enum AutomatonError {
     Cancelled(CancelCause),
     /// A meter counter could not cover the translation's charge: the work
     /// refusal, naming the counter. The translation charges one
-    /// `GraphExpand` work unit for each configuration it builds.
+    /// `GraphExpand` work unit at the build of the initial configuration and
+    /// one for each state it expands (so `1 + n` for `n` expanded states).
     #[error("the automaton translation stopped at its {limit_kind:?} limit")]
     Work {
         /// The counter that could not cover the charge.
