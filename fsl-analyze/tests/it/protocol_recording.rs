@@ -77,6 +77,35 @@ fn paid_recording(observations: Value) -> Value {
     })
 }
 
+/// Run one real `Pay` recording through global conformance, with its model
+/// snapshots and recorded clock available to the analyzer.
+fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
+    use crate::analyze_cli_support::{analyze, request_over, Workspace};
+
+    let identity = json!({"authority":"test", "identity":"recording"});
+    recording["identity"] = identity.clone();
+    let ws = Workspace::new(name);
+    ws.write("recording.json", recording.to_string().as_bytes());
+    let mut documents = crate::fill::Documents::new();
+    documents.start("start", &[("c", 0)]);
+    let snapshots: Vec<_> = documents.snapshots.into_values().collect();
+    let mut entries: Vec<Value> = (0..snapshots.len())
+        .map(|index| json!({"file":format!("snapshot-{index}.json")}))
+        .collect();
+    entries.push(json!({"file":"recording.json", "identity":identity}));
+    let path = request_over(
+        &ws,
+        &crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, body),
+        &crate::fill::document(),
+        &snapshots,
+        json!({"items":[{"claim":"Pay", "kind":"global-conformance",
+                       "recording":{"authority":"test", "identity":"recording"}}],
+              "clocks":{"c":{"kind":"timed", "unit":"s"}},
+              "documents":entries}),
+    );
+    analyze(&path).item(0)
+}
+
 fn duplicate_delivery_recording() -> Value {
     json!({
         "format": "filament.protocol-recording/1",
@@ -942,7 +971,7 @@ fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
 /// Trace: FR-894-AC-5, TC-2529.
 #[trace("TC-2529", "FR-894-AC-5")]
 #[test]
-fn duplicate_delivery_is_classified_against_the_channel_premise() {
+fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise() {
     let admitted = assess_duplicate_delivery("at-least-once");
     assert!(admitted.facts.iter().any(|fact| matches!(
         fact,
@@ -1042,7 +1071,7 @@ fn compensation_windows_are_assessed_for_each_instance() {
 /// Trace: FR-895-AC-48.
 #[trace("FR-895-AC-48")]
 #[test]
-fn open_untriggered_compensation_awaits_attempt_but_closed_is_satisfied() {
+fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_satisfied() {
     let package = paid_protocol();
     let open = paid_recording(json!([paid_effect("effect-1", "operation-1")]));
     let assessed_open = assess_recording(&package, open.to_string().as_bytes())
@@ -1089,7 +1118,7 @@ fn open_untriggered_compensation_awaits_attempt_but_closed_is_satisfied() {
     "FR-990-AC-15"
 )]
 #[test]
-fn compensation_entries_publish_ordered_violations_and_retry_cause() {
+fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cause() {
     let package = paid_protocol();
     let replay = paid_recording(json!([
         paid_effect("effect-0", "operation-0"),
@@ -1173,6 +1202,80 @@ fn compensation_entries_publish_ordered_violations_and_retry_cause() {
         Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
     );
     assert!(missing_entry.awaiting.is_empty());
+
+    let commit_source = crate::protocol_compensation::pay("true")
+        .replace("commit never;", "commit Main::Committed;")
+        .replace(
+            "event Fail by w as (failed: Boolean) { true };",
+            "commit Committed by w as (ok: M::Cell) { true }; event Fail by w as (failed: Boolean) { true };",
+        );
+    let commit_package = crate::fill::package(&commit_source);
+    let ordered_violations = json!({
+        "format":"filament.protocol-recording/1", "protocol":"Pay",
+        "observations":[
+            {"kind":"commit","node":"Pay::Main::Committed","role":"w","instance":"instance-1","keys":{}},
+            compensation_attempt("attempt-ordered", "successful", None),
+            paid_effect("effect-ordered", "operation-ordered")
+        ],
+        "local_order":{"w":[0,1,2]}, "correlations":[],
+        "closure":{"state":"open","premises":[]}
+    });
+    let assessed = assess_recording(&commit_package, ordered_violations.to_string().as_bytes())
+        .expect("three compensation ordering violations are assessed");
+    let entry = assessed
+        .obligations
+        .iter()
+        .find(|entry| entry.obligation.kind == "compensation")
+        .expect("one compensation obligation");
+    assert_eq!(
+        entry.violations,
+        [
+            "registration-after-commit".to_owned(),
+            "compensation-before-forward-effect".to_owned(),
+            "compensation-after-commit".to_owned(),
+        ]
+    );
+    assert_eq!(
+        entry.cause,
+        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Misordered)
+    );
+    let item = global_pay_item("v1-prot-021-ordering", &commit_source, ordered_violations);
+    let published = item["obligations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("public recording obligations: {item}"))
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "compensation")
+        .unwrap_or_else(|| panic!("public compensation row: {item}"));
+    assert_eq!(published["verdict"], "violated", "{item}");
+    assert_eq!(published["cause"], "misordered", "{item}");
+    assert_eq!(
+        published["violations"],
+        json!([
+            "registration-after-commit",
+            "compensation-before-forward-effect",
+            "compensation-after-commit"
+        ]),
+        "{item}"
+    );
+    assert_eq!(published["witness"], json!([2, 1, 0]), "{item}");
+
+    let awaiting_commit = paid_recording(json!([
+        paid_effect("effect-pending", "operation-pending"),
+        compensation_attempt("attempt-pending", "successful", None)
+    ]));
+    let item = global_pay_item(
+        "v1-prot-022-awaiting-commit",
+        &commit_source,
+        awaiting_commit,
+    );
+    let pending = item["obligations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("public recording obligations: {item}"))
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "compensation")
+        .unwrap_or_else(|| panic!("public compensation row: {item}"));
+    assert_eq!(pending["verdict"], "pending", "{item}");
+    assert_eq!(pending["awaiting"], json!(["commit"]), "{item}");
 }
 
 /// FR-895-AC-47: a registration key identifies one complete forward binding.
@@ -1732,7 +1835,7 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
 /// Trace: channel premises.
 #[trace("FR-895-AC-1", "FSpec-FR-059-AC-14")]
 #[test]
-fn fifo_channel_premise_detects_reversed_delivery_order() {
+fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
     let source = crate::analyze_cli_support::order_protocol(true)
         .replace("ordering unordered", "ordering fifo by (m: Ack) { m.ok }");
     let package = crate::litmus::package_called("analysis-unit", &source);
@@ -1843,7 +1946,7 @@ fn an_inactive_requirement_is_satisfied_when_closed_and_pending_when_open() {
 
 #[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 #[test]
-fn native_compensation_publication_retains_earliest_registration_and_window_occurrences() {
+fn v1_protocol_020_native_compensation_publication_retains_each_registration_key() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
 
     let mut attempt_a = compensation_attempt("attempt-a", "successful", None);
@@ -1919,15 +2022,15 @@ fn native_compensation_publication_retains_earliest_registration_and_window_occu
 
 #[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 #[test]
-fn native_await_window_publication_retains_observation_and_absence_keys() {
+fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
     let body = crate::protocol_replay_mode::await_protocol();
     let mut recording =
         crate::protocol_replay_mode::await_recording(&["Start", "W1::Seen1", "W1::Seen1", "End"]);
     recording["closure"] = json!({"state":"open","premises":[]});
     recording["identity"] = json!({"authority":"test","identity":"recording"});
-    recording["observations"][1]["clocks"] = json!({"c":2});
-    recording["observations"][2]["clocks"] = json!({"c":0});
+    recording["observations"][1]["clocks"] = json!({"c":0});
+    recording["observations"][2]["clocks"] = json!({"c":2});
     let ws = Workspace::new("native-await-publication-order");
     ws.write("recording.json", recording.to_string().as_bytes());
     let mut documents = crate::fill::Documents::new();
@@ -1954,9 +2057,10 @@ fn native_await_window_publication_retains_observation_and_absence_keys() {
         .collect();
     assert_eq!(observed.len(), 2);
     assert_eq!(observed[0]["witness"], json!([1]));
-    assert_eq!(observed[0]["verdict"], "violated");
+    assert_eq!(observed[0]["verdict"], "satisfied");
     assert_eq!(observed[1]["witness"], json!([2]));
-    assert_eq!(observed[1]["verdict"], "satisfied");
+    assert_eq!(observed[1]["verdict"], "violated");
+    assert_eq!(observed[1]["cause"], "unexpected");
     let absent = rows
         .iter()
         .find(|row| {
