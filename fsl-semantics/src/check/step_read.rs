@@ -70,7 +70,8 @@ pub(crate) const fn identity_field(kind: StepIdentityKind) -> StepIdentityField 
     }
 }
 
-/// The checker-local type of `kind` in `package`.
+/// The canonical identity type of `kind` in `package`, or `None` when the
+/// package cannot form an admitted node key.
 #[implements("FSpec-FR-828-AC-1")]
 pub fn identity_value_type(kind: StepIdentityKind, package: &str) -> Option<ValueType> {
     let key = NodeKey::new(
