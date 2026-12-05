@@ -296,6 +296,14 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
             )
             .expect("genuine admitted-package refinement route");
         let projected = super::protocol_refinement::project(package.value.as_value()).unwrap();
+        let echoed = &package.value.as_value()["items"][0]["request"];
+        let domains = echoed["extent"]["domains"]
+            .as_array()
+            .expect("admitted original requirement domains survive the native echo");
+        assert_eq!(domains.len(), 1);
+        assert_eq!(domains[0]["kind"], "infinite-trace");
+        assert_eq!(domains[0]["domain"]["node"], echoed["claim"]["node"]);
+        assert_eq!(domains[0]["domain"]["path"], json!([]));
         assert_eq!(
             projected,
             oracle,
