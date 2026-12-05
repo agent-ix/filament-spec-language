@@ -9,7 +9,7 @@ use filament_semantic_value::catalog::UndefinedCoded;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::package_input;
+use fsl_model_intake::package_input;
 use ix_trace_rs::trace;
 
 const READ_HELPER: &str = "function read using v(x: Config::ConfigVersion): Integer pure { let held = x in convert<Integer>(held.versionNumber) }";
