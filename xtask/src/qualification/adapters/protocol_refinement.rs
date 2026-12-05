@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Semantic corpus projection of native protocol refinement and actual replay.
 
-use ix_trace_rs::implements;
 use fsl_command::unique_json::Deep;
 use fsl_replay::outcome::RefinementReplayOutput;
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 

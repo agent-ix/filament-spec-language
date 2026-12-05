@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-530, FR-940: the planner declaration of an authenticated composition.
 
-use ix_trace_rs::implements;
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use fsl_semantics::check::CompositionRule;
+use ix_trace_rs::implements;
 
 use super::{ItemRole, PackageComposition, PackageCompositionRefusal, PlannerDeclaration};
 

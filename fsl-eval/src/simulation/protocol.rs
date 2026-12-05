@@ -44,8 +44,8 @@ mod steps;
 mod tso;
 mod wire;
 
-use ix_trace_rs::implements;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
