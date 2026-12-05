@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use crate::model::refusal::Inexact;
 use filament_canonical::Node;
 use fsl_foundation::diagnostic::JsonPointer;
