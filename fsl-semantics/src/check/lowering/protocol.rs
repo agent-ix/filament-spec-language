@@ -971,7 +971,10 @@ impl Lowering<'_> {
         // final insert below replaces this partial entry. Root targets retain
         // this pending clause reference for graph settlement.
         if let Some(lower_required) = members.lower_required.take() {
-            let pending_clause = NodeRef::Pending(self.fresh_handle());
+            let pending_clause = match self.protocol_keys.get(protocol.source_index) {
+                Some(ProtocolKey::Keyed(pending @ NodeRef::Pending(_))) => pending.clone(),
+                _ => return Err(fault(location, super::KeyFault::UnresolvedDraft)),
+            };
             self.protocol_members.insert(
                 name.to_owned(),
                 ProtocolMembers {
