@@ -93,6 +93,7 @@ mod related_by_support;
 mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
+mod scheduler_fairness;
 mod shared_wire_conformance;
 mod stack_safe_analysis_request;
 mod stack_safe_operation_contract;
