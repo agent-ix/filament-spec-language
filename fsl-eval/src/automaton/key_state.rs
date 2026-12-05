@@ -942,7 +942,6 @@ impl Reader<'_> {
     /// only once its shift completes: while a `shift` window is pending it is
     /// carried), on a protocol subject a finite one too, or in a Büchi
     /// translation where a counted finite eventuality has an acceptance set.
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn has_acceptance(&self, node: &Shaped) -> bool {
         match node.interval {
             None => true,

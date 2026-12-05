@@ -1127,7 +1127,6 @@ impl SafetyStates {
     /// The configurations `body` encodes. `#[string_edge]`: reads an
     /// imported key's state tag by its wire spelling.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn state(&self, body: NodeRef<'_>) -> Result<Vec<Configuration>, KeyRefusal> {
         let Node::Array(mut items) = body.node() else {
             return Err(KeyRefusal::Members);

@@ -2736,7 +2736,7 @@ impl<'a> ClauseState<'a> {
                 let trace = state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion))?;
                 state.run(&trace, seen, false, cancel, &mut meter)
             };
-            if state.reading == Reading::Observed {
+            if matches!(state.reading, Reading::Observed | Reading::Snapshot) {
                 if let Some(incomplete) = &state.exhausted {
                     cache_incomplete(&mut report, incomplete.clone());
                 }
