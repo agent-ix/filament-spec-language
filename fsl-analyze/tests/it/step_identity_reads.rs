@@ -5,18 +5,20 @@
 
 use std::collections::BTreeSet;
 
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
-use filament_exact::{Cancel, Meter, OptionValue, ValueType};
+use filament_exact::{Cancel, Meter};
 use fsl_analyze::model_check::{
     check_model, check_protocol, every_protocol_step_is_visible_for_test, ModelCheckRefusal,
     ModelCheckRequest, ProtocolCheckRequest, StepReadCause,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::protocol::{read_step_identity, StepReads};
+use fsl_eval::simulation::protocol::{StepReads, ThreadPath};
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
+use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::trace;
 
@@ -55,6 +57,7 @@ fn node_of(case: &Case, text: &str) -> usize {
 struct Reads {
     protocol: usize,
     watched: usize,
+    position: std::sync::Mutex<Option<StepPosition>>,
 }
 
 impl ModelLetters for Reads {
@@ -76,6 +79,10 @@ impl ModelLetters for Reads {
         })
     }
 
+    fn at_step(&self, position: Option<StepPosition>) {
+        *self.position.lock().unwrap() = position;
+    }
+
     fn atom(
         &self,
         _atom: FormulaNodeId,
@@ -83,15 +90,21 @@ impl ModelLetters for Reads {
         _state: &ModelSimState,
         _meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let read = read_step_identity(StepIdentityField::Message, self.protocol, self.watched)
-            .expect("the position is in scope");
-        Ok(
-            if format!("{read:?}") == format!("{:?}", OptionValue::none(ValueType::Bytes)) {
-                AtomReading::True
-            } else {
-                AtomReading::False
-            },
-        )
+        let carried = self
+            .position
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|position| {
+                position
+                    .identity(StepIdentityField::Message, self.watched)
+                    .is_some()
+            });
+        Ok(if carried {
+            AtomReading::False
+        } else {
+            AtomReading::True
+        })
     }
 }
 
@@ -137,6 +150,7 @@ fn a_read_of_another_protocol_is_refused_before_the_run() {
     let letters = Reads {
         protocol: 7,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run(&case, &letters).expect_err("the read names another protocol");
     assert!(
@@ -171,6 +185,7 @@ fn a_step_read_under_spill_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run_with(&case, &letters, Some(1 << 30)).expect_err("spill refuses");
     assert_eq!(cause_of(&refusal), StepReadCause::Engine("exact spill"));
@@ -190,6 +205,7 @@ fn a_step_read_in_a_liveness_clause_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run(&case, &letters).expect_err("liveness refuses");
     assert_eq!(cause_of(&refusal), StepReadCause::Engine("liveness"));
@@ -209,6 +225,7 @@ fn a_step_read_over_an_on_each_protocol_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = run(&case, &letters).expect_err("on each refuses");
     assert_eq!(cause_of(&refusal), StepReadCause::InstanceScope);
@@ -223,6 +240,7 @@ fn a_step_read_over_a_model_subject_is_refused() {
     let letters = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let refusal = check_model(
         ModelCheckRequest {
@@ -286,6 +304,7 @@ fn a_step_reading_claim_sees_every_protocol_step() {
     let reading = Reads {
         protocol: 0,
         watched: node_of(&case, "Tx"),
+        position: Default::default(),
     };
     let item = |letters| ModelCheckItem::Clause {
         clause: case.clause(),
@@ -311,7 +330,7 @@ fn run_real(case: &Case) -> Checked {
         .clause_letters(node)
         .expect("the production letters build");
     assert!(
-        !letters.step_reads().is_empty(),
+        matches!(letters.step_reads(), StepReads::Source(reads) if !reads.targets.is_empty()),
         "the production letters report the clause's step reads"
     );
     run(case, &letters)
@@ -367,11 +386,46 @@ fn a_real_clause_reads_each_identity_at_the_position_its_step_enters() {
     );
 }
 
+/// How a read turns a position into the identity bytes of one read. The
+/// faithful reader is the evaluator's own `StepPosition::identity`; a mutant
+/// is a faulty reader the value assertions must reject.
+type Reader = Box<dyn Fn(&StepPosition, StepIdentityField, usize) -> Option<Vec<u8>> + Send + Sync>;
+
+fn faithful() -> Reader {
+    Box::new(|position, field, node| position.identity(field, node).map(<[u8]>::to_vec))
+}
+
+/// Replace the first `from` in `bytes` with `to`.
+fn swap(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    String::from_utf8(bytes.to_vec())
+        .expect("canonical identity is UTF-8")
+        .replacen(from, to, 1)
+        .into_bytes()
+}
+
 /// Letters that record, at every position the check visits, the three reads
-/// of the `Chat` fixture as bytes.
+/// of the `Chat` fixture as bytes, through `read`.
 struct Recorder {
     nodes: [usize; 2],
+    read: Reader,
+    position: std::sync::Mutex<Option<StepPosition>>,
     seen: std::sync::Mutex<BTreeSet<[Option<Vec<u8>>; 3]>>,
+}
+
+impl Recorder {
+    fn new(case: &Case, tx: &str, rx: &str, read: Reader) -> Self {
+        Self {
+            nodes: [node_of(case, tx), node_of(case, rx)],
+            read,
+            position: Default::default(),
+            seen: Default::default(),
+        }
+    }
+
+    /// Every row the check reads, one row per visited position.
+    fn rows(&self) -> BTreeSet<[Option<Vec<u8>>; 3]> {
+        self.seen.lock().unwrap().clone()
+    }
 }
 
 impl ModelLetters for Recorder {
@@ -402,6 +456,10 @@ impl ModelLetters for Recorder {
         })
     }
 
+    fn at_step(&self, position: Option<StepPosition>) {
+        *self.position.lock().unwrap() = position;
+    }
+
     fn atom(
         &self,
         _atom: FormulaNodeId,
@@ -409,14 +467,11 @@ impl ModelLetters for Recorder {
         _state: &ModelSimState,
         _meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let bytes = |field, node| match read_step_identity(field, 0, node).expect("in scope") {
-            filament_exact::Value::Option(option) => {
-                option.payload().map(|payload| match payload {
-                    filament_exact::Value::Bytes(bytes) => bytes.clone(),
-                    other => panic!("an identity is bytes: {other:?}"),
-                })
-            }
-            other => panic!("a read is an option: {other:?}"),
+        let position = self.position.lock().unwrap().clone();
+        let bytes = |field, node| {
+            position
+                .as_ref()
+                .and_then(|position| (self.read)(position, field, node))
         };
         self.seen.lock().unwrap().insert([
             bytes(StepIdentityField::Message, self.nodes[0]),
@@ -427,55 +482,215 @@ impl ModelLetters for Recorder {
     }
 }
 
-/// FSpec FR-828-AC-3 (value half): along send, duplicate, receive the reads
-/// are the independently spelled canonical encodings: `Tx`'s message is
-/// (instance 0, `Main/Tx`, path (0), ordinal 0); at the receive `Rx`'s message
-/// is that same message and `Rx`'s delivery is that message with the index of
-/// the copy received (0, or 1 after a duplicate), never the payload. A mutant
-/// that returns the payload, drops the index, or reads a node that did not
-/// step fails it.
-#[trace("FSpec-FR-828-AC-3")]
-#[test]
-fn the_values_read_along_a_send_a_duplicate_and_a_receive_are_the_identities() {
-    let case = case();
-    let letters = Recorder {
-        nodes: [node_of(&case, "Tx"), node_of(&case, "Rx")],
-        seen: Default::default(),
-    };
-    run(&case, &letters).expect("the check runs");
-    let message = br#"{"instance":"0","node":"Main/Tx","ordinal":"0","path":{"instance":"0","steps":[],"type":"thread-path"},"type":"message-occurrence"}"#.to_vec();
-    let delivery = |index: u8| {
-        format!(
-            r#"{{"index":"{index}","message":{},"type":"delivery-identity"}}"#,
-            String::from_utf8(message.clone()).unwrap()
-        )
-        .into_bytes()
-    };
-    let seen = letters.seen.lock().unwrap().clone();
+/// A message occurrence, encoded through the canonical writer by this test
+/// and not through the evaluator's `Enc` tree: the expected bytes do not come
+/// from the code under test. The thread path is the type's own encoding.
+struct Occurrence {
+    node: &'static str,
+    path: ThreadPath,
+    ordinal: u64,
+}
+
+impl Occurrence {
+    fn root(node: &'static str, ordinal: u64) -> Self {
+        Self {
+            node,
+            path: ThreadPath::root(0),
+            ordinal,
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        filament_canonical::to_vec(self, Limits::new(1 << 16)).expect("an identity encodes")
+    }
+
+    fn delivery(&self, index: u64) -> Vec<u8> {
+        filament_canonical::to_vec(&Copy(self, index), Limits::new(1 << 16))
+            .expect("an identity encodes")
+    }
+}
+
+impl Encode for Occurrence {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("message-occurrence")?;
+        writer.name("instance")?;
+        writer.string("0")?;
+        writer.name("node")?;
+        writer.string(self.node)?;
+        writer.name("path")?;
+        self.path.encode_into(writer)?;
+        writer.name("ordinal")?;
+        writer.string(&self.ordinal.to_string())?;
+        writer.end_object()
+    }
+}
+
+/// A delivery identity: a message occurrence and the index of its copy.
+struct Copy<'a>(&'a Occurrence, u64);
+
+impl Encode for Copy<'_> {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("delivery-identity")?;
+        writer.name("message")?;
+        self.0.encode_into(writer)?;
+        writer.name("index")?;
+        writer.string(&self.1.to_string())?;
+        writer.end_object()
+    }
+}
+
+/// The value assertions of FSpec FR-828-AC-3 over the rows `Recorder` saw
+/// along send, duplicate, receive; the reason it fails, when it does.
+fn judge(rows: &BTreeSet<[Option<Vec<u8>>; 3]>) -> Result<(), String> {
+    let sent = Occurrence::root("Main/Tx", 0);
+    let message = sent.bytes();
     let show = || {
         format!(
             "{:?}",
-            seen.iter()
+            rows.iter()
                 .map(|row| row.clone().map(|b| b.map(String::from_utf8)))
                 .collect::<Vec<_>>()
         )
     };
-    assert!(
-        seen.contains(&[None, None, None]),
-        "position 0 and a duplicate read none: {}",
-        show()
-    );
-    assert!(
-        seen.contains(&[Some(message.clone()), None, None]),
-        "the send reads only its message: {}",
-        show()
-    );
+    let mut expected = vec![[None, None, None], [Some(message.clone()), None, None]];
     for index in [0, 1] {
+        expected.push([None, Some(message.clone()), Some(sent.delivery(index))]);
+    }
+    for row in &expected {
+        if !rows.contains(row) {
+            return Err(format!("missing {row:?}: {}", show()));
+        }
+    }
+    if rows.len() != expected.len() {
+        return Err(format!("an unexpected read: {}", show()));
+    }
+    Ok(())
+}
+
+fn record(read: Reader) -> BTreeSet<[Option<Vec<u8>>; 3]> {
+    let case = case();
+    let letters = Recorder::new(&case, "Tx", "Rx", read);
+    run(&case, &letters).expect("the check runs");
+    letters.rows()
+}
+
+/// FSpec FR-828-AC-3 (value half): along send, duplicate, receive the reads
+/// are the canonical encodings of the identities, built here through the
+/// canonical writer: `Tx`'s message is (instance 0, `Main/Tx`, the root path,
+/// ordinal 0); at the receive `Rx`'s message is that same message and `Rx`'s
+/// delivery is that message with the index of the copy received (0, or 1
+/// after a duplicate).
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn the_values_read_along_a_send_a_duplicate_and_a_receive_are_the_identities() {
+    judge(&record(faithful())).expect("the faithful read is the identities");
+}
+
+/// FSpec FR-828-AC-3 mutants over the same run: each faulty reader is
+/// rejected by the value assertions of the faithful test.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn a_read_that_returns_the_payload_drops_the_index_or_loses_the_node_is_rejected() {
+    use StepIdentityField::{Delivery, Message};
+    let mutants: Vec<(&str, Reader)> = vec![
+        (
+            "payload instead of identity",
+            Box::new(|position, field, node| {
+                position.identity(field, node).map(|_| b"true".to_vec())
+            }),
+        ),
+        (
+            "delivery without its index",
+            Box::new(|position, field, node| match field {
+                Delivery => position.identity(Message, node).map(<[u8]>::to_vec),
+                _ => position.identity(field, node).map(<[u8]>::to_vec),
+            }),
+        ),
+        (
+            "delivery index always 0",
+            Box::new(|position, field, node| {
+                let bytes = position.identity(field, node)?;
+                Some(match field {
+                    Delivery => swap(bytes, r#""index":"1""#, r#""index":"0""#),
+                    Message => bytes.to_vec(),
+                    _ => bytes.to_vec(),
+                })
+            }),
+        ),
+        (
+            "node match dropped",
+            Box::new(|position, field, _| {
+                (0..64).find_map(|node| position.identity(field, node).map(<[u8]>::to_vec))
+            }),
+        ),
+    ];
+    for (name, read) in mutants {
+        let verdict = judge(&record(read));
         assert!(
-            seen.contains(&[None, Some(message.clone()), Some(delivery(index))]),
-            "the receive of copy {index} reads the send's message and its delivery: {}",
-            show()
+            verdict.is_err(),
+            "the mutant `{name}` passed the assertions"
         );
     }
-    assert_eq!(seen.len(), 4, "no other combination is read: {}", show());
+}
+
+/// A `repeat` whose body reuses one `parallel` branch path: the send node
+/// occurs twice on one path, and its ordinal advances 0 then 1.
+fn repeated_send() -> Case {
+    let run = "sequence Main { repeat Loop by w visible () max 2 while { true } \
+               sequence Body { parallel Pa { \
+               branch a sequence Sending { send Snd via ch as (s: Boolean) { s }; } \
+               branch b sequence Receiving { receive Rcv via ch of a::Sending::Snd as (r: Boolean) { r }; } \
+               } join all [a, b]; } exhausted sequence Out { } }";
+    let channel = CHANNEL.replace("delivery unknown", "delivery [1,1]");
+    Case::new(
+        &(contracts("self.v = 0")
+            + &protocol("Chat", &channel, run, "true")
+            + &claim("always holds(k.v <= 3)").replace("using tb over", "using t0 over")),
+    )
+}
+
+/// The ordinal in a message identity's canonical bytes.
+fn ordinal_of(bytes: &[u8]) -> String {
+    let text = String::from_utf8(bytes.to_vec()).expect("UTF-8");
+    let at = text.find(r#""ordinal":""#).expect("an ordinal") + r#""ordinal":""#.len();
+    text[at..].split('"').next().expect("a value").to_owned()
+}
+
+/// The ordinals of the sends' messages a faithful or faulty reader sees.
+fn send_ordinals(read: Reader) -> BTreeSet<String> {
+    let case = repeated_send();
+    let letters = Recorder::new(&case, "Snd", "Rcv", read);
+    run(&case, &letters).expect("the check runs");
+    letters
+        .rows()
+        .iter()
+        .filter_map(|row| row[0].as_deref().map(ordinal_of))
+        .collect()
+}
+
+/// FSpec FR-828-AC-3 (ordinal): each occurrence of a send node reads its own
+/// ordinal, 0 then 1; a read whose ordinal does not advance per occurrence
+/// reads only 0, and the assertion rejects it.
+#[trace("FSpec-FR-828-AC-3")]
+#[test]
+fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
+    assert_eq!(
+        send_ordinals(faithful()),
+        BTreeSet::from(["0".to_owned(), "1".to_owned()]),
+        "the second occurrence of the send reads ordinal 1"
+    );
+    let stuck: Reader = Box::new(|position, field, node| {
+        position
+            .identity(field, node)
+            .map(|bytes| swap(bytes, r#""ordinal":"1""#, r#""ordinal":"0""#))
+    });
+    assert_ne!(
+        send_ordinals(stuck),
+        BTreeSet::from(["0".to_owned(), "1".to_owned()]),
+        "a read whose ordinal never advances is not the identity"
+    );
 }
